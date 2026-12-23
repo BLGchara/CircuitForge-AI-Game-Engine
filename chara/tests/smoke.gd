@@ -455,6 +455,14 @@ func test_campaign() -> void:
 	var game = load("res://scenes/main.tscn").instantiate()
 	root.add_child(game)
 	check(game.mode_name=="title","初始启动进入独立封面标题界面")
+	# 标题页按 Esc 弹出退出确认而不是直接退出
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	game._unhandled_input(esc)
+	check(game.quit_prompt and game.mode_name=="title","标题页按 Esc 弹出退出确认")
+	game._unhandled_input(esc)
+	check(not game.quit_prompt,"再按 Esc 关闭退出确认")
 	game.show_setup()
 	check(game.mode_name=="setup","从标题界面进入角色与难度整备界面")
 	game.selected_char = 1
@@ -462,6 +470,11 @@ func test_campaign() -> void:
 	game.launch_campaign()
 	var arena = game.active_mode
 	arena.set_physics_process(false)
+	# 游戏战斗内按 Esc 调出设置菜单并暂停，不会直接退出
+	arena._unhandled_input(esc)
+	check(arena.settings_open and arena.phase=="combat","战斗中按 Esc 调出设置菜单而非直接退出")
+	arena._unhandled_input(esc)
+	check(not arena.settings_open and arena.phase=="combat","再按 Esc 关闭设置菜单恢复战斗")
 	check(arena.phase=="combat" and arena.wave==1 and not arena.panel_node.visible,"战斗阶段界面干净且隐藏电路板")
 	check(arena.obstacles.size()>=3 and arena.spawn_portals.size()>0 and arena.pending_spawns.size()>0,"敌人分批跃迁入场，不第一时间全部堆积")
 	check(arena.remaining_enemy_count()>=4,"波次总敌人数统计含待增援单位")

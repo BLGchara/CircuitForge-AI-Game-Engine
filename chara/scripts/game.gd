@@ -11,12 +11,20 @@ var selected_char := 0
 var selected_diff := 1 # 1..5
 var active_mode: Node = null
 var mode_name := "title" # title / setup / campaign / lab
+var quit_prompt := false
+var lab_menu := false
+var menu_layer := CanvasLayer.new()
+var menu_draw := Node2D.new()
 var stars: Array = []
 
 func _ready() -> void:
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_title("过载回路 · OVERLOAD CIRCUIT")
 	font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "SimHei"])
+	menu_layer.layer = 25
+	add_child(menu_layer)
+	menu_layer.add_child(menu_draw)
+	menu_draw.draw.connect(draw_lab_overlay)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261223
 	for _i in 64:
@@ -29,6 +37,12 @@ func _ready() -> void:
 
 func title_btn(i: int) -> Rect2:
 	return Rect2(94, 412 + i * 68, 286, 52)
+
+func quit_dialog_btn(i: int) -> Rect2:
+	return Rect2(442 + i * 208, 412, 188, 46)
+
+func lab_menu_btn(i: int) -> Rect2:
+	return Rect2(468, 276 + i * 58, 344, 46)
 
 func back_title_btn() -> Rect2:
 	return Rect2(1078, 44, 146, 36)
@@ -51,7 +65,8 @@ func launch_campaign() -> void:
 	arena.set_script(ArenaScript)
 	add_child(arena)
 	arena.setup_run(selected_char, selected_diff)
-	arena.return_to_title.connect(show_setup)
+	arena.return_to_setup.connect(show_setup)
+	arena.return_to_title.connect(show_title)
 	active_mode = arena
 	mode_name = "campaign"
 
@@ -70,23 +85,69 @@ func clear_active() -> void:
 
 func show_title() -> void:
 	clear_active()
+	quit_prompt = false
+	lab_menu = false
 	mode_name = "title"
 
 func show_setup() -> void:
 	clear_active()
+	quit_prompt = false
+	lab_menu = false
 	mode_name = "setup"
+
+func _input(event: InputEvent) -> void:
+	if mode_name == "lab" and is_instance_valid(active_mode):
+		if lab_menu:
+			if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+				get_viewport().set_input_as_handled()
+				lab_menu = false
+				active_mode.set_physics_process(true)
+			elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				var mp := get_global_mouse_position()
+				get_viewport().set_input_as_handled()
+				if lab_menu_btn(0).has_point(mp):
+					lab_menu = false
+					active_mode.set_physics_process(true)
+				elif lab_menu_btn(1).has_point(mp):
+					var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+					DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if is_fs else DisplayServer.WINDOW_MODE_FULLSCREEN)
+				elif lab_menu_btn(2).has_point(mp):
+					show_title()
+			queue_redraw()
+			return
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode == KEY_F2:
+				get_viewport().set_input_as_handled()
+				show_title()
+			elif event.keycode == KEY_ESCAPE and not active_mode.inside and not active_mode.editing:
+				get_viewport().set_input_as_handled()
+				active_mode.stop_beam()
+				active_mode.set_physics_process(false)
+				lab_menu = true
+				queue_redraw()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if mode_name == "lab":
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F2:
-			show_title()
 		return
 	if mode_name == "title":
+		if quit_prompt:
+			if event is InputEventKey and event.pressed and not event.echo:
+				if event.keycode == KEY_ESCAPE:
+					quit_prompt = false
+				elif event.keycode in [KEY_ENTER, KEY_SPACE]:
+					get_tree().quit()
+			elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				var mp := get_global_mouse_position()
+				if quit_dialog_btn(0).has_point(mp):
+					quit_prompt = false
+				elif quit_dialog_btn(1).has_point(mp):
+					get_tree().quit()
+			return
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode in [KEY_ENTER, KEY_SPACE]:
 				show_setup()
 			elif event.keycode == KEY_ESCAPE:
-				get_tree().quit()
+				quit_prompt = true
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var mp := get_global_mouse_position()
 			if title_btn(0).has_point(mp):
@@ -94,7 +155,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif title_btn(1).has_point(mp):
 				launch_lab()
 			elif title_btn(2).has_point(mp):
-				get_tree().quit()
+				quit_prompt = true
 		return
 	if mode_name != "setup":
 		return
@@ -139,6 +200,8 @@ func _process(dt: float) -> void:
 			s.p.y = -10
 	if mode_name in ["title", "setup"]:
 		queue_redraw()
+	if is_instance_valid(menu_draw):
+		menu_draw.queue_redraw()
 
 func txt(p: Vector2, s: String, sz: int, col: Color, w := -1.0) -> void:
 	draw_string(font, p, s, HORIZONTAL_ALIGNMENT_CENTER if w > 0 else HORIZONTAL_ALIGNMENT_LEFT, w, sz, col)
@@ -228,7 +291,22 @@ func draw_title_screen() -> void:
 		txt(Vector2(r.position.x + 22, r.position.y + 24), labels[i][0], 19, Display.TEXT if (hov or primary) else Color("C8D8E8"))
 		txt(Vector2(r.position.x + 22, r.position.y + 43), labels[i][1], 12, accent if hov else Display.DIM)
 
-	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 退出   ·   开发者可从 Forge.cmd 启动 Circuit Forge 工作台", 13, Color("667B91"))
+	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 调出退出确认   ·   开发者可从 Forge.cmd 启动 Circuit Forge 工作台", 13, Color("667B91"))
+	if quit_prompt:
+		draw_rect(Rect2(0, 0, 1280, 720), Color("04070F", 0.80))
+		var dlg := Rect2(400, 240, 480, 256)
+		Display.rounded_box(self, dlg, Display.PANEL, Color(Display.RED, 0.72), 14, 1.8, true)
+		Display.brackets(self, dlg, Display.RED, 14.0, 2.0)
+		txt(Vector2(dlg.position.x, 304), "确认退出游戏？", 26, Display.TEXT, dlg.size.x)
+		txt(Vector2(dlg.position.x, 348), "点击「确认退出」或按 Enter 关闭程序，按 Esc 取消。", 14, Display.DIM, dlg.size.x)
+		var q_labels := [["取消  (Esc)", Display.MINT, false], ["确认退出", Display.RED, true]]
+		for i in 2:
+			var r := quit_dialog_btn(i)
+			var hov := r.has_point(mp)
+			var col: Color = q_labels[i][1]
+			var danger: bool = q_labels[i][2]
+			Display.rounded_box(self, r, col if (danger and hov) else Color(col, 0.22 if hov else 0.10), col, 8, 1.5)
+			txt(Vector2(r.position.x, r.position.y + 29), q_labels[i][0], 15, Display.BASE if (danger and hov) else (col if hov else Display.TEXT), r.size.x)
 
 func draw_setup_screen() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
@@ -326,6 +404,25 @@ func draw_setup_screen() -> void:
 	Display.rounded_box(self, lb, Color("1A2D40") if lh else Display.PANEL, Display.BLUE if lh else Display.BORDER, 10, 1.2)
 	txt(Vector2(lb.position.x, lb.position.y + 35), "自由训练靶场", 15, Display.BLUE if lh else Display.TEXT, lb.size.x)
 	txt(Vector2(56, 684), "快捷键：A / D 切角色   ·   1–5 切难度   ·   Enter 立即出击   ·   Esc 返回标题", 13, Display.DIM)
+
+func draw_lab_overlay() -> void:
+	if mode_name != "lab" or not lab_menu:
+		return
+	menu_draw.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.78))
+	var card := Rect2(424, 200, 432, 276)
+	Display.rounded_box(menu_draw, card, Display.PANEL, Color(Display.MINT, 0.65), 14, 1.8, true)
+	Display.brackets(menu_draw, card, Display.MINT, 14.0, 2.0)
+	menu_draw.draw_string(font, Vector2(card.position.x, 248), "训练靶场设置  /  已暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 22, Display.MINT)
+	var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	var opts := [["继续测试  (Esc)", Display.MINT, true], ["显示模式： " + ("全屏" if is_fs else "窗口"), Display.BLUE, false], ["返回主标题界面", Display.RED, false]]
+	var mp := get_global_mouse_position()
+	for i in opts.size():
+		var r := lab_menu_btn(i)
+		var hov := r.has_point(mp)
+		var col: Color = opts[i][1]
+		var prim: bool = opts[i][2]
+		Display.rounded_box(menu_draw, r, col if (prim and hov) else Color(col, 0.22 if hov else 0.08), col, 8, 1.5)
+		menu_draw.draw_string(font, Vector2(r.position.x, r.position.y + 29), opts[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 15, Display.BASE if (prim and hov) else (col if hov else Display.TEXT))
 
 func _draw() -> void:
 	if mode_name == "title":

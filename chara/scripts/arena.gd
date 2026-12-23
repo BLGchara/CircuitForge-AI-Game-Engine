@@ -1,5 +1,6 @@
 extends Node2D
 
+signal return_to_setup
 signal return_to_title
 
 const Circuit = preload("res://scripts/circuit.gd")
@@ -81,7 +82,12 @@ var kills := 0
 var total_damage := 0.0
 var run_time := 0.0
 var panel_node: Node2D
+var overlay_layer := CanvasLayer.new()
+var overlay_draw := Node2D.new()
 var motes: Array = []
+var settings_open := false
+var show_aim_guide := true
+var high_fx := true
 
 func weapon_button(index: int) -> Rect2:
 	return Rect2(36 + 166 * index, 54, 156, 32)
@@ -135,6 +141,13 @@ func _ready() -> void:
 	panel_node.set_script(PanelScript)
 	panel_node.visible = false
 	add_child(panel_node)
+	overlay_layer.layer = 20
+	add_child(overlay_layer)
+	overlay_layer.add_child(overlay_draw)
+	overlay_draw.draw.connect(func():
+		if settings_open:
+			draw_settings_overlay(overlay_draw)
+	)
 	if board == null:
 		setup_run(0, 1)
 
@@ -401,6 +414,9 @@ func blueprint_button(i: int) -> Rect2:
 func end_button(i: int) -> Rect2:
 	return Rect2(416 + i * 236, 488, 212, 50)
 
+func settings_btn(i: int) -> Rect2:
+	return Rect2(460, 216 + i * 54, 360, 44)
+
 func claim_reward(index: int) -> void:
 	if phase != "reward" or index < 0 or index >= reward_choices.size():
 		return
@@ -453,6 +469,30 @@ func install_blueprint(bp_index: int) -> void:
 		tip = "安装失败：" + err
 
 func _unhandled_input(event: InputEvent) -> void:
+	if settings_open:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			settings_open = false
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var mp := get_global_mouse_position()
+			if settings_btn(0).has_point(mp):
+				settings_open = false
+			elif settings_btn(1).has_point(mp):
+				var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if is_fs else DisplayServer.WINDOW_MODE_FULLSCREEN)
+			elif settings_btn(2).has_point(mp):
+				show_aim_guide = not show_aim_guide
+			elif settings_btn(3).has_point(mp):
+				high_fx = not high_fx
+			elif settings_btn(4).has_point(mp):
+				settings_open = false
+				setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
+			elif settings_btn(5).has_point(mp):
+				settings_open = false
+				return_to_setup.emit()
+			elif settings_btn(6).has_point(mp):
+				settings_open = false
+				return_to_title.emit()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if phase == "combat":
 			match event.keycode:
@@ -460,18 +500,25 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_2: switch_weapon(1)
 				KEY_R, KEY_F: start_reload()
 				KEY_Q, KEY_TAB: announce("战斗回合中禁止改装，清空本波敌人后可自由改装！", 1.5)
-				KEY_ESCAPE: return_to_title.emit()
+				KEY_ESCAPE:
+					stop_beam()
+					settings_open = true
 		elif phase == "reward":
 			match event.keycode:
 				KEY_1: claim_reward(0)
 				KEY_2: claim_reward(1)
 				KEY_3: claim_reward(2)
+				KEY_ESCAPE: settings_open = true
 		elif phase == "intermission":
 			match event.keycode:
 				KEY_1: switch_weapon(0)
 				KEY_2: switch_weapon(1)
 				KEY_Q: modify("back" if inside else "open")
-				KEY_ESCAPE: modify("back" if inside else "play")
+				KEY_ESCAPE:
+					if inside:
+						modify("back")
+					else:
+						settings_open = true
 				KEY_X, KEY_U:
 					var act := "remove" if event.keycode == KEY_X else "upgrade"
 					var hovered: String = panel_node.action_at(get_global_mouse_position())
@@ -491,7 +538,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						modify("play")
 		elif phase in ["victory", "defeat"]:
 			if event.keycode == KEY_ESCAPE:
-				return_to_title.emit()
+				settings_open = true
 	if event is InputEventMouseButton and event.pressed:
 		var mp := get_global_mouse_position()
 		if phase == "reward" and event.button_index == MOUSE_BUTTON_LEFT:
@@ -545,6 +592,8 @@ func push_out_of_obstacles(p: Vector2, radius: float) -> Vector2:
 	return res.clamp(FIELD.position + Vector2.ONE * radius, FIELD.end - Vector2.ONE * radius)
 
 func _physics_process(dt: float) -> void:
+	if settings_open:
+		return
 	elapsed += dt
 	banner_timer = maxf(0.0, banner_timer - dt)
 	for m in motes:
@@ -1160,6 +1209,8 @@ func _process(_dt: float) -> void:
 	queue_redraw()
 	if is_instance_valid(panel_node) and panel_node.visible:
 		panel_node.queue_redraw()
+	if is_instance_valid(overlay_draw):
+		overlay_draw.queue_redraw()
 
 func label(p: Vector2, value: String, size: int, color: Color, w := -1.0) -> void:
 	draw_string(font, p, value, HORIZONTAL_ALIGNMENT_CENTER if w > 0 else HORIZONTAL_ALIGNMENT_LEFT, w, size, color)
@@ -1197,8 +1248,9 @@ func draw_scifi_map() -> void:
 		draw_line(Vector2(sx, FIELD.position.y + 2), Vector2(sx + 10, FIELD.position.y + 8), Color(theme.hazard, 0.28), 2.0)
 		draw_line(Vector2(sx, FIELD.end.y - 8), Vector2(sx + 10, FIELD.end.y - 2), Color(theme.hazard, 0.28), 2.0)
 	# 飘浮微粒
-	for m in motes:
-		draw_circle(m.p, m.r, Color(theme.conduit, 0.22))
+	if high_fx:
+		for m in motes:
+			draw_circle(m.p, m.r, Color(theme.conduit, 0.22))
 	draw_rect(FIELD, Color(theme.wall_edge, 0.42), false, 1.6)
 	Display.brackets(self, FIELD, theme.wall_edge, 14.0, 2.0)
 	# 立体战术掩体（障碍物）
@@ -1303,7 +1355,7 @@ func draw_combat_hud() -> void:
 	# 右侧难度与快捷提示
 	Display.pill(self, Rect2(816, 12, 152, 32), Color("0E1824"), Color(diff_data.color, 0.45))
 	label(Vector2(816, 33), diff_data.name, 13, diff_data.color, 152)
-	label(Vector2(982, 33), "WASD 移动 · 左键开火 · R/F 换弹 · Esc 退出", 13, Display.DIM)
+	label(Vector2(982, 33), "WASD 移动 · 左键开火 · R/F 换弹 · Esc 设置", 13, Display.DIM)
 	# Boss 专属大血条
 	for e in enemies:
 		if e.kind == "boss":
@@ -1428,6 +1480,33 @@ func draw_end_overlay() -> void:
 		Display.rounded_box(self, br, (Display.MINT if hov else Color("17564E")) if primary else (Color("1C2D3F") if hov else Color("121E2B")), Display.MINT if primary else Display.BORDER, 8, 1.4)
 		label(Vector2(br.position.x, br.position.y + 32), "再来一局" if primary else "返回主界面", 16, Display.BASE if (primary and hov) else Display.TEXT, br.size.x)
 
+func draw_settings_overlay(c: CanvasItem) -> void:
+	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.80))
+	var card := Rect2(416, 126, 448, 494)
+	Display.rounded_box(c, card, Display.PANEL, Color(Display.MINT, 0.65), 14, 1.8, true)
+	Display.brackets(c, card, Display.MINT, 14.0, 2.0)
+	c.draw_string(font, Vector2(card.position.x, 174), "游戏设置  /  已暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 24, Display.MINT)
+	c.draw_line(Vector2(446, 196), Vector2(834, 196), Display.GRID, 1.0)
+	var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	var items := [
+		["继续游戏  (Esc)", Display.MINT, true],
+		["显示模式： " + ("全屏" if is_fs else "窗口"), Display.BLUE, false],
+		["瞄准引导线： " + ("开启" if show_aim_guide else "关闭"), Display.BLUE, false],
+		["战场特效： " + ("标准" if high_fx else "精简"), Display.BLUE, false],
+		["重新开始本局", Display.GOLD, false],
+		["返回角色与难度选择", Display.DIM, false],
+		["返回主标题界面", Display.RED, false]
+	]
+	var mp := get_global_mouse_position()
+	for i in items.size():
+		var r := settings_btn(i)
+		var hov := r.has_point(mp)
+		var col: Color = items[i][1]
+		var primary: bool = items[i][2]
+		var bg := col if (primary and hov) else (Color(col, 0.22 if hov else (0.14 if primary else 0.06)))
+		Display.rounded_box(c, r, bg, col if (hov or primary) else Display.BORDER, 8, 1.5 if (hov or primary) else 1.0)
+		c.draw_string(font, Vector2(r.position.x, r.position.y + 28), items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 15, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
+
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
 	if phase == "intermission":
@@ -1527,8 +1606,9 @@ func _draw() -> void:
 	if invuln <= 0.0 or int(elapsed * 20.0) % 2 == 0:
 		Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown)
 	var mouse := get_global_mouse_position()
-	if phase == "combat" and FIELD.has_point(mouse):
-		draw_dashed_line(pilot + aim * 26, mouse - aim * 10, Color(char_data.accent, 0.2), 1.2, 8.0)
+	if phase == "combat" and not settings_open and FIELD.has_point(mouse):
+		if show_aim_guide:
+			draw_dashed_line(pilot + aim * 26, mouse - aim * 10, Color(char_data.accent, 0.2), 1.2, 8.0)
 		draw_arc(mouse, 10.0, 0, TAU, 20, Color(char_data.accent, 0.6), 1.2, true)
 		draw_circle(mouse, 2.0, Color.WHITE)
 	draw_combat_hud()
