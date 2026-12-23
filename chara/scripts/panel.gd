@@ -304,25 +304,36 @@ func _draw() -> void:
 		draw_gun()
 	else:
 		draw_grid()
-	var title := "芯片库存  ·  点选安装  /  Shift+点自动续接"
+	var title := "芯片库存  ·  同款限 %d 枚  /  Shift+点自动续接" % lab.board.MAX_SAME_MODULE
 	if lab.inside:
 		title = lab.board.SECTIONS[lab.selected_gun/3]+"  ·  同款限一枚，速射与慢射互斥"
 	label(Vector2(835,361),title,13,DIM)
 	for i in parts().size():
 		var part: String = parts()[i]
 		var left: int = lab.board.available(part)
+		var equipped: int = lab.board.gun.count(part) if lab.inside else lab.board.grid.count(part)
+		var cap_n: int = 1 if lab.inside else lab.board.MAX_SAME_MODULE
+		var at_cap: bool = equipped >= cap_n
+		var usable: bool = left > 0 and not at_cap
 		var box := shelf(i)
 		var cat_col := MINT
 		if part in ["爆炸", "命散", "尾弹", "首击"]:
 			cat_col = GOLD
 		elif part in ["加速", "减速", "延时", "索敌", "高速", "扩容", "快换", "收束"]:
 			cat_col = BLUE
-		var color := cat_col if left>0 else Color("54677A")
+		var color := cat_col if usable else Color("54677A")
 		chip_rect(box,color,hover=="part:"+part,6)
-		if left>0:
+		if usable:
 			draw_rect(Rect2(box.position.x+6,box.position.y+2,box.size.x-12,2.2),Color(cat_col,0.65))
 		label(box.position+Vector2(0,20),part+" ×"+str(left),14,color,box.size.x)
-		label(box.position+Vector2(0,38),"%d W" % lab.board.COST[part],12,DIM if left>0 else Color("495A6B"),box.size.x)
+		var sub_txt := "%d W" % lab.board.COST[part]
+		var sub_col := DIM if usable else Color("495A6B")
+		if at_cap:
+			sub_txt = "已装 1/1" if lab.inside else "上限 %d/%d" % [equipped, cap_n]
+			sub_col = Color(GOLD, 0.72)
+		elif not lab.inside and equipped > 0:
+			sub_txt = "%d W · %d/%d" % [lab.board.COST[part], equipped, cap_n]
+		label(box.position+Vector2(0,38),sub_txt,11 if (at_cap or (not lab.inside and equipped > 0)) else 12,sub_col,box.size.x)
 	var toggle := power_box()
 	var accent := GOLD if lab.board.unlimited else BLUE
 	chip_rect(toggle,accent,hover=="power",7)
@@ -369,7 +380,11 @@ func _draw() -> void:
 	if part==lab.board.CUSTOM:
 		hint = "试制件 %s  ·  %d W  ·  %d 个动作" % [lab.board.design.name,lab.board.design.watts,lab.board.design.steps.size()]
 	if hover.begins_with("part:"):
-		hint = lab.board.HELP[hover.get_slice(":",1)]
+		var hp_part := hover.get_slice(":",1)
+		hint = lab.board.HELP[hp_part]
+		var hp_eq: int = lab.board.gun.count(hp_part) if lab.inside else lab.board.grid.count(hp_part)
+		if hp_eq >= (1 if lab.inside else lab.board.MAX_SAME_MODULE):
+			hint = "同种枪械模块只能安装一枚，已达上限。" if lab.inside else "同种模块每把枪最多添加 %d 个，已达上限。" % lab.board.MAX_SAME_MODULE
 		if lab.board.reason!="":
 			hint = lab.board.reason
 	if lab.plan.laser and (hover=="part:索敌" or (part=="索敌" and hover=="")):

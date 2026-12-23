@@ -990,10 +990,22 @@ func maybe_drop(e: Dictionary) -> void:
 	if roll < 0.18:
 		pickups.append({"p": e.p, "life": 0.35, "type": "heal", "label": "修复 +18", "color": Display.MINT})
 	elif roll < 0.38:
-		var gp: String = Circuit.GUN_PARTS[rng.randi() % Circuit.GUN_PARTS.size()]
+		var gpool := []
+		for p in Circuit.GUN_PARTS:
+			if int(board.owned.get(p, 0)) < 1:
+				gpool.append(p)
+		if gpool.is_empty():
+			gpool = Circuit.GUN_PARTS
+		var gp: String = gpool[rng.randi() % gpool.size()]
 		pickups.append({"p": e.p, "life": 0.35, "type": "part", "kind": gp, "label": gp, "color": Display.BLUE})
 	else:
-		var fp: String = Circuit.FLIGHT_PARTS[rng.randi() % Circuit.FLIGHT_PARTS.size()]
+		var fpool := []
+		for p in Circuit.FLIGHT_PARTS:
+			if int(board.owned.get(p, 0)) < Circuit.MAX_SAME_MODULE:
+				fpool.append(p)
+		if fpool.is_empty():
+			fpool = Circuit.FLIGHT_PARTS
+		var fp: String = fpool[rng.randi() % fpool.size()]
 		pickups.append({"p": e.p, "life": 0.35, "type": "part", "kind": fp, "label": fp, "color": Display.GOLD})
 
 func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, from_laser := false) -> void:

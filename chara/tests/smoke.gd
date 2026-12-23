@@ -655,5 +655,34 @@ func test_campaign() -> void:
 	var expected_dmg: float = float(p_lab.plan.damage) * pow(1.2, 3.0)
 	check(p_lab.shots.size() == 9 and p_lab.condensed_splits > 0, "实体弹三层分裂上限 2 层保持 9 弹并触发合束 (实测 %d 弹)" % p_lab.shots.size())
 	check(absf(sum_dmg - expected_dmg) < 0.1, "实体弹过载合束总伤害守恒 (%.2f ≈ %.2f)" % [sum_dmg, expected_dmg])
+	# 同模块最多添加 3 个限制验证（手动装配 / 智能预测 / 随机装配 / 一键流派均受约束）
+	var m_board = Circuit.new()
+	m_board.unlimited = true
+	m_board.owned["加速"] = 6
+	m_board.owned["分裂"] = 6
+	m_board.grid.fill("")
+	m_board.grid[0] = "枪械"
+	m_board.dirs = Circuit.INITIAL.duplicate()
+	check(m_board.equip(false, 1, "加速") and m_board.equip(false, 2, "加速") and m_board.equip(false, 3, "加速"), "同种模块允许最多安装 3 个")
+	check(not m_board.equip(false, 7, "加速") and m_board.grid.count("加速") == 3 and m_board.reason != "", "第 4 个同种模块被拒绝且返回原因")
+	check(m_board.equip(false, 1, "加速"), "覆盖已有同款槽位不误触发上限拦截")
+	m_board.random_build(false)
+	var rb_ok := true
+	for fp in Circuit.FLIGHT_PARTS:
+		if m_board.grid.count(fp) > Circuit.MAX_SAME_MODULE:
+			rb_ok = false
+	check(rb_ok, "随机装配严格遵守同模块最多 3 个上限")
+	m_board.predict_best()
+	var pb_ok := true
+	for fp in Circuit.FLIGHT_PARTS:
+		if m_board.grid.count(fp) > Circuit.MAX_SAME_MODULE:
+			pb_ok = false
+	check(pb_ok, "AI 智能预测严格遵守同模块最多 3 个上限")
+	m_board.apply_style("burst")
+	var st_ok := true
+	for fp in Circuit.FLIGHT_PARTS:
+		if m_board.grid.count(fp) > Circuit.MAX_SAME_MODULE:
+			st_ok = false
+	check(st_ok, "一键流派构筑严格遵守同模块最多 3 个上限")
 	p_lab.queue_free()
 	game.queue_free()

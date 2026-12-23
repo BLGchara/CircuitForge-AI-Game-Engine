@@ -217,21 +217,35 @@ static func theme_for_wave(wave: int) -> Dictionary:
 
 static func build_rewards(board, rng: RandomNumberGenerator, wave: int) -> Array:
 	var pool := []
-	# 1. 弹道芯片组合包
-	var flight_picks := ["分裂","加速","索敌","爆炸","命散","重弹","偏折","延时","减速"]
+	# 1. 弹道芯片组合包（优先发尚未囤满 3 枚的模块，避免浪费掉落）
+	var all_flight := ["分裂","加速","索敌","爆炸","命散","重弹","偏折","延时","减速"]
+	var flight_picks := []
+	for p in all_flight:
+		if int(board.owned.get(p, 0)) < 3:
+			flight_picks.append(p)
+	if flight_picks.is_empty():
+		flight_picks = all_flight
 	var f1: String = flight_picks[rng.randi() % flight_picks.size()]
 	var f2: String = flight_picks[rng.randi() % flight_picks.size()]
+	if flight_picks.size() > 1 and f2 == f1:
+		f2 = flight_picks[(flight_picks.find(f1) + 1) % flight_picks.size()]
 	pool.append({
 		"kind": "flight_pack",
 		"rarity": "稀有",
 		"color": Color("4FEAC8"),
 		"title": "弹道芯片补给",
 		"subtitle": "%s ×1  +  %s ×1" % [f1, f2],
-		"desc": "将两枚弹道芯片加入仓库，可在整备阶段自由装入两把武器。",
+		"desc": "将两枚弹道芯片加入仓库，可在整备阶段自由装入两把武器（同款每枪限 3 枚）。",
 		"parts": [f1, f2]
 	})
-	# 2. 枪械组件 + 修复
-	var gun_picks := ["穿透","高速","速射","慢射","扩容","快换","扇射","并排","收束","尾弹","首击"]
+	# 2. 枪械组件 + 修复（优先发尚未持有的枪械配件）
+	var all_gun := ["穿透","高速","速射","慢射","扩容","快换","扇射","并排","收束","尾弹","首击"]
+	var gun_picks := []
+	for p in all_gun:
+		if int(board.owned.get(p, 0)) < 1:
+			gun_picks.append(p)
+	if gun_picks.is_empty():
+		gun_picks = all_gun
 	var g1: String = gun_picks[rng.randi() % gun_picks.size()]
 	pool.append({
 		"kind": "gun_and_heal",

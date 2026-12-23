@@ -60,6 +60,7 @@ const BEAM_SCALE := 0.75
 const HEAD_SCALE := 1.25
 const SPLIT_SPEED_MULT := 1.3
 const SECONDS_PER_ROUND := 0.65
+const MAX_SAME_MODULE := 3
 var model := 0
 const RELOAD := [1.5,2.1,1.0]
 # 每个部位使用三个连续槽位，保留原枪口的 0..2 编号。
@@ -176,6 +177,9 @@ func equip(inside: bool, slot: int, part: String) -> bool:
 			return false
 		if inside and gun.has(part):
 			reason = "同种枪械模块只能安装一枚。"
+			return false
+		if not inside and grid.count(part) >= MAX_SAME_MODULE:
+			reason = "同种模块每把枪最多添加 %d 个。" % MAX_SAME_MODULE
 			return false
 		if inside and part in ["速射","慢射"]:
 			var opposite := "慢射" if part=="速射" else "速射"
@@ -460,7 +464,7 @@ func random_build(inside: bool) -> void:
 	var old_dirs := dirs.duplicate()
 	var pool := []
 	for kind in (GUN_PARTS if inside else FLIGHT_PARTS):
-		for n in mini(owned[kind],1 if inside else 11):
+		for n in mini(owned[kind],1 if inside else MAX_SAME_MODULE):
 			pool.append(kind)
 	pool.shuffle()
 	slots.fill("")
@@ -593,7 +597,7 @@ func predict_best(extra_blueprints: Array = []) -> Dictionary:
 						if empty_s >= base_s and empty_s < base_s + 3:
 							cand.equip(true, empty_s, gp)
 				for fp in f_ord:
-					while slot_i < route.size() and cand.available(fp) > 0:
+					while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < MAX_SAME_MODULE:
 						if not cand.equip(false, route[slot_i], fp):
 							break
 						slot_i += 1
@@ -651,7 +655,7 @@ func apply_style(style_id: String) -> Dictionary:
 			if empty_s >= base_s and empty_s < base_s + 3:
 				cand.equip(true, empty_s, gp)
 	for fp in f_order:
-		while slot_i < route.size() and cand.available(fp) > 0:
+		while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < MAX_SAME_MODULE:
 			if not cand.equip(false, route[slot_i], fp):
 				break
 			slot_i += 1

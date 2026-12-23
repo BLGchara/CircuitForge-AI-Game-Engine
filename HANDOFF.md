@@ -30,7 +30,7 @@
   - `chara/scripts/beam.gd`：新增分裂深度上限（`MAX_SPLIT_DEPTH = 2`）、同屏激光分支预算（`MAX_PATHS = 24`）与单帧步进预算（`MAX_SEGMENTS = 640`）；超额分裂不再继续生成卡顿细光束，而是**原地触发「⚡ 过载合束」**，将截断分支的能量按比例浓缩叠加回现存光束（总伤害能量守恒且光束视觉自动增粗）；重构热路径——单分支缓存索敌与掩体视线（消除逐段重复 LOS 检测）、零分配内联射线-掩体/靶机求交、`resolve_fusion()` 引入 AABB 预剔除与 `600` 次配对预算。极限压测（`扇射+并排+3×分裂+索敌+红蓝融合+4掩体+8靶`）均值降至 `5.9 ms/帧`。
   - `chara/scripts/lab.gd` & `arena.gd` & `fusion.gd`：下调同屏弹丸预算 `CAP = 84`，同样接入 `MAX_SPLIT_DEPTH = 2` 与「过载合束」伤害浓缩（超额分裂不亏 DPS）；为火花（`64`）、涟漪（`20`）、爆炸波（`14`）、飘字（`18`）与敌方弹幕（`140`）加硬上限；`Fusion.resolve()` 加入 `320` 次配对上限。极限压测实体弹均值 `0.335 ms/帧`。
   - `chara/scripts/instruments.gd` & `lab.gd` & `arena.gd` & `CircuitForge/viewer.gd`：实现**自适应渲染 LOD**——高密激光（`>10` 束）合并光晕通道并关闭抗锯齿与逐段光点、`>18` 束跳过多余光晕并限制命中火花数；高密弹幕（`>28` 枚）由逐段 `draw_line` 切换为单次 `draw_polyline`，大幅削减 2D draw call。
-  - `chara/scripts/circuit.gd` & `panel.gd`：`compile_plan()` 自动预估理论分支数并输出 `condensed` 标记，改装面板顶部与 ECHO 诊断栏同步提示 `⚡ 过载合束`。
+  - `chara/scripts/circuit.gd` & `panel.gd` & `roster.gd` & `arena.gd` & `lab.gd`：`compile_plan()` 自动预估理论分支数并输出 `condensed` 标记，改装面板顶部与 ECHO 诊断栏同步提示 `⚡ 过载合束`；新增**同种弹道模块每把枪最多添加 3 个**硬限制（`Circuit.MAX_SAME_MODULE = 3`，覆盖手动装配、AI 智能预测、随机装配与一键流派，库存栏显示 `W · n/3` / `上限 3/3` 状态，掉落与 3 选 1 奖励优先避开已囤满 3 枚的模块）。
 - **《过载回路》升级为完整 5 回合可玩 Roguelite 关卡**：
   - `chara/scripts/roster.gd`：新增 3 位差异化角色（零式·霓虹 / 星织·棱镜 / 绯刃·过载，预留 `sprite_path`/`portrait_path` 方便后续替换二次元小人立绘）、5 档难度（每档含清晰的正向增益 + 负面压力词条）、3 套非网格科幻战区美术主题与 3 选 1 奖励池。
   - `chara/scripts/game.gd` + `chara/scenes/main.tscn`：新增游戏初始界面（角色选择、1–5 难度选择与词条预览、「开始 5 回合挑战」与「自由训练靶场」双入口），设为 `project.godot` 主场景。
@@ -54,7 +54,7 @@
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 5 回合关卡回归 | `chara/tests/smoke.gd` | `Checks: 241   Failures: 0` |
+| 游戏本体 + 5 回合关卡回归 | `chara/tests/smoke.gd` | `Checks: 247   Failures: 0` |
 | 工作台模块与预设校验 | `CircuitForge/verify.gd` | `Module checks 197 / failures 0` |
 | Python 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
 | 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |

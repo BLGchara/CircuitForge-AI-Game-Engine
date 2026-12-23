@@ -575,7 +575,12 @@ func defeat(index: int) -> void:
 	reboot[index] = 2.3
 	if simulation:
 		return
-	var pool := Circuit.FLIGHT_PARTS # 枪械配件不可重复装配，只掉落可叠加的弹道模块。
+	var pool := [] # 枪械配件不可重复装配，优先掉落尚未囤满 3 枚的弹道模块。
+	for p in Circuit.FLIGHT_PARTS:
+		if int(board.owned.get(p, 0)) < Circuit.MAX_SAME_MODULE:
+			pool.append(p)
+	if pool.is_empty():
+		pool = Circuit.FLIGHT_PARTS
 	var part: String = "加速" if rewards==0 else pool.pick_random()
 	rewards += 1
 	pickups.append({"p":targets[index],"life":0.45,"kind":part})
