@@ -35,8 +35,8 @@ func parts() -> Array:
 
 func actions() -> Dictionary:
 	if lab.inside:
-		return {"remove":"X   快拆","roll":"G   随机内线","back":"Q   返回弹道板","play":"Tab   继续试射"}
-	return {"remove":"X   快拆","rotate":"R   旋转输出","roll":"G   随机弹道","pause":"Tab   继续试射" if lab.editing else "Tab   暂停改装"}
+		return {"remove":"X   快拆","predict":"G   智能预测","back":"Q   返回弹道板","play":"Tab   继续试射"}
+	return {"remove":"X   快拆","rotate":"R   旋转输出","predict":"G   智能预测","pause":"Tab   继续试射" if lab.editing else "Tab   暂停改装"}
 
 func action_at(p: Vector2) -> String:
 	for index in 2:
@@ -304,7 +304,7 @@ func _draw() -> void:
 	for i in 4:
 		var key: String = keys.keys()[i]
 		var box := button(i)
-		var bcol := GOLD if key=="play" else (MINT if key=="pause" and lab.editing else BLUE)
+		var bcol := GOLD if key=="play" else (Display.IRIS if key=="predict" else (MINT if key=="pause" and lab.editing else BLUE))
 		chip_rect(box,bcol,hover==key,7)
 		label(box.position+Vector2(0,26),keys[key],15,TEXT,box.size.x)
 	draw_line(Vector2(827,584),Vector2(1262,584),Display.GRID,1.2)

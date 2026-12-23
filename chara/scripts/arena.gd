@@ -63,6 +63,9 @@ var blocked_click := false
 
 var obstacles: Array = []
 var enemies: Array = []
+var pending_spawns: Array = []
+var spawn_portals: Array = []
+var wave_timer := 0.0
 var enemy_shots: Array = []
 var shots: Array = []
 var sparks: Array = []
@@ -148,6 +151,9 @@ func start_wave(w: int) -> void:
 	invuln = 0.9
 	shots.clear()
 	enemy_shots.clear()
+	pending_spawns.clear()
+	spawn_portals.clear()
+	wave_timer = 0.0
 	sparks.clear()
 	ripples.clear()
 	bursts.clear()
@@ -259,25 +265,47 @@ func make_enemy(kind: String, pos: Vector2) -> Dictionary:
 		"phase2": false
 	}
 
+func queue_portal(kind: String, pos: Vector2, delay := 0.9) -> void:
+	var col := Display.RED
+	if kind == "bastion":
+		col = Color("FF984F")
+	elif kind == "sniper":
+		col = Display.IRIS
+	elif kind == "boss":
+		col = Color("C86BFF")
+	spawn_portals.append({"kind": kind, "p": pos, "t": delay, "max_t": delay, "color": col})
+
 func spawn_wave_enemies(w: int) -> void:
 	enemies.clear()
+	pending_spawns.clear()
+	spawn_portals.clear()
 	if w == MAX_WAVES:
-		enemies.append(make_enemy("boss", Vector2(FIELD.end.x - 210, FIELD.get_center().y)))
+		queue_portal("boss", Vector2(FIELD.end.x - 210, FIELD.get_center().y), 1.0)
 		return
-	var count := 3 + w + int(diff_data.extra_enemies)
+	var total := 3 + w + int(diff_data.extra_enemies)
 	var kinds := ["scout", "bastion", "sniper"]
-	for i in count:
-		var kind: String
+	var list := []
+	for i in total:
 		if i == 0:
-			kind = "scout"
-		elif i == 1 and w >= 1:
-			kind = "bastion"
+			list.append("scout")
+		elif i == 1:
+			list.append("bastion")
 		elif i == 2 and w >= 2:
-			kind = "sniper"
+			list.append("sniper")
 		else:
-			kind = kinds[rng.randi() % (2 if w == 1 else 3)]
-		var pos := free_spawn_pos(FIELD.get_center().x - 60, FIELD.end.x - 64, 28.0)
-		enemies.append(make_enemy(kind, pos))
+			list.append(kinds[rng.randi() % (2 if w == 1 else 3)])
+	# 分批入场：先通过跃迁传送门投放前锋（2-3 台），其余分 1-2 波陆续增援，不再开场全员堆满。
+	var vanguard := mini(list.size(), 2 if w == 1 else 3)
+	for i in list.size():
+		if i < vanguard:
+			var pos := free_spawn_pos(FIELD.get_center().x - 40, FIELD.end.x - 64, 28.0)
+			queue_portal(list[i], pos, 0.55 + i * 0.18)
+		else:
+			var sub_wave := (i - vanguard) / 2
+			pending_spawns.append({"kind": list[i], "at": 3.4 + sub_wave * 3.8 + float(i % 2) * 0.45})
+
+func remaining_enemy_count() -> int:
+	return enemies.size() + spawn_portals.size() + pending_spawns.size()
 
 func announce(text: String, duration := 2.0) -> void:
 	banner_text = text
@@ -341,6 +369,9 @@ func modify(action: String) -> void:
 					return
 				tip = "当前电力过载，无法进入下一回合！"
 			"roll": board.random_build(inside)
+			"predict":
+				var res: Dictionary = board.predict_best()
+				tip = "AI 智能预测最优高伤装配（含整枪 + 弹道）：理论出力 %.1f，功耗 %d / %d W。" % [res.score, res.power, res.limit]
 			"core":
 				board.core = (board.core + 1) % board.CORE_NAMES.size()
 				tip = "%s核心  %d W  基础换弹 %.1f 秒" % [board.CORE_NAMES[board.core], board.limit(), board.RELOAD[board.core]]
@@ -427,7 +458,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			match event.keycode:
 				KEY_1: switch_weapon(0)
 				KEY_2: switch_weapon(1)
-				KEY_F: start_reload()
+				KEY_R, KEY_F: start_reload()
 				KEY_Q, KEY_TAB: announce("战斗回合中禁止改装，清空本波敌人后可自由改装！", 1.5)
 				KEY_ESCAPE: return_to_title.emit()
 		elif phase == "reward":
@@ -453,7 +484,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					modify(act)
 				KEY_R: modify("rotate")
 				KEY_C: modify("core")
-				KEY_G: modify("roll")
+				KEY_G: modify("predict")
 				KEY_DELETE, KEY_BACKSPACE: modify("remove")
 				KEY_ENTER, KEY_SPACE:
 					if not inside:
@@ -523,7 +554,9 @@ func _physics_process(dt: float) -> void:
 	if phase != "combat":
 		return
 	run_time += dt
+	wave_timer += dt
 	invuln = maxf(0.0, invuln - dt)
+	advance_spawns(dt)
 	if shot_clock >= 0:
 		shot_clock += dt
 	# 玩家移动与掩体碰撞
@@ -557,14 +590,33 @@ func _physics_process(dt: float) -> void:
 		ripples[i].life -= dt
 		if ripples[i].life <= 0:
 			ripples.remove_at(i)
-	# 回合清场判定
-	if enemies.is_empty() and phase == "combat":
+	# 回合清场判定（全部实体、传送门与待增援敌人都清空才算胜利）
+	if remaining_enemy_count() == 0 and phase == "combat":
 		stop_beam()
 		if wave >= MAX_WAVES:
 			phase = "victory"
 		else:
 			reward_choices = Roster.build_rewards(board, rng, wave)
 			phase = "reward"
+
+func advance_spawns(dt: float) -> void:
+	# 场上敌人数降至 1 台以下时自动提前拉入下一批增援，避免空场等待
+	var force_next := (enemies.size() + spawn_portals.size() <= 1 and not pending_spawns.is_empty())
+	var pulled := 0
+	for i in range(pending_spawns.size() - 1, -1, -1):
+		var item: Dictionary = pending_spawns[i]
+		if wave_timer >= float(item.at) or (force_next and pulled < 2):
+			var pos := free_spawn_pos(FIELD.get_center().x - 80, FIELD.end.x - 64, 28.0)
+			queue_portal(item.kind, pos, 0.95)
+			pending_spawns.remove_at(i)
+			pulled += 1
+	for i in range(spawn_portals.size() - 1, -1, -1):
+		var sp: Dictionary = spawn_portals[i]
+		sp.t = float(sp.t) - dt
+		if float(sp.t) <= 0.0:
+			enemies.append(make_enemy(sp.kind, sp.p))
+			ripples.append({"p": sp.p, "life": 0.28, "max_life": 0.28, "radius": 44.0, "color": sp.color})
+			spawn_portals.remove_at(i)
 
 func start_reload() -> void:
 	if (ammo < plan.capacity or fuel_used > 0) and reload_left <= 0:
@@ -906,8 +958,18 @@ func advance_shots(dt: float) -> void:
 		if enemies[i].hp <= 0:
 			enemies.remove_at(i)
 
-func spawn_enemy_bullet(p: Vector2, v: Vector2, dmg: float, col: Color, radius := 5.5) -> void:
-	enemy_shots.append({"p": p, "v": v, "dmg": dmg * float(diff_data.enemy_dmg_mult), "color": col, "r": radius, "life": 4.2})
+func spawn_enemy_bullet(p: Vector2, v: Vector2, dmg: float, col: Color, radius := 5.5, opts := {}) -> void:
+	enemy_shots.append({
+		"p": p, "v": v, "dmg": dmg * float(diff_data.enemy_dmg_mult), "color": col,
+		"r": radius, "life": float(opts.get("life", 4.4)),
+		"turn_rate": float(opts.get("turn_rate", 0.0)),
+		"accel": float(opts.get("accel", 0.0)),
+		"split_t": float(opts.get("split_t", 0.0)),
+		"split_n": int(opts.get("split_n", 0)),
+		"homing_t": float(opts.get("homing_t", 0.0)),
+		"style": String(opts.get("style", "orb")),
+		"trail": []
+	})
 
 func advance_enemies(dt: float) -> void:
 	var fire_rate: float = float(diff_data.enemy_fire_mult)
@@ -925,19 +987,26 @@ func advance_enemies(dt: float) -> void:
 			if e.fire_cd <= 0:
 				e.fire_cd = rng.randf_range(1.25, 1.75)
 				spawn_enemy_bullet(e.p + dir * 20, dir * 245.0 * float(diff_data.enemy_speed_mult), 10.0, Display.RED, 5.0)
+				if wave >= 3:
+					spawn_enemy_bullet(e.p + dir.rotated(0.14) * 18, dir.rotated(0.14) * 225.0 * float(diff_data.enemy_speed_mult), 8.0, Display.RED, 4.5)
 		elif e.kind == "bastion":
 			desired_v = dir * (e.speed if dist > 260 else e.speed * 0.25)
 			e.fire_cd -= dt * fire_rate
 			if e.fire_cd <= 0:
 				e.fire_cd = rng.randf_range(1.85, 2.35)
-				for ang in [-0.26, 0.0, 0.26]:
-					spawn_enemy_bullet(e.p + dir.rotated(ang) * 26, dir.rotated(ang) * 205.0 * float(diff_data.enemy_speed_mult), 12.0, Color("FF984F"), 6.5)
+				e.pattern = int(e.pattern) + 1
+				if int(e.pattern) % 2 == 0:
+					# 裂变子母重弹：飞行 0.72 秒后向 6 方向爆裂
+					spawn_enemy_bullet(e.p + dir * 28, dir * 180.0 * float(diff_data.enemy_speed_mult), 14.0, Display.GOLD, 9.5, {"split_t": 0.72, "split_n": 6, "style": "cluster"})
+				else:
+					for ang in [-0.26, 0.0, 0.26]:
+						spawn_enemy_bullet(e.p + dir.rotated(ang) * 26, dir.rotated(ang) * 205.0 * float(diff_data.enemy_speed_mult), 12.0, Color("FF984F"), 6.5)
 		elif e.kind == "sniper":
 			if e.telegraph > 0:
 				e.telegraph -= dt * fire_rate
 				desired_v = Vector2.ZERO
 				if e.telegraph <= 0:
-					spawn_enemy_bullet(e.p + e.aim_dir * 22, e.aim_dir * 450.0 * float(diff_data.enemy_speed_mult), 18.0, Display.IRIS, 6.0)
+					spawn_enemy_bullet(e.p + e.aim_dir * 22, e.aim_dir * 460.0 * float(diff_data.enemy_speed_mult), 18.0, Display.IRIS, 6.0, {"style": "lance"})
 					e.fire_cd = rng.randf_range(1.9, 2.4)
 			else:
 				var keep := -dir if dist < 340 else (dir * 0.6 if dist > 540 else dir.orthogonal() * sin(e.ai_t * 1.4))
@@ -949,9 +1018,9 @@ func advance_enemies(dt: float) -> void:
 		elif e.kind == "boss":
 			if not e.phase2 and e.hp <= e.max_hp * 0.5:
 				e.phase2 = true
-				announce("警告 · 主脑核心进入二阶段过载！召唤护卫无人机！", 2.2)
+				announce("警告 · 主脑核心进入二阶段过载！解锁追踪弧弹与护卫跃迁！", 2.4)
 				for _s in 2:
-					enemies.append(make_enemy("scout", free_spawn_pos(FIELD.get_center().x, FIELD.end.x - 90, 22.0)))
+					queue_portal("scout", free_spawn_pos(FIELD.get_center().x, FIELD.end.x - 90, 22.0), 0.9)
 			var hover := Vector2(FIELD.end.x - 240.0 + cos(e.ai_t * 0.7) * 90.0, FIELD.get_center().y + sin(e.ai_t * 1.05) * 165.0)
 			desired_v = (hover - e.p).limit_length(e.speed * (1.25 if e.phase2 else 1.0))
 			var b_rate := fire_rate * (1.28 if e.phase2 else 1.0)
@@ -960,53 +1029,108 @@ func advance_enemies(dt: float) -> void:
 				if e.telegraph <= 0:
 					for ang in [-0.30, 0.0, 0.30]:
 						var d2: Vector2 = e.aim_dir.rotated(ang)
-						for k in 3:
-							spawn_enemy_bullet(e.p + d2 * (46 + k * 14), d2 * (360.0 + k * 45.0), 15.0, Display.IRIS, 6.5)
-					e.fire_cd = 1.45
+						for k in 4:
+							spawn_enemy_bullet(e.p + d2 * (46 + k * 14), d2 * (350.0 + k * 45.0), 14.0, Display.IRIS, 6.2, {"style": "lance"})
+					e.fire_cd = 1.35
 			else:
 				e.fire_cd -= dt * b_rate
 				if e.fire_cd <= 0:
-					var pat: int = e.pattern % 3
-					e.pattern += 1
+					var pat_count := 6 if e.phase2 else 5
+					var pat: int = int(e.pattern) % pat_count
+					e.pattern = int(e.pattern) + 1
 					if pat == 0:
-						var ring_n := 14 if e.phase2 else 10
-						var offset_a: float = float(e.ai_t) * 1.1
-						for k in ring_n:
-							var d := Vector2.from_angle(offset_a + TAU * k / ring_n)
-							spawn_enemy_bullet(e.p + d * 44, d * 215.0, 11.0, Display.RED, 6.0)
+						# 花式 1：双螺旋星云弹幕（正反双旋向弧线弹流）
+						var arms := 8 if e.phase2 else 6
+						var offset_a: float = float(e.ai_t) * 1.25
+						for k in arms:
+							var d := Vector2.from_angle(offset_a + TAU * k / arms)
+							spawn_enemy_bullet(e.p + d * 44, d * 205.0, 11.0, Display.CYAN, 5.5, {"turn_rate": 0.48, "style": "petal"})
+							var d_rev := Vector2.from_angle(-offset_a + TAU * k / arms + 0.25)
+							spawn_enemy_bullet(e.p + d_rev * 44, d_rev * 205.0, 11.0, Display.RED, 5.5, {"turn_rate": -0.48, "style": "petal"})
 						e.fire_cd = 1.45
 					elif pat == 1:
-						var spread := [-0.36, -0.18, 0.0, 0.18, 0.36]
-						for ang in spread:
+						# 花式 2：裂变子母星弹（3 枚金色巨球空中炸出 8 向星弹）
+						for ang in [-0.34, 0.0, 0.34]:
 							var d := dir.rotated(ang)
-							spawn_enemy_bullet(e.p + d * 44, d * 265.0, 12.0, Display.GOLD, 6.5)
-						e.fire_cd = 1.35
-					else:
+							spawn_enemy_bullet(e.p + d * 46, d * 210.0, 14.0, Display.GOLD, 10.5, {"split_t": 0.68, "split_n": 8, "style": "cluster"})
+						e.fire_cd = 1.55
+					elif pat == 2:
+						# 花式 3：三叉预警过载光束齐射
 						e.aim_dir = dir
 						e.telegraph = 0.82
+					elif pat == 3:
+						# 花式 4：能量莲花瓣环（快慢交替环形花瓣弹幕）
+						var petal_n := 16 if e.phase2 else 12
+						var base_a: float = float(e.ai_t) * 0.9
+						for k in petal_n:
+							var d := Vector2.from_angle(base_a + TAU * k / petal_n)
+							var fast := (k % 2 == 0)
+							spawn_enemy_bullet(e.p + d * 44, d * (265.0 if fast else 165.0), 11.0, Color("FF6FA5") if fast else Display.IRIS, 6.5 if fast else 5.2, {"accel": 25.0 if not fast else 0.0, "style": "petal"})
+						e.fire_cd = 1.4
+					elif pat == 4:
+						# 花式 5：交错网格弹墙（7 路快慢错落扇面波）
+						for k in 7:
+							var ang := (float(k) - 3.0) * 0.14
+							var d := dir.rotated(ang)
+							var spd := 290.0 if k % 2 == 0 else 195.0
+							spawn_enemy_bullet(e.p + d * 44, d * spd, 12.0, Display.GOLD if k % 2 == 0 else Display.CYAN, 6.0, {"style": "lance" if k % 2 == 0 else "orb"})
+						e.fire_cd = 1.35
+					else:
+						# 花式 6（二阶段专属）：过载追踪弧弹
+						for ang in [-0.85, -0.35, 0.35, 0.85]:
+							var d := dir.rotated(ang)
+							spawn_enemy_bullet(e.p + d * 46, d * 235.0, 13.0, Color("FF4D88"), 7.0, {"homing_t": 0.78, "style": "homing"})
+						e.fire_cd = 1.5
 		e.p = push_out_of_obstacles(e.p + desired_v * dt, float(e.radius))
 		# 接触伤害
 		if invuln <= 0 and e.p.distance_to(pilot) < float(e.radius) + 16.0:
 			hurt_player(14.0 * float(diff_data.enemy_dmg_mult))
 
 func advance_enemy_shots(dt: float) -> void:
+	var to_add := []
 	for i in range(enemy_shots.size() - 1, -1, -1):
 		var s: Dictionary = enemy_shots[i]
+		s.trail.append(s.p)
+		if s.trail.size() > 7:
+			s.trail.pop_front()
+		if absf(float(s.turn_rate)) > 0.001:
+			s.v = s.v.rotated(float(s.turn_rate) * dt)
+		if float(s.accel) != 0.0:
+			var spd: float = s.v.length()
+			s.v = s.v.normalized() * clampf(spd + float(s.accel) * dt, 90.0, 480.0)
+		if float(s.homing_t) > 0.0:
+			s.homing_t = float(s.homing_t) - dt
+			var want: Vector2 = (pilot - s.p).normalized()
+			var cur_dir: Vector2 = s.v.normalized()
+			var diff_a: float = cur_dir.angle_to(want)
+			s.v = cur_dir.rotated(clampf(diff_a, -2.4 * dt, 2.4 * dt)) * s.v.length()
 		s.p += s.v * dt
-		s.life -= dt
+		s.life = float(s.life) - dt
+		if float(s.split_t) > 0.0:
+			s.split_t = float(s.split_t) - dt
+			if float(s.split_t) <= 0.0:
+				var n: int = maxi(4, int(s.split_n))
+				for k in n:
+					var d := Vector2.from_angle(TAU * k / n + float(elapsed))
+					to_add.append({"p": s.p, "v": d * 215.0, "dmg": 9.5, "col": Display.HOT, "r": 4.8, "opts": {"style": "petal", "life": 3.0}})
+				ripples.append({"p": s.p, "life": 0.22, "max_life": 0.22, "radius": 28.0, "color": Display.GOLD})
+				enemy_shots.remove_at(i)
+				continue
 		var hit_wall := not FIELD.has_point(s.p)
 		if not hit_wall:
 			for ob in obstacles:
 				if ob.has_point(s.p):
 					hit_wall = true
 					break
-		if hit_wall or s.life <= 0:
+		if hit_wall or float(s.life) <= 0:
 			enemy_shots.remove_at(i)
 			continue
 		if s.p.distance_to(pilot) <= float(s.r) + 14.0:
 			enemy_shots.remove_at(i)
 			if invuln <= 0:
 				hurt_player(float(s.dmg))
+	for nb in to_add:
+		spawn_enemy_bullet(nb.p, nb.v, nb.dmg, nb.col, nb.r, nb.opts)
 
 func hurt_player(dmg: float) -> void:
 	player_hp = maxf(0.0, player_hp - dmg)
@@ -1173,13 +1297,13 @@ func draw_combat_hud() -> void:
 	draw_rect(m_bar, Display.GRID)
 	var m_prog: float = 1.0 - reload_left / maxf(0.01, reload_duration) if reload_left > 0 else (ammo - fuel_used / Circuit.SECONDS_PER_ROUND) / maxf(1.0, float(plan.capacity))
 	draw_rect(Rect2(m_bar.position, Vector2(m_bar.size.x * clampf(m_prog, 0.0, 1.0), m_bar.size.y)), Display.CYAN if reload_left > 0 else Display.GOLD)
-	# 中央波次进度胶囊
+	# 中央波次进度胶囊（含待增援计数）
 	Display.pill(self, Rect2(560, 10, 236, 36), Color("111D2D"), Color(diff_data.color, 0.6))
-	label(Vector2(560, 33), "WAVE  %d / %d   ·   余敌 %d" % [wave, MAX_WAVES, enemies.size()], 15, Display.TEXT, 236)
+	label(Vector2(560, 33), "WAVE  %d / %d   ·   余敌 %d" % [wave, MAX_WAVES, remaining_enemy_count()], 15, Display.TEXT, 236)
 	# 右侧难度与快捷提示
-	Display.pill(self, Rect2(816, 12, 160, 32), Color("0E1824"), Color(diff_data.color, 0.45))
-	label(Vector2(816, 33), diff_data.name, 13, diff_data.color, 160)
-	label(Vector2(996, 33), "WASD 移动 · 左键开火 · F 换弹 · Esc 退出", 13, Display.DIM)
+	Display.pill(self, Rect2(816, 12, 152, 32), Color("0E1824"), Color(diff_data.color, 0.45))
+	label(Vector2(816, 33), diff_data.name, 13, diff_data.color, 152)
+	label(Vector2(982, 33), "WASD 移动 · 左键开火 · R/F 换弹 · Esc 退出", 13, Display.DIM)
 	# Boss 专属大血条
 	for e in enemies:
 		if e.kind == "boss":
@@ -1330,6 +1454,15 @@ func _draw() -> void:
 	for rip in ripples:
 		var f: float = 1.0 - float(rip.life) / float(rip.max_life)
 		draw_arc(rip.p, lerpf(8.0, float(rip.radius), f), 0, TAU, 24, Color(rip.color, (1.0 - f) * 0.85), 2.0, true)
+	# 敌方跃迁增援传送门预警
+	for sp in spawn_portals:
+		var prog: float = 1.0 - clampf(float(sp.t) / maxf(0.01, float(sp.max_t)), 0.0, 1.0)
+		var r_p: float = lerpf(42.0, 18.0, prog)
+		var scol: Color = sp.color
+		draw_circle(sp.p, r_p, Color(scol, 0.14 + prog * 0.18))
+		draw_arc(sp.p, r_p, elapsed * 4.5, elapsed * 4.5 + TAU * 0.78, 28, scol, 2.4, true)
+		draw_arc(sp.p, r_p * 0.58, -elapsed * 6.0, -elapsed * 6.0 + TAU * 0.6, 20, Display.TEXT, 1.6, true)
+		draw_line(sp.p - Vector2(0, 54 * (1.0 - prog)), sp.p, Color(scol, 0.55), 3.0, true)
 	# 敌人
 	for e in enemies:
 		draw_enemy_unit(e)
@@ -1359,11 +1492,33 @@ func _draw() -> void:
 			Display.glow(self, b.p, rad, color)
 			draw_circle(b.p, rad, color)
 			draw_circle(b.p, rad * 0.45, Color.WHITE)
-	# 敌方弹幕
+	# 敌方花式弹幕绘制（普通弹 / 裂变子母球 / 狙击长枪 / 弧线花瓣 / 追踪导弹）
 	for s in enemy_shots:
-		Display.glow(self, s.p, float(s.r) * 1.1, s.color)
-		draw_circle(s.p, float(s.r), s.color)
-		draw_circle(s.p, float(s.r) * 0.42, Color.WHITE)
+		var scol: Color = s.color
+		var sr: float = float(s.r)
+		var st: String = String(s.style)
+		var last_p: Vector2 = s.p
+		for k in range(s.trail.size() - 1, -1, -1):
+			var f: float = float(k + 1) / maxf(1.0, float(s.trail.size()))
+			draw_line(last_p, s.trail[k], Color(scol, f * (0.65 if st in ["lance", "homing"] else 0.32)), sr * f * 0.9, true)
+			last_p = s.trail[k]
+		Display.glow(self, s.p, sr * (1.45 if st == "cluster" else 1.05), scol)
+		if st == "cluster":
+			var pulse_r := sr * (1.0 + 0.16 * sin(elapsed * 22.0))
+			draw_circle(s.p, pulse_r, scol)
+			draw_arc(s.p, pulse_r + 3.5, elapsed * 5.0, elapsed * 5.0 + PI * 1.4, 20, Display.HOT, 1.8, true)
+			draw_circle(s.p, sr * 0.45, Color.WHITE)
+		elif st in ["lance", "homing", "petal"]:
+			var fwd: Vector2 = s.v.normalized() if s.v.length_squared() > 0.1 else Vector2.LEFT
+			var side := fwd.orthogonal()
+			var len_f := 2.4 if st == "lance" else (1.85 if st == "homing" else 1.55)
+			var wid_f := 0.55 if st == "lance" else 0.82
+			var poly := PackedVector2Array([s.p + fwd * (sr * len_f), s.p + side * (sr * wid_f), s.p - fwd * (sr * 1.15), s.p - side * (sr * wid_f)])
+			draw_colored_polygon(poly, scol)
+			draw_circle(s.p + fwd * (sr * 0.35), sr * 0.38, Color.WHITE)
+		else:
+			draw_circle(s.p, sr, scol)
+			draw_circle(s.p, sr * 0.42, Color.WHITE)
 	# 火花
 	for s in sparks:
 		var a := clampf(float(s.life) / 0.34, 0.0, 1.0)

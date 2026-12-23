@@ -87,8 +87,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not editing:
 					start_reload()
 			KEY_Q: modify("back" if inside else "open")
-			KEY_R: modify("rotate")
-			KEY_G: modify("roll")
+			KEY_R:
+				var hovered_r: String = $CircuitPanel.action_at(get_global_mouse_position())
+				if editing or hovered_r.begins_with("slot:"):
+					if hovered_r.begins_with("slot:") and not inside and hovered_r != "slot:0":
+						selected = int(hovered_r.get_slice(":", 1))
+					modify("rotate")
+				else:
+					start_reload()
+			KEY_G: modify("predict")
 			KEY_P: modify("power")
 			KEY_DELETE, KEY_BACKSPACE: modify("remove")
 			KEY_T: reset_lab()
@@ -181,6 +188,9 @@ func modify(action: String) -> void:
 				inside = false
 				editing = not editing
 			"roll": board.random_build(inside)
+			"predict":
+				var res: Dictionary = board.predict_best()
+				tip = "AI 智能预测最优高伤装配（含整枪 + 弹道）：理论出力 %.1f，功耗 %d / %d W。" % [res.score, res.power, res.limit]
 			"core":
 				board.core = (board.core+1)%board.CORE_NAMES.size()
 				tip = "%s核心  %d W   基础换弹 %.1f 秒" % [board.CORE_NAMES[board.core],board.limit(),board.RELOAD[board.core]]
@@ -779,10 +789,10 @@ func _draw() -> void:
 	# 底部键帽操作指引
 	draw_line(Vector2(32,626),Vector2(780,626),Display.GRID,1.0)
 	var x1 := 36.0
-	for item in [["WASD","移动"],["左键","射击"],["F","换弹"],["Tab","暂停改装"],["T","重置"]]:
+	for item in [["WASD","移动"],["左键","射击"],["R/F","换弹"],["Tab","暂停改装"],["T","重置"]]:
 		x1 += Display.keycap(self,font,Vector2(x1,658),item[0],item[1],MINT,14)
 	var x2 := 36.0
-	for item in [["Q","整枪改装"],["X","快拆"],["U","升降级"],["C","核心"],["P","电力"],["G","随机"]]:
+	for item in [["Q","整枪改装"],["X","快拆"],["U","升降级"],["C","核心"],["P","电力"],["G","预测"]]:
 		x2 += Display.keycap(self,font,Vector2(x2,692),item[0],item[1],Display.BLUE,14)
 
 func draw_target(i: int) -> void:

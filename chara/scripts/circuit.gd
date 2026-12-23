@@ -417,3 +417,129 @@ func random_build(inside: bool) -> void:
 		boosted[int(inside)] = old_flags
 		dirs = old_dirs
 		reason = "没有可用电力，保留原配置。"
+
+# 估算当前完整装配（整枪 + 弹道 + 升级）的理论综合输出分，用于 AI 智能预测最大伤害装配。
+func evaluate_build_score() -> float:
+	if not can_fire() or not valid_links():
+		return -1.0
+	var p := compile_plan()
+	var rays: float = float(p.rays.size() * (2 if p.tone == "dual" else 1))
+	var split_mult := 1.0
+	var heavy_bonus := 0.0
+	var seek_bonus := 1.0
+	var speed_bonus := 1.0
+	for step in p.steps:
+		if step is Dictionary:
+			if step.op == "split":
+				split_mult *= float(step.count) * float(step.ratio)
+			elif step.op == "speed" and float(step.factor) > 1.0:
+				speed_bonus += 0.08
+		else:
+			match step:
+				"分裂": split_mult *= 3.0 * (7.0 / 15.0)
+				"分裂Ⅱ": split_mult *= 3.0 * (9.0 / 15.0)
+				"重弹": heavy_bonus += 4.0
+				"索敌": seek_bonus = maxf(seek_bonus, 1.14)
+				"索敌Ⅱ": seek_bonus = maxf(seek_bonus, 1.24)
+				"加速": speed_bonus += 0.06
+				"加速Ⅱ": speed_bonus += 0.11
+	var blast_mult: float = 1.0 + 0.45 * float(p.blast)
+	var pierce_mult: float = 1.0 + (0.42 if p.pierce > 0 or p.tone != "" else 0.0)
+	var armed_mult: float = 1.38 if p.armed else 1.0
+	var orbit_mult: float = 1.0 + (float(p.orbit.count) * float(p.orbit.ratio) * 0.45 if not p.orbit.is_empty() else 0.0)
+	var fusion_mult: float = float(p.rule.gain) * 1.15 if not p.rule.is_empty() else 1.0
+	var base_dps: float
+	if p.laser:
+		var reach_factor: float = clampf(float(p.reach) / 300.0, 0.65, 1.45)
+		base_dps = float(p.dps) * rays * split_mult * blast_mult * pierce_mult * armed_mult * seek_bonus * reach_factor * orbit_mult * fusion_mult
+		# 考虑满匣续航与换弹周期
+		var sustain: float = float(p.capacity) * SECONDS_PER_ROUND / maxf(1.0, float(p.cost))
+		var uptime: float = sustain / (sustain + float(p.reload))
+		return base_dps * uptime * (1.0 + 0.08 * (1 if p.first else 0) + 0.12 * (1 if p.last else 0))
+	else:
+		var shot_dmg: float = (float(p.damage) + heavy_bonus) * split_mult
+		var avg_bonus: float = ((5.0 if p.first else 0.0) + (10.0 if p.last else 0.0)) / maxf(1.0, float(p.capacity) / maxf(1.0, float(p.cost)))
+		var burst_dps: float = (shot_dmg + avg_bonus) * rays / maxf(0.12, float(p.interval))
+		var mag_shots: float = maxf(1.0, floorf(float(p.capacity) / maxf(1.0, float(p.cost))))
+		var cycle_time: float = mag_shots * float(p.interval) + float(p.reload)
+		var sustained_dps: float = ((shot_dmg + avg_bonus) * rays * mag_shots) / maxf(0.2, cycle_time)
+		return (burst_dps * 0.45 + sustained_dps * 0.55) * blast_mult * pierce_mult * armed_mult * seek_bonus * speed_bonus * orbit_mult * fusion_mult
+
+# AI 智能预测：同时优化整枪配件、弹道电路与 Ⅱ 级升级，在供电与库存限制下寻找理论伤害最大化装配。
+func predict_best() -> Dictionary:
+	var kept_custom := design.duplicate(true) if grid.has(CUSTOM) and not design.is_empty() else {}
+	var best_board = copy_board()
+	var best_score: float = best_board.evaluate_build_score()
+	var route := [1,2,3,7,6,5,4,8,9,10,11]
+	# 候选整枪模板（自动按当前持有库存与功耗筛选）
+	var gun_templates := [
+		["扇射","并排","收束","扩容","快换","尾弹","速射","首击","","穿透","高速",""],
+		["扇射","并排","","扩容","快换","尾弹","速射","首击","","激光","穿透","高速"],
+		["扇射","","","扩容","快换","尾弹","慢射","首击","","穿透","高速",""],
+		["扇射","并排","","扩容","尾弹","","速射","","","激光","穿透",""],
+		["扇射","","","扩容","快换","","速射","","","穿透","高速",""],
+		["","","","扩容","快换","","速射","","","激光","穿透",""],
+		["扇射","并排","","","","","速射","","","","",""],
+		["","","","","","","慢射","首击","","高速","",""]
+	]
+	var flight_orders := [
+		["分裂","爆炸","命散","加速","索敌","重弹","偏折","延时"],
+		["爆炸","分裂","索敌","加速","命散","重弹","延时"],
+		["分裂","加速","索敌","爆炸","命散","重弹"],
+		["爆炸","命散","重弹","索敌","加速","分裂"]
+	]
+	var try_custom_modes := [true, false] if not kept_custom.is_empty() else [false]
+	for use_custom in try_custom_modes:
+		for g_tpl in gun_templates:
+			for f_ord in flight_orders:
+				var cand = copy_board()
+				cand.gun.fill("")
+				cand.grid.fill("")
+				cand.grid[0] = "枪械"
+				cand.dirs = INITIAL.duplicate()
+				cand.boosted = [{},{}]
+				# 1. 尝试装配弹道层核心高伤件（优先保障试制件/分裂/爆炸）
+				var slot_i := 0
+				if use_custom and not kept_custom.is_empty():
+					if cand.install(route[slot_i], kept_custom) == "":
+						slot_i += 1
+				# 先装最关键的枪械核心（激光/速射/扇射/并排/穿透）
+				for g_idx in g_tpl.size():
+					var gp: String = g_tpl[g_idx]
+					if gp != "" and cand.available(gp) > 0:
+						var base_s := (GUN_PARTS.find(gp) / 3) * 3
+						var empty_s: int = cand.gun.find("", base_s)
+						if empty_s >= base_s and empty_s < base_s + 3:
+							cand.equip(true, empty_s, gp)
+				# 再按优先级尽可能铺满弹道板
+				for fp in f_ord:
+					while slot_i < route.size() and cand.available(fp) > 0:
+						if not cand.equip(false, route[slot_i], fp):
+							break
+						slot_i += 1
+				# 如果还有剩余电力，继续补装高收益枪械件与升级 Ⅱ 级
+				for gp in ["扇射","并排","穿透","速射","高速","尾弹","首击","扩容","快换","收束"]:
+					if cand.available(gp) > 0 and not cand.gun.has(gp):
+						var base_s := (GUN_PARTS.find(gp) / 3) * 3
+						var empty_s: int = cand.gun.find("", base_s)
+						if empty_s >= base_s and empty_s < base_s + 3:
+							cand.equip(true, empty_s, gp)
+				# 优先升级分裂Ⅱ、索敌Ⅱ、加速Ⅱ、扩容Ⅱ
+				for up_part in ["分裂","索敌","加速"]:
+					for s_idx in cand.grid.size():
+						if cand.grid[s_idx] == up_part:
+							cand.upgrade(false, s_idx)
+				for s_idx in cand.gun.size():
+					if cand.gun[s_idx] == "扩容":
+						cand.upgrade(true, s_idx)
+				var sc: float = cand.evaluate_build_score()
+				if sc > best_score:
+					best_score = sc
+					best_board = cand
+	gun = best_board.gun.duplicate()
+	grid = best_board.grid.duplicate()
+	dirs = best_board.dirs.duplicate()
+	boosted = best_board.boosted.duplicate(true)
+	design = best_board.design.duplicate(true)
+	reason = ""
+	return {"score": best_score, "power": power(), "limit": limit(), "laser": gun.has("激光")}

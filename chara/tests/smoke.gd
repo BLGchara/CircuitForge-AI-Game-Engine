@@ -454,13 +454,25 @@ func test_campaign() -> void:
 		check(d.pros.size()>0 and d.cons.size()>0,"每档难度同时具备正向与负面词条")
 	var game = load("res://scenes/main.tscn").instantiate()
 	root.add_child(game)
+	check(game.mode_name=="title","初始启动进入独立封面标题界面")
+	game.show_setup()
+	check(game.mode_name=="setup","从标题界面进入角色与难度整备界面")
 	game.selected_char = 1
 	game.selected_diff = 3
 	game.launch_campaign()
 	var arena = game.active_mode
 	arena.set_physics_process(false)
 	check(arena.phase=="combat" and arena.wave==1 and not arena.panel_node.visible,"战斗阶段界面干净且隐藏电路板")
-	check(arena.obstacles.size()>=3 and arena.enemies.size()>=4,"生成障碍物与第一波敌群")
+	check(arena.obstacles.size()>=3 and arena.spawn_portals.size()>0 and arena.pending_spawns.size()>0,"敌人分批跃迁入场，不第一时间全部堆积")
+	check(arena.remaining_enemy_count()>=4,"波次总敌人数统计含待增援单位")
+	# 推进 1.2 秒等待前锋通过传送门入场
+	for _f in 72:
+		arena._physics_process(1.0/60.0)
+	check(arena.enemies.size()>=2,"前锋经传送门完成实体化")
+	# 战斗中按 R 换弹测试
+	arena.ammo = 2
+	arena.start_reload()
+	check(arena.reload_left>0,"战斗中换弹正常触发")
 	var old_grid: Array = arena.board.grid.duplicate()
 	arena.modify("remove")
 	check(arena.board.grid==old_grid,"战斗回合中禁止改装武器与电路")
@@ -470,24 +482,47 @@ func test_campaign() -> void:
 	var p := Vector2(ob.position.x - 40, ob.get_center().y)
 	blocked_beam.trace(arena.board.compile_plan(), p, Vector2.RIGHT, 1.0, [], [], arena.FIELD, true, 1.0/60.0, [ob])
 	check(blocked_beam.paths.size()>0 and blocked_beam.paths[0].points[-1].x <= ob.position.x + 0.5,"激光被障碍物正确截断")
-	# 清空第一回合触发 3 选 1 奖励
+	# 清空第一回合（含传送门与待增援）触发 3 选 1 奖励
 	arena.enemies.clear()
+	arena.spawn_portals.clear()
+	arena.pending_spawns.clear()
 	arena._physics_process(1.0/60.0)
 	check(arena.phase=="reward" and arena.reward_choices.size()==3,"回合结束弹出 3 选 1 奖励")
 	arena.claim_reward(0)
 	check(arena.phase=="intermission" and arena.panel_node.visible,"领奖后进入回合间改装阶段并显示电路板")
+	# 测试 AI 智能预测最大伤害装配（含枪械配件与弹道板）
+	var bare_board = Circuit.new()
+	bare_board.gun.fill("")
+	bare_board.grid.fill("")
+	bare_board.grid[0] = "枪械"
+	var bare_score: float = bare_board.evaluate_build_score()
+	var pred: Dictionary = bare_board.predict_best()
+	check(bare_board.can_fire() and bare_board.valid_links() and pred.score>bare_score,"AI 智能预测装配合法且理论伤害显著提升")
+	check(bare_board.gun.count("")<12 and bare_board.grid.count("")<11,"AI 智能预测同时装配枪械配件与弹道芯片")
+	arena.modify("predict")
+	check(arena.board.can_fire() and arena.board.valid_links(),"整备阶段点击智能预测保持合法配装")
 	arena.modify("slot:1")
 	arena.modify("remove")
 	check(arena.board.grid[1]=="","回合间允许自由改装")
 	arena.modify("play")
 	check(arena.phase=="combat" and arena.wave==2 and not arena.panel_node.visible,"整备完成后进入下一回合")
-	# 第 5 回合 Boss 战与二阶段验证
+	# 第 5 回合 Boss 战与二阶段花式弹幕验证
 	arena.start_wave(5)
-	check(arena.enemies.size()==1 and arena.enemies[0].kind=="boss","第 5 回合生成 Boss")
+	for _f in 65:
+		arena._physics_process(1.0/60.0)
+	check(arena.enemies.size()==1 and arena.enemies[0].kind=="boss","第 5 回合 Boss 经传送门降临")
+	# 测试裂变子母弹空中分裂
+	arena.enemy_shots.clear()
+	arena.spawn_enemy_bullet(Vector2(600, 360), Vector2.LEFT * 120.0, 12.0, Color.GOLD, 10.0, {"split_t": 0.1, "split_n": 8, "style": "cluster"})
+	for _f in 10:
+		arena.advance_enemy_shots(1.0/60.0)
+	check(arena.enemy_shots.size()==8,"裂变子母弹定时爆裂成 8 方向花式散弹")
 	arena.enemies[0].hp = arena.enemies[0].max_hp * 0.4
 	arena.advance_enemies(1.0/60.0)
-	check(arena.enemies[0].phase2 and arena.enemies.size()==3,"Boss 半血进入二阶段并召唤护卫")
+	check(arena.enemies[0].phase2 and arena.spawn_portals.size()==2,"Boss 半血进入二阶段并通过传送门召唤护卫")
 	arena.enemies.clear()
+	arena.spawn_portals.clear()
+	arena.pending_spawns.clear()
 	arena._physics_process(1.0/60.0)
 	check(arena.phase=="victory","击败第 5 回合 Boss 触发通关结算")
 	game.queue_free()

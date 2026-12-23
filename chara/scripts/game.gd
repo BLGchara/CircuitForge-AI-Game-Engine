@@ -10,12 +10,28 @@ var elapsed := 0.0
 var selected_char := 0
 var selected_diff := 1 # 1..5
 var active_mode: Node = null
-var mode_name := "menu" # menu / campaign / lab
+var mode_name := "title" # title / setup / campaign / lab
+var stars: Array = []
 
 func _ready() -> void:
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_title("过载回路 · OVERLOAD CIRCUIT")
 	font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "SimHei"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261223
+	for _i in 64:
+		stars.append({
+			"p": Vector2(rng.randf_range(0, 1280), rng.randf_range(0, 720)),
+			"s": rng.randf_range(12.0, 44.0),
+			"r": rng.randf_range(0.9, 2.5),
+			"a": rng.randf_range(0.18, 0.75)
+		})
+
+func title_btn(i: int) -> Rect2:
+	return Rect2(94, 412 + i * 68, 286, 52)
+
+func back_title_btn() -> Rect2:
+	return Rect2(1078, 44, 146, 36)
 
 func char_rect(i: int) -> Rect2:
 	return Rect2(56 + i * 230, 214, 214, 274)
@@ -35,7 +51,7 @@ func launch_campaign() -> void:
 	arena.set_script(ArenaScript)
 	add_child(arena)
 	arena.setup_run(selected_char, selected_diff)
-	arena.return_to_title.connect(show_menu)
+	arena.return_to_title.connect(show_setup)
 	active_mode = arena
 	mode_name = "campaign"
 
@@ -52,16 +68,35 @@ func clear_active() -> void:
 		active_mode.queue_free()
 		active_mode = null
 
-func show_menu() -> void:
+func show_title() -> void:
 	clear_active()
-	mode_name = "menu"
+	mode_name = "title"
+
+func show_setup() -> void:
+	clear_active()
+	mode_name = "setup"
 
 func _unhandled_input(event: InputEvent) -> void:
 	if mode_name == "lab":
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F2:
-			show_menu()
+			show_title()
 		return
-	if mode_name != "menu":
+	if mode_name == "title":
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode in [KEY_ENTER, KEY_SPACE]:
+				show_setup()
+			elif event.keycode == KEY_ESCAPE:
+				get_tree().quit()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var mp := get_global_mouse_position()
+			if title_btn(0).has_point(mp):
+				show_setup()
+			elif title_btn(1).has_point(mp):
+				launch_lab()
+			elif title_btn(2).has_point(mp):
+				get_tree().quit()
+		return
+	if mode_name != "setup":
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
@@ -73,8 +108,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				selected_char = (selected_char + 1) % Roster.CHARACTERS.size()
 			KEY_ENTER, KEY_SPACE:
 				launch_campaign()
+			KEY_ESCAPE:
+				show_title()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var mp := get_global_mouse_position()
+		if back_title_btn().has_point(mp):
+			show_title()
+			return
 		for i in Roster.CHARACTERS.size():
 			if char_rect(i).has_point(mp):
 				selected_char = i
@@ -90,17 +130,108 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	elapsed += dt
-	if mode_name == "menu":
+	for s in stars:
+		s.p.x -= float(s.s) * dt
+		s.p.y += float(s.s) * 0.22 * dt
+		if s.p.x < -10:
+			s.p.x = 1290
+		if s.p.y > 730:
+			s.p.y = -10
+	if mode_name in ["title", "setup"]:
 		queue_redraw()
 
 func txt(p: Vector2, s: String, sz: int, col: Color, w := -1.0) -> void:
 	draw_string(font, p, s, HORIZONTAL_ALIGNMENT_CENTER if w > 0 else HORIZONTAL_ALIGNMENT_LEFT, w, sz, col)
 
-func _draw() -> void:
-	if mode_name != "menu":
-		return
+func draw_title_screen() -> void:
+	# 不同于游戏内网格风格的深空霓虹星域封面视觉
+	draw_rect(Rect2(0, 0, 1280, 720), Color("060711"))
+	# 多层星云渐变光晕
+	draw_circle(Vector2(880, 350), 460.0, Color("241242", 0.34))
+	draw_circle(Vector2(920, 330), 290.0, Color("0F354C", 0.30))
+	draw_circle(Vector2(240, 560), 340.0, Color("291124", 0.22))
+	# 流动星尘与斜向极光线
+	for s in stars:
+		draw_circle(s.p, float(s.r), Color("D7E9FF", float(s.a)))
+	for k in 5:
+		var ox := 520.0 + k * 145.0 + sin(elapsed * 0.4 + k) * 28.0
+		draw_line(Vector2(ox, 0), Vector2(ox - 240.0, 720), Color(Display.IRIS if k % 2 == 0 else Display.CYAN, 0.045), 18.0, true)
+
+	# 右侧巨型全息三棱镜主视觉徽章（动态旋转 + 折射光束）
+	var center := Vector2(886, 360)
+	var spin := elapsed * 0.35
+	draw_arc(center, 226.0, 0, TAU, 72, Color(Display.IRIS, 0.16), 1.5, true)
+	draw_arc(center, 186.0, spin, spin + PI * 1.35, 56, Color(Display.MINT, 0.34), 2.4, true)
+	draw_arc(center, 186.0, spin + PI * 1.55, spin + PI * 1.92, 24, Color(Display.GOLD, 0.42), 2.4, true)
+	draw_arc(center, 134.0, -spin * 1.4, -spin * 1.4 + PI * 1.2, 48, Color(Display.CYAN, 0.40), 1.8, true)
+	# 折射光束（入射白青光 -> 经中心棱镜折射出三道光谱射线）
+	var entry := center + Vector2(-360, -14)
+	draw_line(entry, center, Color(Display.CYAN, 0.14), 14.0, true)
+	draw_line(entry, center, Color(Display.MINT, 0.78), 3.6, true)
+	draw_line(entry, center, Color.WHITE, 1.4, true)
+	var rays := [
+		[-0.38, Display.BLUE, 310.0],
+		[0.02, Display.MINT, 340.0],
+		[0.40, Display.IRIS, 310.0]
+	]
+	for rd in rays:
+		var ang: float = float(rd[0]) + sin(elapsed * 0.9) * 0.03
+		var rcol: Color = rd[1]
+		var tip := center + Vector2.from_angle(ang) * float(rd[2])
+		draw_line(center, tip, Color(rcol, 0.12), 16.0, true)
+		draw_line(center, tip, Color(rcol, 0.85), 3.8, true)
+		draw_line(center, tip, Color.WHITE, 1.3, true)
+		Display.glow(self, tip, 7.0, rcol)
+	# 中心旋转晶体棱镜
+	var tri := PackedVector2Array()
+	for k in 3:
+		tri.append(center + Vector2.from_angle(spin * 0.8 + k * TAU / 3.0) * 68.0)
+	draw_colored_polygon(tri, Color("131D36", 0.9))
+	var tri_line := tri.duplicate()
+	tri_line.append(tri[0])
+	draw_polyline(tri_line, Color("DCF9FF"), 2.4, true)
+	Display.glow(self, center, 24.0, Display.CYAN)
+	draw_circle(center, 9.0, Color.WHITE)
+	# 环绕轨道小星体
+	for k in 5:
+		var a := elapsed * 0.85 + k * TAU / 5.0
+		var sp := center + Vector2.from_angle(a) * 160.0
+		Display.glow(self, sp, 5.5, Display.GOLD if k % 2 == 0 else Display.IRIS)
+		draw_circle(sp, 3.5, Display.HOT if k % 2 == 0 else Color("E6D3FF"))
+
+	# 左侧艺术排版标题区
+	draw_line(Vector2(94, 148), Vector2(276, 148), Display.MINT, 2.2)
+	txt(Vector2(94, 138), "PROJECT ECHO   //   EDITION 1.0", 13, Display.MINT)
+	txt(Vector2(96, 232), "过载回路", 64, Color(Display.CYAN, 0.25))
+	txt(Vector2(92, 228), "过载回路", 64, Display.TEXT)
+	txt(Vector2(96, 268), "O V E R L O A D   C I R C U I T", 18, Display.IRIS)
+	txt(Vector2(94, 320), "弹道构筑 · 光路裂变 · 5 回合过载突围", 17, Display.DIM)
+	txt(Vector2(94, 348), "自由编排飞行芯片与枪械电路，对抗多阶段主脑弹幕", 14, Color("7489A0"))
+
+	# 极简启动菜单按钮
+	var labels := [
+		["开始行动", "选择角色与难度 · 5 回合挑战", true],
+		["自由训练靶场", "无限制试枪与回路调试", false],
+		["退出游戏", "关闭程序", false]
+	]
+	var mp := get_global_mouse_position()
+	for i in 3:
+		var r := title_btn(i)
+		var hov := r.has_point(mp)
+		var primary: bool = labels[i][2]
+		var accent := Display.MINT if primary else (Display.BLUE if i == 1 else Display.DIM)
+		var fill := Color(accent, 0.22 if hov else (0.12 if primary else 0.05))
+		var bd := accent if (hov or primary) else Color("28384C")
+		Display.rounded_box(self, r, fill, bd, 10, 1.8 if (hov or primary) else 1.0, hov or primary)
+		if hov:
+			draw_rect(Rect2(r.position.x + 2, r.position.y + 8, 4, r.size.y - 16), accent)
+		txt(Vector2(r.position.x + 22, r.position.y + 24), labels[i][0], 19, Display.TEXT if (hov or primary) else Color("C8D8E8"))
+		txt(Vector2(r.position.x + 22, r.position.y + 43), labels[i][1], 12, accent if hov else Display.DIM)
+
+	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 退出   ·   开发者可从 Forge.cmd 启动 Circuit Forge 工作台", 13, Color("667B91"))
+
+func draw_setup_screen() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
-	# 科幻斜纹与环境光背景
 	var cdata: Dictionary = Roster.CHARACTERS[selected_char]
 	var ddata: Dictionary = Roster.DIFFICULTIES[selected_diff - 1]
 	draw_circle(Vector2(360, 340), 340.0, Color(cdata.accent, 0.06))
@@ -115,16 +246,18 @@ func _draw() -> void:
 	for i in 3:
 		var x := 56 + i * 14
 		draw_line(Vector2(x, 82), Vector2(x + 12, 34), Display.MINT if i < 2 else Display.CYAN, 7.0, true)
-	txt(Vector2(114, 68), "过载回路   OVERLOAD CIRCUIT", 34, Display.TEXT)
-	txt(Vector2(116, 98), "5 回合弹道构筑 Roguelite  ·  每回合战后 3 选 1 补给与双层电路改装", 15, Display.DIM)
-	Display.pill(self, Rect2(1010, 44, 214, 34), Color("112031"), Color(Display.MINT, 0.45))
-	txt(Vector2(1010, 66), "v1.0  ·  5-Wave Edition", 14, Display.MINT, 214)
+	txt(Vector2(114, 68), "出击整备   MISSION SETUP", 32, Display.TEXT)
+	txt(Vector2(116, 98), "选定出战角色与难度词条，开启 5 回合弹道构筑突围", 15, Display.DIM)
+	var mp := get_global_mouse_position()
+	var bt := back_title_btn()
+	var bh := bt.has_point(mp)
+	Display.rounded_box(self, bt, Color("1A2A3B") if bh else Display.PANEL, Display.MINT if bh else Display.BORDER, 8, 1.2)
+	txt(Vector2(bt.position.x, bt.position.y + 24), "←  返回标题", 14, Display.MINT if bh else Display.TEXT, bt.size.x)
 
-	# 左侧：角色选择（预留二次元小人角色立绘槽位）
+	# 左侧：角色选择
 	draw_rect(Rect2(56, 166, 4, 22), Display.MINT)
 	txt(Vector2(70, 184), "选择出战角色", 20, Display.TEXT)
 	txt(Vector2(214, 184), "（已预留 2D 角色立绘/精灵替换接口）", 13, Display.DIM)
-	var mp := get_global_mouse_position()
 	for i in Roster.CHARACTERS.size():
 		var ch: Dictionary = Roster.CHARACTERS[i]
 		var r := char_rect(i)
@@ -134,7 +267,6 @@ func _draw() -> void:
 		Display.rounded_box(self, r, Color("111E2D") if (sel or hov) else Display.PANEL, col if sel else (Color(col, 0.55) if hov else Display.BORDER), 10, 2.0 if sel else 1.2, true)
 		if sel:
 			Display.brackets(self, r, col, 12.0, 2.2)
-		# 角色立绘/机体展示框
 		var stage := Rect2(r.position.x + 14, r.position.y + 14, r.size.x - 28, 126)
 		Display.rounded_box(self, stage, Display.FIELD, Color(col, 0.3), 8, 1.0)
 		draw_circle(stage.get_center(), 46.0, Color(col, 0.09))
@@ -149,14 +281,13 @@ func _draw() -> void:
 			Display.pill(self, Rect2(r.end.x - 68, r.end.y - 30, 56, 20), Color(col, 0.22), col)
 			txt(Vector2(r.end.x - 68, r.end.y - 15), "已选定", 11, col, 56)
 
-	# 左下：选中角色详细说明卡
 	var bio := Rect2(56, 512, 674, 122)
 	Display.rounded_box(self, bio, Display.PANEL, Display.BORDER, 10, 1.2, true)
 	txt(Vector2(76, 544), "%s   /   %s" % [cdata.name, cdata.codename], 18, cdata.accent)
 	txt(Vector2(76, 574), cdata.desc, 14, Display.TEXT)
 	txt(Vector2(76, 608), "规则：共 5 回合（第 5 回合多阶段 Boss），战斗中全屏无电路且不可改板，回合清空后 3 选 1 补给并整备。", 13, Display.DIM)
 
-	# 右侧：难度选择 1–5（正向 + 负面词条）
+	# 右侧：难度选择 1–5
 	draw_rect(Rect2(772, 166, 4, 22), ddata.color)
 	txt(Vector2(786, 184), "选择挑战难度（1 — 5）", 20, Display.TEXT)
 	for lv in range(1, 6):
@@ -169,7 +300,6 @@ func _draw() -> void:
 		txt(Vector2(r.position.x, r.position.y + 25), "难度 %d" % lv, 15, col if sel else Display.TEXT, r.size.x)
 		txt(Vector2(r.position.x, r.position.y + 44), df.tag, 11, Display.TEXT if sel else Display.DIM, r.size.x)
 
-	# 难度词条详情面板（正向提升 + 负面提升）
 	var dcard := Rect2(772, 286, 452, 272)
 	Display.rounded_box(self, dcard, Display.PANEL, Color(ddata.color, 0.55), 10, 1.4, true)
 	txt(Vector2(794, 322), ddata.name, 21, ddata.color)
@@ -187,7 +317,6 @@ func _draw() -> void:
 		txt(Vector2(806, cy), "−  " + c_item, 14, Color("FFB3BE"))
 		cy += 24
 
-	# 底部双入口按钮
 	var sb := start_btn()
 	var sh := sb.has_point(mp)
 	Display.rounded_box(self, sb, Display.MINT if sh else Color("185C53"), Display.MINT, 10, 1.6, true)
@@ -196,4 +325,10 @@ func _draw() -> void:
 	var lh := lb.has_point(mp)
 	Display.rounded_box(self, lb, Color("1A2D40") if lh else Display.PANEL, Display.BLUE if lh else Display.BORDER, 10, 1.2)
 	txt(Vector2(lb.position.x, lb.position.y + 35), "自由训练靶场", 15, Display.BLUE if lh else Display.TEXT, lb.size.x)
-	txt(Vector2(56, 684), "键盘快捷键：A / D 切角色   ·   1–5 切难度   ·   Enter 立即出击   ·   训练靶场中按 F2 可返回主界面", 13, Display.DIM)
+	txt(Vector2(56, 684), "快捷键：A / D 切角色   ·   1–5 切难度   ·   Enter 立即出击   ·   Esc 返回标题", 13, Display.DIM)
+
+func _draw() -> void:
+	if mode_name == "title":
+		draw_title_screen()
+	elif mode_name == "setup":
+		draw_setup_screen()
