@@ -9,7 +9,12 @@ const RED := Color("ff646e")
 const INK := Display.BASE
 const PAPER := Color("e7f4ff")
 const DIM := Display.DIM
-const CAP := 120
+const CAP := 84
+const MAX_SPLIT_DEPTH := 2
+const MAX_SPARKS := 64
+const MAX_RIPPLES := 20
+const MAX_BURSTS := 14
+const MAX_POPUPS := 18
 const TARGETS := [Vector2(548,361), Vector2(606,292), Vector2(664,470)]
 const MAX_HP := 75.0
 const BLAST_RADIUS := 92.0
@@ -43,6 +48,7 @@ var pickups: Array[Dictionary] = []
 var rewards := 0
 const Fusion = preload("res://scripts/fusion.gd")
 var fusions := 0
+var condensed_splits := 0
 var pair_id := 0
 var standby_world := {}
 var simulation := false
@@ -242,6 +248,7 @@ func reset_lab() -> void:
 	reboot = [0.0,0.0,0.0]
 	flash = [0.0,0.0,0.0]
 	fusions = 0
+	condensed_splits = 0
 	hits = 0
 	destroyed = 0
 	shots.clear()
@@ -459,20 +466,31 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"star":spec.get("star",false),"orbit":spec.get("orbit",{}),"shard":spec.get("shard",false),
 		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"armed":spec.get("armed",false),"blast":spec.get("blast",0),
 		"life":spec.get("life",Circuit.LIFETIME),"remaining":spec.get("distance",Circuit.SPEED*Circuit.LIFETIME),
-		"trail":[],"effect":0.0,"pierce":spec.get("pierce",0),"seen":[],"tracking":false})
+		"trail":[],"effect":0.0,"pierce":spec.get("pierce",0),"seen":[],"tracking":false,"split_depth":0})
 
 func split_shot(b: Dictionary, angles: Array=[0.0,-0.25,0.25]) -> void:
+	# 性能与玩法双控：超过 2 层分裂深度或同屏子弹预算时，触发「过载合束」——
+	# 不再生成卡顿的超额细弹，而是将截断支路的伤害能量浓缩叠加回现存弹丸！
+	var ordered := angles.duplicate()
+	ordered.sort_custom(func(a, c): return absf(a) < absf(c))
 	var velocity: Vector2 = b.v
-	b.v = velocity.rotated(angles[0])
-	for i in range(1,angles.size()):
-		if shots.size() >= CAP:
-			return
+	var cur_depth: int = int(b.get("split_depth", 0))
+	var want_extra: int = ordered.size() - 1
+	var allowed: int = 0 if cur_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, CAP - shots.size()))
+	var skipped: int = want_extra - allowed
+	if skipped > 0:
+		condensed_splits += skipped
+		b.damage *= float(ordered.size()) / float(1 + allowed)
+		b.effect = 0.22
+	b.split_depth = cur_depth + 1
+	b.v = velocity.rotated(ordered[0])
+	for i in range(1, 1 + allowed):
 		# 分支沿用当前剩余时间、射程、属性与时序，不会重新开始计时。
 		var child := b.duplicate()
 		child.trail = []
 		child.hit_wait = b.hit_wait.duplicate()
 		child.seen = b.seen.duplicate()
-		child.v = velocity.rotated(angles[i])
+		child.v = velocity.rotated(ordered[i])
 		shots.append(child)
 
 func process_chip(b: Dictionary) -> void:
@@ -526,7 +544,8 @@ func apply_damage(j: int, damage: float) -> void:
 
 func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, from_laser:=false) -> void:
 	if blast>0:
-		bursts.append({"p":targets[j],"time":0.25})
+		if bursts.size() < MAX_BURSTS:
+			bursts.append({"p":targets[j],"time":0.25})
 		for i in targets.size():
 			if targets[i].distance_to(targets[j])<=BLAST_RADIUS:
 				apply_damage(i,damage*0.22*blast)
@@ -539,11 +558,15 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, 
 func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bool, blast: int) -> void:
 	apply_damage(j,damage)
 	hits += 1
-	for k in (0 if simulation else (18 if hp[j]==0 else 6)):
-		sparks.append({"p":point,"v":Vector2.RIGHT.rotated(randf()*TAU)*randf_range(52,225),"life":randf_range(0.12,0.29)})
 	if not simulation:
-		ripples.append({"p":point,"life":0.22,"max_life":0.22,"radius":38.0 if hp[j]==0 else 22.0,"color":GOLD if hp[j]==0 else MINT})
-		popups.append({"p":point+Vector2(randf_range(-10,10),-18),"text":"−%.1f" % damage,"life":0.55,"max_life":0.55,"color":GOLD if damage>=16.0 else Display.TEXT})
+		var want_sparks: int = 14 if hp[j]==0 else 5
+		var spark_n: int = mini(want_sparks, maxi(0, MAX_SPARKS - sparks.size()))
+		for _k in spark_n:
+			sparks.append({"p":point,"v":Vector2.RIGHT.rotated(randf()*TAU)*randf_range(52,225),"life":randf_range(0.12,0.29)})
+		if ripples.size() < MAX_RIPPLES:
+			ripples.append({"p":point,"life":0.22,"max_life":0.22,"radius":38.0 if hp[j]==0 else 22.0,"color":GOLD if hp[j]==0 else MINT})
+		if popups.size() < MAX_POPUPS:
+			popups.append({"p":point+Vector2(randf_range(-10,10),-18),"text":"−%.1f" % damage,"life":0.55,"max_life":0.55,"color":GOLD if damage>=16.0 else Display.TEXT})
 	on_hit(j,direction,damage,armed,blast)
 	status = "命散触发" if armed else "命中  /  伤害 %.1f" % damage
 
@@ -769,7 +792,9 @@ func _draw() -> void:
 	for i in TARGETS.size():
 		draw_target(i)
 
-	# 实体弹与拖尾
+	# 实体弹与拖尾（同屏高密弹幕自动切换单折线 LOD，防止 draw call 暴涨掉帧）
+	var dense_shots := shots.size() > 28
+	var very_dense_shots := shots.size() > 48
 	for b in shots:
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue
@@ -782,27 +807,39 @@ func _draw() -> void:
 			color = GOLD
 		if b.tone!="":
 			color = Fusion.COLORS[b.tone]
-		var last: Vector2 = b.p
-		for k in range(b.trail.size()-1,-1,-1):
-			if FIELD.has_point(b.trail[k]) and FIELD.has_point(last):
-				var f: float = float(k+1)/maxf(1.0,float(b.trail.size()))
-				if b.tone!="":
-					draw_line(last,b.trail[k],Color(color,f*0.48),3.0+10.5*f,true)
-					draw_line(last,b.trail[k],Color(color,f*0.92),2.6,true)
-				else:
-					draw_line(last,b.trail[k],Color(color,f*0.18),2.0+5.5*f,true)
-					draw_line(last,b.trail[k],Color(color,f*0.68),1.2+2.6*f,true)
-			last = b.trail[k]
-		if b.effect>0:
-			draw_arc(b.p,18.0-b.effect*70.0,0,TAU,24,Color(color,b.effect*4.2),1.8,true)
+		if dense_shots:
+			var tpts := PackedVector2Array()
+			for tp in b.trail:
+				if FIELD.has_point(tp):
+					tpts.append(tp)
+			if FIELD.has_point(b.p):
+				tpts.append(b.p)
+			if tpts.size() >= 2:
+				draw_polyline(tpts, Color(color, 0.72 if b.tone != "" else 0.56), 4.0 if b.tone != "" else 2.5, false)
+		else:
+			var last: Vector2 = b.p
+			for k in range(b.trail.size()-1,-1,-1):
+				if FIELD.has_point(b.trail[k]) and FIELD.has_point(last):
+					var f: float = float(k+1)/maxf(1.0,float(b.trail.size()))
+					if b.tone!="":
+						draw_line(last,b.trail[k],Color(color,f*0.48),3.0+10.5*f,true)
+						draw_line(last,b.trail[k],Color(color,f*0.92),2.6,true)
+					else:
+						draw_line(last,b.trail[k],Color(color,f*0.18),2.0+5.5*f,true)
+						draw_line(last,b.trail[k],Color(color,f*0.68),1.2+2.6*f,true)
+				last = b.trail[k]
+		if b.effect>0 and not very_dense_shots:
+			draw_arc(b.p,18.0-b.effect*70.0,0,TAU,20,Color(color,b.effect*4.2),1.8,not dense_shots)
 		if b.star:
 			var size := 7.0 if b.has("center") else 13.0
-			Display.glow(self,b.p,size*0.9,GOLD)
+			if not very_dense_shots:
+				Display.glow(self,b.p,size*0.9,GOLD)
 			draw_colored_polygon(Circuit.Pattern.star_points(b.p,size,b.get("phase",elapsed*4.0)),GOLD)
 			draw_circle(b.p,size*0.32,PAPER)
 			continue
 		var rad := 4.2+minf(b.damage/5.5,3.8)
-		Display.glow(self,b.p,rad*1.05,color)
+		if not very_dense_shots:
+			Display.glow(self,b.p,rad*1.05,color)
 		var fwd: Vector2 = b.v.normalized() if b.v.length_squared()>0.1 else Vector2.RIGHT
 		var side := fwd.orthogonal()
 		var bolt := PackedVector2Array([b.p+fwd*(rad*1.75),b.p+side*(rad*0.78),b.p-fwd*(rad*1.15),b.p-side*(rad*0.78)])

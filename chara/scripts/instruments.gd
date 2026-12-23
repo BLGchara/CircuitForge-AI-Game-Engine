@@ -125,6 +125,8 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 	var mod_nodes := []
 	var fused_nodes := []
 	var ends := []
+	var dense := paths.size() > 10
+	var very_dense := paths.size() > 18
 	for path in paths:
 		var pts: PackedVector2Array = transform * path.points
 		if pts.size() < 2:
@@ -138,19 +140,26 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 			col = GOLD
 		elif path.depth > 0:
 			col = BLUE if path.hue < 0 else (IRIS if path.hue > 0 else CYAN)
-		var w := clampf(width * sqrt(path.scale) * pow(0.85, path.depth) * minf(zoom, 1.05), 1.2, 14.0) * (0.45 + 0.55 * alpha)
-		c.draw_polyline(pts, Color(col, 0.06 * alpha), w * 4.2, true)
-		c.draw_polyline(pts, Color(col, 0.16 * alpha), w * 2.2, true)
-		c.draw_polyline(pts, Color(col, 0.86 * alpha), w, true)
-		c.draw_polyline(pts, Color("F6FFFF", alpha), maxf(1.1, w * 0.38), true)
-		if alpha > 0.5:
-			var travel := fposmod(t * 210.0 + path.hue * 29.0, 84.0)
+		var w := clampf(width * sqrt(path.scale) * pow(0.88, path.depth) * minf(zoom, 1.05), 1.2, 14.0) * (0.45 + 0.55 * alpha)
+		# 自适应渲染 LOD：多分支高密光束自动合并光晕通道，防止分裂过多时 2D 抗锯齿 draw call 暴涨掉帧
+		if not dense:
+			c.draw_polyline(pts, Color(col, 0.06 * alpha), w * 4.2, true)
+			c.draw_polyline(pts, Color(col, 0.16 * alpha), w * 2.2, true)
+			c.draw_polyline(pts, Color(col, 0.86 * alpha), w, true)
+			c.draw_polyline(pts, Color("F6FFFF", alpha), maxf(1.1, w * 0.38), true)
+		else:
+			c.draw_polyline(pts, Color(col, 0.22 * alpha), w * 2.1, false)
+			c.draw_polyline(pts, Color(col, 0.88 * alpha), w, false)
+			c.draw_polyline(pts, Color("F6FFFF", alpha), maxf(1.0, w * 0.35), false)
+		if alpha > 0.5 and not very_dense:
+			var stride := 130.0 if dense else 84.0
+			var travel := fposmod(t * 210.0 + path.hue * 29.0, stride)
 			for j in range(1, pts.size()):
 				var dist := pts[j - 1].distance_to(pts[j])
 				while travel < dist:
 					var dot := pts[j - 1].lerp(pts[j], travel / dist)
 					c.draw_circle(dot, w * 0.52, Color(1, 1, 1, 0.8 * alpha))
-					travel += 84.0
+					travel += stride
 				travel -= dist
 		var nkind: String = path.get("node_kind", "")
 		if path.get("fused", false) or nkind == "fused":
@@ -167,14 +176,15 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		var ew: float = end[2]
 		var estar: bool = end[3]
 		var growing: bool = end[4]
-		glow(c, ep, ew * (1.35 if growing else 0.95), Color(ecol, ecol.a * alpha))
+		if not very_dense:
+			glow(c, ep, ew * (1.35 if growing else 0.95), Color(ecol, ecol.a * alpha))
 		if estar:
 			var sr := maxf(6.5, ew * 1.1)
 			c.draw_colored_polygon(Pattern.star_points(ep, sr, t * 3.2), Color(GOLD, alpha))
 			c.draw_circle(ep, sr * 0.32, Color(1, 1, 1, alpha))
 		else:
-			if growing and alpha > 0.5:
-				c.draw_arc(ep, maxf(5.0, ew * 1.15), 0, TAU, 20, Color(TEXT, 0.72 * alpha), 1.4, true)
+			if growing and alpha > 0.5 and not very_dense:
+				c.draw_arc(ep, maxf(5.0, ew * 1.15), 0, TAU, 18, Color(TEXT, 0.72 * alpha), 1.4, not dense)
 			c.draw_circle(ep, maxf(2.0, ew * (0.58 if growing else 0.42)), Color(1, 1, 1, alpha))
 	# 模块作用节点可视化：偏折镜翼 / 加速环 / 重弹聚能环 / 索敌准环 / 中继点
 	for mn in mod_nodes:
@@ -209,17 +219,19 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		var jstar: bool = jdata[1]
 		var jcol: Color = GOLD if jstar else MINT
 		var r := 7.8 + sin(7.0 * t) * 0.85
-		glow(c, p, r * 1.75, Color(jcol, alpha))
+		if not very_dense:
+			glow(c, p, r * 1.75, Color(jcol, alpha))
 		if jstar:
 			c.draw_colored_polygon(Pattern.star_points(p, r * 1.15, t * 2.5), Color(GOLD, alpha))
 			c.draw_circle(p, 3.0, Color(1, 1, 1, alpha))
 		else:
 			var lens := PackedVector2Array([p + Vector2(-r, 0), p + Vector2(0, -r), p + Vector2(r, 0), p + Vector2(0, r), p + Vector2(-r, 0)])
 			c.draw_colored_polygon(lens.slice(0, 4), Color("164258", alpha))
-			c.draw_polyline(lens, Color("ECFFFF", alpha), 1.8, true)
+			c.draw_polyline(lens, Color("ECFFFF", alpha), 1.8, not dense)
 			c.draw_circle(p, 3.2, Color(CYAN, alpha))
-		for j in 2:
-			c.draw_arc(p, r + 4.2, j * PI + t * 2.2, j * PI + t * 2.2 + 1.55, 18, Color(jcol, 0.85 * alpha), 1.5, true)
+		if not very_dense:
+			for j in 2:
+				c.draw_arc(p, r + 4.2, j * PI + t * 2.2, j * PI + t * 2.2 + 1.55, 16, Color(jcol, 0.85 * alpha), 1.5, not dense)
 	for fp in fused_nodes:
 		var r := 10.5 + sin(9.0 * t) * 1.2
 		glow(c, fp, r * 2.1, Color(Fusion.COLORS.purple, alpha))
@@ -232,14 +244,19 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 	for ref in reflections:
 		var rp: Vector2 = transform * ref.p
 		var rcol: Color = Fusion.COLORS.get(ref.get("tone", ""), CYAN)
-		glow(c, rp, 8.0, Color(rcol, alpha))
-		c.draw_arc(rp, 7.5, 0, TAU, 16, Color(1, 1, 1, 0.8 * alpha), 1.5, true)
+		if not very_dense:
+			glow(c, rp, 8.0, Color(rcol, alpha))
+		c.draw_arc(rp, 7.5, 0, TAU, 14, Color(1, 1, 1, 0.8 * alpha), 1.5, not dense)
 	if alpha > 0.5:
-		for hit in contacts:
+		var max_hits: int = mini(contacts.size(), 10 if dense else contacts.size())
+		var spark_n: int = 3 if dense else 6
+		for hi in max_hits:
+			var hit: Dictionary = contacts[hi]
 			var p: Vector2 = transform * hit.point
-			glow(c, p, 9.5, HOT)
-			for i in 6:
+			if not very_dense:
+				glow(c, p, 9.5, HOT)
+			for i in spark_n:
 				var f := fposmod(t * 4.5 + i * 0.37, 1.0)
-				var dir: Vector2 = -hit.dir.rotated((i - 2.5) * 0.52)
-				c.draw_line(p + dir * f * 10.0, p + dir * f * 23.0, Color(HOT, 1.0 - f), 1.8, true)
+				var dir: Vector2 = -hit.dir.rotated((i - float(spark_n - 1) * 0.5) * 0.52)
+				c.draw_line(p + dir * f * 10.0, p + dir * f * 23.0, Color(HOT, 1.0 - f), 1.8, not dense)
 			c.draw_circle(p, 3.8, Color.WHITE)

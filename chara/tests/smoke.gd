@@ -607,4 +607,53 @@ func test_campaign() -> void:
 	arena.pending_spawns.clear()
 	arena._physics_process(1.0/60.0)
 	check(arena.phase=="victory","击败第 5 回合 Boss 触发通关结算")
+	# 性能与玩法双控验证：超额分裂自动触发「过载合束」，控上限且能量守恒不亏伤害
+	var c_board = Circuit.new()
+	c_board.unlimited = true
+	c_board.owned["分裂"] = 6
+	c_board.gun.fill("")
+	c_board.gun[0] = "扇射"
+	c_board.gun[3] = "激光"
+	c_board.grid.fill("")
+	c_board.grid[0] = "枪械"
+	c_board.grid[1] = "分裂"
+	c_board.grid[2] = "分裂"
+	c_board.grid[3] = "分裂"
+	c_board.dirs = Circuit.INITIAL.duplicate()
+	var c_plan: Dictionary = c_board.compile_plan()
+	check(c_plan.condensed and c_plan.split_depth == 3, "三层分裂计划自动标记过载合束状态")
+	var c_beam = preload("res://scripts/beam.gd").new()
+	c_beam.trace(c_plan, Vector2(180, 360), Vector2.RIGHT, 1.5, [], [], Rect2(48, 126, 726, 470), true)
+	check(c_beam.branches <= c_beam.MAX_PATHS and c_beam.condensed_splits > 0, "激光超额分裂受限于分支上限并触发合束")
+	var total_tip_scale := 0.0
+	for td in c_beam.tips:
+		total_tip_scale += float(td.scale)
+	# 3 路扇射 × 3 层分裂（每层 3 × 0.4 = 1.2×）=> 理论总能量 3 × 1.2^3 = 5.184，合束后能量守恒！
+	check(absf(total_tip_scale - 5.184) < 0.05, "激光过载合束后总伤害倍率能量守恒 (%.3f ≈ 5.184)" % total_tip_scale)
+	# 实体弹 3 层分裂验证：第 3 层不生成 27 发细弹，而是维持 9 发并合束增伤
+	var p_lab = load("res://scenes/lab.tscn").instantiate()
+	root.add_child(p_lab)
+	p_lab.simulation = true
+	p_lab.board.unlimited = true
+	p_lab.board.owned["分裂"] = 6
+	p_lab.board.gun.fill("")
+	p_lab.board.grid.fill("")
+	p_lab.board.grid[0] = "枪械"
+	p_lab.board.grid[1] = "分裂"
+	p_lab.board.grid[2] = "分裂"
+	p_lab.board.grid[3] = "分裂"
+	p_lab.board.dirs = Circuit.INITIAL.duplicate()
+	p_lab.plan = p_lab.board.compile_plan()
+	p_lab.reset_lab()
+	p_lab.hp.fill(0.0)
+	p_lab.fire()
+	for _f in 42: # 0.7s，足够触发 0.2s / 0.4s / 0.6s 三次分裂
+		p_lab.advance_shots(1.0/60.0)
+	var sum_dmg := 0.0
+	for sh in p_lab.shots:
+		sum_dmg += float(sh.damage)
+	var expected_dmg: float = float(p_lab.plan.damage) * pow(1.2, 3.0)
+	check(p_lab.shots.size() == 9 and p_lab.condensed_splits > 0, "实体弹三层分裂上限 2 层保持 9 弹并触发合束 (实测 %d 弹)" % p_lab.shots.size())
+	check(absf(sum_dmg - expected_dmg) < 0.1, "实体弹过载合束总伤害守恒 (%.2f ≈ %.2f)" % [sum_dmg, expected_dmg])
+	p_lab.queue_free()
 	game.queue_free()

@@ -12,7 +12,12 @@ const Roster = preload("res://scripts/roster.gd")
 const PanelScript = preload("res://scripts/panel.gd")
 
 const FIELD := Rect2(26, 66, 1228, 628)
-const CAP := 120
+const CAP := 84
+const MAX_SPLIT_DEPTH := 2
+const MAX_SPARKS := 64
+const MAX_RIPPLES := 20
+const MAX_BURSTS := 14
+const MAX_ENEMY_SHOTS := 140
 const BLAST_RADIUS := 92.0
 const MAX_WAVES := 5
 
@@ -880,7 +885,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 		"delay": Circuit.INTERVAL, "damage": damage, "source": source,
 		"armed": spec.get("armed", false), "blast": spec.get("blast", 0),
 		"life": spec.get("life", Circuit.LIFETIME), "remaining": spec.get("distance", Circuit.SPEED * Circuit.LIFETIME),
-		"trail": [], "effect": 0.0, "pierce": spec.get("pierce", 0), "seen": [], "tracking": false
+		"trail": [], "effect": 0.0, "pierce": spec.get("pierce", 0), "seen": [], "tracking": false, "split_depth": 0
 	})
 
 func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
@@ -896,16 +901,24 @@ func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> 
 		child.omega = TAU * op.rpm / 60.0
 
 func split_shot(b: Dictionary, angles: Array = [0.0, -0.25, 0.25]) -> void:
+	var ordered := angles.duplicate()
+	ordered.sort_custom(func(a, c): return absf(a) < absf(c))
 	var velocity: Vector2 = b.v
-	b.v = velocity.rotated(angles[0])
-	for i in range(1, angles.size()):
-		if shots.size() >= CAP:
-			return
+	var cur_depth: int = int(b.get("split_depth", 0))
+	var want_extra: int = ordered.size() - 1
+	var allowed: int = 0 if cur_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, CAP - shots.size()))
+	var skipped: int = want_extra - allowed
+	if skipped > 0:
+		b.damage *= float(ordered.size()) / float(1 + allowed)
+		b.effect = 0.22
+	b.split_depth = cur_depth + 1
+	b.v = velocity.rotated(ordered[0])
+	for i in range(1, 1 + allowed):
 		var child := b.duplicate()
 		child.trail = []
 		child.hit_wait = b.hit_wait.duplicate()
 		child.seen = b.seen.duplicate()
-		child.v = velocity.rotated(angles[i])
+		child.v = velocity.rotated(ordered[i])
 		shots.append(child)
 
 func process_chip(b: Dictionary) -> void:
@@ -961,8 +974,10 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2) -> void:
 	if e.hp <= 0.0001:
 		e.hp = 0.0
 		kills += 1
-		ripples.append({"p": e.p, "life": 0.30, "max_life": 0.30, "radius": float(e.radius) * 2.1, "color": Display.GOLD})
-		for _s in (26 if e.kind == "boss" else 14):
+		if ripples.size() < MAX_RIPPLES:
+			ripples.append({"p": e.p, "life": 0.30, "max_life": 0.30, "radius": float(e.radius) * 2.1, "color": Display.GOLD})
+		var spark_n: int = mini(20 if e.kind == "boss" else 10, maxi(0, MAX_SPARKS - sparks.size()))
+		for _s in spark_n:
 			sparks.append({"p": hit_pt, "v": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(65, 250), "life": rng.randf_range(0.14, 0.34)})
 		maybe_drop(e)
 
@@ -989,7 +1004,8 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, 
 	if blast > 0:
 		var rmod: Dictionary = resonance_mods()
 		var br: float = BLAST_RADIUS * float(rmod.blast)
-		bursts.append({"p": ep, "time": 0.25})
+		if bursts.size() < MAX_BURSTS:
+			bursts.append({"p": ep, "time": 0.25})
 		for i in enemies.size():
 			if enemies[i].hp > 0 and enemies[i].p.distance_to(ep) <= br + float(enemies[i].radius):
 				damage_enemy(i, damage * 0.22 * blast, enemies[i].p)
@@ -1050,7 +1066,8 @@ func advance_shots(dt: float) -> void:
 					hit_obstacle = true
 				break
 		if hit_obstacle:
-			for _k in 4:
+			var sp_n: int = mini(3, maxi(0, MAX_SPARKS - sparks.size()))
+			for _k in sp_n:
 				sparks.append({"p": prev_p, "v": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(40, 130), "life": 0.14})
 			end_shot(i)
 			continue
@@ -1080,7 +1097,8 @@ func advance_shots(dt: float) -> void:
 				continue
 			b.seen.append(e.id)
 			damage_enemy(j, b.damage, b.p)
-			ripples.append({"p": b.p, "life": 0.18, "max_life": 0.18, "radius": 20.0, "color": Display.MINT})
+			if ripples.size() < MAX_RIPPLES:
+				ripples.append({"p": b.p, "life": 0.18, "max_life": 0.18, "radius": 20.0, "color": Display.MINT})
 			on_hit(j, b.v.normalized(), b.damage, b.armed, b.blast)
 			if b.pierce > 0:
 				b.pierce -= 1
@@ -1096,6 +1114,8 @@ func advance_shots(dt: float) -> void:
 			enemies.remove_at(i)
 
 func spawn_enemy_bullet(p: Vector2, v: Vector2, dmg: float, col: Color, radius := 5.5, opts := {}) -> void:
+	if enemy_shots.size() >= MAX_ENEMY_SHOTS:
+		return
 	enemy_shots.append({
 		"p": p, "v": v, "dmg": dmg * float(diff_data.enemy_dmg_mult), "color": col,
 		"r": radius, "life": float(opts.get("life", 4.4)),
@@ -1690,7 +1710,9 @@ func _draw() -> void:
 	# 敌人
 	for e in enemies:
 		draw_enemy_unit(e)
-	# 玩家弹丸
+	# 玩家弹丸（高密弹幕自动切换单折线 LOD，保持流畅帧率）
+	var dense_shots := shots.size() > 28
+	var very_dense_shots := shots.size() > 48
 	for b in shots:
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue
@@ -1703,32 +1725,51 @@ func _draw() -> void:
 			color = Display.GOLD
 		if b.tone != "":
 			color = Fusion.COLORS[b.tone]
-		var last: Vector2 = b.p
-		for k in range(b.trail.size() - 1, -1, -1):
-			if FIELD.has_point(b.trail[k]) and FIELD.has_point(last):
-				var f: float = float(k + 1) / maxf(1.0, float(b.trail.size()))
-				draw_line(last, b.trail[k], Color(color, f * 0.65), 1.6 + 3.2 * f, true)
-			last = b.trail[k]
+		if dense_shots:
+			var tpts := PackedVector2Array()
+			for tp in b.trail:
+				if FIELD.has_point(tp):
+					tpts.append(tp)
+			if FIELD.has_point(b.p):
+				tpts.append(b.p)
+			if tpts.size() >= 2:
+				draw_polyline(tpts, Color(color, 0.62), 3.2 if b.tone != "" else 2.4, false)
+		else:
+			var last: Vector2 = b.p
+			for k in range(b.trail.size() - 1, -1, -1):
+				if FIELD.has_point(b.trail[k]) and FIELD.has_point(last):
+					var f: float = float(k + 1) / maxf(1.0, float(b.trail.size()))
+					draw_line(last, b.trail[k], Color(color, f * 0.65), 1.6 + 3.2 * f, true)
+				last = b.trail[k]
 		if b.star:
 			var sz := 7.0 if b.has("center") else 12.0
 			draw_colored_polygon(Pattern.star_points(b.p, sz, b.get("phase", elapsed * 4.0)), Display.GOLD)
 			draw_circle(b.p, sz * 0.3, Color.WHITE)
 		else:
 			var rad := 4.5 + minf(float(b.damage) / 6.0, 3.5)
-			Display.glow(self, b.p, rad, color)
+			if not very_dense_shots:
+				Display.glow(self, b.p, rad, color)
 			draw_circle(b.p, rad, color)
 			draw_circle(b.p, rad * 0.45, Color.WHITE)
 	# 敌方花式弹幕绘制（普通弹 / 裂变子母球 / 狙击长枪 / 弧线花瓣 / 追踪导弹）
+	var dense_es := enemy_shots.size() > 36
 	for s in enemy_shots:
 		var scol: Color = s.color
 		var sr: float = float(s.r)
 		var st: String = String(s.style)
-		var last_p: Vector2 = s.p
-		for k in range(s.trail.size() - 1, -1, -1):
-			var f: float = float(k + 1) / maxf(1.0, float(s.trail.size()))
-			draw_line(last_p, s.trail[k], Color(scol, f * (0.65 if st in ["lance", "homing"] else 0.32)), sr * f * 0.9, true)
-			last_p = s.trail[k]
-		Display.glow(self, s.p, sr * (1.45 if st == "cluster" else 1.05), scol)
+		if dense_es:
+			if s.trail.size() >= 2:
+				var epts := PackedVector2Array(s.trail)
+				epts.append(s.p)
+				draw_polyline(epts, Color(scol, 0.42), maxf(1.6, sr * 0.65), false)
+		else:
+			var last_p: Vector2 = s.p
+			for k in range(s.trail.size() - 1, -1, -1):
+				var f: float = float(k + 1) / maxf(1.0, float(s.trail.size()))
+				draw_line(last_p, s.trail[k], Color(scol, f * (0.65 if st in ["lance", "homing"] else 0.32)), sr * f * 0.9, true)
+				last_p = s.trail[k]
+		if not dense_es or st == "cluster":
+			Display.glow(self, s.p, sr * (1.45 if st == "cluster" else 1.05), scol)
 		if st == "cluster":
 			var pulse_r := sr * (1.0 + 0.16 * sin(elapsed * 22.0))
 			draw_circle(s.p, pulse_r, scol)

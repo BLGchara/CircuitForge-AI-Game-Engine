@@ -234,7 +234,8 @@ func draw_live_sandbox(c: Control) -> void:
 			c.draw_circle(v, maxf(2.0, rad), Color(I.GOLD, 0.78 * burst.time / 0.25), false, 2.0, true)
 	# 激光光路（含模块节点与反射火花）
 	I.beam(c, sim.beam.paths, sim.beam.contacts, sim.beam_width, sim.beam_time, offset, zoom, 1.0, sim.beam.reflections)
-	# 实体弹与星环
+	# 实体弹与星环（高密弹幕自动切换单折线 LOD）
+	var dense_shots: bool = sim.shots.size() > 24
 	for b in sim.shots:
 		if not sim.FIELD.has_point(b.p):
 			continue
@@ -242,16 +243,27 @@ func draw_live_sandbox(c: Control) -> void:
 		if not AREA.has_point(p):
 			continue
 		var col: Color = Fusion.COLORS.get(b.tone, I.GOLD if b.star else I.MINT)
-		var last := p
-		for k in range(b.trail.size() - 1, -1, -1):
-			var prev := pt(b.trail[k])
-			if AREA.has_point(prev) and AREA.has_point(last):
-				var f := float(k + 1) / maxf(1.0, float(b.trail.size()))
-				c.draw_line(prev, last, Color(col, 0.2 * f), f * (10.0 if b.tone != "" else 7.0), true)
-				c.draw_line(prev, last, Color(col, 0.88 * f), 2.8 * f, true)
-			last = prev
+		if dense_shots:
+			var tpts := PackedVector2Array()
+			for tp in b.trail:
+				var q := pt(tp)
+				if AREA.has_point(q):
+					tpts.append(q)
+			tpts.append(p)
+			if tpts.size() >= 2:
+				c.draw_polyline(tpts, Color(col, 0.72), 3.0 if b.tone != "" else 2.2, false)
+		else:
+			var last := p
+			for k in range(b.trail.size() - 1, -1, -1):
+				var prev := pt(b.trail[k])
+				if AREA.has_point(prev) and AREA.has_point(last):
+					var f := float(k + 1) / maxf(1.0, float(b.trail.size()))
+					c.draw_line(prev, last, Color(col, 0.2 * f), f * (10.0 if b.tone != "" else 7.0), true)
+					c.draw_line(prev, last, Color(col, 0.88 * f), 2.8 * f, true)
+				last = prev
 		var rad := clampf(6.0 * zoom, 4.0, 7.5)
-		I.glow(c, p, rad, col)
+		if sim.shots.size() <= 44:
+			I.glow(c, p, rad, col)
 		if b.star:
 			c.draw_colored_polygon(Pattern.star_points(p, rad * (1.35 if b.has("center") else 1.95), b.get("phase", sim_elapsed * 4.0)), col)
 		else:

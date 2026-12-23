@@ -399,9 +399,21 @@ func compile_plan() -> Dictionary:
 	var base_interval := 0.35 if model == 1 else 0.43
 	var interval: float = base_interval * (0.80 if rapid_mode else (1.30 if heavy_mode else 1.0))
 	var dps: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * 2.0 * (1.20 if rapid_mode else (0.92 if heavy_mode else 1.0)) * ray_scale
+	var split_count := 0
+	var split_product := 1
+	for chip in steps:
+		if chip is Dictionary and chip.op == "split":
+			split_count += 1
+			split_product = mini(999, split_product * int(chip.count))
+		elif chip is String and chip in ["分裂", "分裂Ⅱ"]:
+			split_count += 1
+			split_product = mini(999, split_product * 3)
+	var max_branches: int = rays.size() * (2 if tone == "dual" else 1) * split_product
+	var condensed: bool = (split_count > 2 or max_branches > (24 if laser else 48))
 	var resonances := detect_resonances(steps, laser, blast, armed)
 	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"stages":stages,"base_reach":base_reach,
 		"resonances":resonances,"ray_scale":ray_scale,"focused":gun.has("收束"),
+		"max_branches":max_branches,"split_depth":split_count,"condensed":condensed,
 		"charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":rays, "path":path, "steps":steps, "timing":timing,
 		"life":life, "armed":armed, "distance":distance, "reach":limit,
 		"laser":laser, "speed":muzzle_speed, "pierce":int(gun.has("穿透")),

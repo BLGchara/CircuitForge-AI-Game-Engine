@@ -65,11 +65,17 @@ static func resolve(lab) -> void:
 		global_rule = lab.standby_world
 	var used := {}
 	var results := []
+	var checks := 0
 	for i in red:
+		if checks >= 320:
+			break
 		var a: Dictionary = lab.shots[i]
 		for j in blue:
 			if used.has(j):
 				continue
+			checks += 1
+			if checks >= 320:
+				break
 			var b: Dictionary = lab.shots[j]
 			if a.p.distance_squared_to(b.p)>410*410:
 				continue

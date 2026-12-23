@@ -7,7 +7,9 @@ extends RefCounted
 # - 红蓝融合后的紫光束完整继承下游剩余芯片，形成全链路模块联动。
 const Pattern = preload("res://scripts/pattern.gd")
 const Fusion = preload("res://scripts/fusion.gd")
-const MAX_PATHS := 48
+const MAX_PATHS := 24
+const MAX_SPLIT_DEPTH := 2
+const MAX_SEGMENTS := 640
 const TURN_RATE := 0.015
 const SEEK_CURVE_RATE := 0.038
 const SEEK_SWEEP_RATE := 7.5
@@ -27,6 +29,8 @@ var hp: Array
 var field: Rect2
 var obstacles: Array = []
 var branches := 0
+var segments_used := 0
+var condensed_splits := 0
 var cur_plan: Dictionary
 var next_branch_id := 0
 var raw_paths := []
@@ -35,6 +39,10 @@ var active_seek_keys := {}
 var claimed_targets := {}
 var step_dt := 1.0 / 60.0
 var is_full := false
+var seg_moved := 0.0
+var seg_hit_wall := false
+var seg_wall_axis := -1
+var seg_stopped := false
 
 func reset() -> void:
 	paths.clear()
@@ -48,6 +56,8 @@ func reset() -> void:
 	claimed_targets.clear()
 	stage_reached = 0
 	branches = 0
+	segments_used = 0
+	condensed_splits = 0
 
 static func chip_visual_kind(chip: Variant) -> String:
 	if chip is Dictionary:
@@ -87,6 +97,8 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 	stage_reached = 0
 	next_branch_id = 0
 	branches = 0
+	segments_used = 0
+	condensed_splits = 0
 	if not full and beam_time <= 0.000001:
 		seek_headings.clear()
 		return
@@ -124,6 +136,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 					"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
 					"branch_id": next_branch_id, "pair": pair_seq,
 					"root_key": "r%d:%d" % [root_idx, side], "seek_dir": Vector2.ZERO, "bounce_grace": 0.0,
+					"lock_idx": -1, "lock_seen": -1,
 					"gun_id": plan.get("model", -1), "module_id": plan.get("module_id", "")
 				}
 				follow(state, stages, 0)
@@ -142,6 +155,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 				"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
 				"branch_id": next_branch_id, "pair": 0,
 				"root_key": "r%d" % root_idx, "seek_dir": Vector2.ZERO, "bounce_grace": 0.0,
+				"lock_idx": -1, "lock_seen": -1,
 				"gun_id": plan.get("model", -1), "module_id": plan.get("module_id", "")
 			}
 			follow(state, stages, 0)
@@ -160,8 +174,11 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 			})
 
 func push_path(line: PackedVector2Array, times: PackedFloat32Array, state: Dictionary, scale: float, joint: bool, split: bool, growing: bool, node_kind := "", stage_idx := 0) -> void:
+	var bbox := Rect2(line[0], Vector2.ZERO)
+	for pt_v in line:
+		bbox = bbox.expand(pt_v)
 	raw_paths.append({
-		"points": line, "times": times, "scale": scale, "joint": joint,
+		"points": line, "times": times, "bbox": bbox, "scale": scale, "joint": joint,
 		"split": split, "fused": false, "node_kind": node_kind, "node_dir": state.dir,
 		"depth": state.depth, "hue": state.hue, "tone": state.tone, "star": state.star,
 		"growing": growing, "branch_id": state.branch_id, "pair": state.pair,
@@ -183,21 +200,26 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 		var head_speed: float = maxf(20.0, seg_speed * HEAD_SCALE * minf(state.speed_mult * seek_boost, MAX_SPEED_MULT))
 		var reached_end := true
 		while distance > 0.0001:
+			if segments_used >= MAX_SEGMENTS:
+				reached_end = false
+				break
 			if not is_inf(state.time_left) and state.time_left <= 0.000001:
 				reached_end = false
 				growing = true
 				break
 			var budget_dist: float = distance if is_inf(state.time_left) else float(state.time_left) * head_speed
 			var allowed: float = minf(distance, budget_dist)
-			var step: float = minf(8.0, allowed) if state.seek else allowed
+			var seek_step := 22.0 if branches > 8 else 14.0
+			var step: float = minf(seek_step, allowed) if state.seek else allowed
 			if step <= 0.00001:
 				reached_end = false
 				growing = true
 				break
+			segments_used += 1
 			if state.seek and float(state.bounce_grace) <= 0.0:
 				bend(state, step)
-			var res := segment(state, step, head_speed)
-			var moved: float = res.moved
+			segment(state, step, head_speed)
+			var moved: float = seg_moved
 			if float(state.bounce_grace) > 0.0:
 				state.bounce_grace = maxf(0.0, float(state.bounce_grace) - moved)
 			var dt_used := moved / head_speed
@@ -207,16 +229,16 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			line.append(state.p)
 			times.append(state.elapsed)
 			distance -= moved
-			if res.hit_wall and state.bounces > 0:
+			if seg_hit_wall and state.bounces > 0:
 				state.bounces -= 1
 				reflections.append({"p": state.p, "tone": state.tone})
-				var axis: int = res.wall_axis
+				var axis: int = seg_wall_axis
 				state.dir[axis] *= -1.0
 				state.seek_dir = state.dir
 				state.bounce_grace = 28.0
 				state.p[axis] = clampf(state.p[axis] + signf(state.dir[axis]) * 1.5, field.position[axis] + 0.5, field.end[axis] - 0.5)
 				continue
-			if res.stopped:
+			if seg_stopped:
 				reached_end = false
 				break
 			if not is_inf(state.time_left) and state.time_left <= 0.000001 and distance > 0.0001:
@@ -237,8 +259,15 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			if op.op == "turn":
 				state.dir = state.dir.rotated(deg_to_rad(op.degrees))
 			elif op.op == "split":
+				var cnt: int = int(op.count)
 				state.scale *= op.ratio
-				fork(state, stages, i, Pattern.offsets(int(op.count), op.angle))
+				if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= MAX_PATHS:
+					# 原地过载合束：免除递归与路径切分，直接浓缩能量并增粗主束
+					condensed_splits += maxi(0, cnt - 1)
+					state.scale = float(state.scale) * float(cnt)
+					scale = state.scale
+					continue
+				fork(state, stages, i, Pattern.offsets(cnt, op.angle))
 				return
 			scale = state.scale
 			continue
@@ -250,6 +279,11 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			"重弹": state.scale *= 1.20
 			"分裂", "分裂Ⅱ":
 				state.scale *= (7.0 if stage.chip == "分裂Ⅱ" else 6.0) / 15.0
+				if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= MAX_PATHS:
+					condensed_splits += 2
+					state.scale = float(state.scale) * 3.0
+					scale = state.scale
+					continue
 				fork(state, stages, i, [0.0, -0.25, 0.25])
 				return
 		scale = state.scale
@@ -259,23 +293,34 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 		tips.append({"p": state.p, "scale": scale, "complete": not growing})
 
 func fork(state: Dictionary, stages: Array, i: int, angles: Array) -> void:
-	# 中心续行支路保持当前推进速度；向两侧分叉的新射线以 1.3× 速度高速射出。
+	# 性能与玩法双控：超过分叉深度上限或场地分支预算时，触发「过载合束」——
+	# 不再生成卡顿的多余细光束，而是把被截断分支的能量浓缩叠加回现有分支！
 	var ordered := angles.duplicate()
 	ordered.sort_custom(func(a, b): return absf(a) < absf(b))
 	var direction: Vector2 = state.dir
 	var base_mult: float = state.speed_mult
 	var base_depth: int = state.depth
-	var extra_allowed := mini(ordered.size() - 1, MAX_PATHS - branches)
+	var want_extra: int = ordered.size() - 1
+	var extra_allowed: int = 0 if base_depth >= MAX_SPLIT_DEPTH else mini(want_extra, MAX_PATHS - branches)
+	var skipped: int = want_extra - extra_allowed
+	var condense_mult := 1.0
+	if skipped > 0:
+		condensed_splits += skipped
+		condense_mult = float(ordered.size()) / float(1 + extra_allowed)
 	branches += extra_allowed
 	var total := 1 + extra_allowed
 	for k in total:
 		var ang: float = ordered[k]
-		var child: Dictionary = state.duplicate(true)
-		child.depth = base_depth + 1
+		var child: Dictionary = state.duplicate(false)
+		child.seen = state.seen.duplicate()
+		child.depth = base_depth if (skipped > 0 and extra_allowed == 0) else base_depth + 1
+		child.scale = float(child.scale) * condense_mult
 		child.hue = signf(ang)
 		child.dir = direction.rotated(ang)
 		child.root_key = "%s/%d:%d" % [state.root_key, i, k]
 		child.seek_dir = Vector2.ZERO
+		child.lock_idx = -1
+		child.lock_seen = -1
 		if absf(ang) >= 0.001:
 			child.speed_mult = minf(base_mult * SPLIT_SPEED_MULT, MAX_SPEED_MULT)
 		if k > 0:
@@ -290,36 +335,47 @@ func has_line_of_sight(from_p: Vector2, to_p: Vector2) -> bool:
 	var dist := delta.length()
 	if dist <= 1.0:
 		return true
-	var dir := delta / dist
+	var inv_d := 1.0 / dist
+	var dx := delta.x * inv_d
+	var dy := delta.y * inv_d
+	var minx := minf(from_p.x, to_p.x)
+	var maxx := maxf(from_p.x, to_p.x)
+	var miny := minf(from_p.y, to_p.y)
+	var maxy := maxf(from_p.y, to_p.y)
 	for block in obstacles:
-		if ray_rect(from_p, dir, block, dist).hit:
+		var rect: Rect2 = block
+		if maxx < rect.position.x or minx > rect.end.x or maxy < rect.position.y or miny > rect.end.y:
+			continue
+		if ray_rect_dist(from_p.x, from_p.y, dx, dy, rect, dist) >= 0.0:
 			return false
 	return true
 
-# 智能分靶 + 视线优先 + 连续高速扫射：
-# - 优先锁定未被兄弟分支认领、且未被掩体遮挡的目标（分裂→索敌三束自动分锁三靶！）
-# - 按 SEEK_SWEEP_RATE 连续角速度快速扫向目标，绝不出现一帧瞬移。
+# 智能分靶 + 视线优先 + 单分支缓存目标（每条分支每帧只选靶一次，消除逐段 O(N*M) 重复开销）：
 func bend(state: Dictionary, step: float) -> void:
-	var best_idx := -1
-	var best_score := INF
-	var is_multi := (branches > 1)
-	for i in targets.size():
-		if hp[i] <= 0 or i in state.seen:
-			continue
-		var delta: Vector2 = targets[i] - state.p
-		var dist := delta.length()
-		var score := dist
-		if not has_line_of_sight(state.p, targets[i]):
-			score += 420.0
-		if is_multi:
-			var claims: int = int(claimed_targets.get(i, 0))
-			score += float(claims) * 260.0
-			# 偏向本分支出射扇区内的目标，让上下左右分叉更自然地分锁各自侧翼目标
-			var ang_pen: float = absf(state.dir.angle_to(delta.normalized()))
-			score += ang_pen * 85.0
-		if score < best_score:
-			best_score = score
-			best_idx = i
+	var best_idx: int = int(state.lock_idx)
+	var need_pick: bool = (best_idx < 0 or best_idx >= targets.size() or float(hp[best_idx]) <= 0.0 or best_idx in state.seen or int(state.lock_seen) != state.seen.size())
+	if need_pick:
+		best_idx = -1
+		var best_score := INF
+		var is_multi := (branches > 1)
+		for i in targets.size():
+			if hp[i] <= 0 or i in state.seen:
+				continue
+			var delta: Vector2 = targets[i] - state.p
+			var dist := delta.length()
+			var score := dist
+			if not has_line_of_sight(state.p, targets[i]):
+				score += 420.0
+			if is_multi:
+				var claims: int = int(claimed_targets.get(i, 0))
+				score += float(claims) * 260.0
+				var ang_pen: float = absf(state.dir.angle_to(delta.normalized()))
+				score += ang_pen * 85.0
+			if score < best_score:
+				best_score = score
+				best_idx = i
+		state.lock_idx = best_idx
+		state.lock_seen = state.seen.size()
 	if best_idx < 0:
 		return
 	var desired: Vector2 = (targets[best_idx] - state.p).normalized()
@@ -344,85 +400,180 @@ func bend(state: Dictionary, step: float) -> void:
 	var angle: float = state.dir.angle_to(goal_dir)
 	state.dir = state.dir.rotated(clampf(angle, -step * SEEK_CURVE_RATE, step * SEEK_CURVE_RATE))
 
-# 通过射线和圆形靶的入射点排序。剩余穿透数沿途继承，同一支不会重复命中同一靶。
-func segment(state: Dictionary, distance: float, head_speed: float) -> Dictionary:
+# 零分配热路径：射线求交场地边框、障碍物与圆形靶（避免每段反复分配 Dictionary/Array）。
+func segment(state: Dictionary, distance: float, head_speed: float) -> void:
 	var p: Vector2 = state.p
 	var dir: Vector2 = state.dir
+	var px: float = p.x
+	var py: float = p.y
+	var dx: float = dir.x
+	var dy: float = dir.y
 	var end_at := distance
 	var wall_axis := -1
-	for axis in 2:
-		if absf(dir[axis]) > 0.00001:
-			var edge := field.end[axis] if dir[axis] > 0 else field.position[axis]
-			var d_wall := maxf(0.0, (edge - p[axis]) / dir[axis])
-			if d_wall < end_at:
-				end_at = d_wall
-				wall_axis = axis
-	for block in obstacles:
-		var rect: Rect2 = block
-		var hit_ob := ray_rect(p, dir, rect, end_at)
-		if hit_ob.hit and hit_ob.dist < end_at:
-			end_at = hit_ob.dist
-			wall_axis = hit_ob.axis
-	var entries := []
-	for j in targets.size():
-		if hp[j] <= 0 or j in state.seen:
+	if absf(dx) > 0.00001:
+		var edge_x: float = field.end.x if dx > 0.0 else field.position.x
+		var dw_x := maxf(0.0, (edge_x - px) / dx)
+		if dw_x < end_at:
+			end_at = dw_x
+			wall_axis = 0
+	if absf(dy) > 0.00001:
+		var edge_y: float = field.end.y if dy > 0.0 else field.position.y
+		var dw_y := maxf(0.0, (edge_y - py) / dy)
+		if dw_y < end_at:
+			end_at = dw_y
+			wall_axis = 1
+	if not obstacles.is_empty():
+		var ex := px + dx * end_at
+		var ey := py + dy * end_at
+		var minx := minf(px, ex)
+		var maxx := maxf(px, ex)
+		var miny := minf(py, ey)
+		var maxy := maxf(py, ey)
+		for block in obstacles:
+			var rect: Rect2 = block
+			if maxx < rect.position.x or minx > rect.end.x or maxy < rect.position.y or miny > rect.end.y:
+				continue
+			var tmin := 0.0
+			var tmax := end_at
+			var hit_axis := -1
+			var miss := false
+			if absf(dx) < 0.00001:
+				if px < rect.position.x or px > rect.end.x:
+					miss = true
+			else:
+				var invx := 1.0 / dx
+				var t1 := (rect.position.x - px) * invx
+				var t2 := (rect.end.x - px) * invx
+				if t1 > t2:
+					var tmp := t1; t1 = t2; t2 = tmp
+				if t1 > tmin:
+					tmin = t1; hit_axis = 0
+				tmax = minf(tmax, t2)
+				if tmin > tmax:
+					miss = true
+			if not miss:
+				if absf(dy) < 0.00001:
+					if py < rect.position.y or py > rect.end.y:
+						miss = true
+				else:
+					var invy := 1.0 / dy
+					var ty1 := (rect.position.y - py) * invy
+					var ty2 := (rect.end.y - py) * invy
+					if ty1 > ty2:
+						var tmp2 := ty1; ty1 = ty2; ty2 = tmp2
+					if ty1 > tmin:
+						tmin = ty1; hit_axis = 1
+					tmax = minf(tmax, ty2)
+					if tmin > tmax:
+						miss = true
+			if not miss and hit_axis >= 0 and tmin < end_at:
+				end_at = tmin
+				wall_axis = hit_axis
+	var hit_count := 0
+	var first_at := 0.0
+	var first_j := -1
+	var entries: Array = []
+	var t_count: int = targets.size()
+	var seen_arr: Array = state.seen
+	for j in t_count:
+		if float(hp[j]) <= 0.0 or j in seen_arr:
 			continue
-		var delta: Vector2 = targets[j] - p
-		var along := delta.dot(dir)
-		var disc := 576.0 - delta.length_squared() + along * along
-		if disc < 0 or along + sqrt(disc) < 0:
+		var tp: Vector2 = targets[j]
+		var rx := tp.x - px
+		var ry := tp.y - py
+		var along := rx * dx + ry * dy
+		if along < -24.0 or along > end_at + 24.0:
 			continue
-		var at := maxf(0.0, along - sqrt(disc))
+		var disc := 576.0 - (rx * rx + ry * ry) + along * along
+		if disc < 0.0:
+			continue
+		var sd := sqrt(disc)
+		if along + sd < 0.0:
+			continue
+		var at := maxf(0.0, along - sd)
 		if at <= end_at:
-			entries.append(Vector2(at, j))
-	entries.sort()
+			if hit_count == 0:
+				first_at = at
+				first_j = j
+			elif hit_count == 1:
+				entries = [Vector2(first_at, first_j), Vector2(at, j)]
+			else:
+				entries.append(Vector2(at, j))
+			hit_count += 1
 	var hit_stopped := false
-	for entry in entries:
-		var j := int(entry.y)
-		var pt: Vector2 = p + dir * entry.x
+	var inv_spd := 1.0 / maxf(20.0, head_speed)
+	if hit_count == 1:
+		var pt := Vector2(px + dx * first_at, py + dy * first_at)
 		contacts.append({
-			"target": j, "point": pt, "dir": dir, "scale": state.scale,
-			"branch_id": state.branch_id, "time": state.elapsed + entry.x / maxf(20.0, head_speed)
+			"target": first_j, "point": pt, "dir": dir, "scale": state.scale,
+			"branch_id": state.branch_id, "time": state.elapsed + first_at * inv_spd
 		})
-		state.seen.append(j)
+		seen_arr.append(first_j)
 		state.left -= 1
 		if state.left == 0:
-			end_at = entry.x
+			end_at = first_at
 			wall_axis = -1
 			hit_stopped = true
-			break
-	state.p = p + dir * end_at
+	elif hit_count > 1:
+		entries.sort()
+		for entry in entries:
+			var j := int(entry.y)
+			var ex_at: float = entry.x
+			var pt := Vector2(px + dx * ex_at, py + dy * ex_at)
+			contacts.append({
+				"target": j, "point": pt, "dir": dir, "scale": state.scale,
+				"branch_id": state.branch_id, "time": state.elapsed + ex_at * inv_spd
+			})
+			seen_arr.append(j)
+			state.left -= 1
+			if state.left == 0:
+				end_at = ex_at
+				wall_axis = -1
+				hit_stopped = true
+				break
+	state.p = Vector2(px + dx * end_at, py + dy * end_at)
 	var hit_wall := (wall_axis >= 0 and not hit_stopped)
 	if hit_wall and state.bounces <= 0:
 		state.left = 0
 		hit_stopped = true
-	return {"moved": end_at, "hit_wall": hit_wall, "wall_axis": wall_axis, "stopped": hit_stopped}
+	seg_moved = end_at
+	seg_hit_wall = hit_wall
+	seg_wall_axis = wall_axis
+	seg_stopped = hit_stopped
 
-static func ray_rect(p: Vector2, dir: Vector2, rect: Rect2, max_d: float) -> Dictionary:
+static func ray_rect_dist(px: float, py: float, dx: float, dy: float, rect: Rect2, max_d: float) -> float:
 	var tmin := 0.0
 	var tmax := max_d
 	var hit_axis := -1
-	for axis in 2:
-		if absf(dir[axis]) < 0.00001:
-			if p[axis] < rect.position[axis] or p[axis] > rect.end[axis]:
-				return {"hit": false, "dist": max_d, "axis": -1}
-		else:
-			var inv := 1.0 / dir[axis]
-			var t1 := (rect.position[axis] - p[axis]) * inv
-			var t2 := (rect.end[axis] - p[axis]) * inv
-			if t1 > t2:
-				var tmp := t1
-				t1 = t2
-				t2 = tmp
-			if t1 > tmin:
-				tmin = t1
-				hit_axis = axis
-			tmax = minf(tmax, t2)
-			if tmin > tmax:
-				return {"hit": false, "dist": max_d, "axis": -1}
-	if hit_axis < 0:
-		return {"hit": false, "dist": max_d, "axis": -1}
-	return {"hit": true, "dist": tmin, "axis": hit_axis}
+	if absf(dx) < 0.00001:
+		if px < rect.position.x or px > rect.end.x:
+			return -1.0
+	else:
+		var invx := 1.0 / dx
+		var t1 := (rect.position.x - px) * invx
+		var t2 := (rect.end.x - px) * invx
+		if t1 > t2:
+			var tmp := t1; t1 = t2; t2 = tmp
+		if t1 > tmin:
+			tmin = t1; hit_axis = 0
+		tmax = minf(tmax, t2)
+		if tmin > tmax:
+			return -1.0
+	if absf(dy) < 0.00001:
+		if py < rect.position.y or py > rect.end.y:
+			return -1.0
+	else:
+		var invy := 1.0 / dy
+		var ty1 := (rect.position.y - py) * invy
+		var ty2 := (rect.end.y - py) * invy
+		if ty1 > ty2:
+			var tmp2 := ty1; ty1 = ty2; ty2 = tmp2
+		if ty1 > tmin:
+			tmin = ty1; hit_axis = 1
+		tmax = minf(tmax, ty2)
+		if tmin > tmax:
+			return -1.0
+	return tmin if hit_axis >= 0 else -1.0
 
 static func seg_contact(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2, mode: String) -> Variant:
 	var cross = Geometry2D.segment_intersects_segment(a0, a1, b0, b1)
@@ -468,18 +619,36 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 	var rule: Dictionary = cur_plan.get("rule", {})
 	if rule.is_empty():
 		return
+	var red_idx: Array[int] = []
+	var blue_idx: Array[int] = []
+	var initial_count := raw_paths.size()
+	for idx in initial_count:
+		var rp: Dictionary = raw_paths[idx]
+		if rp.dropped:
+			continue
+		if rp.tone == "red":
+			red_idx.append(idx)
+		elif rp.tone == "blue":
+			blue_idx.append(idx)
+	if red_idx.is_empty() or blue_idx.is_empty():
+		return
 	var used_branches := {}
 	var spawned := []
-	var initial_count := raw_paths.size()
-	for i in initial_count:
+	var pair_checks := 0
+	for i in red_idx:
+		if pair_checks >= 600:
+			break
 		var ra: Dictionary = raw_paths[i]
-		if ra.dropped or ra.tone != "red" or used_branches.has(ra.branch_id):
+		if ra.dropped or used_branches.has(ra.branch_id):
 			continue
+		var ra_box: Rect2 = ra.bbox.grow(14.0)
 		var best_t := INF
 		var best := {}
-		for j in initial_count:
+		for j in blue_idx:
 			var rb: Dictionary = raw_paths[j]
-			if rb.dropped or rb.tone != "blue" or used_branches.has(rb.branch_id):
+			if rb.dropped or used_branches.has(rb.branch_id):
+				continue
+			if not ra_box.intersects(rb.bbox):
 				continue
 			if not Fusion.compatible(ra, rb, rule.scope):
 				continue
@@ -487,6 +656,9 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 				var a0: Vector2 = ra.points[sa]
 				var a1: Vector2 = ra.points[sa + 1]
 				for sb in range(rb.points.size() - 1):
+					pair_checks += 1
+					if pair_checks >= 600:
+						break
 					var b0: Vector2 = rb.points[sb]
 					var b1: Vector2 = rb.points[sb + 1]
 					var hit = seg_contact(a0, a1, b0, b1, rule.contact)
@@ -546,6 +718,7 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 			"speed_mult": 1.0, "time_left": rem_time, "elapsed": sp.t,
 			"branch_id": next_branch_id, "pair": 0,
 			"root_key": "fused:%d" % next_branch_id, "seek_dir": Vector2.ZERO, "bounce_grace": 0.0,
+			"lock_idx": -1, "lock_seen": -1,
 			"gun_id": cur_plan.get("model", -1), "module_id": cur_plan.get("module_id", "")
 		}
 		follow(pstate, fused_stages, 0)

@@ -93,11 +93,16 @@ func draw_layer_tabs() -> void:
 func draw_grid() -> void:
 	draw_layer_tabs()
 	Display.pill(self,Rect2(827,59,435,28),Color("0C1521"),Display.GRID)
+	var top_cond: bool = lab.plan.get("condensed", false)
+	var sep := " · " if top_cond else "  ·  "
 	if lab.plan.laser:
-		label(Vector2(839,78),"蓄能 %.1f s   ·   射程 %d → %d px   ·   初始 %d 束" % [lab.plan.charge,roundi(lab.plan.base_reach),roundi(lab.plan.reach),lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1)],14,MINT)
+		label(Vector2(839,78),"蓄能 %.1fs%s射程 %d→%dpx%s初始 %d 束" % [lab.plan.charge,sep,roundi(lab.plan.base_reach),roundi(lab.plan.reach),sep,lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1)],13,MINT)
 	else:
-		label(Vector2(839,78),"出膛 %d 发   ·   形变 %.1f s   ·   寿命 %.1f s   ·   射程 %d px" % [
-		lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1),lab.board.INTERVAL,lab.plan.life,roundi(lab.plan.reach)],14,MINT)
+		label(Vector2(839,78),"出膛 %d 发%s形变 %.1fs%s寿命 %.1fs%s射程 %dpx" % [
+		lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1),sep,lab.board.INTERVAL,sep,lab.plan.life,sep,roundi(lab.plan.reach)],13,MINT)
+	if top_cond:
+		Display.pill(self, Rect2(1176, 62, 82, 22), Color(GOLD, 0.16), Color(GOLD, 0.78))
+		label(Vector2(1176, 77), "⚡ 过载合束", 11, GOLD, 82)
 	Display.rounded_box(self,Rect2(827,97,435,241),DARK,Display.BORDER,8,1.2,true)
 	var board = lab.board
 	for i in 12:
@@ -375,10 +380,13 @@ func _draw() -> void:
 		hint = "电力过载，暂停开火。请卸下组件或按 P。"
 	label(Vector2(842,658),hint,14,TEXT if lab.board.can_fire() else GOLD)
 	var footer := "光头沿回路实时推进，分裂支路 1.3× 速射。" if lab.plan.laser else "悬停按 X 快拆。右键旋转，金色属性常驻。"
+	var is_condensed: bool = lab.plan.get("condensed", false)
 	if not res_list.is_empty():
-		footer = "已激活共振：" + String(res_list[0].name) + "（" + String(res_list[0].short) + "）"
+		footer = "已激活共振：" + String(res_list[0].name) + "（" + String(res_list[0].short) + "）" + (" · ⚡超额合束" if is_condensed else "")
+	elif is_condensed:
+		footer = "⚡ 超过 2 层/分支上限时自动合束增伤，稳帧不亏输出。"
 	elif lab.inside:
 		footer = "枪口从左到右执行。悬停按 X 快拆。"
 	elif lab.plan.idle>0:
 		footer = "%d 枚芯片离线。检查箭头与空槽。" % lab.plan.idle
-	label(Vector2(842,686),footer,13,DIM)
+	label(Vector2(842,686),footer,13,GOLD if is_condensed and res_list.is_empty() else DIM)
