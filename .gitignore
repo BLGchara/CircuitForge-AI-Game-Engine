@@ -1,0 +1,22 @@
+# Godot engine binaries & archives (too large for Git / GitHub)
+Godot_v4.8-stable_win64.exe/
+Godot_v4.8-stable_win64.exe.zip
+*.exe
+*.zip
+
+# Godot cache & builds
+chara/.godot/
+chara/build/
+
+# Python / CircuitForge dependencies & caches
+CircuitForge/vendor/
+**/__pycache__/
+*.pyc
+.env
+
+# OS & Office temp files
+Thumbs.db
+.DS_Store
+*.tmp
+~$*
+**/~$*
