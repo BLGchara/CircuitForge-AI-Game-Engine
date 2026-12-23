@@ -115,13 +115,14 @@ static func target(c:CanvasItem, p:Vector2, r:float, hp:float, flash:=false, t:=
 	if ratio > 0.02:
 		c.draw_rect(Rect2(fill.end.x - 1.5, fill.position.y, 1.5, fill.size.y), Color(1, 1, 1, 0.75))
 
-static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float, origin:=Vector2.ZERO, zoom:=1.0) -> void:
-	if paths.is_empty():
+static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float, origin:=Vector2.ZERO, zoom:=1.0, alpha:=1.0, reflections:Array=[]) -> void:
+	if paths.is_empty() or alpha <= 0.01:
 		return
 	var Pattern = preload("res://scripts/pattern.gd")
 	var Fusion = preload("res://scripts/fusion.gd")
 	var transform := Transform2D(0, Vector2(zoom, zoom), 0, origin)
 	var joints := []
+	var mod_nodes := []
 	var fused_nodes := []
 	var ends := []
 	for path in paths:
@@ -137,23 +138,27 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 			col = GOLD
 		elif path.depth > 0:
 			col = BLUE if path.hue < 0 else (IRIS if path.hue > 0 else CYAN)
-		var w := clampf(width * sqrt(path.scale) * pow(0.85, path.depth) * minf(zoom, 1.05), 1.2, 14.0)
-		c.draw_polyline(pts, Color(col, 0.06), w * 4.2, true)
-		c.draw_polyline(pts, Color(col, 0.16), w * 2.2, true)
-		c.draw_polyline(pts, Color(col, 0.86), w, true)
-		c.draw_polyline(pts, Color("F6FFFF"), maxf(1.2, w * 0.38), true)
-		var travel := fposmod(t * 210.0 + path.hue * 29.0, 84.0)
-		for j in range(1, pts.size()):
-			var dist := pts[j - 1].distance_to(pts[j])
-			while travel < dist:
-				var dot := pts[j - 1].lerp(pts[j], travel / dist)
-				c.draw_circle(dot, w * 0.52, Color(1, 1, 1, 0.8))
-				travel += 84.0
-			travel -= dist
-		if path.get("fused", false):
+		var w := clampf(width * sqrt(path.scale) * pow(0.85, path.depth) * minf(zoom, 1.05), 1.2, 14.0) * (0.45 + 0.55 * alpha)
+		c.draw_polyline(pts, Color(col, 0.06 * alpha), w * 4.2, true)
+		c.draw_polyline(pts, Color(col, 0.16 * alpha), w * 2.2, true)
+		c.draw_polyline(pts, Color(col, 0.86 * alpha), w, true)
+		c.draw_polyline(pts, Color("F6FFFF", alpha), maxf(1.1, w * 0.38), true)
+		if alpha > 0.5:
+			var travel := fposmod(t * 210.0 + path.hue * 29.0, 84.0)
+			for j in range(1, pts.size()):
+				var dist := pts[j - 1].distance_to(pts[j])
+				while travel < dist:
+					var dot := pts[j - 1].lerp(pts[j], travel / dist)
+					c.draw_circle(dot, w * 0.52, Color(1, 1, 1, 0.8 * alpha))
+					travel += 84.0
+				travel -= dist
+		var nkind: String = path.get("node_kind", "")
+		if path.get("fused", false) or nkind == "fused":
 			fused_nodes.append(pts[-1])
-		elif path.split:
+		elif path.split or nkind == "split":
 			joints.append([pts[-1], is_star, col])
+		elif path.joint and nkind != "":
+			mod_nodes.append([pts[-1], nkind, path.get("node_dir", Vector2.RIGHT), col])
 		elif not path.joint:
 			ends.append([pts[-1], col, w, is_star, path.get("growing", false)])
 	for end in ends:
@@ -162,45 +167,79 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		var ew: float = end[2]
 		var estar: bool = end[3]
 		var growing: bool = end[4]
-		glow(c, ep, ew * (1.35 if growing else 0.95), ecol)
+		glow(c, ep, ew * (1.35 if growing else 0.95), Color(ecol, ecol.a * alpha))
 		if estar:
 			var sr := maxf(6.5, ew * 1.1)
-			c.draw_colored_polygon(Pattern.star_points(ep, sr, t * 3.2), GOLD)
-			c.draw_circle(ep, sr * 0.32, Color.WHITE)
+			c.draw_colored_polygon(Pattern.star_points(ep, sr, t * 3.2), Color(GOLD, alpha))
+			c.draw_circle(ep, sr * 0.32, Color(1, 1, 1, alpha))
 		else:
-			if growing:
-				c.draw_arc(ep, maxf(5.0, ew * 1.15), 0, TAU, 20, Color(TEXT, 0.72), 1.4, true)
-			c.draw_circle(ep, maxf(2.0, ew * (0.58 if growing else 0.42)), Color.WHITE)
+			if growing and alpha > 0.5:
+				c.draw_arc(ep, maxf(5.0, ew * 1.15), 0, TAU, 20, Color(TEXT, 0.72 * alpha), 1.4, true)
+			c.draw_circle(ep, maxf(2.0, ew * (0.58 if growing else 0.42)), Color(1, 1, 1, alpha))
+	# 模块作用节点可视化：偏折镜翼 / 加速环 / 重弹聚能环 / 索敌准环 / 中继点
+	for mn in mod_nodes:
+		var mp: Vector2 = mn[0]
+		var nk: String = mn[1]
+		var ndir: Vector2 = mn[2]
+		var mcol: Color = mn[3]
+		var perp := ndir.orthogonal()
+		if nk == "turn":
+			c.draw_line(mp - perp * 9.0, mp + perp * 9.0, Color(CYAN, 0.9 * alpha), 2.6, true)
+			c.draw_circle(mp, 3.2, Color(1, 1, 1, alpha))
+		elif nk == "speed_up":
+			for off in [-3.5, 2.5]:
+				var cp: Vector2 = mp + ndir * float(off)
+				c.draw_polyline(PackedVector2Array([cp - ndir * 5.0 + perp * 7.0, cp + ndir * 4.0, cp - ndir * 5.0 - perp * 7.0]), Color(BLUE, 0.9 * alpha), 1.8, true)
+		elif nk == "speed_down":
+			c.draw_arc(mp, 6.5, 0, TAU, 18, Color(DIM, 0.85 * alpha), 1.6, true)
+			c.draw_circle(mp, 2.6, Color(mcol, alpha))
+		elif nk == "heavy":
+			glow(c, mp, 9.0, Color(GOLD, alpha))
+			c.draw_arc(mp, 8.2, 0, TAU, 22, Color(GOLD, 0.9 * alpha), 2.4, true)
+			c.draw_circle(mp, 3.6, Color(HOT, alpha))
+		elif nk == "seek":
+			var sr := 8.0 + sin(t * 8.0) * 0.8
+			c.draw_arc(mp, sr, t * 2.5, t * 2.5 + 1.2, 12, Color(MINT, 0.9 * alpha), 1.8, true)
+			c.draw_arc(mp, sr, t * 2.5 + PI, t * 2.5 + PI + 1.2, 12, Color(MINT, 0.9 * alpha), 1.8, true)
+			c.draw_circle(mp, 2.8, Color(CYAN, alpha))
+		elif nk == "wait":
+			c.draw_arc(mp, 5.2, 0, TAU, 14, Color(DIM, 0.7 * alpha), 1.3, true)
 	for jdata in joints:
 		var p: Vector2 = jdata[0]
 		var jstar: bool = jdata[1]
 		var jcol: Color = GOLD if jstar else MINT
 		var r := 7.8 + sin(7.0 * t) * 0.85
-		glow(c, p, r * 1.75, jcol)
+		glow(c, p, r * 1.75, Color(jcol, alpha))
 		if jstar:
-			c.draw_colored_polygon(Pattern.star_points(p, r * 1.15, t * 2.5), GOLD)
-			c.draw_circle(p, 3.0, Color.WHITE)
+			c.draw_colored_polygon(Pattern.star_points(p, r * 1.15, t * 2.5), Color(GOLD, alpha))
+			c.draw_circle(p, 3.0, Color(1, 1, 1, alpha))
 		else:
 			var lens := PackedVector2Array([p + Vector2(-r, 0), p + Vector2(0, -r), p + Vector2(r, 0), p + Vector2(0, r), p + Vector2(-r, 0)])
-			c.draw_colored_polygon(lens.slice(0, 4), Color("164258"))
-			c.draw_polyline(lens, Color("ECFFFF"), 1.8, true)
-			c.draw_circle(p, 3.2, CYAN)
+			c.draw_colored_polygon(lens.slice(0, 4), Color("164258", alpha))
+			c.draw_polyline(lens, Color("ECFFFF", alpha), 1.8, true)
+			c.draw_circle(p, 3.2, Color(CYAN, alpha))
 		for j in 2:
-			c.draw_arc(p, r + 4.2, j * PI + t * 2.2, j * PI + t * 2.2 + 1.55, 18, Color(jcol, 0.85), 1.5, true)
+			c.draw_arc(p, r + 4.2, j * PI + t * 2.2, j * PI + t * 2.2 + 1.55, 18, Color(jcol, 0.85 * alpha), 1.5, true)
 	for fp in fused_nodes:
 		var r := 10.5 + sin(9.0 * t) * 1.2
-		glow(c, fp, r * 2.1, Fusion.COLORS.purple)
+		glow(c, fp, r * 2.1, Color(Fusion.COLORS.purple, alpha))
 		var crystal := PackedVector2Array([fp + Vector2(-r, 0), fp + Vector2(0, -r * 0.85), fp + Vector2(r, 0), fp + Vector2(0, r * 0.85), fp + Vector2(-r, 0)])
-		c.draw_colored_polygon(crystal.slice(0, 4), Color("3A1859"))
-		c.draw_polyline(crystal, Color("F3D6FF"), 2.0, true)
-		c.draw_circle(fp, 4.0, Color.WHITE)
+		c.draw_colored_polygon(crystal.slice(0, 4), Color("3A1859", alpha))
+		c.draw_polyline(crystal, Color("F3D6FF", alpha), 2.0, true)
+		c.draw_circle(fp, 4.0, Color(1, 1, 1, alpha))
 		for j in 3:
-			c.draw_arc(fp, r + 5.0, j * TAU / 3.0 + t * 3.0, j * TAU / 3.0 + t * 3.0 + 1.1, 16, Color(Fusion.COLORS.purple, 0.9), 1.8, true)
-	for hit in contacts:
-		var p: Vector2 = transform * hit.point
-		glow(c, p, 9.5, HOT)
-		for i in 6:
-			var f := fposmod(t * 4.5 + i * 0.37, 1.0)
-			var dir: Vector2 = -hit.dir.rotated((i - 2.5) * 0.52)
-			c.draw_line(p + dir * f * 10.0, p + dir * f * 23.0, Color(HOT, 1.0 - f), 1.8, true)
-		c.draw_circle(p, 3.8, Color.WHITE)
+			c.draw_arc(fp, r + 5.0, j * TAU / 3.0 + t * 3.0, j * TAU / 3.0 + t * 3.0 + 1.1, 16, Color(Fusion.COLORS.purple, 0.9 * alpha), 1.8, true)
+	for ref in reflections:
+		var rp: Vector2 = transform * ref.p
+		var rcol: Color = Fusion.COLORS.get(ref.get("tone", ""), CYAN)
+		glow(c, rp, 8.0, Color(rcol, alpha))
+		c.draw_arc(rp, 7.5, 0, TAU, 16, Color(1, 1, 1, 0.8 * alpha), 1.5, true)
+	if alpha > 0.5:
+		for hit in contacts:
+			var p: Vector2 = transform * hit.point
+			glow(c, p, 9.5, HOT)
+			for i in 6:
+				var f := fposmod(t * 4.5 + i * 0.37, 1.0)
+				var dir: Vector2 = -hit.dir.rotated((i - 2.5) * 0.52)
+				c.draw_line(p + dir * f * 10.0, p + dir * f * 23.0, Color(HOT, 1.0 - f), 1.8, true)
+			c.draw_circle(p, 3.8, Color.WHITE)

@@ -232,8 +232,8 @@ func draw_live_sandbox(c: Control) -> void:
 		var v := pt(burst.p)
 		if AREA.grow(-rad).has_point(v):
 			c.draw_circle(v, maxf(2.0, rad), Color(I.GOLD, 0.78 * burst.time / 0.25), false, 2.0, true)
-	# 激光光路
-	I.beam(c, sim.beam.paths, sim.beam.contacts, sim.beam_width, sim.beam_time, offset, zoom)
+	# 激光光路（含模块节点与反射火花）
+	I.beam(c, sim.beam.paths, sim.beam.contacts, sim.beam_width, sim.beam_time, offset, zoom, 1.0, sim.beam.reflections)
 	# 实体弹与星环
 	for b in sim.shots:
 		if not sim.FIELD.has_point(b.p):

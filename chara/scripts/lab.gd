@@ -22,6 +22,9 @@ var beam_width := 0.0
 var beam_power := 0.0
 var beam_orbit_wait := 0.0
 var beam_fused_logged := false
+var fade_paths := []
+var fade_width := 0.0
+var fade_t := 0.0
 var proc_wait := [0.0,0.0,0.0]
 var bursts := []
 var stored := {}
@@ -245,6 +248,8 @@ func reset_lab() -> void:
 	drop_timer = 0
 	stop_beam()
 	beam.reset()
+	fade_paths.clear()
+	fade_t = 0.0
 	fuel_used = 0
 	bursts.clear()
 	proc_wait.fill(0.0)
@@ -332,6 +337,10 @@ func advance_weapon(dt: float) -> void:
 	for j in proc_wait.size():
 		proc_wait[j] = maxf(0,proc_wait[j]-dt)
 	beam_orbit_wait = maxf(0.0,beam_orbit_wait-dt)
+	if fade_t > 0.0:
+		fade_t = maxf(0.0, fade_t - dt)
+		if fade_t <= 0.0:
+			fade_paths.clear()
 	for i in range(bursts.size()-1,-1,-1):
 		bursts[i].time -= dt
 		if bursts[i].time<=0:
@@ -359,11 +368,12 @@ func fire() -> void:
 		var direction := aim.rotated(ray.x)
 		if plan.tone=="dual":
 			pair_id += 1
+			var spread := 13.0 if plan.get("focused", false) else 26.0
 			for side in [-1,1]:
 				var spec: Dictionary = plan.duplicate()
 				spec.tone = "red" if side<0 else "blue"
 				spec.pair = pair_id
-				var muzzle: Vector2 = origin+direction.orthogonal()*side*26
+				var muzzle: Vector2 = origin+direction.orthogonal()*side*spread
 				if FIELD.has_point(muzzle):
 					var v: Vector2 = (direction*104-direction.orthogonal()*side*26).normalized()
 					launch(muzzle,v*plan.speed,spec,damage)
@@ -373,6 +383,10 @@ func fire() -> void:
 
 func stop_beam() -> void:
 	if beam_time>0:
+		if not simulation and not beam.paths.is_empty():
+			fade_paths = beam.paths.duplicate(true)
+			fade_width = beam_width
+			fade_t = 0.16
 		status = "激光已收束"
 		beam.reset()
 		beam_time = 0
@@ -411,7 +425,7 @@ func sustain_beam(dt: float) -> void:
 		if beam_ratio>=1.0 and proc_wait[j]<=0.000001:
 			proc_wait[j] = 0.45
 			hits += 1
-			on_hit(j,contact.dir,dps*contact.scale*0.45,plan.armed,plan.blast)
+			on_hit(j,contact.dir,dps*contact.scale*0.45,plan.armed,plan.blast,true)
 	var op: Dictionary = plan.orbit
 	if not op.is_empty() and beam_orbit_wait<=0.000001:
 		var ready_tips := []
@@ -442,7 +456,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"tone":spec.get("tone",""),"pair":spec.get("pair",0),"rule":spec.get("rule",{}),
 		"gun_id":spec.get("model",-1),"module_id":spec.get("module_id",""),"bounces":0,
 		"base_range":spec.get("reach",spec.get("distance",400.0)),"hit_wait":{},
-		"star":spec.get("star",false),"orbit":spec.get("orbit",{}),
+		"star":spec.get("star",false),"orbit":spec.get("orbit",{}),"shard":spec.get("shard",false),
 		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"armed":spec.get("armed",false),"blast":spec.get("blast",0),
 		"life":spec.get("life",Circuit.LIFETIME),"remaining":spec.get("distance",Circuit.SPEED*Circuit.LIFETIME),
 		"trail":[],"effect":0.0,"pierce":spec.get("pierce",0),"seen":[],"tracking":false})
@@ -510,15 +524,17 @@ func apply_damage(j: int, damage: float) -> void:
 		hp[j] = 0
 		defeat(j)
 
-func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int) -> void:
+func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, from_laser:=false) -> void:
 	if blast>0:
 		bursts.append({"p":targets[j],"time":0.25})
 		for i in targets.size():
 			if targets[i].distance_to(targets[j])<=BLAST_RADIUS:
 				apply_damage(i,damage*0.22*blast)
 	if armed:
+		var spd := Circuit.SPEED * (1.5 if from_laser else 1.0)
+		var shard_spec := {"shard": true} if from_laser else {}
 		for angle in [-0.85,0.0,0.85]:
-			launch(targets[j],direction.rotated(angle)*Circuit.SPEED,{},damage*0.40,j)
+			launch(targets[j],direction.rotated(angle)*spd,shard_spec,damage*0.40,j)
 
 func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bool, blast: int) -> void:
 	apply_damage(j,damage)
@@ -720,8 +736,16 @@ func _draw() -> void:
 			draw_line(mouse+dir*(r_aim-3),mouse+dir*(r_aim+4),Color(MINT,0.85),1.4,true)
 		draw_circle(mouse,1.8,PAPER)
 
-	# 光束、爆炸波、命中涟漪、掉落物
-	Display.beam(self,beam.paths,beam.contacts,beam_width,beam_time)
+	# 光束、收束余辉、枪口聚能发射环、爆炸波、命中涟漪、掉落物
+	if fade_t > 0.0 and not fade_paths.is_empty():
+		Display.beam(self,fade_paths,[],fade_width,elapsed,Vector2.ZERO,1.0,fade_t/0.16)
+	Display.beam(self,beam.paths,beam.contacts,beam_width,beam_time,Vector2.ZERO,1.0,1.0,beam.reflections)
+	if beam_time > 0.0:
+		var emit_p: Vector2 = pilot + aim * 26.0
+		var er: float = lerpf(4.5, 11.5, beam_ratio)
+		Display.glow(self, emit_p, er * 1.4, Display.CYAN if plan.tone == "" else Fusion.COLORS.get(plan.tone, Display.CYAN))
+		draw_arc(emit_p, er, elapsed * 5.0, elapsed * 5.0 + PI * 1.4, 20, Color("F0FFFF", 0.85), 1.6, true)
+		draw_circle(emit_p, er * 0.4, Color.WHITE)
 	for burst in bursts:
 		var t: float = burst.time/0.25
 		draw_circle(burst.p,BLAST_RADIUS,Color(GOLD,t*0.14))
@@ -750,7 +774,9 @@ func _draw() -> void:
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue
 		var color := GOLD if b.source>=0 or b.armed else MINT
-		if b.v.length()>Circuit.SPEED+1:
+		if b.get("shard", false):
+			color = Display.CYAN
+		elif b.v.length()>Circuit.SPEED+1:
 			color = Display.BLUE
 		if b.star:
 			color = GOLD

@@ -401,7 +401,7 @@ func compile_plan() -> Dictionary:
 	var dps: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * 2.0 * (1.20 if rapid_mode else (0.92 if heavy_mode else 1.0)) * ray_scale
 	var resonances := detect_resonances(steps, laser, blast, armed)
 	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"stages":stages,"base_reach":base_reach,
-		"resonances":resonances,"ray_scale":ray_scale,
+		"resonances":resonances,"ray_scale":ray_scale,"focused":gun.has("收束"),
 		"charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":rays, "path":path, "steps":steps, "timing":timing,
 		"life":life, "armed":armed, "distance":distance, "reach":limit,
 		"laser":laser, "speed":muzzle_speed, "pierce":int(gun.has("穿透")),

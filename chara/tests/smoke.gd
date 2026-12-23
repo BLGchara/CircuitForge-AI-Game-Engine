@@ -403,11 +403,50 @@ func test_beam() -> void:
 	hold_beam(71)
 	check(lab.hp[1]==75 and lab.shots.is_empty(),"预热不触发爆炸和命散")
 	hold_beam(1)
-	check(lab.shots.size()==3 and is_equal_approx(lab.hp[1],72.03) and lab.hp[2]==75,"满蓄触发邻近溅射和命散")
+	check(lab.shots.size()==3 and lab.shots[0].shard and is_equal_approx(lab.shots[0].v.length(),300.0) and is_equal_approx(lab.hp[1],72.03) and lab.hp[2]==75,"满蓄触发邻近溅射和高速光碎命散")
 	hold_beam(26)
 	check(lab.shots.size()==3,"命中效果限频")
 	hold_beam(1)
 	check(lab.shots.size()==6,"0.45 秒再触发")
+	# 激光多分支智能分靶：分裂 → 索敌 自动将三支光束分配给三个不同目标
+	plain_laser()
+	lab.board.equip(false,1,"分裂")
+	lab.board.equip(false,2,"索敌")
+	lab.modify("play")
+	lab.targets = [Vector2(420,255),Vector2(435,361),Vector2(420,467)]
+	hold_beam(72)
+	check(lab.hp[0]<75 and lab.hp[1]<75 and lab.hp[2]<75,"分裂→索敌三支光束智能分锁三个目标")
+	# 激光模块节点标记校验（偏折/加速/重弹）
+	plain_laser()
+	lab.board.equip(false,1,"偏折")
+	lab.board.equip(false,2,"加速")
+	lab.board.equip(false,3,"重弹")
+	lab.modify("play")
+	hold_beam(72)
+	var kinds := []
+	for pth in lab.beam.paths:
+		if pth.node_kind != "":
+			kinds.append(pth.node_kind)
+	check("turn" in kinds and "speed_up" in kinds and "heavy" in kinds,"光束路径准确标记每个生效模块节点")
+	# 收束加速红蓝激光融合 + 紫光束继承下游分裂芯片（利用 wait 把分裂安排在融合之后）
+	plain_laser()
+	var fuse_spec := {"name":"紫光","watts":6,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.5,"range_scale":3},{"op":"wait"}]}
+	lab.board.install(1,fuse_spec)
+	lab.board.equip(false,2,"分裂")
+	lab.modify("play")
+	hold_beam(72)
+	var normal_fuse_t: float = lab.beam.fused_events[0].time if not lab.beam.fused_events.is_empty() else 99.0
+	lab.board.equip(true,0,"收束")
+	lab.modify("play")
+	lab.reset_lab()
+	hold_beam(72)
+	var focused_fuse_t: float = lab.beam.fused_events[0].time if not lab.beam.fused_events.is_empty() else 99.0
+	var purple_split := false
+	for pth in lab.beam.paths:
+		if pth.tone == "purple" and pth.split:
+			purple_split = true
+	check(focused_fuse_t < normal_fuse_t * 0.65,"收束缩窄红蓝光束间距，显著提前融合时刻")
+	check(purple_split,"融合先于分裂发生时，紫光束完整继承下游分裂芯片")
 	fresh()
 	lab.targets[1] = Vector2(548,294)
 	lab.strike(0,lab.targets[0],Vector2.RIGHT,15,false,1)
