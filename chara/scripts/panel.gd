@@ -64,21 +64,24 @@ func action_at(p: Vector2) -> String:
 func label(p: Vector2, s: String, sz: int, color: Color, w: float=-1) -> void:
 	draw_string(lab.font,p,s,HORIZONTAL_ALIGNMENT_CENTER if w>0 else HORIZONTAL_ALIGNMENT_LEFT,w,sz,color)
 
-func chip_rect(box: Rect2, accent: Color, selected: bool) -> void:
-	draw_rect(box,Color(accent,0.13 if selected else 0.045))
-	draw_rect(box,Color(accent,0.7 if selected else 0.3),false,1.2,true)
+func chip_rect(box: Rect2, accent: Color, selected: bool, radius:=6) -> void:
+	var fill := Color(accent,0.16 if selected else 0.055)
+	var border := Color(accent,0.82 if selected else 0.34)
+	Display.rounded_box(self,box,fill,border,radius,1.4 if selected else 1.0,selected)
 	if selected:
-		Display.brackets(self,box,accent,8,2.2)
+		Display.brackets(self,box,accent,8.0,2.2)
 
 func draw_grid() -> void:
-	label(Vector2(835,46),"弹道电路",23,TEXT)
-	label(Vector2(959,45),"04 × 03",14,DIM)
+	label(Vector2(835,44),"弹道电路",23,TEXT)
+	Display.pill(self,Rect2(944,24,66,24),Color("142334"),Display.BORDER)
+	label(Vector2(944,41),"04 × 03",13,DIM,66)
+	Display.pill(self,Rect2(827,59,435,28),Color("0C1521"),Display.GRID)
 	if lab.plan.laser:
-		label(Vector2(835,79),"蓄能 %.1f s    射程 %d → %d px    初始 %d 束" % [lab.plan.charge,roundi(lab.plan.base_reach),roundi(lab.plan.reach),lab.plan.rays.size()],16,MINT)
+		label(Vector2(839,78),"蓄能 %.1f s   ·   射程 %d → %d px   ·   初始 %d 束" % [lab.plan.charge,roundi(lab.plan.base_reach),roundi(lab.plan.reach),lab.plan.rays.size()],14,MINT)
 	else:
-		label(Vector2(835,79),"出膛 %d 发    形变 %.1f s    寿命 %.1f s    射程 %d px" % [
-		lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1),lab.board.INTERVAL,lab.plan.life,roundi(lab.plan.reach)],16,MINT)
-	draw_rect(Rect2(827,97,435,241),DARK)
+		label(Vector2(839,78),"出膛 %d 发   ·   形变 %.1f s   ·   寿命 %.1f s   ·   射程 %d px" % [
+		lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1),lab.board.INTERVAL,lab.plan.life,roundi(lab.plan.reach)],14,MINT)
+	Display.rounded_box(self,Rect2(827,97,435,241),DARK,Display.BORDER,8,1.2,true)
 	var board = lab.board
 	for i in 12:
 		var p := cell(i)
@@ -86,38 +89,51 @@ func draw_grid() -> void:
 		if target>=0 and board.grid[target]!="":
 			var v := p.direction_to(cell(target))
 			var pad := Vector2(40,31)
+			var tail := p+v*pad
 			var head := cell(target)-v*pad
-			var col := MINT if i in lab.plan.path else LINE
-			draw_line(p+v*pad,head,Color(col,0.12),7,true)
-			draw_line(p+v*pad,head,col,2,true)
-			if i in lab.plan.path:
-				draw_circle((p+v*pad).lerp(head,fposmod(lab.elapsed*1.5,1.0)),2.5,TEXT)
-			draw_colored_polygon(PackedVector2Array([head,head-v*8+v.orthogonal()*4,head-v*8-v.orthogonal()*4]),col)
+			var active_link: bool = i in lab.plan.path
+			var col := MINT if active_link else Color("34495C")
+			draw_line(tail,head,Color(col,0.16 if active_link else 0.08),7.5,true)
+			draw_line(tail,head,col,2.2 if active_link else 1.5,true)
+			draw_circle(tail,2.6,col)
+			if active_link:
+				var pulse := tail.lerp(head,fposmod(lab.elapsed*1.6,1.0))
+				draw_circle(pulse,4.5,Color(Display.CYAN,0.28))
+				draw_circle(pulse,2.3,TEXT)
+			draw_colored_polygon(PackedVector2Array([head,head-v*8+v.orthogonal()*4.2,head-v*8-v.orthogonal()*4.2]),col)
 	for i in 12:
 		var p := cell(i)
+		var box := cell_box(i)
 		var kind: String = board.grid[i]
-		if kind==board.CUSTOM:
+		var is_custom: bool = (kind == board.CUSTOM)
+		if is_custom:
 			kind = board.design.name
 		var k: int = lab.plan.timing.get(i,-1)
 		var color := MINT if k>=0 else DIM
 		if i==0 or k==0:
 			color = GOLD
+		elif is_custom and k>=0:
+			color = Display.IRIS
 		if k>0 and lab.plan.laser and lab.beam_ratio>=1:
-			color = BLUE
+			color = Display.CYAN
 		elif k>0 and lab.shot_clock>=k*board.INTERVAL and lab.shot_clock<(k+1)*board.INTERVAL:
-			color = BLUE
+			color = Display.CYAN
 		var selected: bool = i==lab.selected
-		chip_rect(cell_box(i),MINT if selected and kind=="" else (color if kind!="" else Color("63768C")),selected)
+		chip_rect(box,MINT if selected and kind=="" else (color if kind!="" else Color("4E6378")),selected,6)
+		if kind!="" and i>0:
+			draw_rect(Rect2(box.position.x+8,box.position.y+2,box.size.x-16,2.2),Color(color,0.65 if k>=0 else 0.25))
 		if kind=="" and not selected:
-			label(p+Vector2(-40,7),"+",22,Color("556981"),80)
+			label(p+Vector2(-40,7),"+",21,Color("485C72"),80)
 			continue
 		if i==0:
-			label(p+Vector2(-40,-1),"枪械",17,color,80)
-			label(p+Vector2(-40,19),"Q  编辑",13,color,80)
+			label(p+Vector2(-40,-2),"枪械",17,color,80)
+			label(p+Vector2(-40,18),"Q  编辑",12,Color(GOLD,0.85),80)
 			continue
-		if board.upgraded(false,i) or (kind=="索敌" and lab.plan.laser):
+		var boosted: bool = board.upgraded(false,i) or (kind=="索敌" and lab.plan.laser)
+		if boosted:
 			kind += "Ⅱ"
-		label(p+Vector2(-40,-1),kind if kind!="" else "+",14 if kind.length()>=5 else 17,color,80)
+			draw_circle(box.position+Vector2(box.size.x-8,9),2.8,GOLD)
+		label(p+Vector2(-40,-1),kind if kind!="" else "+",14 if kind.length()>=5 else 17,color if kind!="" else MINT,80)
 		var sub := board.ARROW[board.dirs[i]] as String
 		if k>0:
 			if lab.plan.laser:
@@ -131,7 +147,7 @@ func draw_grid() -> void:
 			sub = ("满蓄 " if lab.plan.laser else "常驻 ")+sub
 		elif kind!="":
 			sub = "离线 "+sub
-		label(p+Vector2(-40,21),sub,14,color,80)
+		label(p+Vector2(-40,21),sub,13,Color(color,0.88),80)
 
 func core_box(i: int) -> Rect2:
 	return Rect2(128+190*i,454,178,67)
@@ -178,100 +194,123 @@ func sketch_gun(spec:Dictionary) -> void:
 
 func draw_sketch(spec:Dictionary) -> void:
 	sketch_gun(spec)
-	var z := minf(2.0,minf(482.0/maxf(bounds.size.x,1),141.0/maxf(bounds.size.y,1)))
-	var shift := Vector2(410,275)-bounds.get_center()*z
+	var vp := Rect2(124,196,570,152)
+	Display.grid(self,vp,28)
+	var z := minf(2.0,minf(472.0/maxf(bounds.size.x,1),128.0/maxf(bounds.size.y,1)))
+	var shift := Vector2(409,272)-bounds.get_center()*z
 	var p := Vector2(199,361)*z+shift
-	draw_line(Vector2(136,275),Vector2(686,275),Display.GRID)
 	if spec.laser:
 		Display.beam(self,paths,[],clampf(4.8/z,8,26),lab.elapsed,shift,z)
 		p.x -= 12
 	else:
 		for pair in sketch:
 			var col:Color = lab.Fusion.COLORS.get(pair[2],GOLD if spec.star else MINT)
-			draw_line(pair[0]*z+shift,pair[1]*z+shift,col,2.0,true)
+			draw_line(pair[0]*z+shift,pair[1]*z+shift,Color(col,0.22),5.0,true)
+			draw_line(pair[0]*z+shift,pair[1]*z+shift,col,2.1,true)
 			if pair[3]:
-				draw_circle(pair[1]*z+shift,3.5,col)
+				Display.glow(self,pair[1]*z+shift,4.0,col)
+				draw_circle(pair[1]*z+shift,3.2,TEXT)
+	Display.glow(self,p,7.0,MINT)
 	draw_colored_polygon(PackedVector2Array([p+Vector2(13,0),p+Vector2(-9,-8),p-Vector2(5,0),p+Vector2(-9,8)]),TEXT)
 
 func draw_specs() -> void:
 	var spec: Dictionary = lab.plan
-	draw_rect(Rect2(93,134,633,438),DARK)
-	draw_rect(Rect2(93,134,633,438),LINE,false,2)
-	label(Vector2(128,172),lab.Circuit.GUN_NAMES[lab.board.model]+("    /    满蓄光路" if spec.laser else "    /    出膛 0.6 秒"),20,TEXT)
-	label(Vector2(471,171),"无靶预览     1 / 2 切换武器",15,DIM)
-	draw_line(Vector2(128,188),Vector2(685,188),LINE)
+	var card := Rect2(93,134,633,438)
+	Display.rounded_box(self,card,Color("0B1420",0.98),Display.BORDER,10,1.5,true)
+	Display.brackets(self,card,Color(MINT,0.55),12.0,1.6)
+	label(Vector2(124,173),lab.Circuit.GUN_NAMES[lab.board.model]+("   /   满蓄光路" if spec.laser else "   /   出膛 0.6 秒"),20,TEXT)
+	Display.pill(self,Rect2(478,151,216,28),Color("122132"),Display.BORDER)
+	label(Vector2(478,170),"无靶预览   ·   1 / 2 切换",13,DIM,216)
 	draw_sketch(spec)
-	if spec.laser:
-		label(Vector2(128,380),"弹匣 %d 发    续航 %.1f s    装填 %.2f s    满蓄 %.1f 伤害/秒" % [spec.capacity,spec.capacity*lab.Circuit.SECONDS_PER_ROUND,spec.reload,spec.dps],17,TEXT)
-	else:
-		label(Vector2(128,380),"弹匣 %d 发      换弹 %.2f s      间隔 %.2f s      基础伤害 %d" % [spec.capacity,spec.reload,spec.interval,spec.damage],17,TEXT)
+	var kpis := [
+		["弹匣容量","%d 发" % spec.capacity,TEXT],
+		["续航 / 间隔","%.1f s" % (spec.capacity*lab.Circuit.SECONDS_PER_ROUND) if spec.laser else "%.2f s" % spec.interval,MINT],
+		["基础换弹","%.2f s" % spec.reload,GOLD],
+		["输出基准","%.1f /s" % spec.dps if spec.laser else "%d 基伤" % spec.damage,Display.CYAN]
+	]
+	for k in 4:
+		var tile := Rect2(124+k*145,358,136,44)
+		Display.rounded_box(self,tile,Color("101C2A"),Display.GRID,6,1.0,true)
+		label(tile.position+Vector2(10,17),kpis[k][0],12,DIM)
+		label(tile.position+Vector2(10,36),kpis[k][1],16,kpis[k][2])
 	var ammo_type := "光头 %d px/s" % (spec.speed*lab.Circuit.HEAD_SCALE) if spec.laser else "初速 %d px/s" % spec.speed
-	label(Vector2(128,409),"%s      齐射 ×%d      射程 %d px      %s" % [ammo_type,spec.rays.size()*(2 if spec.tone=="dual" else 1),roundi(spec.reach),"持续穿透" if spec.tone!="" else "穿透 %d 次" % spec.pierce],16,MINT)
-	label(Vector2(128,438),"电源核心    /    C 切换",16,GOLD)
+	label(Vector2(126,424),"%s   ·   齐射 ×%d   ·   射程 %d px   ·   %s" % [ammo_type,spec.rays.size()*(2 if spec.tone=="dual" else 1),roundi(spec.reach),"持续穿透" if spec.tone!="" else "穿透 %d 次" % spec.pierce],14,MINT)
+	label(Vector2(126,447),"电源核心   /   C 切换",14,GOLD)
 	for i in 3:
 		var box := core_box(i)
-		var c := MINT if lab.board.core==i else DIM
-		chip_rect(box,c,lab.board.core==i)
-		label(box.position+Vector2(0,27),"%s   %d W" % [lab.board.CORE_NAMES[i],lab.board.WATTS[i]],17,c,178)
-		label(box.position+Vector2(0,51),"基础换弹 %.1f s" % lab.board.RELOAD[i],14,TEXT,178)
+		var active: bool = lab.board.core==i
+		var c := MINT if active else DIM
+		chip_rect(box,c,active,7)
+		label(box.position+Vector2(0,25),"%s   %d W" % [lab.board.CORE_NAMES[i],lab.board.WATTS[i]],16,c,178)
+		label(box.position+Vector2(0,44),"基础换弹 %.1f s" % lab.board.RELOAD[i],13,TEXT,178)
+		var bar := Rect2(box.position+Vector2(18,54),Vector2(142,4))
+		draw_rect(bar,Display.GRID)
+		draw_rect(Rect2(bar.position,Vector2(bar.size.x*(lab.board.WATTS[i]/24.0),bar.size.y)),MINT if active else Color("486076"))
 
 func draw_gun() -> void:
 	draw_specs()
-	label(Vector2(835,46),"枪械改装",24,TEXT)
-	label(Vector2(1090,44),"IN    /    4 部位",15,DIM)
-	label(Vector2(835,79),"选择部位的空槽，再点下方模块安装",16,GOLD)
-	draw_rect(Rect2(827,93,435,237),DARK)
+	label(Vector2(835,44),"枪械改装",23,TEXT)
+	Display.pill(self,Rect2(1158,24,104,24),Color("142334"),Display.BORDER)
+	label(Vector2(1158,41),"IN  /  4 部位",13,DIM,104)
+	Display.pill(self,Rect2(827,59,435,28),Color("1B1810"),Color(GOLD,0.35))
+	label(Vector2(839,78),"选择部位的空槽，再点下方模块安装",14,GOLD)
+	Display.rounded_box(self,Rect2(827,93,435,237),DARK,Display.BORDER,8,1.2,true)
 	for i in 12:
 		var p := cell(i)
 		var part: String = lab.board.gun[i]
-		var c := GOLD if i==lab.selected_gun else (MINT if part!="" else DIM)
-		chip_rect(cell_box(i),c,i==lab.selected_gun)
+		var selected: bool = i==lab.selected_gun
+		var c := GOLD if selected else (MINT if part!="" else DIM)
+		chip_rect(cell_box(i),c,selected,6)
 		if i%3==0:
-			label(Vector2(842,p.y+6),lab.board.SECTIONS[i/3],17,TEXT)
+			label(Vector2(839,p.y+6),lab.board.SECTIONS[i/3],15,TEXT)
 		if part=="":
-			label(p+Vector2(-53,6),"+",20,c,106)
+			label(p+Vector2(-53,6),"+",19,c if selected else Color("485C72"),106)
 		else:
 			var level: bool = lab.board.upgraded(true,i)
-			label(p+Vector2(-53,0),part+("Ⅱ" if level else ""),16,c,106)
+			label(p+Vector2(-53,0),part+("Ⅱ" if level else ""),15,c,106)
 			var cost: int = lab.board.COST[part]+(lab.board.EXTRA[part] if level else 0)
-			label(p+Vector2(-53,18),"%d W" % cost,13,TEXT,106)
+			label(p+Vector2(-53,18),"%d W" % cost,12,TEXT,106)
 
 func _draw() -> void:
 	draw_rect(Rect2(808,0,472,720),Display.PANEL)
-	draw_rect(Rect2(808,0,2,720),LINE)
+	draw_line(Vector2(808,0),Vector2(808,720),Display.BORDER,1.6)
 	var hover := action_at(get_global_mouse_position())
 	if lab.inside:
 		draw_gun()
 	else:
 		draw_grid()
-	var title := "芯片库存      选中槽位后点击安装"
+	var title := "芯片库存   ·   选中槽位后点击安装"
 	if lab.inside:
-		title = lab.board.SECTIONS[lab.selected_gun/3]+"   /   同款限一枚，速射与慢射互斥"
-	label(Vector2(835,362),title,15,DIM)
+		title = lab.board.SECTIONS[lab.selected_gun/3]+"   ·   同款限一枚，速射与慢射互斥"
+	label(Vector2(835,361),title,14,DIM)
 	for i in parts().size():
 		var part: String = parts()[i]
 		var left: int = lab.board.available(part)
 		var box := shelf(i)
-		var color := MINT if left>0 else DIM
-		chip_rect(box,color,hover=="part:"+part)
-		label(box.position+Vector2(0,19),part+" ×"+str(left),15,color,box.size.x)
-		label(box.position+Vector2(0,38),"%d W" % lab.board.COST[part],13,DIM,box.size.x)
+		var color := MINT if left>0 else Color("54677A")
+		chip_rect(box,color,hover=="part:"+part,6)
+		if left>0:
+			draw_rect(Rect2(box.position.x+6,box.position.y+2,box.size.x-12,2.0),Color(MINT,0.5))
+		label(box.position+Vector2(0,20),part+" ×"+str(left),14,color,box.size.x)
+		label(box.position+Vector2(0,38),"%d W" % lab.board.COST[part],12,DIM if left>0 else Color("495A6B"),box.size.x)
 	var toggle := power_box()
 	var accent := GOLD if lab.board.unlimited else BLUE
-	chip_rect(toggle,accent,hover=="power")
-	label(toggle.position+Vector2(0,19),"P  电力",15,accent,toggle.size.x)
-	label(toggle.position+Vector2(0,38),"无限" if lab.board.unlimited else "限 %d W" % lab.board.limit(),13,TEXT,toggle.size.x)
+	chip_rect(toggle,accent,hover=="power",7)
+	label(toggle.position+Vector2(0,20),"P  电力",14,accent,toggle.size.x)
+	label(toggle.position+Vector2(0,38),"无限模式" if lab.board.unlimited else "限 %d W" % lab.board.limit(),12,TEXT,toggle.size.x)
 	if lab.inside:
-		label(Vector2(837,453),"按住左键持续照射，每 0.65 秒消耗 1 发。" if lab.plan.laser else "每次齐射消耗 %d 发。余弹不足时自动换弹。" % lab.plan.cost,15,DIM)
+		label(Vector2(837,453),"按住左键持续照射，每 0.65 秒消耗 1 发。" if lab.plan.laser else "每次齐射消耗 %d 发。余弹不足时自动换弹。" % lab.plan.cost,14,DIM)
 	var keys := actions()
 	for i in 4:
 		var key: String = keys.keys()[i]
 		var box := button(i)
-		chip_rect(box,BLUE if key!="play" else GOLD,hover==key)
-		label(box.position+Vector2(0,26),keys[key],16,TEXT,box.size.x)
-	draw_line(Vector2(836,588),Vector2(1246,588),LINE)
-	draw_rect(Rect2(827,631,430,71),DARK)
-	label(Vector2(836,618),"ECHO     本地提示",16,GOLD)
+		var bcol := GOLD if key=="play" else (MINT if key=="pause" and lab.editing else BLUE)
+		chip_rect(box,bcol,hover==key,7)
+		label(box.position+Vector2(0,26),keys[key],15,TEXT,box.size.x)
+	draw_line(Vector2(827,584),Vector2(1262,584),Display.GRID,1.2)
+	Display.rounded_box(self,Rect2(827,631,435,73),DARK,Display.BORDER,8,1.2,true)
+	draw_circle(Vector2(839,612),4.0,GOLD if lab.board.can_fire() else Display.RED)
+	label(Vector2(850,618),"ECHO   ·   本地诊断",15,GOLD)
 	var part: String = lab.board.gun[lab.selected_gun] if lab.inside else lab.board.grid[lab.selected]
 	var up := "U   升降级"
 	var can_boost: bool = lab.board.EXTRA.has(part)
@@ -281,11 +320,11 @@ func _draw() -> void:
 	if can_boost:
 		var plus: int = lab.board.EXTRA[part]
 		up = ("U   降级  −%d W" if lab.board.upgraded(lab.inside,lab.selected_gun if lab.inside else lab.selected) else "U   升级  +%d W") % plus
-	chip_rect(upgrade_box(),GOLD if can_boost else DIM,hover=="upgrade")
-	label(upgrade_box().position+Vector2(0,24),up,15,TEXT,196)
+	chip_rect(upgrade_box(),GOLD if can_boost else Color("56687A"),hover=="upgrade",7)
+	label(upgrade_box().position+Vector2(0,24),up,14,TEXT if can_boost else DIM,196)
 	var hint: String = lab.tip if lab.tip!="" else lab.board.HELP.get(part,"选中空槽后，从库存安装一枚芯片。")
 	if part==lab.board.CUSTOM:
-		hint = "试制件  %s    %d W    %d 个动作" % [lab.board.design.name,lab.board.design.watts,lab.board.design.steps.size()]
+		hint = "试制件 %s  ·  %d W  ·  %d 个动作" % [lab.board.design.name,lab.board.design.watts,lab.board.design.steps.size()]
 	if hover.begins_with("part:"):
 		hint = lab.board.HELP[hover.get_slice(":",1)]
 		if lab.board.reason!="":
@@ -296,10 +335,10 @@ func _draw() -> void:
 		hint = "切换电力上限。两层已安装模块共同耗电。"
 	if not lab.board.can_fire():
 		hint = "电力过载，暂停开火。请卸下组件或按 P。"
-	label(Vector2(840,657),hint,15,TEXT if lab.board.can_fire() else GOLD)
+	label(Vector2(842,658),hint,14,TEXT if lab.board.can_fire() else GOLD)
 	var footer := "按住左键蓄能。百分比标明满蓄后的触发位置。" if lab.plan.laser else "悬停按 X 快拆。右键旋转，金色属性常驻。"
 	if lab.inside:
 		footer = "枪口从左到右执行。悬停按 X 快拆。"
 	elif lab.plan.idle>0:
 		footer = "%d 枚芯片离线。检查箭头与空槽。" % lab.plan.idle
-	label(Vector2(840,684),footer,15,DIM)
+	label(Vector2(842,686),footer,13,DIM)

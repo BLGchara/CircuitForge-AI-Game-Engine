@@ -223,10 +223,12 @@ func draw_frame(c:Control) -> void:
 		if i>0:
 			flash = current.frames[maxi(i-4,0)].hp[j]>frame.hp[j]
 		var r := 24*zoom
-		I.target(c,pos,r,frame.hp[j],flash)
+		I.target(c,pos,r,frame.hp[j],flash,moment)
 		taken += 75-frame.hp[j]
 		if frame.hp[j]<75:
-			app.txt(minf(pos.x+r+16,1179),pos.y-9,"−%.1f" % (75-frame.hp[j]),14,I.GOLD)
+			var dmg_x := minf(pos.x+r+14,1176)
+			I.pill(c,Rect2(dmg_x-6,pos.y-22,56,20),Color("1B150E",0.88),Color(I.GOLD,0.45))
+			app.txt(dmg_x,pos.y-7,"−%.1f" % (75-frame.hp[j]),13,I.GOLD)
 	for burst in frame.bursts:
 		var radius: float = app.lab.BLAST_RADIUS*zoom*(1-burst.time/0.25)
 		var v := pt(burst.p)
@@ -243,59 +245,88 @@ func draw_frame(c:Control) -> void:
 	draw_dots(c,frame,moment)
 	var delta := facing.orthogonal()
 	var points := PackedVector2Array([pilot+facing*17,pilot-facing*11+delta*10,pilot-facing*6,pilot-facing*11-delta*10])
-	c.draw_circle(pilot,19,Color(I.MINT,0.12))
-	c.draw_arc(pilot,18,facing.angle()+0.6,facing.angle()+TAU-0.6,30,I.MINT,1.4,true)
+	I.glow(c,pilot,10.0,I.CYAN if laser else I.MINT)
+	c.draw_arc(pilot,18,facing.angle()+0.6,facing.angle()+TAU-0.6,30,I.MINT,1.5,true)
 	c.draw_colored_polygon(points,I.MINT)
-	c.draw_circle(pilot,3,I.FIELD)
+	c.draw_circle(pilot,3.2,I.FIELD)
+	# 画布四角半透明 HUD 胶囊，避免与轨迹重叠
 	var tag: String = "原装对照" if old else app.draft.name
-	app.txt(509,150,tag+"   /   "+("激光" if laser else "实体弹"),14,I.TEXT,182)
-	app.txt(509,342,"点击瞄准",13,I.DIM)
-	app.txt(1115,150,("蓄能 %3d%%" % roundi(frame.ratio*100)) if laser else "在场 %02d 颗" % frame.count,14,I.MINT)
-	app.txt(1107,342,"已扣血 %5.1f" % taken,14,I.GOLD)
-	app.txt(1083,387,"%05.2f  /  %05.2f s" % [moment,timebar.max_value/60],16,I.TEXT)
+	var tl_txt := tag+"  /  "+("激光" if laser else "实体弹")
+	var tl_w := clampf(app.lab.font.get_string_size(tl_txt,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x+26.0,118.0,210.0)
+	I.pill(c,Rect2(501,132,tl_w,24),Color("09131F",0.86),Color(I.GOLD if old else I.MINT,0.42))
+	app.txt(513,149,tl_txt,13,I.GOLD if old else I.TEXT,190)
+	I.pill(c,Rect2(501,325,84,22),Color("09131F",0.82),I.GRID)
+	app.txt(515,340,"点击瞄准",12,I.DIM)
+	var tr_txt := ("蓄能 %3d%%" % roundi(frame.ratio*100)) if laser else "在场 %02d 颗" % frame.count
+	I.pill(c,Rect2(1118,132,114,24),Color("09131F",0.86),Color(I.MINT,0.38))
+	app.txt(1131,149,tr_txt,13,I.MINT)
+	I.pill(c,Rect2(1106,325,126,24),Color("19150E",0.86),Color(I.GOLD,0.45))
+	app.txt(1119,342,"已扣血 %5.1f" % taken,13,I.GOLD)
+	I.pill(c,Rect2(1078,366,164,30),Color("0D1724"),I.GRID)
+	c.draw_string(app.lab.font,Vector2(1078,386),"%05.2f  /  %05.2f s" % [moment,timebar.max_value/60],HORIZONTAL_ALIGNMENT_CENTER,164,14,I.TEXT)
+	# 四枚核心指标卡片
+	var delta_dmg: float = app.candidate.damage - app.original.damage
+	var dmg_col := I.MINT if delta_dmg > 0.05 else (I.RED if delta_dmg < -0.05 else I.GOLD)
+	var kpi_labels := ["总伤害  原装 → 试制","理论射程" if laser else "主弹射程","峰值数量","电路总功耗"]
+	var kpi_vals := ["%.1f → %.1f" % [app.original.damage,app.candidate.damage],"%d px" % roundi(current.reach),"%d 支" % current.peak,"%d W" % current.watts]
+	var kpi_cols := [dmg_col,I.CYAN,I.TEXT,I.GOLD]
 	for k in 4:
-		var x := 496+k*188
-		if k>0:
-			c.draw_line(Vector2(x-14,409),Vector2(x-14,448),I.GRID)
-		var value: String = ["%.1f  →  %.1f" % [app.original.damage,app.candidate.damage],"%d px" % roundi(current.reach),"%d 支" % current.peak,"%d W" % current.watts][k]
-		app.txt(x,422,["总伤害   原装 → 试制","理论射程" if laser else "主弹射程","峰值数量","电路总功耗"][k],13,I.DIM)
-		app.txt(x,446,value,19,I.GOLD if k==0 else I.TEXT)
+		var tile := Rect2(493+k*189,405,180,46)
+		I.rounded_box(c,tile,Color("0D1724"),I.GRID,7,1.0,true)
+		app.txt(tile.position.x+12,tile.position.y+17,kpi_labels[k],12,I.DIM)
+		app.txt(tile.position.x+12,tile.position.y+38,kpi_vals[k],18,kpi_cols[k])
 
 func paint() -> void:
 	var c:Control = app.ui
-	app.txt(493,103,"弹道回放",20,I.TEXT)
+	app.txt(495,102,"弹道回放",18,I.TEXT)
 	draw_frame(c)
-	app.txt(494,504,"组合试射",18,I.TEXT)
-	app.txt(715,504,Circuit.GUN_NAMES[model]+"  /  裸枪基准",14,I.BLUE)
-	app.txt(910,504,("光路位置" if laser else "执行采样")+("   /   原装" if old else "   /   试制"),18,I.TEXT)
+	app.txt(495,503,"组合试射",18,I.TEXT)
+	I.pill(c,Rect2(710,484,154,24),Color("112031"),Color(I.BLUE,0.38))
+	c.draw_string(app.lab.font,Vector2(710,501),Circuit.GUN_NAMES[model]+"  /  裸枪基准",HORIZONTAL_ALIGNMENT_CENTER,154,13,I.BLUE)
+	app.txt(910,503,("光路位置" if laser else "执行采样")+("  /  原装" if old else "  /  试制"),18,I.TEXT)
 	if app.report.is_empty() or (app.refresh_at==0 and (app.tested=="" or app.tested!=app.editor.text)):
 		return
+	I.rounded_box(c,Rect2(491,514,372,24),Color("0C1520"),I.GRID,5,1.0)
 	for k in 4:
-		app.txt([495,579,682,794][k],530,["组合","齐射一次","激光 2 s","峰值"][k],14,I.DIM)
+		app.txt([500,582,684,798][k],530,["组合","齐射一次","激光 2 s","峰值"][k],13,I.DIM)
+	var max_dmg := 1.0
+	for row in app.report:
+		if not row.has("error"):
+			max_dmg = maxf(max_dmg,row.damage)
 	for k in 5:
 		var a:Dictionary = app.report[k*2]
 		var b:Dictionary = app.report[k*2+1]
-		var y := 559+29*k
-		c.draw_line(Vector2(495,y-20),Vector2(858,y-20),I.GRID)
-		app.txt(495,y,("＋" if k else "")+a.mode,15,I.TEXT)
-		app.txt(579,y,"超载" if a.has("error") else "%.1f" % a.damage,15,I.GOLD if a.has("error") else I.BLUE)
-		app.txt(682,y,("不适用" if Pattern.needs_projectile(app.draft) else "超载") if b.has("error") else "%.1f" % b.damage,15,I.DIM if b.has("error") else I.MINT)
-		app.txt(799,y,str(maxi(a.get("peak",0),b.get("peak",0))),15,I.TEXT)
+		var y := 561+29*k
+		if k%2==1:
+			c.draw_rect(Rect2(491,y-19,372,27),Color("111D2B",0.65))
+		c.draw_line(Vector2(491,y-20),Vector2(863,y-20),Color(I.GRID,0.6))
+		app.txt(500,y,("＋" if k else "")+a.mode,14,I.TEXT)
+		if not a.has("error"):
+			c.draw_rect(Rect2(582,y-13,clampf(a.damage/max_dmg*76.0,4.0,76.0),15),Color(I.BLUE,0.14))
+		app.txt(584,y,"超载" if a.has("error") else "%.1f" % a.damage,14,I.GOLD if a.has("error") else I.BLUE)
+		if not b.has("error"):
+			c.draw_rect(Rect2(684,y-13,clampf(b.damage/max_dmg*76.0,4.0,76.0),15),Color(I.MINT,0.14))
+		app.txt(686,y,("不适用" if Pattern.needs_projectile(app.draft) else "超载") if b.has("error") else "%.1f" % b.damage,14,I.DIM if b.has("error") else I.MINT)
+		app.txt(804,y,str(maxi(a.get("peak",0),b.get("peak",0))),14,I.TEXT)
 	if current.is_empty():
 		return
 	var n := mini(6,current.log.size())
 	if n==0:
-		app.txt(912,555,"本次没有计时动作",15,I.DIM)
+		app.txt(912,555,"本次没有计时动作",14,I.DIM)
 	if n>1:
-		c.draw_line(Vector2(917,534),Vector2(917,534+25*(n-1)),Color("36566B"),1.5)
+		c.draw_line(Vector2(917,534),Vector2(917,534+25*(n-1)),Color("2E4C61"),1.6)
 	for k in n:
 		var entry:String = current.log[k]
 		var active:bool = (current.frames[mini(int(cursor),current.frames.size()-1)].ratio>=1.0 if laser else (cursor/60>=entry.get_slice(" ",0).to_float()))
 		var y := 534+25*k
-		c.draw_circle(Vector2(917,y),4,I.MINT if active else Color("516377"))
-		app.txt(931,y+5,entry,14,I.TEXT if active else I.DIM,302)
+		if active:
+			I.rounded_box(c,Rect2(906,y-11,336,22),Color(I.MINT,0.08),Color(I.MINT,0.22),5,1.0)
+			c.draw_circle(Vector2(917,y),6.0,Color(I.MINT,0.22))
+		c.draw_circle(Vector2(917,y),3.8,I.MINT if active else Color("495D72"))
+		app.txt(931,y+5,entry,13,I.TEXT if active else I.DIM,304)
 	if n<=4:
-		var stats := "光头 %d px/s   满蓄 %.1f 伤害/秒" % [current.speed*Circuit.HEAD_SCALE,current.dps] if laser else "初速 %d px/s    基伤 %d    %s" % [current.speed,current.base_damage,("巡逻" if patrol else "固定三靶")]
-		app.txt(912,653,stats,14,I.BLUE)
+		var stats := "光头 %d px/s  ·  满蓄 %.1f 伤害/秒" % [current.speed*Circuit.HEAD_SCALE,current.dps] if laser else "初速 %d px/s  ·  基伤 %d  ·  %s" % [current.speed,current.base_damage,("巡逻" if patrol else "固定三靶")]
+		I.pill(c,Rect2(908,636,334,26),Color("0C1622"),I.GRID)
+		app.txt(920,654,stats,13,I.BLUE)
 	if n<6:
-		app.txt(912,680,"设计位置，实际以碰撞为准" if laser else "按 60 Hz 采样   /   时间单位为秒",13,I.DIM)
+		app.txt(912,683,"设计位置，实际以碰撞为准" if laser else "按 60 Hz 采样  ·  时间单位为秒",12,I.DIM)

@@ -49,6 +49,7 @@ var pilot := Vector2(199,361)
 var aim := Vector2.RIGHT
 var shots: Array[Dictionary] = []
 var sparks: Array[Dictionary] = []
+var ripples: Array[Dictionary] = []
 var hp := [MAX_HP,MAX_HP,MAX_HP]
 var reboot := [0.0,0.0,0.0]
 var flash := [0.0,0.0,0.0]
@@ -216,6 +217,7 @@ func reset_lab() -> void:
 	reload_left = 0
 	ammo = plan.capacity
 	sparks.clear()
+	ripples.clear()
 	pilot = Vector2(199,361)
 	cooldown = 0.0
 	status = "实验区已重置"
@@ -268,6 +270,10 @@ func _physics_process(dt: float) -> void:
 		s.life -= dt
 		if s.life <= 0:
 			sparks.remove_at(i)
+	for i in range(ripples.size()-1,-1,-1):
+		ripples[i].life -= dt
+		if ripples[i].life <= 0:
+			ripples.remove_at(i)
 
 func start_reload() -> void:
 	if (ammo < plan.capacity or fuel_used>0) and reload_left<=0:
@@ -459,6 +465,8 @@ func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bo
 	hits += 1
 	for k in (0 if simulation else (18 if hp[j]==0 else 6)):
 		sparks.append({"p":point,"v":Vector2.RIGHT.rotated(randf()*TAU)*randf_range(52,225),"life":randf_range(0.12,0.29)})
+	if not simulation:
+		ripples.append({"p":point,"life":0.22,"max_life":0.22,"radius":38.0 if hp[j]==0 else 22.0,"color":GOLD if hp[j]==0 else MINT})
 	on_hit(j,direction,damage,armed,blast)
 	status = "命散触发" if armed else "命中  /  伤害 %.1f" % damage
 
@@ -576,42 +584,105 @@ func label(p: Vector2, value: String, size: int, color: Color) -> void:
 
 func _draw() -> void:
 	draw_rect(Rect2(0,0,1280,720),INK)
+	# 顶部战术仪表栏
+	draw_rect(Rect2(0,0,808,68),Color("0C1420"))
+	draw_line(Vector2(0,68),Vector2(808,68),Display.GRID,1.5)
 	for i in 3:
-		var x := 38+i*12
-		draw_line(Vector2(x,66),Vector2(x+11,36),MINT,7)
-	label(Vector2(94,62),"过载回路",29,PAPER)
-	
-	label(Vector2(232,58),"电力  %d / %s W" % [board.power(),"∞" if board.unlimited else str(board.limit())],16,MINT if board.can_fire() else RED)
-	label(Vector2(566,58),"命中  %03d     击破  %02d" % [hits,destroyed],18,PAPER)
-	draw_rect(FIELD.grow(11),Display.PANEL)
+		var x := 34+i*11
+		var col := MINT if i<2 else Display.CYAN
+		draw_line(Vector2(x,50),Vector2(x+9,22),col,5.5,true)
+	label(Vector2(78,46),"过载回路",26,PAPER)
+	# 电力仪表卡片
+	var pwr_ok: bool = board.can_fire()
+	var pwr_col := MINT if pwr_ok else RED
+	Display.rounded_box(self,Rect2(204,14,162,42),Color("101B29"),Color(pwr_col,0.42 if pwr_ok else 0.78),7,1.0,true)
+	label(Vector2(216,35),"电力  %d / %s W" % [board.power(),"∞" if board.unlimited else str(board.limit())],14,pwr_col)
+	var pwr_bar := Rect2(216,43,138,5)
+	draw_rect(pwr_bar,Display.GRID)
+	var pwr_fill := 1.0 if board.unlimited else clampf(float(board.power())/maxf(1.0,float(board.limit())),0.0,1.0)
+	draw_rect(Rect2(pwr_bar.position,Vector2(pwr_bar.size.x*pwr_fill,pwr_bar.size.y)),GOLD if board.unlimited else pwr_col)
+	# 弹匣仪表卡片
+	Display.rounded_box(self,Rect2(378,14,180,42),Color("101B29"),Color(GOLD,0.38),7,1.0,true)
+	var mag := "弹匣  %02d / %02d" % [ammo,plan.capacity]
+	if reload_left>0:
+		mag = "装填中  %.1f s" % reload_left
+	label(Vector2(390,35),mag,14,GOLD)
+	var progress: float = 1.0-reload_left/reload_duration if reload_left>0 else (ammo-fuel_used/Circuit.SECONDS_PER_ROUND)/plan.capacity
+	var unit: float = 156.0/plan.capacity
+	for j in plan.capacity:
+		var meter := Rect2(390+j*unit,43,maxf(2.0,unit-1.8),5)
+		draw_rect(meter,Display.GRID)
+		meter.size.x *= clampf(progress*plan.capacity-j,0,1)
+		draw_rect(meter,Display.CYAN if reload_left>0 else GOLD)
+	# 命中与击破遥测卡
+	Display.rounded_box(self,Rect2(570,14,210,42),Color("101B29"),Display.BORDER,7,1.0,true)
+	label(Vector2(584,41),"命中",13,DIM)
+	label(Vector2(618,42),"%03d" % hits,18,PAPER)
+	draw_line(Vector2(674,23),Vector2(674,47),Display.GRID,1.0)
+	label(Vector2(688,41),"击破",13,DIM)
+	label(Vector2(722,42),"%02d" % destroyed,18,GOLD if destroyed>0 else PAPER)
+
+	# 靶场容器与主网格
+	Display.rounded_box(self,FIELD.grow(11),Display.PANEL,Display.BORDER,9,1.2,true)
 	Display.grid(self,FIELD,36)
-	for pos in targets:
-		draw_circle(pos,46,Color("192B39",0.48))
+	# 靶机巡逻轨道与范围环
+	for j in targets.size():
+		var base_pos: Vector2 = TARGETS[j]
+		var span := 14.0 if j==0 else 46.0
+		draw_dashed_line(base_pos-Vector2(0,span),base_pos+Vector2(0,span),Color("294156",0.65),1.2,4.0)
+		var pos: Vector2 = targets[j]
+		draw_circle(pos,46,Color("162635",0.42))
 		for k in 4:
-			draw_arc(pos,46,k*PI/2.0+0.09,(k+1)*PI/2.0-0.09,14,Color("325065"),2)
-	label(Vector2(73,161),"LAB   01     /     巡逻靶机",15,DIM)
+			draw_arc(pos,46,k*PI/2.0+0.12,(k+1)*PI/2.0-0.12,14,Color("2F4D64",0.85),1.6,true)
+	# 靶场顶角标识胶囊
+	Display.pill(self,Rect2(64,138,196,26),Color("0B1623",0.88),Color(MINT,0.28))
+	draw_circle(Vector2(78,151),3.2,MINT)
+	label(Vector2(88,156),"LAB 01   /   巡逻靶机",13,DIM)
 	for k in 5:
-		draw_line(Vector2(366,225+k*65),Vector2(366,251+k*65),Color("314858"),3)
-	label(Vector2(72,575),"状态    "+status,15,DIM)
-	if drop_timer>0:
-		label(Vector2(485,575),"回收    "+last_drop+" ×1    已入库",16,GOLD)
+		draw_line(Vector2(366,225+k*65),Vector2(366,251+k*65),Color("2C4558",0.85),2.0)
+
+	# 实战战术瞄准引导线与动态准星
+	var mouse := get_global_mouse_position()
+	if not editing and FIELD.has_point(mouse) and pilot.distance_to(mouse)>14:
+		draw_dashed_line(pilot+aim*28,mouse-aim*10,Color(MINT,0.22),1.2,7.0)
+		var r_aim := 10.0+sin(elapsed*6.0)*1.2
+		draw_arc(mouse,r_aim,0,TAU,24,Color(MINT,0.55),1.2,true)
+		for dir in [Vector2.RIGHT,Vector2.LEFT,Vector2.DOWN,Vector2.UP]:
+			draw_line(mouse+dir*(r_aim-3),mouse+dir*(r_aim+4),Color(MINT,0.85),1.4,true)
+		draw_circle(mouse,1.8,PAPER)
+
+	# 光束、爆炸波、命中涟漪、掉落物
 	Display.beam(self,beam.paths,beam.contacts,beam_width,beam_time)
 	for burst in bursts:
 		var t: float = burst.time/0.25
-		draw_circle(burst.p,BLAST_RADIUS,Color(GOLD,t*0.16))
-		draw_arc(burst.p,BLAST_RADIUS*(1-t*t),0,TAU,48,Color(GOLD,t),3,true)
+		draw_circle(burst.p,BLAST_RADIUS,Color(GOLD,t*0.14))
+		draw_arc(burst.p,BLAST_RADIUS*(1-t*t),0,TAU,48,Color(GOLD,t*0.92),2.8,true)
+		draw_arc(burst.p,BLAST_RADIUS*(1-t*t)*0.72,0,TAU,36,Color(Display.HOT,t*0.45),1.4,true)
+	for rip in ripples:
+		var f: float = 1.0 - rip.life/rip.max_life
+		draw_arc(rip.p,lerpf(8.0,rip.radius,f),0,TAU,28,Color(rip.color,(1.0-f)*0.85),2.0*(1.0-f*0.5),true)
 	for loot in pickups:
-		draw_rect(Rect2(loot.p-Vector2.ONE*10,Vector2.ONE*20),INK)
-		draw_rect(Rect2(loot.p-Vector2.ONE*9,Vector2.ONE*18),GOLD,false,2)
-		label(loot.p+Vector2(-16,-18),loot.kind,15,GOLD)
+		Display.glow(self,loot.p,11.0,GOLD)
+		var spin := elapsed*3.5
+		var diamond := PackedVector2Array()
+		for k in 4:
+			diamond.append(loot.p+Vector2.from_angle(spin+k*PI*0.5)*12.0)
+		draw_colored_polygon(diamond,Color("1A170D"))
+		diamond.append(diamond[0])
+		draw_polyline(diamond,GOLD,2.0,true)
+		draw_circle(loot.p,3.0,Display.HOT)
+		Display.pill(self,Rect2(loot.p.x-24,loot.p.y-34,48,20),Color("151921",0.92),Color(GOLD,0.65))
+		draw_string(font,Vector2(loot.p.x-24,loot.p.y-20),loot.kind,HORIZONTAL_ALIGNMENT_CENTER,48,13,GOLD)
 	for i in TARGETS.size():
 		draw_target(i)
+
+	# 实体弹与拖尾
 	for b in shots:
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue
 		var color := GOLD if b.source>=0 or b.armed else MINT
 		if b.v.length()>Circuit.SPEED+1:
-			color = Color("6bcaff")
+			color = Display.BLUE
 		if b.star:
 			color = GOLD
 		if b.tone!="":
@@ -619,76 +690,119 @@ func _draw() -> void:
 		var last: Vector2 = b.p
 		for k in range(b.trail.size()-1,-1,-1):
 			if FIELD.has_point(b.trail[k]) and FIELD.has_point(last):
+				var f: float = float(k+1)/maxf(1.0,float(b.trail.size()))
 				if b.tone!="":
-					var t: float = float(k+1)/b.trail.size()
-					draw_line(last,b.trail[k],Color(color,t*0.50),3+10*t,true)
-					draw_line(last,b.trail[k],Color(color,t*0.85),2.4,true)
+					draw_line(last,b.trail[k],Color(color,f*0.48),3.0+10.5*f,true)
+					draw_line(last,b.trail[k],Color(color,f*0.92),2.6,true)
 				else:
-					draw_line(last,b.trail[k],Color(color,(k+1)*0.1),4)
+					draw_line(last,b.trail[k],Color(color,f*0.18),2.0+5.5*f,true)
+					draw_line(last,b.trail[k],Color(color,f*0.68),1.2+2.6*f,true)
 			last = b.trail[k]
 		if b.effect>0:
-			draw_circle(b.p,18-b.effect*70,Color(color,b.effect*4),false,1.8)
+			draw_arc(b.p,18.0-b.effect*70.0,0,TAU,24,Color(color,b.effect*4.2),1.8,true)
 		if b.star:
 			var size := 7.0 if b.has("center") else 13.0
-			draw_circle(b.p,size*1.35,Color(GOLD,0.15))
+			Display.glow(self,b.p,size*0.9,GOLD)
 			draw_colored_polygon(Circuit.Pattern.star_points(b.p,size,b.get("phase",elapsed*4.0)),GOLD)
-			draw_circle(b.p,size*0.28,PAPER)
+			draw_circle(b.p,size*0.32,PAPER)
 			continue
-		draw_circle(b.p,4+minf(b.damage/5.0,4),color)
-		draw_circle(b.p,3,PAPER)
+		var rad := 4.2+minf(b.damage/5.5,3.8)
+		Display.glow(self,b.p,rad*1.05,color)
+		var fwd: Vector2 = b.v.normalized() if b.v.length_squared()>0.1 else Vector2.RIGHT
+		var side := fwd.orthogonal()
+		var bolt := PackedVector2Array([b.p+fwd*(rad*1.75),b.p+side*(rad*0.78),b.p-fwd*(rad*1.15),b.p-side*(rad*0.78)])
+		draw_colored_polygon(bolt,color)
+		draw_circle(b.p+fwd*(rad*0.25),rad*0.45,Color.WHITE)
 	for s in sparks:
-		draw_line(s.p,s.p-s.v*0.035,GOLD,3)
+		var a := clampf(s.life/0.29,0.0,1.0)
+		draw_line(s.p,s.p-s.v*0.038,Color(Display.HOT,a),2.6*a+0.8,true)
 	draw_pilot()
-	var mag := "弹匣  %02d / %02d" % [ammo,plan.capacity]
-	if reload_left>0:
-		mag = "装填中  %.1f s" % reload_left
-	label(Vector2(401,57),mag,17,GOLD)
-	var progress: float = 1.0-reload_left/reload_duration if reload_left>0 else (ammo-fuel_used/Circuit.SECONDS_PER_ROUND)/plan.capacity
-	var unit: float = 138.0/plan.capacity
-	for j in plan.capacity:
-		var meter := Rect2(401+j*unit,64,unit-1.5,5)
-		draw_rect(meter,Display.GRID)
-		meter.size.x *= clampf(progress*plan.capacity-j,0,1)
-		draw_rect(meter,GOLD)
+
+	# 靶场底部状态与掉落胶囊
+	var status_w := clampf(font.get_string_size("状态  "+status,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+30.0,138.0,320.0)
+	Display.pill(self,Rect2(64,558,status_w,26),Color("0B1623",0.88),Display.BORDER)
+	label(Vector2(77,576),"状态  "+status,14,DIM)
+	if drop_timer>0:
+		var drop_txt := "回收  "+last_drop+" ×1  已入库"
+		var dw := font.get_string_size(drop_txt,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+32.0
+		Display.pill(self,Rect2(FIELD.end.x-dw-16,558,dw,26),Color("221B0D",0.92),Color(GOLD,0.75))
+		label(Vector2(FIELD.end.x-dw-2,576),drop_txt,14,GOLD)
+
 	if editing:
-		draw_rect(FIELD,Color(INK,0.65))
+		draw_rect(FIELD,Color(INK,0.68))
 		if not inside:
-			draw_rect(Rect2(248,325,326,68),INK)
-			label(Vector2(295,368),"改装中    /    TAB 继续",23,MINT)
+			var pause_box := Rect2(236,320,350,78)
+			Display.rounded_box(self,pause_box,Color("0D1927",0.96),Color(MINT,0.72),10,1.6,true)
+			Display.brackets(self,pause_box,MINT,11.0,2.0)
+			draw_string(font,Vector2(pause_box.position.x,357),"改装模式   /   模拟已暂停",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,20,MINT)
+			draw_string(font,Vector2(pause_box.position.x,383),"按 Tab 继续试射，或按 Q 进入整枪改装",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,14,DIM)
+
+	# 武器切换标签页与武器概要条
 	for index in 2:
 		var box := weapon_button(index)
 		var active: bool = index==board.model
-		draw_rect(box,Color("18413D") if active else Display.PANEL)
+		Display.rounded_box(self,box,Color("133436") if active else Display.PANEL,MINT if active else Display.BORDER,7,1.4 if active else 1.0,active)
 		if active:
-			draw_rect(Rect2(box.position,Vector2(3,box.size.y)),MINT)
-		label(box.position+Vector2(10,23),"%d   %s  /  %s" % [index+1,Circuit.GUN_NAMES[index],"重击" if index==0 else "高速"],15,MINT if active else DIM)
-	var mode := ("实体弹  %d 发 / 次" % plan.cost) if not plan.laser else "持续光束  %.1f s / 匣" % (plan.capacity*Circuit.SECONDS_PER_ROUND)
-	label(Vector2(394,99),mode+("     %.1f 伤害/秒" % plan.dps if plan.laser else "     %d 基伤" % plan.damage),16,DIM)
-	label(Vector2(36,663),"WASD  移动     左键  射击     F  换弹     Tab  暂停改装     T  重置",17,PAPER)
-	label(Vector2(36,695),"Q  整枪改装       X  快拆       U  升降级       C  核心       P  电力       G  随机",15,DIM)
+			draw_rect(Rect2(box.position+Vector2(2,5),Vector2(3.5,box.size.y-10)),MINT)
+		label(box.position+Vector2(14,23),"%d  %s · %s" % [index+1,Circuit.GUN_NAMES[index],"重击" if index==0 else "高速"],15,MINT if active else DIM)
+	var mode := ("实体弹 %d发/次" % plan.cost) if not plan.laser else "激光 %.1fs/匣" % (plan.capacity*Circuit.SECONDS_PER_ROUND)
+	var dmg_txt := ("%.1f/s" % plan.dps) if plan.laser else "%d 基伤" % plan.damage
+	Display.pill(self,Rect2(378,78,266,30),Color("0E1824"),Display.GRID)
+	label(Vector2(392,98),mode+"   ·   "+dmg_txt,14,Display.TEXT)
+
+	# 底部键帽操作指引
+	draw_line(Vector2(32,626),Vector2(780,626),Display.GRID,1.0)
+	var x1 := 36.0
+	for item in [["WASD","移动"],["左键","射击"],["F","换弹"],["Tab","暂停改装"],["T","重置"]]:
+		x1 += Display.keycap(self,font,Vector2(x1,658),item[0],item[1],MINT,14)
+	var x2 := 36.0
+	for item in [["Q","整枪改装"],["X","快拆"],["U","升降级"],["C","核心"],["P","电力"],["G","随机"]]:
+		x2 += Display.keycap(self,font,Vector2(x2,692),item[0],item[1],Display.BLUE,14)
 
 func draw_target(i: int) -> void:
 	var p: Vector2 = targets[i]
 	if hp[i] == 0:
-		draw_arc(p,21,0,TAU*reboot[i]/2.3,36,DIM,3)
+		draw_circle(p,22,Color("0D1622",0.75))
+		draw_arc(p,21,-PI*0.5,-PI*0.5+TAU*(1.0-reboot[i]/2.3),36,Display.CYAN,2.6,true)
+		draw_arc(p,14,0,TAU,24,Color(DIM,0.35),1.2,true)
+		draw_string(font,Vector2(p.x-22,p.y+5),"%.1f" % reboot[i],HORIZONTAL_ALIGNMENT_CENTER,44,12,DIM)
 		return
-	Display.target(self,p,24,hp[i],flash[i]>0)
+	Display.target(self,p,24,hp[i],flash[i]>0,elapsed)
 
 func draw_pilot() -> void:
-	draw_circle(pilot+Vector2(0,6),21,Color(INK,0.65))
-	draw_arc(pilot,27,0,TAU,40,Color(MINT,0.35),1.5)
+	# 脚底全息投影环与柔和光晕
+	draw_circle(pilot+Vector2(0,5),24,Color(INK,0.65))
+	Display.glow(self,pilot,14.0,Display.CYAN if plan.laser else MINT)
+	draw_arc(pilot,28,aim.angle()-0.95,aim.angle()+0.95,28,Color(MINT,0.52),1.6,true)
+	draw_arc(pilot,28,aim.angle()+1.3,aim.angle()+TAU-1.3,28,Color(MINT,0.18),1.2,true)
 	draw_set_transform(pilot,aim.angle())
-	draw_rect(Rect2(-17,-12,27,24),INK)
-	draw_rect(Rect2(-10,-17,13,34),PAPER)
-	draw_rect(Rect2(-13,-11,22,22),PAPER)
-	draw_rect(Rect2(-4,-9,12,18),Color("204055"))
-	draw_rect(Rect2(3,-7,4,14),MINT)
-	draw_rect(Rect2(9,-5,21,10),DIM)
-	draw_rect(Rect2(14,-2,17,4),MINT)
-	draw_rect(Rect2(-20,-7,5,14),MINT)
+	# 尾部微弱推进器能量光
+	var pulse := 0.85+0.15*sin(elapsed*12.0)
+	draw_colored_polygon(PackedVector2Array([Vector2(-19,-5),Vector2(-28*pulse,0),Vector2(-19,5)]),Color(Display.CYAN,0.55))
+	# 流线双翼装甲底盘
+	var wings := PackedVector2Array([Vector2(-14,-16),Vector2(2,-13),Vector2(9,-7),Vector2(9,7),Vector2(2,13),Vector2(-14,16),Vector2(-18,9),Vector2(-15,0),Vector2(-18,-9)])
+	draw_colored_polygon(wings,Color("162637"))
+	var wings_outline := wings.duplicate()
+	wings_outline.append(wings[0])
+	draw_polyline(wings_outline,Color("7FB0CE"),1.4,true)
+	# 核心装甲壳
+	var hull := PackedVector2Array([Vector2(-10,-9),Vector2(8,-7),Vector2(13,0),Vector2(8,7),Vector2(-10,9),Vector2(-13,0)])
+	draw_colored_polygon(hull,PAPER)
+	# 驾驶舱能量面罩与核心条
+	var visor := PackedVector2Array([Vector2(-2,-6),Vector2(8,-4),Vector2(10,0),Vector2(8,4),Vector2(-2,6)])
+	draw_colored_polygon(visor,Color("16364A"))
+	draw_line(Vector2(2,-4),Vector2(7,0),MINT,2.2,true)
+	draw_line(Vector2(7,0),Vector2(2,4),MINT,2.2,true)
+	draw_rect(Rect2(-11,-3,4,6),Display.CYAN if plan.laser else MINT)
+	# 枪管导轨组件
+	draw_rect(Rect2(10,-4.5,19,9),Color("293E52"))
+	draw_rect(Rect2(10,-4.5,19,9),Color("6B89A4"),false,1.0)
+	draw_line(Vector2(12,0),Vector2(29,0),MINT,2.6,true)
 	if plan.laser:
-		draw_rect(Rect2(19,-8,11,16),Color("365e86"))
-		draw_rect(Rect2(26,-6,5,12),MINT)
+		var prism := PackedVector2Array([Vector2(20,-7.5),Vector2(28,-5.5),Vector2(32,0),Vector2(28,5.5),Vector2(20,7.5)])
+		draw_colored_polygon(prism,Color("1D4C6B"))
+		draw_line(Vector2(27,-4.5),Vector2(27,4.5),Display.CYAN,2.8,true)
 	if cooldown>0.19:
-		draw_circle(Vector2(34,0),6,GOLD)
+		Display.glow(self,Vector2(34,0),7.0,GOLD)
+		draw_circle(Vector2(34,0),4.5,Display.HOT)
 	draw_set_transform(Vector2.ZERO)

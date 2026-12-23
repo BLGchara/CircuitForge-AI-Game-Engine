@@ -34,15 +34,21 @@ func dismiss() -> void:
 func modal(text: String) -> void:
 	dismiss()
 	mask = ColorRect.new()
-	mask.color = Color("030b15db")
+	mask.color = Color("040911e3")
 	app.place(mask,0,0,1280,720)
 	panel = Panel.new()
 	mask.add_child(panel)
 	panel.position = Vector2(208,62)
 	panel.size = Vector2(864,596)
-	panel.add_theme_stylebox_override("panel",app.box(app.CARD,app.LINE))
-	label(text,34,18,650,42,24,app.MINT)
-	btn("取消   Esc",712,20,120,38,dismiss)
+	panel.add_theme_stylebox_override("panel",app.box(app.CARD,Color(app.MINT,0.45),12,24))
+	var bar := Panel.new()
+	bar.add_theme_stylebox_override("panel",app.box(Color("0B1420"),Color.TRANSPARENT,10))
+	put(bar,2,2,860,64)
+	var sep := ColorRect.new()
+	sep.color = app.I.BORDER
+	put(sep,2,66,860,1)
+	label(text,34,18,650,38,22,app.MINT)
+	btn("取消   Esc",712,15,120,36,dismiss)
 
 func put(c: Control,x:int,y:int,w:int,h:int) -> void:
 	panel.add_child(c)
@@ -144,11 +150,17 @@ func library() -> void:
 	resource_list.add_theme_constant_override("v_separation",10)
 	resource_list.item_selected.connect(describe)
 	put(resource_list,34,128,370,362)
-	label("选中资源",435,81,350,32,18,app.MINT)
-	info = label("",435,122,387,104,16,app.TEXT)
-	btn("载入到草稿",435,232,168,42,load_current)
-	del_button = btn("删除预设",618,232,207,42,erase_current)
-	label("另存当前草稿    /    载入后可继续编辑",435,303,395,40,16,app.MINT)
+	label("选中资源",435,81,350,28,17,app.MINT)
+	var detail_bg := Panel.new()
+	detail_bg.add_theme_stylebox_override("panel",app.box(app.CODE,app.I.BORDER,8))
+	put(detail_bg,435,114,390,104)
+	info = label("",451,126,358,86,15,app.TEXT)
+	btn("载入到草稿",435,232,188,42,load_current)
+	del_button = btn("删除预设",637,232,188,42,erase_current)
+	var mid_sep := ColorRect.new()
+	mid_sep.color = app.I.GRID
+	put(mid_sep,435,289,390,1)
+	label("另存当前草稿   ·   载入后可继续编辑",435,303,395,34,15,app.MINT)
 	title = LineEdit.new()
 	title.max_length = 5
 	title.placeholder_text = "预设名称，最多五字"

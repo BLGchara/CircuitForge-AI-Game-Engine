@@ -85,11 +85,11 @@ func _initialize() -> void:
 	badge.focus_mode = Control.FOCUS_NONE
 	badge.mouse_filter = Control.MOUSE_FILTER_STOP
 	badge.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	style_text(badge,15,MINT)
-	badge.add_theme_stylebox_override("normal",box(Color("173e40"),Color("338379")))
-	badge.add_theme_stylebox_override("hover",box(MINT,MINT))
+	style_text(badge,14,MINT)
+	badge.add_theme_stylebox_override("normal",box(Color("113537"),Color(MINT,0.68),8))
+	badge.add_theme_stylebox_override("hover",box(MINT,MINT,8))
 	badge.add_theme_color_override("font_hover_color",DARK)
-	badge.add_theme_stylebox_override("pressed",box(Color("28655f"),MINT))
+	badge.add_theme_stylebox_override("pressed",box(Color("225954"),MINT,8))
 	badge.add_theme_color_override("font_pressed_color",TEXT)
 	# 靶场每帧轮询鼠标。按下后即使拖进场地，也不应触发射击。
 	badge.button_down.connect(func(): lab.blocked_click = true)
@@ -528,16 +528,20 @@ func load_design() -> void:
 		return
 	set_draft(data)
 	evaluate()
-func box(color: Color, border:=Color.TRANSPARENT) -> StyleBoxFlat:
+func box(color: Color, border:=Color.TRANSPARENT, radius:=8, shadow:=0) -> StyleBoxFlat:
 	var b := StyleBoxFlat.new()
 	b.bg_color = color
-	b.set_corner_radius_all(7)
+	b.set_corner_radius_all(radius)
 	b.border_color = border
-	b.set_border_width_all(1)
-	b.content_margin_left = 9
-	b.content_margin_right = 9
+	b.set_border_width_all(1 if border.a > 0.001 else 0)
+	b.content_margin_left = 10
+	b.content_margin_right = 10
 	b.content_margin_top = 6
 	b.content_margin_bottom = 6
+	if shadow > 0:
+		b.shadow_size = shadow
+		b.shadow_color = Color(0,0,0,0.45)
+		b.shadow_offset = Vector2(0,4)
 	return b
 
 func style_text(control, size: int, color: Color) -> void:
@@ -550,19 +554,22 @@ func place(control: Control,x:int,y:int,w:int,h:int) -> void:
 	control.position = Vector2(x,y)
 	control.size = Vector2(w,h)
 
-func button(title: String, x: int,y: int,w: int,h: int,fn: Callable,primary:=false) -> Button:
+func button(title: String, x: int,y: int,w: int,h: int,fn: Callable,primary:=false,subtle:=false) -> Button:
 	var b := Button.new()
 	b.text = title
 	b.focus_mode = Control.FOCUS_NONE
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	style_text(b,16,DARK if primary else TEXT)
+	style_text(b,14 if subtle else 15,DARK if primary else (DIM if subtle else TEXT))
 	b.add_theme_color_override("font_hover_color",DARK if primary else MINT)
 	b.add_theme_color_override("font_pressed_color",TEXT)
-	b.add_theme_color_override("font_disabled_color",Color("738da4"))
-	b.add_theme_stylebox_override("normal",box(MINT if primary else Color("1B2B3B"),Color("304555") if not primary else MINT))
-	b.add_theme_stylebox_override("hover",box(Color("98f5d8") if primary else LINE,MINT))
-	b.add_theme_stylebox_override("pressed",box(Color("28655f")))
-	b.add_theme_stylebox_override("disabled",box(Color("15212C")))
+	b.add_theme_color_override("font_disabled_color",Color("5E778F"))
+	var rad := 14 if subtle else 8
+	var normal_bg := MINT if primary else (Color("121F2D") if subtle else Color("172636"))
+	var normal_bd := MINT if primary else (Color("263B50") if subtle else Color("2E465D"))
+	b.add_theme_stylebox_override("normal",box(normal_bg,normal_bd,rad))
+	b.add_theme_stylebox_override("hover",box(Color("8CF7DB") if primary else Color("1D3347"),MINT,rad))
+	b.add_theme_stylebox_override("pressed",box(Color("225A55"),MINT,rad))
+	b.add_theme_stylebox_override("disabled",box(Color("111B26"),Color("1C2B3B"),rad))
 	b.pressed.connect(fn)
 	place(b,x,y,w,h)
 	return b
@@ -581,14 +588,14 @@ func build_ui() -> void:
 		send_request(false)
 	)
 	button("棱镜激光",607,11,131,36,prism)
-	style_text(link_status,15,MINT)
-	place(link_status,822,13,280,34)
+	style_text(link_status,14,MINT)
+	place(link_status,824,15,264,30)
 	button("F1   返回靶场",1100,11,160,36,close_forge)
 	for i in 4:
 		var fill_preset := func():
 			prompt.text = EXAMPLES[i]
 			send_request(false)
-		button(["星环","星雨","折返","日冕"][i],155+i*74,80,68,33,fill_preset)
+		button(["星环","星雨","折返","日冕"][i],155+i*74,80,68,30,fill_preset,false,true)
 	style_text(prompt,16,TEXT)
 	prompt.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	prompt.add_theme_color_override("caret_color",MINT)
@@ -623,21 +630,31 @@ func txt(x:float,y:float,s:String,sz:=16,c:=TEXT,w:float=-1) -> void:
 
 func paint() -> void:
 	ui.draw_rect(Rect2(0,0,1280,720),DARK)
-	ui.draw_rect(Rect2(0,0,1280,58),Color("101924"))
-	ui.draw_line(Vector2(0,58),Vector2(1280,58),LINE)
+	# 顶栏与微高光分隔
+	ui.draw_rect(Rect2(0,0,1280,58),Color("0C1420"))
+	ui.draw_line(Vector2(0,58),Vector2(1280,58),I.BORDER,1.4)
 	for i in 3:
 		var x := 26+i*10
-		ui.draw_line(Vector2(x,41),Vector2(x+9,17),MINT,5,true)
-	txt(73,39,"Circuit Forge",25)
-	txt(254,37,"弹道工作台",16,DIM)
-	ui.draw_circle(Vector2(809,30),4,MINT if connected else GOLD)
+		ui.draw_line(Vector2(x,41),Vector2(x+9,17),MINT if i<2 else I.CYAN,5.2,true)
+	txt(73,39,"Circuit Forge",24)
+	I.pill(ui,Rect2(246,16,96,26),Color("142334"),I.BORDER)
+	ui.draw_string(lab.font,Vector2(246,34),"弹道工作台",HORIZONTAL_ALIGNMENT_CENTER,96,13,DIM)
+	# 连接状态胶囊
+	I.pill(ui,Rect2(790,13,296,32),Color("101D2B"),Color(MINT if connected else GOLD,0.42))
+	ui.draw_circle(Vector2(809,29),6.5,Color(MINT if connected else GOLD,0.18))
+	ui.draw_circle(Vector2(809,29),3.8,MINT if connected else GOLD)
+	# 卡片容器（带微妙顶部高光与边框层次）
 	for r in [Rect2(18,69,444,191),Rect2(18,270,444,298),Rect2(18,578,444,124),
 			Rect2(475,69,785,390),Rect2(475,470,404,232),Rect2(890,470,370,232)]:
-		ui.draw_style_box(box(CARD,LINE),r)
-	txt(34,104,"设计需求",19)
-	txt(34,247,"回车换行。AI 会发送需求和试射报告，可能收费。",14,DIM)
-	txt(34,303,"动作电路",19)
-	txt(138,302,"最多 6 步",14,DIM)
+		I.rounded_box(ui,r,CARD,I.BORDER,10,1.2,true)
+	# 区块标题左侧强调条
+	for pos in [Vector2(26,86),Vector2(26,285),Vector2(483,85),Vector2(483,486),Vector2(898,486)]:
+		ui.draw_rect(Rect2(pos,Vector2(3,18)),MINT)
+	txt(38,103,"设计需求",18)
+	txt(34,248,"回车换行  ·  点击 AI 按钮才会发送需求与试射报告",13,DIM)
+	txt(38,302,"动作电路",18)
+	I.pill(ui,Rect2(126,282,78,24),Color("122132"),I.GRID)
+	ui.draw_string(lab.font,Vector2(126,299),"最多 6 步",HORIZONTAL_ALIGNMENT_CENTER,78,12,DIM)
 	if visual and not form.is_empty():
 		var count: int = form.steps.size()
 		for j in count:
@@ -645,16 +662,27 @@ func paint() -> void:
 			ui.draw_line(Vector2(36,y-3),Vector2(442,y-3),Color(LINE,0.65))
 		if count==1 and form.steps[0].op=="split":
 			var step:Dictionary = form.steps[0]
-			var p := Vector2(106,447)
-			ui.draw_line(p-Vector2(60,0),p,MINT,3,true)
+			var diag := Rect2(34,404,412,96)
+			I.rounded_box(ui,diag,CODE,LINE,8,1.0)
+			var p := Vector2(106,452)
+			var arc_r := 34.0
+			var half_rad := deg_to_rad(float(step.angle)*0.5)
+			if step.angle < 360:
+				ui.draw_arc(p,arc_r,-half_rad,half_rad,24,Color(MINT,0.28),1.2,true)
+			else:
+				ui.draw_arc(p,arc_r,0,TAU,32,Color(MINT,0.28),1.2,true)
+			ui.draw_line(p-Vector2(56,0),p,Color(MINT,0.22),6.0,true)
+			ui.draw_line(p-Vector2(56,0),p,MINT,2.4,true)
 			for angle in Pattern.offsets(int(step.count),step.angle):
-				var dest := p+Vector2.from_angle(angle)*49
-				var color := BLUE if angle<0 else (I.IRIS if angle>0 else MINT)
-				ui.draw_line(p,dest,color,2,true)
-				ui.draw_circle(dest,3,color)
-			ui.draw_circle(p,5,TEXT)
-			txt(193,440,"单支伤害   %d%%   ×   %d 支" % [roundi(step.ratio*100),step.count],16,TEXT)
-			txt(193,471,"理论合计   %.0f%%   /   全部命中时" % (step.count*step.ratio*100),15,DIM)
+				var dest := p+Vector2.from_angle(angle)*50.0
+				var color := BLUE if angle<0 else (I.IRIS if angle>0 else I.CYAN)
+				ui.draw_line(p,dest,Color(color,0.22),5.0,true)
+				ui.draw_line(p,dest,color,2.0,true)
+				ui.draw_circle(dest,3.0,TEXT)
+			I.glow(ui,p,6.0,MINT)
+			ui.draw_circle(p,4.2,TEXT)
+			txt(196,442,"单支伤害  %d%%  ×  %d 支" % [roundi(step.ratio*100),step.count],15,TEXT)
+			txt(196,469,"理论合计  %.0f%%  ·  全命中基准" % (step.count*step.ratio*100),13,GOLD)
 	ui.draw_line(Vector2(34,512),Vector2(445,512),LINE)
 	viewer.paint()
 
