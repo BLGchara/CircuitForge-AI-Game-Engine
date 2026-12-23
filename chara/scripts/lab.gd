@@ -213,6 +213,7 @@ func reset_lab() -> void:
 	shots.clear()
 	drop_timer = 0
 	stop_beam()
+	beam.reset()
 	fuel_used = 0
 	bursts.clear()
 	proc_wait.fill(0.0)
@@ -336,11 +337,7 @@ func fire() -> void:
 func stop_beam() -> void:
 	if beam_time>0:
 		status = "激光已收束"
-		beam.paths.clear()
-		beam.contacts.clear()
-		beam.tips.clear()
-		beam.fused_events.clear()
-		beam.stage_reached = 0
+		beam.reset()
 		beam_time = 0
 		beam_ratio = 0
 		beam_width = 0
@@ -359,7 +356,7 @@ func sustain_beam(dt: float) -> void:
 	beam_ratio = minf(1.0,(beam_time+0.0000001)/plan.charge)
 	beam_width = lerpf(1.5,10.0,beam_ratio)
 	beam_power = lerpf(0.25,1.0,beam_ratio)
-	beam.trace(plan,pilot,aim,beam_time,targets,hp,FIELD)
+	beam.trace(plan,pilot,aim,beam_time,targets,hp,FIELD,false,used)
 	if not beam.fused_events.is_empty() and not beam_fused_logged:
 		beam_fused_logged = true
 		fusions += beam.fused_events.size()

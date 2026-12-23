@@ -138,6 +138,16 @@ func _initialize() -> void:
 	check(ric.shots.is_empty(),"distance budget")
 	ric.free()
 	check_replays(bench,stars)
+	var Dialogs = load(OS.get_environment("FORGE_DIR")+"/dialogs.gd")
+	var presets: Array = Dialogs.builtins()
+	check(presets.size()>=15,"curated linkage presets loaded")
+	for entry in presets:
+		check(Pattern.validate(entry.spec)=="","preset valid: "+entry.spec.name)
+		for laser in [false,true]:
+			var pb = bench.baseline(0,laser)
+			check(pb.install(1,entry.spec)=="","preset installs: "+entry.spec.name)
+			var pr: Dictionary = bench.run(pb,true)
+			check(pr.frames.size()>1,"preset simulates: "+entry.spec.name)
 	print("Module checks ",total," / failures ",failed)
 	quit(1 if failed else 0)
 

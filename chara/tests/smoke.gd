@@ -357,10 +357,14 @@ func test_beam() -> void:
 	hold_beam(7)
 	check(lab.hp[0]==75 and lab.beam.paths.size()==1,"到达索敌节点前保持直线")
 	hold_beam(65)
-	check(lab.plan.steps==["索敌Ⅱ"] and lab.hp[0]<75 and lab.beam.paths[-1].points.size()>5,"经过索敌节点后沿光路平滑弯折")
+	check(lab.plan.steps==["索敌Ⅱ"] and lab.hp[0]<75 and lab.beam.paths[-1].points.size()>5,"经过索敌节点后沿光路快速扫射锁定")
 	lab.targets[1] = Vector2(356,412)
+	var before_tip: Vector2 = lab.beam.paths[-1].points[-1]
 	hold_beam(1)
-	check(lab.hp[1]<75,"持续追踪最近目标")
+	var after_one: Vector2 = lab.beam.paths[-1].points[-1]
+	check(lab.hp[1]==75 and after_one.y>before_tip.y,"切靶时激光平滑摆动而非一帧瞬移")
+	hold_beam(14)
+	check(lab.hp[1]<75,"快速扫射后精准命中新目标")
 	plain_laser()
 	lab.board.equip(false,1,"减速")
 	lab.modify("play")

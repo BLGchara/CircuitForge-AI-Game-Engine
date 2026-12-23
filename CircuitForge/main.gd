@@ -18,9 +18,9 @@ const BLUE := Color("7dbfff")
 const RED := Color("ff9095")
 const EXAMPLES := [
 	"「星环」星形子弹，每次消耗2发。命中或到期后生成五个小星星，半径52像素，快速环绕，4W",
-	"「星雨」分裂5发，60度，每发30%，索敌，4W",
-	"「折返」偏折-35度，加速1.5倍，索敌，爆炸，6W",
-	"「日冕」分裂8发，360度，每发25%，爆炸，7W"
+	"「折光追击」分裂3发，50度，每发45%，索敌，6W",
+	"「星环棱镜」星形，消耗2发，分裂3发，44度，每发45%，4颗小星星环绕，半径62，转速110，7W",
+	"「紫晶裂变」红蓝融合，拖尾交叉，指定弹对，伤害1.6倍，射程3.5倍，爆炸，8W"
 ]
 const Fusion = preload("res://scripts/fusion.gd")
 var modal
@@ -593,7 +593,7 @@ func build_ui() -> void:
 		var fill_preset := func():
 			prompt.text = EXAMPLES[i]
 			send_request(false)
-		button(["星环","星雨","折返","日冕"][i],155+i*74,80,68,30,fill_preset,false,true)
+		button(["星环","折光","星棱","紫晶"][i],155+i*74,80,68,30,fill_preset,false,true)
 	style_text(prompt,16,TEXT)
 	prompt.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	prompt.add_theme_color_override("caret_color",MINT)

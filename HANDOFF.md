@@ -28,7 +28,8 @@
 
 - **重构激光与全系统的实时联动**（commit 见 `git log`）：
   - `chara/scripts/circuit.gd` & `pattern.gd`：解除试制件（星形 / 耗弹 / 终结环绕 / 光幕 / 红蓝融合）的“仅实体弹”限制；为激光每段 `stages` 记录当段弹速 `speed` 与 `SPLIT_SPEED_MULT = 1.3`。
-  - `chara/scripts/beam.gd`：改为按 `beam_time` 沿各段实际光头速度实时推进——到达偏折/加速/减速/重弹/索敌节点立即生效（消除旧版 1.2s 前直推、满蓄瞬间瞬移/缩水问题）；到达分裂棱镜时，中心续行束按原速推进，向两侧分叉的新射线从棱镜以 **1.3× 速度**高速射出；支持光幕激光穿透与边界反弹，以及红蓝双激光交汇融合为紫光束。
+  - `chara/scripts/beam.gd`：改为按 `beam_time` 沿各段实际光头速度实时推进——到达偏折/加速/减速/重弹/索敌节点立即生效；到达分裂棱镜时，中心续行束按原速推进，向两侧分叉的新射线以 **1.3× 速度**高速射出；激光索敌改为**高速平滑扫射**（`1.45×` 推进加速 + `7.2 rad/s` 连续角速度扫射，起手与切靶均呈现清晰激光移动轨迹，不再一帧瞬移）；支持光幕激光穿透与边界反弹，以及红蓝双激光交汇融合为紫光束。
+  - `CircuitForge/dialogs.gd` & `main.gd`：新增 6 组双弹种联动内置预设（紫晶裂变、星环棱镜、折光追击、折射光幕、聚星爆裂、棱镜），顶栏快捷标签升级为「星环 / 折光 / 星棱 / 紫晶」，并完善 `turn`/`speed` 载入提示生成。
   - `chara/scripts/instruments.gd`：支持红/蓝/紫光幕激光配色、星形光束星芒节点、紫色融合棱晶与推进中光头光环。
   - `chara/scripts/lab.gd` & `panel.gd`：接入激光耗弹倍率（`ammo.cost`）、激光末端/命中点周期生成星环（`orbit`）、激光融合计数与状态显示、电路板按激光实时推进进度逐格高亮。
   - `CircuitForge/bench.gd` / `viewer.gd` / `main.gd` / `forge.py`：同步 60 Hz 激光回放时间轴（按触发秒数逐项点亮）、组合试射 10/10 全组合支持与模型 Schema 更新。
@@ -38,8 +39,8 @@
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体回归 | `chara/tests/smoke.gd` | `Checks: 194   Failures: 0` |
-| 工作台模块与回放 | `CircuitForge/verify.gd` | `Module checks 121 / failures 0` |
+| 游戏本体回归 | `chara/tests/smoke.gd` | `Checks: 195   Failures: 0` |
+| 工作台模块与回放 | `CircuitForge/verify.gd` | `Module checks 197 / failures 0` |
 | Python 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
 | 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Replay / Questions + Live Trial` 全部 `PASS` |
 

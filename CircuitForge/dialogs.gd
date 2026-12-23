@@ -117,6 +117,20 @@ func submit() -> void:
 
 static func builtins() -> Array:
 	var rows := []
+	rows.append({"category":CATEGORIES[0],"path":"","spec":{"name":"紫晶裂变","watts":8,"steps":[
+		{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.6,"range_scale":3.5},{"op":"blast"}]}})
+	rows.append({"category":CATEGORIES[3],"path":"","spec":{"name":"星环棱镜","watts":7,"steps":[
+		{"op":"star"},{"op":"ammo","cost":2},{"op":"split","count":3,"angle":44,"ratio":0.45},
+		{"op":"orbit","count":4,"radius":62,"rpm":110,"seconds":1.2,"ratio":0.35}]}})
+	rows.append({"category":CATEGORIES[2],"path":"","spec":{"name":"折光追击","watts":6,"steps":[
+		{"op":"split","count":3,"angle":50,"ratio":0.45},{"op":"seek"}]}})
+	rows.append({"category":CATEGORIES[1],"path":"","spec":{"name":"折射光幕","watts":6,"steps":[
+		{"op":"trail","tone":"blue"},{"op":"turn","degrees":-24},{"op":"speed","factor":1.4},{"op":"seek"}]}})
+	rows.append({"category":CATEGORIES[3],"path":"","spec":{"name":"聚星爆裂","watts":7,"steps":[
+		{"op":"star"},{"op":"speed","factor":1.45},{"op":"seek"},{"op":"blast"},
+		{"op":"orbit","count":5,"radius":68,"rpm":120,"seconds":1.1,"ratio":0.35}]}})
+	rows.append({"category":CATEGORIES[2],"path":"","spec":{"name":"棱镜","watts":4,"steps":[
+		{"op":"split","count":3,"angle":42,"ratio":0.45}]}})
 	for mode in Fusion.MODES:
 		rows.append({"category":CATEGORIES[0],"path":"","spec":{"name":Fusion.MODES[mode],"watts":6,"steps":[
 			{"op":"trail","tone":"dual"},{"op":"fusion","contact":mode,"scope":"module","gain":1.5,"range_scale":3}]}})
@@ -254,6 +268,8 @@ func load_current() -> void:
 			"split": text.append("分裂%d发，%d度，每发%.0f%%" % [step.count,step.angle,step.ratio*100])
 			"orbit": text.append("%d颗小星星环绕，半径%d，转速%d" % [step.count,step.radius,step.rpm])
 			"ammo": text.append("消耗%d发" % step.cost)
+			"turn": text.append("偏折%d度" % roundi(step.degrees))
+			"speed": text.append(("加速%.2f倍" if step.factor>=1.0 else "减速%.2f倍") % step.factor)
 			_: text.append(Pattern.TITLES[step.op])
 	app.prompt.text = "「%s」%s，%dW" % [item.name,"，".join(text),item.watts]
 	app.set_draft(item)

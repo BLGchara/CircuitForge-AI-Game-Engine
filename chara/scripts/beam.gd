@@ -5,9 +5,12 @@ const Pattern = preload("res://scripts/pattern.gd")
 const Fusion = preload("res://scripts/fusion.gd")
 const MAX_PATHS := 48
 const TURN_RATE := 0.015
+const SEEK_CURVE_RATE := 0.036
+const SEEK_SWEEP_RATE := 7.2
+const SEEK_SPEED_MULT := 1.45
 const HEAD_SCALE := 1.25
 const SPLIT_SPEED_MULT := 1.3
-const MAX_SPEED_MULT := 2.2
+const MAX_SPEED_MULT := 2.4
 
 var paths := []
 var contacts := []
@@ -21,21 +24,40 @@ var branches := 0
 var cur_plan: Dictionary
 var next_branch_id := 0
 var raw_paths := []
+var seek_headings := {}
+var active_seek_keys := {}
+var step_dt := 1.0 / 60.0
+var is_full := false
 
-func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false) -> void:
-	targets = positions
-	hp = health
-	field = area
-	cur_plan = plan
+func reset() -> void:
 	paths.clear()
 	raw_paths.clear()
 	contacts.clear()
 	tips.clear()
 	fused_events.clear()
+	seek_headings.clear()
+	active_seek_keys.clear()
+	stage_reached = 0
+	branches = 0
+
+func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false, dt := 1.0 / 60.0) -> void:
+	targets = positions
+	hp = health
+	field = area
+	cur_plan = plan
+	step_dt = dt
+	is_full = full
+	paths.clear()
+	raw_paths.clear()
+	contacts.clear()
+	tips.clear()
+	fused_events.clear()
+	active_seek_keys.clear()
 	stage_reached = 0
 	next_branch_id = 0
 	branches = 0
 	if not full and beam_time <= 0.000001:
+		seek_headings.clear()
 		return
 	var budget := INF if full else beam_time
 	var stages: Array = plan.stages
@@ -44,7 +66,9 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 	var base_tone: String = plan.get("tone", "")
 	var is_dual := (base_tone == "dual")
 	var pair_seq := 0
+	var root_idx := 0
 	for ray in plan.rays:
+		root_idx += 1
 		var base_origin: Vector2 = origin + aim.orthogonal() * ray.y
 		var base_dir: Vector2 = aim.rotated(ray.x)
 		if is_dual:
@@ -64,6 +88,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 					"tone": "red" if side < 0 else "blue", "star": plan.get("star", false),
 					"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
 					"branch_id": next_branch_id, "pair": pair_seq,
+					"root_key": "r%d:%d" % [root_idx, side], "seek_dir": Vector2.ZERO,
 					"gun_id": plan.get("model", -1), "module_id": plan.get("module_id", "")
 				}
 				follow(state, stages, 0)
@@ -81,11 +106,15 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 				"tone": base_tone, "star": plan.get("star", false),
 				"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
 				"branch_id": next_branch_id, "pair": 0,
+				"root_key": "r%d" % root_idx, "seek_dir": Vector2.ZERO,
 				"gun_id": plan.get("model", -1), "module_id": plan.get("module_id", "")
 			}
 			follow(state, stages, 0)
 	if not plan.get("rule", {}).is_empty():
 		resolve_fusion(budget)
+	for k in seek_headings.keys():
+		if not active_seek_keys.has(k):
+			seek_headings.erase(k)
 	for rp in raw_paths:
 		if not rp.get("dropped", false):
 			paths.append({
@@ -112,7 +141,8 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 		var stage: Dictionary = stages[i]
 		var distance: float = stage.length
 		var seg_speed: float = float(stage.get("speed", cur_plan.get("speed", 200.0)))
-		var head_speed: float = maxf(20.0, seg_speed * HEAD_SCALE * state.speed_mult)
+		var seek_boost: float = SEEK_SPEED_MULT if state.seek else 1.0
+		var head_speed: float = maxf(20.0, seg_speed * HEAD_SCALE * minf(state.speed_mult * seek_boost, MAX_SPEED_MULT))
 		var reached_end := true
 		while distance > 0.0001:
 			if not is_inf(state.time_left) and state.time_left <= 0.000001:
@@ -169,7 +199,9 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			scale = state.scale
 			continue
 		match stage.chip:
-			"索敌", "索敌Ⅱ": state.seek = true
+			"索敌", "索敌Ⅱ":
+				state.seek = true
+				state.seek_dir = Vector2.ZERO
 			"偏折": state.dir = state.dir.rotated(deg_to_rad(20))
 			"重弹": state.scale *= 1.25
 			"分裂", "分裂Ⅱ":
@@ -198,6 +230,8 @@ func fork(state: Dictionary, stages: Array, i: int, angles: Array) -> void:
 		child.depth = base_depth + 1
 		child.hue = signf(ang)
 		child.dir = direction.rotated(ang)
+		child.root_key = "%s/%d:%d" % [state.root_key, i, k]
+		child.seek_dir = Vector2.ZERO
 		if absf(ang) >= 0.001:
 			child.speed_mult = minf(base_mult * SPLIT_SPEED_MULT, MAX_SPEED_MULT)
 		if k > 0:
@@ -205,17 +239,40 @@ func fork(state: Dictionary, stages: Array, i: int, angles: Array) -> void:
 			child.branch_id = next_branch_id
 		follow(child, stages, i + 1)
 
+# 激光索敌改为平滑高速扫射：光束头加速射出并按角速度扫向目标，切靶或起手不再一帧瞬移。
 func bend(state: Dictionary, step: float) -> void:
 	var best := INF
-	var angle := 0.0
+	var best_idx := -1
 	for i in targets.size():
 		if hp[i] <= 0 or i in state.seen:
 			continue
 		var delta: Vector2 = targets[i] - state.p
 		if delta.length_squared() < best:
 			best = delta.length_squared()
-			angle = state.dir.angle_to(delta)
-	state.dir = state.dir.rotated(clampf(angle, -step * TURN_RATE, step * TURN_RATE))
+			best_idx = i
+	if best_idx < 0:
+		return
+	var desired: Vector2 = (targets[best_idx] - state.p).normalized()
+	var key := "%s:%d" % [state.root_key, state.seen.size()]
+	var swept: Vector2 = state.seek_dir
+	if not active_seek_keys.has(key):
+		active_seek_keys[key] = true
+		if is_full:
+			swept = desired
+		else:
+			var prev: Vector2 = seek_headings.get(key, state.dir)
+			var diff := prev.angle_to(desired)
+			var max_turn := SEEK_SWEEP_RATE * step_dt
+			swept = prev.rotated(clampf(diff, -max_turn, max_turn))
+			seek_headings[key] = swept
+		state.seek_dir = swept
+	elif swept.is_zero_approx():
+		swept = seek_headings.get(key, desired)
+		state.seek_dir = swept
+	# 扫射接近锁定角时微调对准目标中心，确保精准命中巡逻靶；大角度切靶时保持可见扫射轨迹。
+	var goal_dir: Vector2 = desired if absf(swept.angle_to(desired)) < 0.14 else swept
+	var angle: float = state.dir.angle_to(goal_dir)
+	state.dir = state.dir.rotated(clampf(angle, -step * SEEK_CURVE_RATE, step * SEEK_CURVE_RATE))
 
 # 通过射线和圆形靶的入射点排序。剩余穿透数沿途继承，同一支不会重复命中同一靶。
 func segment(state: Dictionary, distance: float) -> Dictionary:
@@ -373,6 +430,7 @@ func resolve_fusion(budget: float) -> void:
 			"tone": "purple", "star": cur_plan.get("star", false),
 			"speed_mult": 1.0, "time_left": rem_time, "elapsed": sp.t,
 			"branch_id": next_branch_id, "pair": 0,
+			"root_key": "fused:%d" % next_branch_id, "seek_dir": Vector2.ZERO,
 			"gun_id": cur_plan.get("model", -1), "module_id": cur_plan.get("module_id", "")
 		}
 		follow(pstate, [{"length": sp.reach, "chip": "", "speed": sp.speed}], 0)
