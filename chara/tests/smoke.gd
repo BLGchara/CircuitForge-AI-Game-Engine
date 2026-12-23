@@ -512,6 +512,28 @@ func test_campaign() -> void:
 	var pred: Dictionary = bare_board.predict_best()
 	check(bare_board.can_fire() and bare_board.valid_links() and pred.score>bare_score,"AI 智能预测装配合法且理论伤害显著提升")
 	check(bare_board.gun.count("")<12 and bare_board.grid.count("")<11,"AI 智能预测同时装配枪械配件与弹道芯片")
+	# 测试回路共振（顺序敏感性：先分裂后索敌触发聚焦裂变，反过来不触发）
+	var r1 = Circuit.new()
+	r1.grid.fill(""); r1.grid[0] = "枪械"
+	r1.equip(false, 1, "分裂"); r1.equip(false, 2, "索敌")
+	var has_cascade: bool = r1.compile_plan().resonances.any(func(x): return x.id == "cascade")
+	var r2 = Circuit.new()
+	r2.grid.fill(""); r2.grid[0] = "枪械"
+	r2.equip(false, 1, "索敌"); r2.equip(false, 2, "分裂")
+	var rev_cascade: bool = r2.compile_plan().resonances.any(func(x): return x.id == "cascade")
+	check(has_cascade and not rev_cascade,"回路共振具备顺序深度（先分裂后索敌生效）")
+	# 测试空槽自动续接（减少手动旋转）
+	var ac = Circuit.new()
+	ac.grid.fill(""); ac.grid[0] = "枪械"; ac.dirs = Circuit.INITIAL.duplicate()
+	ac.equip(false, 1, "分裂")
+	ac.dirs[1] = 0 # 原本指向 2
+	ac.equip(false, 5, "加速") # 5 位于 1 正下方，自动转向连通
+	check(5 in ac.compile_plan().path,"空槽相邻末端安装自动续接线路")
+	# 测试三种一键流派构筑
+	for st in ["burst", "prism", "barrage"]:
+		var sb = Circuit.new()
+		sb.apply_style(st)
+		check(sb.can_fire() and sb.valid_links(),"一键流派合法: " + st)
 	arena.modify("predict")
 	check(arena.board.can_fire() and arena.board.valid_links(),"整备阶段点击智能预测保持合法配装")
 	arena.modify("slot:1")

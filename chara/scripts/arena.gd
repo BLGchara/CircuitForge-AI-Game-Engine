@@ -88,6 +88,9 @@ var motes: Array = []
 var settings_open := false
 var show_aim_guide := true
 var high_fx := true
+var guide_enabled := true
+var guide_done := {"combat": false, "intermission": false, "gun": false}
+var combat_guide_t := 0.0
 
 func weapon_button(index: int) -> Rect2:
 	return Rect2(36 + 166 * index, 54, 156, 32)
@@ -147,6 +150,8 @@ func _ready() -> void:
 	overlay_draw.draw.connect(func():
 		if settings_open:
 			draw_settings_overlay(overlay_draw)
+		elif guide_enabled:
+			draw_guide_bar(overlay_draw)
 	)
 	if board == null:
 		setup_run(0, 1)
@@ -406,16 +411,40 @@ func reward_card_rect(i: int) -> Rect2:
 	return Rect2(142 + i * 342, 206, 312, 318)
 
 func next_wave_button() -> Rect2:
-	return Rect2(260, 586, 286, 56)
+	return Rect2(260, 594, 286, 54)
+
+func style_button(i: int) -> Rect2:
+	return Rect2(76 + i * 224, 384, 208, 38)
 
 func blueprint_button(i: int) -> Rect2:
-	return Rect2(76 + (i % 2) * 336, 444 + (i / 2) * 56, 316, 44)
+	return Rect2(76 + (i % 2) * 336, 466 + (i / 2) * 52, 316, 42)
+
+func guide_bar_rect() -> Rect2:
+	if phase == "intermission":
+		return Rect2(36, 8, 736, 40)
+	return Rect2(226, 636, 828, 48)
+
+func guide_dismiss_btn() -> Rect2:
+	var b := guide_bar_rect()
+	return Rect2(b.end.x - 94, b.position.y + (b.size.y - 26) * 0.5, 84, 26)
 
 func end_button(i: int) -> Rect2:
 	return Rect2(416 + i * 236, 488, 212, 50)
 
 func settings_btn(i: int) -> Rect2:
-	return Rect2(460, 216 + i * 54, 360, 44)
+	return Rect2(460, 200 + i * 48, 360, 40)
+
+func resonance_mods() -> Dictionary:
+	var dmg := 1.0
+	var chg := 1.0
+	var rld := 1.0
+	var bst := 1.0
+	for r in plan.get("resonances", []):
+		dmg += float(r.get("dmg_bonus", 0.0))
+		chg *= float(r.get("charge_mult", 1.0))
+		rld *= float(r.get("reload_mult", 1.0))
+		bst *= float(r.get("blast_mult", 1.0))
+	return {"dmg": dmg, "charge": chg, "reload": rld, "blast": bst}
 
 func claim_reward(index: int) -> void:
 	if phase != "reward" or index < 0 or index >= reward_choices.size():
@@ -484,12 +513,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif settings_btn(3).has_point(mp):
 				high_fx = not high_fx
 			elif settings_btn(4).has_point(mp):
-				settings_open = false
-				setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
+				guide_enabled = not guide_enabled
+				if guide_enabled:
+					guide_done = {"combat": false, "intermission": false, "gun": false}
+					combat_guide_t = 0.0
 			elif settings_btn(5).has_point(mp):
 				settings_open = false
-				return_to_setup.emit()
+				setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
 			elif settings_btn(6).has_point(mp):
+				settings_open = false
+				return_to_setup.emit()
+			elif settings_btn(7).has_point(mp):
 				settings_open = false
 				return_to_title.emit()
 		return
@@ -541,6 +575,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				settings_open = true
 	if event is InputEventMouseButton and event.pressed:
 		var mp := get_global_mouse_position()
+		if guide_enabled and event.button_index == MOUSE_BUTTON_LEFT and guide_dismiss_btn().has_point(mp):
+			if phase == "combat" and not guide_done.combat:
+				guide_done.combat = true
+				return
+			elif phase == "intermission" and not inside and not guide_done.intermission:
+				guide_done.intermission = true
+				return
+			elif phase == "intermission" and inside and not guide_done.gun:
+				guide_done.gun = true
+				return
 		if phase == "reward" and event.button_index == MOUSE_BUTTON_LEFT:
 			for i in reward_choices.size():
 				if reward_card_rect(i).has_point(mp):
@@ -551,6 +595,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				if next_wave_button().has_point(mp):
 					modify("play")
 					return
+				var styles := [["burst", "裂变爆发"], ["prism", "光路追踪"], ["barrage", "高频弹幕"]]
+				for i in 3:
+					if style_button(i).has_point(mp):
+						var res: Dictionary = board.apply_style(styles[i][0])
+						plan = board.compile_plan()
+						ammo = mini(ammo, plan.capacity)
+						tip = "已套用「%s」流派（激活 %d 项回路共振，功耗 %d/%d W），可在右侧继续微调顺序！" % [styles[i][1], res.resonances.size(), res.power, res.limit]
+						return
 				for i in mini(blueprints.size(), 4):
 					if blueprint_button(i).has_point(mp):
 						install_blueprint(i)
@@ -619,6 +671,10 @@ func _physics_process(dt: float) -> void:
 	if FIELD.has_point(mouse) and pilot.distance_to(mouse) > 2.0:
 		aim = pilot.direction_to(mouse)
 	var trigger := FIELD.has_point(mouse) and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	if guide_enabled and not guide_done.combat and (move.length_squared() > 0 or trigger):
+		combat_guide_t += dt
+		if combat_guide_t >= 4.5:
+			guide_done.combat = true
 	if plan.laser:
 		if trigger and cooldown <= 0 and reload_left <= 0:
 			sustain_beam(dt)
@@ -670,7 +726,8 @@ func advance_spawns(dt: float) -> void:
 func start_reload() -> void:
 	if (ammo < plan.capacity or fuel_used > 0) and reload_left <= 0:
 		stop_beam()
-		reload_duration = float(plan.reload) * float(char_data.reload_mult)
+		var rmod: Dictionary = resonance_mods()
+		reload_duration = float(plan.reload) * float(char_data.reload_mult) * float(rmod.reload)
 		reload_left = reload_duration
 
 func advance_weapon(dt: float) -> void:
@@ -695,11 +752,13 @@ func fire() -> void:
 	if ammo < plan.cost:
 		start_reload()
 		return
-	var damage: float = float(plan.damage) * damage_mult
+	var rmod: Dictionary = resonance_mods()
+	var eff_mult: float = damage_mult * float(rmod.dmg)
+	var damage: float = float(plan.damage) * eff_mult
 	if plan.first and ammo == plan.capacity:
-		damage += 5.0 * damage_mult
+		damage += 5.0 * eff_mult
 	if plan.last and ammo < 2 * plan.cost:
-		damage += 10.0 * damage_mult
+		damage += 10.0 * eff_mult
 	ammo -= plan.cost
 	fuel_used = 0.0
 	if ammo < plan.cost:
@@ -739,7 +798,9 @@ func sustain_beam(dt: float) -> void:
 	var rate: float = float(maxi(1, plan.cost))
 	var used := minf(dt, (ammo * Circuit.SECONDS_PER_ROUND - fuel_used) / rate)
 	beam_time += used
-	beam_ratio = minf(1.0, (beam_time + 0.0000001) / plan.charge)
+	var rmod: Dictionary = resonance_mods()
+	var eff_charge: float = maxf(0.2, float(plan.charge) * float(rmod.charge))
+	beam_ratio = minf(1.0, (beam_time + 0.0000001) / eff_charge)
 	beam_width = lerpf(1.5, 10.0, beam_ratio)
 	beam_power = lerpf(0.25, 1.0, beam_ratio)
 	var positions := []
@@ -751,11 +812,12 @@ func sustain_beam(dt: float) -> void:
 	if not beam.fused_events.is_empty() and not beam_fused_logged:
 		beam_fused_logged = true
 		fusions += beam.fused_events.size()
-	var dps: float = float(plan.dps) * damage_mult
+	var eff_mult: float = damage_mult * float(rmod.dmg)
+	var dps: float = float(plan.dps) * eff_mult
 	if plan.first and ammo == plan.capacity:
-		dps += 10.0 * damage_mult
+		dps += 10.0 * eff_mult
 	if plan.last and ammo == 1:
-		dps += 20.0 * damage_mult
+		dps += 20.0 * eff_mult
 	for contact in beam.contacts:
 		var j: int = contact.target
 		if j < 0 or j >= enemies.size() or enemies[j].hp <= 0:
@@ -903,9 +965,11 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int) 
 	var ep: Vector2 = enemies[j].p
 	var eid: int = enemies[j].id
 	if blast > 0:
+		var rmod: Dictionary = resonance_mods()
+		var br: float = BLAST_RADIUS * float(rmod.blast)
 		bursts.append({"p": ep, "time": 0.25})
 		for i in enemies.size():
-			if enemies[i].hp > 0 and enemies[i].p.distance_to(ep) <= BLAST_RADIUS + float(enemies[i].radius):
+			if enemies[i].hp > 0 and enemies[i].p.distance_to(ep) <= br + float(enemies[i].radius):
 				damage_enemy(i, damage * 0.4 * blast, enemies[i].p)
 	if armed:
 		for angle in [-0.85, 0.0, 0.85]:
@@ -1429,28 +1493,51 @@ func draw_intermission_left() -> void:
 	if wave + 1 == MAX_WAVES:
 		Display.pill(self, Rect2(430, 174, 210, 28), Color("281124"), Color(Display.RED, 0.7))
 		label(Vector2(430, 193), "⚠ 最终回合 · BOSS 战", 13, Display.RED, 210)
-	# 角色预览与当前属性
-	var pcard := Rect2(76, 222, 656, 132)
+	# 角色预览与当前属性 + 已激活回路共振
+	var pcard := Rect2(76, 214, 656, 134)
 	Display.rounded_box(self, pcard, Display.FIELD, Display.GRID, 8, 1.0)
-	Roster.draw_character(self, char_data, Vector2(142, 288), 0.0, plan.laser, elapsed, 1.35)
-	label(Vector2(210, 256), "%s   ·   %s" % [char_data.name, diff_data.name], 18, char_data.accent)
-	label(Vector2(210, 286), "伤害倍率 ×%.2f   ·   换弹倍率 ×%.2f   ·   累计击破 %d" % [damage_mult, float(char_data.reload_mult), kills], 14, Display.TEXT)
-	label(Vector2(210, 316), "右侧可直接调整弹道板，按 Q 改装枪械内部；战斗中不可修改电路。", 13, Display.DIM)
-	# 已获得的试制蓝图一键安装区
-	label(Vector2(76, 390), "已解锁试制芯片蓝图" + ("（点击一键装入当前枪选中槽位）" if not blueprints.is_empty() else "（后续回合 3 选 1 有概率获得）"), 15, Display.IRIS)
+	Roster.draw_character(self, char_data, Vector2(138, 278), 0.0, plan.laser, elapsed, 1.3)
+	var rmod: Dictionary = resonance_mods()
+	label(Vector2(204, 244), "%s   ·   %s" % [char_data.name, diff_data.name], 17, char_data.accent)
+	label(Vector2(204, 272), "总伤倍率 ×%.2f   ·   换弹 ×%.2f   ·   累计击破 %d" % [damage_mult * float(rmod.dmg), float(char_data.reload_mult) * float(rmod.reload), kills], 13, Display.TEXT)
+	var res_list: Array = plan.get("resonances", [])
+	if res_list.is_empty():
+		label(Vector2(204, 304), "当前无共振 · 试试「先分裂再索敌」或下方一键流派激发强力共振！", 13, Display.DIM)
+	else:
+		var rx := 204.0
+		for r in res_list.slice(0, 3):
+			var txt_r := "✦ %s（%s）" % [r.name, r.short]
+			var rw := minf(248.0, font.get_string_size(txt_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 18.0)
+			Display.pill(self, Rect2(rx, 288, rw, 22), Color(r.color, 0.16), r.color)
+			label(Vector2(rx + 9, 303), txt_r, 11, r.color)
+			rx += rw + 6.0
+			if rx > 710.0:
+				break
+	label(Vector2(204, 334), "小技巧：空槽紧邻活跃线路末端时，点芯片会自动连线，减少旋转操作。", 12, Color("728BA3"))
+	# 3 个一键流派快捷构筑（简而不浅）
+	label(Vector2(76, 372), "一键流派构筑（自动用库存配齐整枪 + 弹道，随后可微调顺序压榨上限）", 14, Display.MINT)
 	var mp := get_global_mouse_position()
+	var s_meta := [["裂变爆发", "分裂+爆炸", Display.GOLD], ["光路追踪", "激光+索敌", Display.CYAN], ["高频弹幕", "速射+命散", Display.IRIS]]
+	for i in 3:
+		var sr := style_button(i)
+		var sh := sr.has_point(mp)
+		var scol: Color = s_meta[i][2]
+		Display.rounded_box(self, sr, Color(scol, 0.22 if sh else 0.09), scol if sh else Color(scol, 0.45), 8, 1.3)
+		label(sr.position + Vector2(12, 24), "%s · %s" % [s_meta[i][0], s_meta[i][1]], 13, Display.TEXT if sh else scol)
+	# 已获得的试制蓝图一键安装区
+	label(Vector2(76, 452), "已解锁试制芯片蓝图" + ("（点击一键装入当前枪选中槽位）" if not blueprints.is_empty() else "（后续回合 3 选 1 有概率获得）"), 14, Display.IRIS)
 	for i in mini(blueprints.size(), 4):
 		var bp: Dictionary = blueprints[i]
 		var br := blueprint_button(i)
 		var hov := br.has_point(mp)
 		Display.rounded_box(self, br, Color("1D1533") if hov else Color("121024"), Display.IRIS if hov else Color(Display.IRIS, 0.45), 8, 1.2)
-		label(br.position + Vector2(14, 27), "装配「%s」 · %d W · %d 动作" % [bp.name, int(bp.watts), bp.steps.size()], 14, Display.TEXT)
+		label(br.position + Vector2(14, 26), "装配「%s」 · %d W · %d 动作" % [bp.name, int(bp.watts), bp.steps.size()], 14, Display.TEXT)
 	# 进入下一回合主按钮
 	var nb := next_wave_button()
 	var can_go: bool = board.can_fire()
 	var nhov := nb.has_point(mp) and can_go
 	Display.rounded_box(self, nb, Display.MINT if nhov else (Color("185A51") if can_go else Color("2A1B20")), Display.MINT if can_go else Display.RED, 10, 1.6, true)
-	label(Vector2(nb.position.x, nb.position.y + 36), ("进入第 %d 回合  →" % (wave + 1)) if can_go else "电力过载 · 请先减负", 19, Display.BASE if nhov else Display.TEXT, nb.size.x)
+	label(Vector2(nb.position.x, nb.position.y + 35), ("进入第 %d 回合  →" % (wave + 1)) if can_go else "电力过载 · 请先减负", 18, Display.BASE if nhov else Display.TEXT, nb.size.x)
 
 func draw_end_overlay() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("050911", 0.88))
@@ -1480,19 +1567,45 @@ func draw_end_overlay() -> void:
 		Display.rounded_box(self, br, (Display.MINT if hov else Color("17564E")) if primary else (Color("1C2D3F") if hov else Color("121E2B")), Display.MINT if primary else Display.BORDER, 8, 1.4)
 		label(Vector2(br.position.x, br.position.y + 32), "再来一局" if primary else "返回主界面", 16, Display.BASE if (primary and hov) else Display.TEXT, br.size.x)
 
+func draw_guide_bar(c: CanvasItem) -> void:
+	var msg := ""
+	var step_tag := ""
+	if phase == "combat" and not guide_done.combat:
+		step_tag = "引导 1/3"
+		msg = "WASD 移动走位 · 左键射击 · R 换弹 · 善用障碍掩体挡住敌人狙击线与弹幕"
+	elif phase == "intermission" and not inside and not guide_done.intermission:
+		step_tag = "引导 2/3"
+		msg = "芯片按 0.2s 顺序触发，「先分裂再索敌」激活共振！可点一键流派或按 G 智能预测，Q 改整枪"
+	elif phase == "intermission" and inside and not guide_done.gun:
+		step_tag = "引导 3/3"
+		msg = "整枪内层决定武器形态（装「激光」变光束，「扇射+收束」控扩散），按 Q 返回弹道板"
+	if msg == "":
+		return
+	var bar := guide_bar_rect()
+	Display.rounded_box(c, bar, Color("0A1724", 0.96), Color(Display.MINT, 0.78), 10, 1.5, true)
+	var py := bar.position.y + (bar.size.y - 22) * 0.5
+	Display.pill(c, Rect2(bar.position.x + 10, py, 74, 22), Color(Display.MINT, 0.2), Display.MINT)
+	c.draw_string(font, Vector2(bar.position.x + 10, py + 16), step_tag, HORIZONTAL_ALIGNMENT_CENTER, 74, 12, Display.MINT)
+	c.draw_string(font, Vector2(bar.position.x + 94, py + 16), msg, HORIZONTAL_ALIGNMENT_LEFT, bar.size.x - 196, 12, Display.TEXT)
+	var db := guide_dismiss_btn()
+	var hov := db.has_point(get_global_mouse_position())
+	Display.rounded_box(c, db, Display.MINT if hov else Color(Display.MINT, 0.18), Display.MINT, 6, 1.2)
+	c.draw_string(font, Vector2(db.position.x, db.position.y + 18), "知道了", HORIZONTAL_ALIGNMENT_CENTER, db.size.x, 12, Display.BASE if hov else Display.MINT)
+
 func draw_settings_overlay(c: CanvasItem) -> void:
 	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.80))
-	var card := Rect2(416, 126, 448, 494)
+	var card := Rect2(416, 118, 448, 488)
 	Display.rounded_box(c, card, Display.PANEL, Color(Display.MINT, 0.65), 14, 1.8, true)
 	Display.brackets(c, card, Display.MINT, 14.0, 2.0)
-	c.draw_string(font, Vector2(card.position.x, 174), "游戏设置  /  已暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 24, Display.MINT)
-	c.draw_line(Vector2(446, 196), Vector2(834, 196), Display.GRID, 1.0)
+	c.draw_string(font, Vector2(card.position.x, 162), "游戏设置  /  已暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 23, Display.MINT)
+	c.draw_line(Vector2(446, 182), Vector2(834, 182), Display.GRID, 1.0)
 	var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 	var items := [
 		["继续游戏  (Esc)", Display.MINT, true],
 		["显示模式： " + ("全屏" if is_fs else "窗口"), Display.BLUE, false],
 		["瞄准引导线： " + ("开启" if show_aim_guide else "关闭"), Display.BLUE, false],
 		["战场特效： " + ("标准" if high_fx else "精简"), Display.BLUE, false],
+		["新手引导： " + ("开启（重置提示）" if guide_enabled else "已关闭"), Display.CYAN, false],
 		["重新开始本局", Display.GOLD, false],
 		["返回角色与难度选择", Display.DIM, false],
 		["返回主标题界面", Display.RED, false]
@@ -1505,7 +1618,7 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		var primary: bool = items[i][2]
 		var bg := col if (primary and hov) else (Color(col, 0.22 if hov else (0.14 if primary else 0.06)))
 		Display.rounded_box(c, r, bg, col if (hov or primary) else Display.BORDER, 8, 1.5 if (hov or primary) else 1.0)
-		c.draw_string(font, Vector2(r.position.x, r.position.y + 28), items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 15, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
+		c.draw_string(font, Vector2(r.position.x, r.position.y + 26), items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
 
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)

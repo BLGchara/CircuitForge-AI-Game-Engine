@@ -300,6 +300,19 @@ func _draw() -> void:
 	label(toggle.position+Vector2(0,38),"无限模式" if lab.board.unlimited else "限 %d W" % lab.board.limit(),12,TEXT,toggle.size.x)
 	if lab.inside:
 		label(Vector2(837,453),"按住左键持续照射，每 %.2f 秒消耗 1 发。" % (lab.Circuit.SECONDS_PER_ROUND/maxf(1.0,float(lab.plan.cost))) if lab.plan.laser else "每次齐射消耗 %d 发。余弹不足时自动换弹。" % lab.plan.cost,14,DIM)
+	# 回路共振徽章条（直观展示已激活的构筑协同，让深度可视化）
+	var res_list: Array = lab.plan.get("resonances", [])
+	if not res_list.is_empty():
+		var rx := 835.0
+		for r in res_list.slice(0, 3):
+			var rtxt: String = "✦ " + String(r.name)
+			var rw: float = float(lab.font.get_string_size(rtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 16.0
+			var rcol: Color = r.color
+			Display.pill(self, Rect2(rx, 572, rw, 19), Color(rcol, 0.16), Color(rcol, 0.72))
+			label(Vector2(rx, 585), rtxt, 11, rcol, rw)
+			rx += rw + 6.0
+	else:
+		label(Vector2(835, 586), "提示：先分裂再索敌 / 激光+穿透 / 加速+爆炸 可激活「回路共振」", 11, Color("6B8096"))
 	var keys := actions()
 	for i in 4:
 		var key: String = keys.keys()[i]
@@ -307,7 +320,7 @@ func _draw() -> void:
 		var bcol := GOLD if key=="play" else (Display.IRIS if key=="predict" else (MINT if key=="pause" and lab.editing else BLUE))
 		chip_rect(box,bcol,hover==key,7)
 		label(box.position+Vector2(0,26),keys[key],15,TEXT,box.size.x)
-	draw_line(Vector2(827,584),Vector2(1262,584),Display.GRID,1.2)
+	draw_line(Vector2(827,593),Vector2(1262,593),Display.GRID,1.0)
 	Display.rounded_box(self,Rect2(827,631,435,73),DARK,Display.BORDER,8,1.2,true)
 	draw_circle(Vector2(839,612),4.0,GOLD if lab.board.can_fire() else Display.RED)
 	label(Vector2(850,618),"ECHO   ·   本地诊断",15,GOLD)
@@ -337,7 +350,9 @@ func _draw() -> void:
 		hint = "电力过载，暂停开火。请卸下组件或按 P。"
 	label(Vector2(842,658),hint,14,TEXT if lab.board.can_fire() else GOLD)
 	var footer := "光头沿回路实时推进，分裂支路 1.3× 速射。" if lab.plan.laser else "悬停按 X 快拆。右键旋转，金色属性常驻。"
-	if lab.inside:
+	if not res_list.is_empty():
+		footer = "已激活共振：" + String(res_list[0].name) + "（" + String(res_list[0].short) + "）"
+	elif lab.inside:
 		footer = "枪口从左到右执行。悬停按 X 快拆。"
 	elif lab.plan.idle>0:
 		footer = "%d 枚芯片离线。检查箭头与空槽。" % lab.plan.idle

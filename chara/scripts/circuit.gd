@@ -188,7 +188,20 @@ func equip(inside: bool, slot: int, part: String) -> bool:
 	var before := power()
 	var flags: Dictionary = boosted[int(inside)]
 	var was_upgraded := flags.erase(slot)
+	var old_dirs := dirs.duplicate()
 	slots[slot] = part
+	# 降低操作繁复度：往空槽安装芯片时，若恰好位于当前活跃线路末端的相邻格，自动把末端箭头接过来。
+	if not inside and part != "" and old == "":
+		var cur_path: Array = compile_plan().path
+		if slot not in cur_path and not cur_path.is_empty():
+			var tail: int = cur_path[-1]
+			if tail > 0:
+				var delta := Vector2i(slot % 4 - tail % 4, slot / 4 - tail / 4)
+				var dir_idx := STEP.find(delta)
+				if dir_idx >= 0:
+					dirs[tail] = dir_idx
+					if not valid_links():
+						dirs = old_dirs.duplicate()
 	if not can_fire() and power() > before and part!="":
 		reason = "需要 %d / %d W，试试按 C 切换核心。" % [power(),limit()]
 	elif not inside and not valid_links():
@@ -196,6 +209,7 @@ func equip(inside: bool, slot: int, part: String) -> bool:
 	else:
 		return true
 	slots[slot] = old
+	dirs = old_dirs
 	if was_upgraded:
 		flags[slot] = true
 	return false
@@ -372,7 +386,9 @@ func compile_plan() -> Dictionary:
 		limit += tail
 	var base_damage := 12 if model==1 else 15
 	var dps := (base_damage+(6 if gun.has("慢射") else 0))*2.0*(1.15 if gun.has("速射") else 1.0)
+	var resonances := detect_resonances(steps, laser, blast, armed)
 	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"stages":stages,"base_reach":base_reach,
+		"resonances":resonances,
 		"charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":formation(), "path":path, "steps":steps, "timing":timing,
 		"life":life, "armed":armed, "distance":distance, "reach":limit,
 		"laser":laser, "speed":muzzle_speed, "pierce":int(gun.has("穿透")),
@@ -380,6 +396,33 @@ func compile_plan() -> Dictionary:
 		"interval":0.22 if gun.has("速射") else (0.75 if gun.has("慢射") else (0.35 if model==1 else 0.43)),
 		"damage":base_damage+(6 if gun.has("慢射") else 0), "first":gun.has("首击"), "last":gun.has("尾弹"),
 		"idle":grid.size()-grid.count("")-path.size()}
+
+# 4 组强调「芯片顺序与内外层协同」的回路共振，让构筑简洁而有深度。
+func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool) -> Array:
+	var list := []
+	var split_idx := -1
+	var seek_idx := -1
+	var has_speed := gun.has("高速")
+	var has_heavy := false
+	for i in steps.size():
+		var s = steps[i]
+		if s is Dictionary:
+			if s.op == "split" and split_idx < 0: split_idx = i
+			elif s.op == "speed" and float(s.factor) > 1.0: has_speed = true
+		else:
+			if s in ["分裂", "分裂Ⅱ"] and split_idx < 0: split_idx = i
+			elif s in ["索敌", "索敌Ⅱ"] and seek_idx < 0: seek_idx = i
+			elif s in ["加速", "加速Ⅱ"]: has_speed = true
+			elif s == "重弹": has_heavy = true
+	if split_idx >= 0 and seek_idx > split_idx:
+		list.append({"id":"cascade","name":"聚焦裂变","short":"先分裂后索敌 · 伤+15%","color":Color("4FEAC8"),"dmg_bonus":0.15})
+	if laser and (split_idx >= 0 or gun.has("穿透")):
+		list.append({"id":"prism","name":"超导光棱","short":"激光+分裂/穿透 · 蓄能-20% 伤+12%","color":Color("5DEAFF"),"dmg_bonus":0.12,"charge_mult":0.80})
+	if has_speed and (has_heavy or blast > 0):
+		list.append({"id":"kinetic","name":"动能过载","short":"提速+重弹/爆炸 · 范围+28% 伤+12%","color":Color("FFC262"),"dmg_bonus":0.12,"blast_mult":1.28})
+	if (gun.has("速射") or gun.has("扇射") or gun.has("并排")) and (armed or gun.has("首击") or gun.has("尾弹")):
+		list.append({"id":"barrage","name":"连环弹幕","short":"多发/速射+特效 · 换弹-20% 伤+10%","color":Color("B38CFF"),"dmg_bonus":0.10,"reload_mult":0.80})
+	return list
 
 
 func random_build(inside: bool) -> void:
@@ -448,10 +491,13 @@ func evaluate_build_score() -> float:
 	var armed_mult: float = 1.38 if p.armed else 1.0
 	var orbit_mult: float = 1.0 + (float(p.orbit.count) * float(p.orbit.ratio) * 0.45 if not p.orbit.is_empty() else 0.0)
 	var fusion_mult: float = float(p.rule.gain) * 1.15 if not p.rule.is_empty() else 1.0
+	var res_mult := 1.0
+	for r in p.get("resonances", []):
+		res_mult += float(r.get("dmg_bonus", 0.0))
 	var base_dps: float
 	if p.laser:
 		var reach_factor: float = clampf(float(p.reach) / 300.0, 0.65, 1.45)
-		base_dps = float(p.dps) * rays * split_mult * blast_mult * pierce_mult * armed_mult * seek_bonus * reach_factor * orbit_mult * fusion_mult
+		base_dps = float(p.dps) * rays * split_mult * blast_mult * pierce_mult * armed_mult * seek_bonus * reach_factor * orbit_mult * fusion_mult * res_mult
 		# 考虑满匣续航与换弹周期
 		var sustain: float = float(p.capacity) * SECONDS_PER_ROUND / maxf(1.0, float(p.cost))
 		var uptime: float = sustain / (sustain + float(p.reload))
@@ -463,7 +509,7 @@ func evaluate_build_score() -> float:
 		var mag_shots: float = maxf(1.0, floorf(float(p.capacity) / maxf(1.0, float(p.cost))))
 		var cycle_time: float = mag_shots * float(p.interval) + float(p.reload)
 		var sustained_dps: float = ((shot_dmg + avg_bonus) * rays * mag_shots) / maxf(0.2, cycle_time)
-		return (burst_dps * 0.45 + sustained_dps * 0.55) * blast_mult * pierce_mult * armed_mult * seek_bonus * speed_bonus * orbit_mult * fusion_mult
+		return (burst_dps * 0.45 + sustained_dps * 0.55) * blast_mult * pierce_mult * armed_mult * seek_bonus * speed_bonus * orbit_mult * fusion_mult * res_mult
 
 # AI 智能预测：同时优化整枪配件、弹道电路与 Ⅱ 级升级，在供电与库存限制下寻找理论伤害最大化装配。
 func predict_best() -> Dictionary:
@@ -543,3 +589,47 @@ func predict_best() -> Dictionary:
 	design = best_board.design.duplicate(true)
 	reason = ""
 	return {"score": best_score, "power": power(), "limit": limit(), "laser": gun.has("激光")}
+
+# 一键流派快捷构筑（burst: 裂变爆发 / prism: 光路追踪 / barrage: 高频弹幕），降低上手门槛同时保留深度微调空间。
+func apply_style(style_id: String) -> Dictionary:
+	var g_order: Array
+	var f_order: Array
+	if style_id == "prism":
+		g_order = ["激光","穿透","高速","速射","扩容","快换","扇射","收束","尾弹","首击"]
+		f_order = ["分裂","索敌","爆炸","加速","命散","重弹","偏折","延时"]
+	elif style_id == "barrage":
+		g_order = ["速射","扇射","并排","收束","扩容","快换","首击","尾弹","穿透","高速"]
+		f_order = ["命散","爆炸","加速","分裂","索敌","重弹","延时"]
+	else:
+		g_order = ["扇射","并排","慢射","尾弹","首击","穿透","高速","扩容","快换"]
+		f_order = ["分裂","加速","爆炸","重弹","索敌","命散","延时"]
+	var cand = copy_board()
+	cand.gun.fill("")
+	cand.grid.fill("")
+	cand.grid[0] = "枪械"
+	cand.dirs = INITIAL.duplicate()
+	cand.boosted = [{},{}]
+	var route := [1,2,3,7,6,5,4,8,9,10,11]
+	var slot_i := 0
+	for gp in g_order:
+		if cand.available(gp) > 0 and not cand.gun.has(gp):
+			var base_s := (GUN_PARTS.find(gp) / 3) * 3
+			var empty_s: int = cand.gun.find("", base_s)
+			if empty_s >= base_s and empty_s < base_s + 3:
+				cand.equip(true, empty_s, gp)
+	for fp in f_order:
+		while slot_i < route.size() and cand.available(fp) > 0:
+			if not cand.equip(false, route[slot_i], fp):
+				break
+			slot_i += 1
+	for up_part in ["分裂","加速","索敌"]:
+		for s_idx in cand.grid.size():
+			if cand.grid[s_idx] == up_part:
+				cand.upgrade(false, s_idx)
+	gun = cand.gun.duplicate()
+	grid = cand.grid.duplicate()
+	dirs = cand.dirs.duplicate()
+	boosted = cand.boosted.duplicate(true)
+	design = cand.design.duplicate(true)
+	var p := compile_plan()
+	return {"resonances": p.resonances, "power": power(), "limit": limit()}
