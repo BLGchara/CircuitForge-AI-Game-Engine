@@ -460,8 +460,6 @@ func evaluate() -> void:
 		say(("已校验   %d / 10 组可运行。装入后替换第 %d 格。" % [valid,slot]) if viewer.index==0 else "裸枪试射中，未修改装备。装配前将切回当前电路。")
 	else:
 		apply_button.disabled = viewer.index==0
-		if viewer.laser and Pattern.needs_projectile(draft):
-			install_error = "仅支持实体弹。请切换基准或点击「棱镜激光」试射分裂激光。"
 		say(install_error,RED)
 	ui.queue_redraw()
 

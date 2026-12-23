@@ -20,6 +20,8 @@ var fuel_used := 0.0
 var beam_ratio := 0.0
 var beam_width := 0.0
 var beam_power := 0.0
+var beam_orbit_wait := 0.0
+var beam_fused_logged := false
 var proc_wait := [0.0,0.0,0.0]
 var bursts := []
 var stored := {}
@@ -291,6 +293,7 @@ func advance_weapon(dt: float) -> void:
 			fuel_used = 0
 	for j in proc_wait.size():
 		proc_wait[j] = maxf(0,proc_wait[j]-dt)
+	beam_orbit_wait = maxf(0.0,beam_orbit_wait-dt)
 	for i in range(bursts.size()-1,-1,-1):
 		bursts[i].time -= dt
 		if bursts[i].time<=0:
@@ -335,22 +338,31 @@ func stop_beam() -> void:
 		status = "激光已收束"
 		beam.paths.clear()
 		beam.contacts.clear()
+		beam.tips.clear()
+		beam.fused_events.clear()
+		beam.stage_reached = 0
 		beam_time = 0
 		beam_ratio = 0
 		beam_width = 0
 		beam_power = 0
+		beam_orbit_wait = 0
+		beam_fused_logged = false
 
 func sustain_beam(dt: float) -> void:
 	if editing or not plan.laser or not board.can_fire() or reload_left>0 or ammo<=0:
 		stop_beam()
 		return
-	var used := minf(dt,ammo*Circuit.SECONDS_PER_ROUND-fuel_used)
+	var rate: float = float(maxi(1,plan.cost))
+	var used := minf(dt,(ammo*Circuit.SECONDS_PER_ROUND-fuel_used)/rate)
 	beam_time += used
-	# 以按住时长决定蓄能，碰撞点只截断几何路径。
+	# 蓄能平滑拉升束宽与伤害倍率；光头沿各段实际速度实时推进，遇分裂支路以 1.3× 速射。
 	beam_ratio = minf(1.0,(beam_time+0.0000001)/plan.charge)
 	beam_width = lerpf(1.5,10.0,beam_ratio)
 	beam_power = lerpf(0.25,1.0,beam_ratio)
-	beam.trace(plan,pilot,aim,beam_ratio,targets,hp,FIELD)
+	beam.trace(plan,pilot,aim,beam_time,targets,hp,FIELD)
+	if not beam.fused_events.is_empty() and not beam_fused_logged:
+		beam_fused_logged = true
+		fusions += beam.fused_events.size()
 	var dps: float = plan.dps
 	if plan.first and ammo==plan.capacity:
 		dps += 10.0
@@ -366,8 +378,22 @@ func sustain_beam(dt: float) -> void:
 			proc_wait[j] = 0.45
 			hits += 1
 			on_hit(j,contact.dir,dps*contact.scale*0.45,plan.armed,plan.blast)
-	status = "蓄能 %d%%    输出 %d%%" % [roundi(beam_ratio*100),roundi(beam_power*100)]
-	fuel_used += used
+	var op: Dictionary = plan.orbit
+	if not op.is_empty() and beam_orbit_wait<=0.000001:
+		var ready_tips := []
+		for tip_data in beam.tips:
+			if tip_data.complete:
+				ready_tips.append(tip_data)
+		if not ready_tips.is_empty():
+			beam_orbit_wait = maxf(float(op.seconds),0.5)
+			for t_idx in mini(ready_tips.size(),3):
+				var tip_data: Dictionary = ready_tips[t_idx]
+				spawn_orbit_ring(tip_data.p,dps*0.45*tip_data.scale*beam_power*op.ratio,op)
+	if not beam.fused_events.is_empty():
+		status = "激光融合   蓄能 %d%%   输出 %d%%" % [roundi(beam_ratio*100),roundi(beam_power*100)]
+	else:
+		status = "蓄能 %d%%    输出 %d%%" % [roundi(beam_ratio*100),roundi(beam_power*100)]
+	fuel_used += used*rate
 	while fuel_used>=Circuit.SECONDS_PER_ROUND-0.000001 and ammo>0:
 		fuel_used = maxf(0,fuel_used-Circuit.SECONDS_PER_ROUND)
 		ammo -= 1
@@ -493,23 +519,26 @@ func collect_drops(dt: float) -> void:
 			drop_timer = 2.4
 			pickups.remove_at(i)
 
-# 消亡事件只执行一次。环绕弹没有原弹的终结动作，不会递归生成。
+# 实体弹终结与激光末端共用环绕小星生成逻辑。环绕弹不再递归触发。
+func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
+	var count := mini(int(op.count),CAP-shots.size())
+	for k in count:
+		var phase := TAU*k/count-PI/2.0
+		var p: Vector2 = center_p+Vector2.from_angle(phase)*op.radius
+		launch(p,Vector2.RIGHT,{"star":true,"life":op.seconds},star_damage)
+		var child: Dictionary = shots.back()
+		child.center = center_p
+		child.phase = phase
+		child.radius = op.radius
+		child.omega = TAU*op.rpm/60.0
+
 func end_shot(index: int) -> void:
 	var b := shots[index]
 	shots.remove_at(index)
 	var op: Dictionary = b.orbit
 	if op.is_empty():
 		return
-	var count := mini(int(op.count),CAP-shots.size())
-	for k in count:
-		var phase := TAU*k/count-PI/2.0
-		var p: Vector2 = b.p+Vector2.from_angle(phase)*op.radius
-		launch(p,Vector2.RIGHT,{"star":true,"life":op.seconds},b.damage*op.ratio)
-		var child: Dictionary = shots.back()
-		child.center = b.p
-		child.phase = phase
-		child.radius = op.radius
-		child.omega = TAU*op.rpm/60.0
+	spawn_orbit_ring(b.p,b.damage*op.ratio,op)
 
 func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
 	b.phase += b.omega*minf(b.life,dt)
@@ -745,7 +774,7 @@ func _draw() -> void:
 		if active:
 			draw_rect(Rect2(box.position+Vector2(2,5),Vector2(3.5,box.size.y-10)),MINT)
 		label(box.position+Vector2(14,23),"%d  %s · %s" % [index+1,Circuit.GUN_NAMES[index],"重击" if index==0 else "高速"],15,MINT if active else DIM)
-	var mode := ("实体弹 %d发/次" % plan.cost) if not plan.laser else "激光 %.1fs/匣" % (plan.capacity*Circuit.SECONDS_PER_ROUND)
+	var mode := ("实体弹 %d发/次" % plan.cost) if not plan.laser else "激光 %.1fs/匣" % (plan.capacity*Circuit.SECONDS_PER_ROUND/maxf(1.0,float(plan.cost)))
 	var dmg_txt := ("%.1f/s" % plan.dps) if plan.laser else "%d 基伤" % plan.damage
 	Display.pill(self,Rect2(378,78,266,30),Color("0E1824"),Display.GRID)
 	label(Vector2(392,98),mode+"   ·   "+dmg_txt,14,Display.TEXT)

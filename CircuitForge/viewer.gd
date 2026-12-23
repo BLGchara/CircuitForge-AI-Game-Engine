@@ -306,7 +306,7 @@ func paint() -> void:
 		app.txt(584,y,"超载" if a.has("error") else "%.1f" % a.damage,14,I.GOLD if a.has("error") else I.BLUE)
 		if not b.has("error"):
 			c.draw_rect(Rect2(684,y-13,clampf(b.damage/max_dmg*76.0,4.0,76.0),15),Color(I.MINT,0.14))
-		app.txt(686,y,("不适用" if Pattern.needs_projectile(app.draft) else "超载") if b.has("error") else "%.1f" % b.damage,14,I.DIM if b.has("error") else I.MINT)
+		app.txt(686,y,"超载" if b.has("error") else "%.1f" % b.damage,14,I.GOLD if b.has("error") else I.MINT)
 		app.txt(804,y,str(maxi(a.get("peak",0),b.get("peak",0))),14,I.TEXT)
 	if current.is_empty():
 		return
@@ -317,7 +317,8 @@ func paint() -> void:
 		c.draw_line(Vector2(917,534),Vector2(917,534+25*(n-1)),Color("2E4C61"),1.6)
 	for k in n:
 		var entry:String = current.log[k]
-		var active:bool = (current.frames[mini(int(cursor),current.frames.size()-1)].ratio>=1.0 if laser else (cursor/60>=entry.get_slice(" ",0).to_float()))
+		var stamp := entry.get_slice(" ",0)
+		var active:bool = (cursor/60.0 >= stamp.to_float()) if stamp.is_valid_float() else (cursor > 0)
 		var y := 534+25*k
 		if active:
 			I.rounded_box(c,Rect2(906,y-11,336,22),Color(I.MINT,0.08),Color(I.MINT,0.22),5,1.0)
@@ -329,4 +330,4 @@ func paint() -> void:
 		I.pill(c,Rect2(908,636,334,26),Color("0C1622"),I.GRID)
 		app.txt(920,654,stats,13,I.BLUE)
 	if n<6:
-		app.txt(912,683,"设计位置，实际以碰撞为准" if laser else "按 60 Hz 采样  ·  时间单位为秒",12,I.DIM)
+		app.txt(912,683,"光头实时推进  ·  分裂支路 1.3× 速射" if laser else "按 60 Hz 采样  ·  时间单位为秒",12,I.DIM)

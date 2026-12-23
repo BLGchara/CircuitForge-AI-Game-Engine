@@ -77,7 +77,7 @@ func draw_grid() -> void:
 	label(Vector2(944,41),"04 × 03",13,DIM,66)
 	Display.pill(self,Rect2(827,59,435,28),Color("0C1521"),Display.GRID)
 	if lab.plan.laser:
-		label(Vector2(839,78),"蓄能 %.1f s   ·   射程 %d → %d px   ·   初始 %d 束" % [lab.plan.charge,roundi(lab.plan.base_reach),roundi(lab.plan.reach),lab.plan.rays.size()],14,MINT)
+		label(Vector2(839,78),"蓄能 %.1f s   ·   射程 %d → %d px   ·   初始 %d 束" % [lab.plan.charge,roundi(lab.plan.base_reach),roundi(lab.plan.reach),lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1)],14,MINT)
 	else:
 		label(Vector2(839,78),"出膛 %d 发   ·   形变 %.1f s   ·   寿命 %.1f s   ·   射程 %d px" % [
 		lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1),lab.board.INTERVAL,lab.plan.life,roundi(lab.plan.reach)],14,MINT)
@@ -114,7 +114,7 @@ func draw_grid() -> void:
 			color = GOLD
 		elif is_custom and k>=0:
 			color = Display.IRIS
-		if k>0 and lab.plan.laser and lab.beam_ratio>=1:
+		if k>0 and lab.plan.laser and lab.beam_time>0 and k<=lab.beam.stage_reached:
 			color = Display.CYAN
 		elif k>0 and lab.shot_clock>=k*board.INTERVAL and lab.shot_clock<(k+1)*board.INTERVAL:
 			color = Display.CYAN
@@ -171,7 +171,7 @@ func sketch_gun(spec:Dictionary) -> void:
 	bounds = Rect2(o,Vector2.ZERO)
 	if spec.laser:
 		var beam := preload("res://scripts/beam.gd").new()
-		beam.trace(spec,o,Vector2.RIGHT,1.0,[],[],lab.FIELD)
+		beam.trace(spec,o,Vector2.RIGHT,1.0,[],[],lab.FIELD,true)
 		paths = beam.paths
 		for path in paths:
 			for p in path.points:
@@ -224,7 +224,7 @@ func draw_specs() -> void:
 	draw_sketch(spec)
 	var kpis := [
 		["弹匣容量","%d 发" % spec.capacity,TEXT],
-		["续航 / 间隔","%.1f s" % (spec.capacity*lab.Circuit.SECONDS_PER_ROUND) if spec.laser else "%.2f s" % spec.interval,MINT],
+		["续航 / 间隔","%.1f s" % (spec.capacity*lab.Circuit.SECONDS_PER_ROUND/maxf(1.0,float(spec.cost))) if spec.laser else "%.2f s" % spec.interval,MINT],
 		["基础换弹","%.2f s" % spec.reload,GOLD],
 		["输出基准","%.1f /s" % spec.dps if spec.laser else "%d 基伤" % spec.damage,Display.CYAN]
 	]
@@ -299,7 +299,7 @@ func _draw() -> void:
 	label(toggle.position+Vector2(0,20),"P  电力",14,accent,toggle.size.x)
 	label(toggle.position+Vector2(0,38),"无限模式" if lab.board.unlimited else "限 %d W" % lab.board.limit(),12,TEXT,toggle.size.x)
 	if lab.inside:
-		label(Vector2(837,453),"按住左键持续照射，每 0.65 秒消耗 1 发。" if lab.plan.laser else "每次齐射消耗 %d 发。余弹不足时自动换弹。" % lab.plan.cost,14,DIM)
+		label(Vector2(837,453),"按住左键持续照射，每 %.2f 秒消耗 1 发。" % (lab.Circuit.SECONDS_PER_ROUND/maxf(1.0,float(lab.plan.cost))) if lab.plan.laser else "每次齐射消耗 %d 发。余弹不足时自动换弹。" % lab.plan.cost,14,DIM)
 	var keys := actions()
 	for i in 4:
 		var key: String = keys.keys()[i]
@@ -336,7 +336,7 @@ func _draw() -> void:
 	if not lab.board.can_fire():
 		hint = "电力过载，暂停开火。请卸下组件或按 P。"
 	label(Vector2(842,658),hint,14,TEXT if lab.board.can_fire() else GOLD)
-	var footer := "按住左键蓄能。百分比标明满蓄后的触发位置。" if lab.plan.laser else "悬停按 X 快拆。右键旋转，金色属性常驻。"
+	var footer := "光头沿回路实时推进，分裂支路 1.3× 速射。" if lab.plan.laser else "悬停按 X 快拆。右键旋转，金色属性常驻。"
 	if lab.inside:
 		footer = "枪口从左到右执行。悬停按 X 快拆。"
 	elif lab.plan.idle>0:

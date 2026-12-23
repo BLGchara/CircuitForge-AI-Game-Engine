@@ -60,10 +60,7 @@ static func validate(data: Variant) -> String:
 		return "融合规则需要光幕标签，请添加 trail。"
 	return ""
 
-static func needs_projectile(data: Dictionary) -> bool:
-	for step in data.steps:
-		if step.op in ["fusion","trail","star","ammo","orbit"]:
-			return true
+static func needs_projectile(_data: Dictionary) -> bool:
 	return false
 
 static func star_points(center: Vector2, radius: float, phase: float) -> PackedVector2Array:

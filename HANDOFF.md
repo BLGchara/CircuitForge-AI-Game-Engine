@@ -26,20 +26,20 @@
 
 ## 2. 本次已完成工作
 
-- 完成全套美术与 UI 视觉升级（纯代码程序化绘制，所有交互热区与游戏规则不变）：
-  - `chara/scripts/instruments.gd`：统一升级深空青金战术仪器色板，新增圆角卡片（微顶光）、胶囊徽章、键帽绘制组件；强化网格聚光层次、靶机旋转刻度与护甲条、光束核光与棱镜细节。
-  - `chara/scripts/lab.gd`：重构顶部电力/弹匣/命中击破仪表卡片、武器标签页、底部键帽指引；新增靶场巡逻轨虚线、动态瞄准引导线与战术准星、命中涟漪、流线双翼装甲机甲、菱形能量弹头与旋转菱形掉落胶囊。
-  - `chara/scripts/panel.gd`：升级 4×3 电路槽位卡片、PCB 焊盘与脉冲流光连线、试制/升级/离线状态区分、枪械改装网格预览窗与 KPI 卡片、核心功率条、ECHO 诊断卡片。
-  - `CircuitForge/main.gd` / `viewer.gd` / `dialogs.gd`：升级顶栏状态胶囊、轻量示例标签、光学棱镜角度示意图、回放画布四角半透明 HUD 胶囊、4 张核心指标卡（伤害涨跌着色）、带斑马纹与内联数据条的组合试射表、高亮时间轴事件流、带阴影与标题栏的资源库/澄清弹窗。
-  - 同步更新 `CircuitForge/*09.png` 实机演示截图。
-- 全部 4 层自动化回归测试通过，并提交本地 Git 存档。
+- **重构激光与全系统的实时联动**（commit 见 `git log`）：
+  - `chara/scripts/circuit.gd` & `pattern.gd`：解除试制件（星形 / 耗弹 / 终结环绕 / 光幕 / 红蓝融合）的“仅实体弹”限制；为激光每段 `stages` 记录当段弹速 `speed` 与 `SPLIT_SPEED_MULT = 1.3`。
+  - `chara/scripts/beam.gd`：改为按 `beam_time` 沿各段实际光头速度实时推进——到达偏折/加速/减速/重弹/索敌节点立即生效（消除旧版 1.2s 前直推、满蓄瞬间瞬移/缩水问题）；到达分裂棱镜时，中心续行束按原速推进，向两侧分叉的新射线从棱镜以 **1.3× 速度**高速射出；支持光幕激光穿透与边界反弹，以及红蓝双激光交汇融合为紫光束。
+  - `chara/scripts/instruments.gd`：支持红/蓝/紫光幕激光配色、星形光束星芒节点、紫色融合棱晶与推进中光头光环。
+  - `chara/scripts/lab.gd` & `panel.gd`：接入激光耗弹倍率（`ammo.cost`）、激光末端/命中点周期生成星环（`orbit`）、激光融合计数与状态显示、电路板按激光实时推进进度逐格高亮。
+  - `CircuitForge/bench.gd` / `viewer.gd` / `main.gd` / `forge.py`：同步 60 Hz 激光回放时间轴（按触发秒数逐项点亮）、组合试射 10/10 全组合支持与模型 Schema 更新。
+- **美术与 UI 升级**：统一深空青金战术仪器视觉、双翼机甲、动态准星、键帽指引、工作台卡片/回放 HUD 胶囊与弹窗阴影。
 
 ## 3. 最新基线复测结果（2026-12-23，全部通过）
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体回归 | `chara/tests/smoke.gd` | `Checks: 191   Failures: 0` |
-| 工作台模块与回放 | `CircuitForge/verify.gd` | `Module checks 115 / failures 0` |
+| 游戏本体回归 | `chara/tests/smoke.gd` | `Checks: 194   Failures: 0` |
+| 工作台模块与回放 | `CircuitForge/verify.gd` | `Module checks 121 / failures 0` |
 | Python 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
 | 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Replay / Questions + Live Trial` 全部 `PASS` |
 

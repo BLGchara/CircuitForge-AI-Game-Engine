@@ -60,16 +60,25 @@ static func run(board, record: bool, patrol:=false, aim:=Vector2.RIGHT) -> Dicti
 	sample.dps = sim.plan.dps
 	sample.base_damage = sim.plan.damage
 	var noted := {}
-	if laser:
-		sample.log.append("%.2f s  光束满蓄" % sim.plan.charge)
 	if sim.plan.star or sim.plan.cost>1:
-		sample.log.append("出膛   %s   ·   消耗 %d 发" % ["星形" if sim.plan.star else "实体弹",sim.plan.cost])
+		sample.log.append(("出膛   %s   ·   %d× 耗弹" if laser else "出膛   %s   ·   消耗 %d 发") % ["星形" if sim.plan.star else ("光束" if laser else "实体弹"),sim.plan.cost])
+	if laser:
+		var dist_acc := 0.0
+		var time_acc := 0.0
+		for stage in sim.plan.stages:
+			if stage.chip is String and stage.chip=="":
+				break
+			var hspd: float = float(stage.get("speed",sim.plan.speed))*Circuit.HEAD_SCALE
+			time_acc += stage.length/maxf(20.0,hspd)
+			dist_acc += stage.length
+			var extra := " · 1.3×" if (stage.chip is Dictionary and stage.chip.op=="split") or (stage.chip is String and stage.chip in ["分裂","分裂Ⅱ"]) else ""
+			sample.log.append("%.2f s  %s  ·  %.0f px%s" % [time_acc,Pattern.title(stage.chip),dist_acc,extra])
 	if not laser:
 		sim.fire()
 	if record:
 		record_frame(sim,sample)
 	var frames := 120 if laser else ceili(sim.plan.life*60)+122
-	if not sim.plan.rule.is_empty():
+	if not laser and not sim.plan.rule.is_empty():
 		frames = 1800
 	for frame in range(1,frames+1):
 		if patrol:
@@ -82,6 +91,16 @@ static func run(board, record: bool, patrol:=false, aim:=Vector2.RIGHT) -> Dicti
 		sample.peak = maxi(sample.peak,sim.shots.size()+(sim.beam.branches if laser else 0))
 		if record:
 			record_frame(sim,sample)
+		if record and laser:
+			if not sim.beam.fused_events.is_empty() and not noted.has("laser_fusion"):
+				noted.laser_fusion = true
+				var ev: Dictionary = sim.beam.fused_events[0]
+				sample.log.append("%.2f s  激光融合  %.1f/s  %.0f px" % [ev.time,sim.plan.dps*ev.scale,ev.reach])
+			for b in sim.shots:
+				if b.has("center") and b.center not in sample.rings:
+					sample.rings.append(b.center)
+					if sample.rings.size()==1:
+						sample.log.append("%.2f s  末端星环  × %d" % [frame*DT,sim.plan.orbit.count])
 		if record and not laser:
 			for b in sim.shots:
 				if b.tone=="purple" and not noted.has("fusion") and sim.fusions>0:
@@ -108,12 +127,7 @@ static func run(board, record: bool, patrol:=false, aim:=Vector2.RIGHT) -> Dicti
 	if record and laser:
 		for line in sim.beam.paths:
 			sample.lines.append(line.points)
-		var distance := 0.0
-		for stage in sim.plan.stages:
-			if stage.chip is String and stage.chip=="":
-				break
-			distance += stage.length
-			sample.log.append("%.0f px    %s" % [distance,Pattern.title(stage.chip)])
+		sample.log.append("%.2f s  光束满蓄  100%%" % sim.plan.charge)
 	sample.orbit = sim.plan.orbit
 	sample.hp = sim.hp.duplicate()
 	for hp in sample.hp:

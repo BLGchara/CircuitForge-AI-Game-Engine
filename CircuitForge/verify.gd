@@ -53,7 +53,13 @@ func _initialize() -> void:
 		{"op":"orbit","count":5,"radius":52,"rpm":90,"seconds":1.2,"ratio":0.3}]}
 	board = Circuit.new()
 	check(board.install(1,stars)=="" and board.compile_plan().steps==["加速","索敌"],"attributes do not consume slots")
-	check(not board.equip(true,9,"激光") and alt.install(1,stars)!="","reject incompatible gun")
+	check(alt.install(1,stars)=="","star orbit and ammo now work on laser")
+	var laser_short: Dictionary = bench.run(alt,true)
+	var wide_stars: Dictionary = stars.duplicate(true)
+	wide_stars.steps[2].radius = 68
+	alt.install(1,wide_stars)
+	var laser_wide: Dictionary = bench.run(alt,true)
+	check(laser_short.rings.size()>0 and laser_wide.damage>laser_short.damage,"laser star ring sweeps neighboring targets")
 	var short: Dictionary = bench.run(board,true)
 	stars.steps[2].radius = 68
 	board.install(1,stars)
@@ -101,6 +107,17 @@ func _initialize() -> void:
 			check(gun.install(1,combo)=="","fusion install")
 			var run: Dictionary = bench.run(gun,true)
 			check(run.fusions==1 and run.damage==75,"trigger "+mode+" / "+scope)
+	var lfusion := {"name":"紫光","watts":6,"steps":[{"op":"trail","tone":"dual"},
+		{"op":"fusion","contact":"cross","scope":"pair","gain":1.5,"range_scale":3}]}
+	var lgun = bench.baseline(0,true)
+	check(lgun.install(1,lfusion)=="","laser fusion install")
+	var lrun: Dictionary = bench.run(lgun,true)
+	check(lrun.fusions==1 and lrun.damage>0,"laser red-blue fusion creates purple beam")
+	var has_purple := false
+	for p in lrun.frames[-1].paths:
+		if p.get("tone","")=="purple":
+			has_purple = true
+	check(has_purple,"purple fused laser rendered")
 	var a := {"gun_id":0,"pair":1,"module_id":"a","p":Vector2(4,0),"trail":[Vector2(-4,0)]}
 	var b := {"gun_id":1,"pair":2,"module_id":"b","p":Vector2(0,40),"trail":[Vector2(0,-24),Vector2(0,24)]}
 	check(Fusion.compatible(a,b,"world") and not Fusion.compatible(a,b,"gun"),"different guns")
@@ -139,7 +156,11 @@ func check_replays(bench,stars:Dictionary) -> void:
 			if laser:
 				check(shot.reach==(360 if model else 300) and frames.size()==121,"two second beam")
 				check(frames[0].paths.is_empty() and is_equal_approx(frames[36].ratio,0.5),"charging")
-				check(frames[71].paths.size()==1 and frames[72].paths.size()==4,"split only at full charge")
+				check(frames[7].paths.size()==1 and frames[8].paths.size()==4,"progressive split at prism")
+				var mid_paths: Array = frames[20].paths
+				var c_len: float = mid_paths[1].points[0].distance_to(mid_paths[1].points[-1])
+				var s_len: float = mid_paths[2].points[0].distance_to(mid_paths[2].points[-1])
+				check(mid_paths[2].growing and absf(s_len/c_len-1.3)<0.03,"side rays lance at 1.3x speed")
 				check(frames[72].paths[0].split and frames[72].paths[0].depth==0,"prism joint")
 				var hues := []
 				for path in frames[72].paths.slice(1):

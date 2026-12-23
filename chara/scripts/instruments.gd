@@ -118,45 +118,84 @@ static func target(c:CanvasItem, p:Vector2, r:float, hp:float, flash:=false, t:=
 static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float, origin:=Vector2.ZERO, zoom:=1.0) -> void:
 	if paths.is_empty():
 		return
+	var Pattern = preload("res://scripts/pattern.gd")
+	var Fusion = preload("res://scripts/fusion.gd")
 	var transform := Transform2D(0, Vector2(zoom, zoom), 0, origin)
 	var joints := []
+	var fused_nodes := []
 	var ends := []
 	for path in paths:
 		var pts: PackedVector2Array = transform * path.points
 		if pts.size() < 2:
 			continue
+		var tone: String = path.get("tone", "")
+		var is_star: bool = path.get("star", false)
 		var col := MINT
-		if path.depth > 0:
+		if tone != "" and Fusion.COLORS.has(tone):
+			col = Fusion.COLORS[tone]
+		elif is_star and path.depth == 0:
+			col = GOLD
+		elif path.depth > 0:
 			col = BLUE if path.hue < 0 else (IRIS if path.hue > 0 else CYAN)
-		var w := clampf(width * sqrt(path.scale) * pow(0.83, path.depth) * minf(zoom, 1.05), 1.1, 13.0)
-		c.draw_polyline(pts, Color(col, 0.05), w * 4.0, true)
-		c.draw_polyline(pts, Color(col, 0.14), w * 2.2, true)
-		c.draw_polyline(pts, Color(col, 0.85), w, true)
-		c.draw_polyline(pts, Color("F6FFFF"), maxf(1.1, w * 0.38), true)
-		var travel := fposmod(t * 185.0 + path.hue * 29.0, 88.0)
+		var w := clampf(width * sqrt(path.scale) * pow(0.85, path.depth) * minf(zoom, 1.05), 1.2, 14.0)
+		c.draw_polyline(pts, Color(col, 0.06), w * 4.2, true)
+		c.draw_polyline(pts, Color(col, 0.16), w * 2.2, true)
+		c.draw_polyline(pts, Color(col, 0.86), w, true)
+		c.draw_polyline(pts, Color("F6FFFF"), maxf(1.2, w * 0.38), true)
+		var travel := fposmod(t * 210.0 + path.hue * 29.0, 84.0)
 		for j in range(1, pts.size()):
 			var dist := pts[j - 1].distance_to(pts[j])
 			while travel < dist:
 				var dot := pts[j - 1].lerp(pts[j], travel / dist)
-				c.draw_circle(dot, w * 0.52, Color(1, 1, 1, 0.78))
-				travel += 88.0
+				c.draw_circle(dot, w * 0.52, Color(1, 1, 1, 0.8))
+				travel += 84.0
 			travel -= dist
-		if path.split:
-			joints.append(pts[-1])
+		if path.get("fused", false):
+			fused_nodes.append(pts[-1])
+		elif path.split:
+			joints.append([pts[-1], is_star, col])
 		elif not path.joint:
-			ends.append([pts[-1], col, w])
+			ends.append([pts[-1], col, w, is_star, path.get("growing", false)])
 	for end in ends:
-		glow(c, end[0], end[2] * 0.95, end[1])
-		c.draw_circle(end[0], maxf(1.6, end[2] * 0.42), TEXT)
-	for p in joints:
+		var ep: Vector2 = end[0]
+		var ecol: Color = end[1]
+		var ew: float = end[2]
+		var estar: bool = end[3]
+		var growing: bool = end[4]
+		glow(c, ep, ew * (1.35 if growing else 0.95), ecol)
+		if estar:
+			var sr := maxf(6.5, ew * 1.1)
+			c.draw_colored_polygon(Pattern.star_points(ep, sr, t * 3.2), GOLD)
+			c.draw_circle(ep, sr * 0.32, Color.WHITE)
+		else:
+			if growing:
+				c.draw_arc(ep, maxf(5.0, ew * 1.15), 0, TAU, 20, Color(TEXT, 0.72), 1.4, true)
+			c.draw_circle(ep, maxf(2.0, ew * (0.58 if growing else 0.42)), Color.WHITE)
+	for jdata in joints:
+		var p: Vector2 = jdata[0]
+		var jstar: bool = jdata[1]
+		var jcol: Color = GOLD if jstar else MINT
 		var r := 7.8 + sin(7.0 * t) * 0.85
-		glow(c, p, r * 1.75, MINT)
-		var lens := PackedVector2Array([p + Vector2(-r, 0), p + Vector2(0, -r), p + Vector2(r, 0), p + Vector2(0, r), p + Vector2(-r, 0)])
-		c.draw_colored_polygon(lens.slice(0, 4), Color("164258"))
-		c.draw_polyline(lens, Color("ECFFFF"), 1.8, true)
-		c.draw_circle(p, 3.2, CYAN)
+		glow(c, p, r * 1.75, jcol)
+		if jstar:
+			c.draw_colored_polygon(Pattern.star_points(p, r * 1.15, t * 2.5), GOLD)
+			c.draw_circle(p, 3.0, Color.WHITE)
+		else:
+			var lens := PackedVector2Array([p + Vector2(-r, 0), p + Vector2(0, -r), p + Vector2(r, 0), p + Vector2(0, r), p + Vector2(-r, 0)])
+			c.draw_colored_polygon(lens.slice(0, 4), Color("164258"))
+			c.draw_polyline(lens, Color("ECFFFF"), 1.8, true)
+			c.draw_circle(p, 3.2, CYAN)
 		for j in 2:
-			c.draw_arc(p, r + 4.2, j * PI + t * 2.2, j * PI + t * 2.2 + 1.55, 18, Color(MINT, 0.85), 1.5, true)
+			c.draw_arc(p, r + 4.2, j * PI + t * 2.2, j * PI + t * 2.2 + 1.55, 18, Color(jcol, 0.85), 1.5, true)
+	for fp in fused_nodes:
+		var r := 10.5 + sin(9.0 * t) * 1.2
+		glow(c, fp, r * 2.1, Fusion.COLORS.purple)
+		var crystal := PackedVector2Array([fp + Vector2(-r, 0), fp + Vector2(0, -r * 0.85), fp + Vector2(r, 0), fp + Vector2(0, r * 0.85), fp + Vector2(-r, 0)])
+		c.draw_colored_polygon(crystal.slice(0, 4), Color("3A1859"))
+		c.draw_polyline(crystal, Color("F3D6FF"), 2.0, true)
+		c.draw_circle(fp, 4.0, Color.WHITE)
+		for j in 3:
+			c.draw_arc(fp, r + 5.0, j * TAU / 3.0 + t * 3.0, j * TAU / 3.0 + t * 3.0 + 1.1, 16, Color(Fusion.COLORS.purple, 0.9), 1.8, true)
 	for hit in contacts:
 		var p: Vector2 = transform * hit.point
 		glow(c, p, 9.5, HOT)

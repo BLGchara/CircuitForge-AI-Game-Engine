@@ -23,8 +23,6 @@ func install(slot: int, data: Dictionary) -> String:
 		return error
 	if slot<1 or slot>=grid.size():
 		return "请选择弹道板上的可用槽位。"
-	if gun.has("激光") and Pattern.needs_projectile(data):
-		return "仅适用实体弹，请按 F1 返回后切换到折线。"
 	var prev: int = grid.find(CUSTOM)
 	if prev>=1 and prev!=slot:
 		return "每把枪限一枚试制件，请先拆下旧件。"
@@ -59,6 +57,7 @@ const WATTS := [18,24,14]
 const GUN_NAMES := ["折线","星弧"]
 const BEAM_SCALE := 0.75
 const HEAD_SCALE := 1.25
+const SPLIT_SPEED_MULT := 1.3
 const SECONDS_PER_ROUND := 0.65
 var model := 0
 const RELOAD := [1.5,2.1,1.0]
@@ -172,9 +171,6 @@ func equip(inside: bool, slot: int, part: String) -> bool:
 	if part!="":
 		if part not in (options(slot) if inside else FLIGHT_PARTS):
 			reason = "该部位无法安装此组件。"
-			return false
-		if part=="激光" and grid.has(CUSTOM) and Pattern.needs_projectile(design):
-			reason = "当前试制件需要实体弹枪管。"
 			return false
 		if inside and gun.has(part):
 			reason = "同种枪械模块只能安装一枚。"
@@ -354,7 +350,7 @@ func compile_plan() -> Dictionary:
 	var base_reach := muzzle_speed*LIFETIME*BEAM_SCALE
 	var stages := []
 	if laser:
-		# 时间轴映射到光束路径。每段只受之前的增减速影响，已生成的段不被缩放。
+		# 时间轴映射到光束路径。每段记录当段弹速，光头实时推进并按段速变化。
 		limit = 0.0
 		speed = muzzle_speed
 		var penalty := 0.0
@@ -363,14 +359,14 @@ func compile_plan() -> Dictionary:
 			if remaining <= INTERVAL+0.00001:
 				break
 			var length := speed*INTERVAL*BEAM_SCALE
-			stages.append({"length":length, "chip":chip})
+			stages.append({"length":length, "chip":chip, "speed":speed})
 			limit += length
 			remaining -= INTERVAL
 			speed = speed_after(speed,chip)
 			if chip is String and chip=="重弹":
 				penalty += HEAVY_PENALTY
 		var tail := maxf(0,speed*remaining*BEAM_SCALE-penalty)
-		stages.append({"length":tail,"chip":""})
+		stages.append({"length":tail,"chip":"","speed":speed})
 		limit += tail
 	var base_damage := 12 if model==1 else 15
 	var dps := (base_damage+(6 if gun.has("慢射") else 0))*2.0*(1.15 if gun.has("速射") else 1.0)
