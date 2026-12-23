@@ -205,9 +205,9 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				state.seek = true
 				state.seek_dir = Vector2.ZERO
 			"偏折": state.dir = state.dir.rotated(deg_to_rad(20))
-			"重弹": state.scale *= 1.25
+			"重弹": state.scale *= 1.20
 			"分裂", "分裂Ⅱ":
-				state.scale *= (9.0 if stage.chip == "分裂Ⅱ" else 7.0) / 15.0
+				state.scale *= (7.0 if stage.chip == "分裂Ⅱ" else 6.0) / 15.0
 				fork(state, stages, i, [0.0, -0.25, 0.25])
 				return
 		scale = state.scale

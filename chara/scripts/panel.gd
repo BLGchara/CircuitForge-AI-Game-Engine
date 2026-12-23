@@ -27,6 +27,9 @@ func shelf(i: int) -> Rect2:
 func power_box() -> Rect2:
 	return Rect2(1095,10,155,46) if not lab.inside else shelf(3)
 
+func layer_tab(inner: bool) -> Rect2:
+	return Rect2(954 if inner else 827, 14, 120, 36)
+
 func button(i: int) -> Rect2:
 	return Rect2(835+i%2*212,481+(i/2)*48,200,40)
 
@@ -42,6 +45,10 @@ func action_at(p: Vector2) -> String:
 	for index in 2:
 		if lab.weapon_button(index).has_point(p):
 			return "weapon:"+str(index)
+	if layer_tab(false).has_point(p):
+		return "tab:outer"
+	if layer_tab(true).has_point(p):
+		return "tab:inner"
 	if power_box().has_point(p):
 		return "power"
 	if lab.inside:
@@ -71,10 +78,20 @@ func chip_rect(box: Rect2, accent: Color, selected: bool, radius:=6) -> void:
 	if selected:
 		Display.brackets(self,box,accent,8.0,2.2)
 
+func draw_layer_tabs() -> void:
+	var hover := action_at(get_global_mouse_position())
+	for inner in [false, true]:
+		var r := layer_tab(inner)
+		var active: bool = (lab.inside == inner)
+		var hov: bool = (hover == ("tab:inner" if inner else "tab:outer"))
+		var col := GOLD if inner else MINT
+		Display.rounded_box(self, r, Color(col, 0.20 if active else (0.10 if hov else 0.04)), col if (active or hov) else Display.BORDER, 8, 1.5 if active else 1.0, active)
+		if active:
+			draw_rect(Rect2(r.position.x + 12, r.end.y - 3, r.size.x - 24, 2.5), col)
+		label(r.position + Vector2(0, 23), "整枪改装 Q" if inner else "弹道电路", 14, col if active else (TEXT if hov else DIM), r.size.x)
+
 func draw_grid() -> void:
-	label(Vector2(835,44),"弹道电路",23,TEXT)
-	Display.pill(self,Rect2(944,24,66,24),Color("142334"),Display.BORDER)
-	label(Vector2(944,41),"04 × 03",13,DIM,66)
+	draw_layer_tabs()
 	Display.pill(self,Rect2(827,59,435,28),Color("0C1521"),Display.GRID)
 	if lab.plan.laser:
 		label(Vector2(839,78),"蓄能 %.1f s   ·   射程 %d → %d px   ·   初始 %d 束" % [lab.plan.charge,roundi(lab.plan.base_reach),roundi(lab.plan.reach),lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1)],14,MINT)
@@ -122,6 +139,9 @@ func draw_grid() -> void:
 		chip_rect(box,MINT if selected and kind=="" else (color if kind!="" else Color("4E6378")),selected,6)
 		if kind!="" and i>0:
 			draw_rect(Rect2(box.position.x+8,box.position.y+2,box.size.x-16,2.2),Color(color,0.65 if k>=0 else 0.25))
+			if k > 0:
+				draw_circle(box.position+Vector2(10,10),6.5,Color(color,0.20))
+				label(box.position+Vector2(4,14),str(k),10,color,12)
 		if kind=="" and not selected:
 			label(p+Vector2(-40,7),"+",21,Color("485C72"),80)
 			continue
@@ -249,11 +269,11 @@ func draw_specs() -> void:
 
 func draw_gun() -> void:
 	draw_specs()
-	label(Vector2(835,44),"枪械改装",23,TEXT)
-	Display.pill(self,Rect2(1158,24,104,24),Color("142334"),Display.BORDER)
-	label(Vector2(1158,41),"IN  /  4 部位",13,DIM,104)
+	draw_layer_tabs()
+	Display.pill(self,Rect2(1158,20,104,26),Color("142334"),Display.BORDER)
+	label(Vector2(1158,38),"IN  /  4 部位",13,DIM,104)
 	Display.pill(self,Rect2(827,59,435,28),Color("1B1810"),Color(GOLD,0.35))
-	label(Vector2(839,78),"选择部位的空槽，再点下方模块安装",14,GOLD)
+	label(Vector2(839,78),"选择部位空槽后点下方模块安装 · 右键槽位快拆",13,GOLD)
 	Display.rounded_box(self,Rect2(827,93,435,237),DARK,Display.BORDER,8,1.2,true)
 	for i in 12:
 		var p := cell(i)
@@ -279,18 +299,23 @@ func _draw() -> void:
 		draw_gun()
 	else:
 		draw_grid()
-	var title := "芯片库存   ·   选中槽位后点击安装"
+	var title := "芯片库存  ·  点选安装  /  Shift+点自动续接"
 	if lab.inside:
-		title = lab.board.SECTIONS[lab.selected_gun/3]+"   ·   同款限一枚，速射与慢射互斥"
-	label(Vector2(835,361),title,14,DIM)
+		title = lab.board.SECTIONS[lab.selected_gun/3]+"  ·  同款限一枚，速射与慢射互斥"
+	label(Vector2(835,361),title,13,DIM)
 	for i in parts().size():
 		var part: String = parts()[i]
 		var left: int = lab.board.available(part)
 		var box := shelf(i)
-		var color := MINT if left>0 else Color("54677A")
+		var cat_col := MINT
+		if part in ["爆炸", "命散", "尾弹", "首击"]:
+			cat_col = GOLD
+		elif part in ["加速", "减速", "延时", "索敌", "高速", "扩容", "快换", "收束"]:
+			cat_col = BLUE
+		var color := cat_col if left>0 else Color("54677A")
 		chip_rect(box,color,hover=="part:"+part,6)
 		if left>0:
-			draw_rect(Rect2(box.position.x+6,box.position.y+2,box.size.x-12,2.0),Color(MINT,0.5))
+			draw_rect(Rect2(box.position.x+6,box.position.y+2,box.size.x-12,2.2),Color(cat_col,0.65))
 		label(box.position+Vector2(0,20),part+" ×"+str(left),14,color,box.size.x)
 		label(box.position+Vector2(0,38),"%d W" % lab.board.COST[part],12,DIM if left>0 else Color("495A6B"),box.size.x)
 	var toggle := power_box()

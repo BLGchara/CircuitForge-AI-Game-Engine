@@ -52,6 +52,7 @@ var aim := Vector2.RIGHT
 var shots: Array[Dictionary] = []
 var sparks: Array[Dictionary] = []
 var ripples: Array[Dictionary] = []
+var popups: Array[Dictionary] = []
 var hp := [MAX_HP,MAX_HP,MAX_HP]
 var reboot := [0.0,0.0,0.0]
 var flash := [0.0,0.0,0.0]
@@ -105,7 +106,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				blocked_click = false
 				return
 			blocked_click = not FIELD.has_point(get_global_mouse_position())
-		if event.pressed and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
+		if event.pressed and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
 			var action: String = $CircuitPanel.action_at(get_global_mouse_position())
 			if action == "":
 				return
@@ -113,7 +114,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				if action.begins_with("slot:") and not inside and action!="slot:0":
 					selected = int(action.get_slice(":",1))
 					modify("rotate")
+				elif action.begins_with("slot:") and inside:
+					selected_gun = int(action.get_slice(":",1))
+					modify("remove")
+			elif event.button_index == MOUSE_BUTTON_MIDDLE:
+				if action.begins_with("slot:"):
+					var idx := int(action.get_slice(":",1))
+					if inside:
+						selected_gun = idx
+					elif idx > 0:
+						selected = idx
+					modify("remove")
 			else:
+				if action.begins_with("part:") and not inside and Input.is_key_pressed(KEY_SHIFT):
+					var next_empty: int = board.grid.find("", 1)
+					if next_empty >= 1:
+						selected = next_empty
 				modify(action)
 
 func shortcut(action: String, mouse: Vector2) -> void:
@@ -177,10 +193,10 @@ func modify(action: String) -> void:
 			tip = board.HELP[part]
 	else:
 		match action:
-			"open":
+			"open", "tab:inner":
 				inside = true
 				editing = true
-			"back": inside = false
+			"back", "tab:outer": inside = false
 			"play":
 				inside = false
 				editing = false
@@ -189,8 +205,13 @@ func modify(action: String) -> void:
 				editing = not editing
 			"roll": board.random_build(inside)
 			"predict":
-				var res: Dictionary = board.predict_best()
-				tip = "AI 智能预测最优高伤装配（含整枪 + 弹道）：理论出力 %.1f，功耗 %d / %d W。" % [res.score, res.power, res.limit]
+				var Roster = preload("res://scripts/roster.gd")
+				var bp_specs := []
+				for bp in Roster.CUSTOM_BLUEPRINTS:
+					bp_specs.append(bp.spec)
+				var res: Dictionary = board.predict_best(bp_specs)
+				var extra_c := (" · 含试制「%s」" % res.custom) if res.custom != "" else ""
+				tip = "AI 智能预测最优组合%s：理论出力 %.1f，功耗 %d / %d W。" % [extra_c, res.score, res.power, res.limit]
 			"core":
 				board.core = (board.core+1)%board.CORE_NAMES.size()
 				tip = "%s核心  %d W   基础换弹 %.1f 秒" % [board.CORE_NAMES[board.core],board.limit(),board.RELOAD[board.core]]
@@ -231,6 +252,7 @@ func reset_lab() -> void:
 	ammo = plan.capacity
 	sparks.clear()
 	ripples.clear()
+	popups.clear()
 	pilot = Vector2(199,361)
 	cooldown = 0.0
 	status = "实验区已重置"
@@ -287,6 +309,11 @@ func _physics_process(dt: float) -> void:
 		ripples[i].life -= dt
 		if ripples[i].life <= 0:
 			ripples.remove_at(i)
+	for i in range(popups.size()-1,-1,-1):
+		popups[i].p.y -= 28.0 * dt
+		popups[i].life -= dt
+		if popups[i].life <= 0:
+			popups.remove_at(i)
 
 func start_reload() -> void:
 	if (ammo < plan.capacity or fuel_used>0) and reload_left<=0:
@@ -318,9 +345,9 @@ func fire() -> void:
 		return
 	var damage: float = plan.damage
 	if plan.first and ammo==plan.capacity:
-		damage += 5
+		damage *= 1.25
 	if plan.last and ammo<2*plan.cost:
-		damage += 10
+		damage *= 1.30
 	ammo -= plan.cost
 	fuel_used = 0
 	if ammo<plan.cost:
@@ -372,9 +399,9 @@ func sustain_beam(dt: float) -> void:
 		fusions += beam.fused_events.size()
 	var dps: float = plan.dps
 	if plan.first and ammo==plan.capacity:
-		dps += 10.0
+		dps *= 1.25
 	if plan.last and ammo==1:
-		dps += 20.0
+		dps *= 1.30
 	for contact in beam.contacts:
 		var j: int = contact.target
 		if hp[j]<=0:
@@ -451,10 +478,10 @@ func process_chip(b: Dictionary) -> void:
 		"加速", "加速Ⅱ", "减速", "重弹":
 			b.v = b.v.normalized()*Circuit.speed_after(b.v.length(),chip)
 			if chip=="重弹":
-				b.damage += 4
+				b.damage += 3.0 * float(plan.get("ray_scale", 1.0))
 				b.remaining -= Circuit.HEAVY_PENALTY
 		"分裂","分裂Ⅱ":
-			b.damage *= (9.0 if chip=="分裂Ⅱ" else 7.0)/15.0
+			b.damage *= (7.0 if chip=="分裂Ⅱ" else 6.0)/15.0
 			split_shot(b)
 		"索敌", "索敌Ⅱ":
 			if chip=="索敌Ⅱ":
@@ -488,10 +515,10 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int) 
 		bursts.append({"p":targets[j],"time":0.25})
 		for i in targets.size():
 			if targets[i].distance_to(targets[j])<=BLAST_RADIUS:
-				apply_damage(i,damage*0.4*blast)
+				apply_damage(i,damage*0.22*blast)
 	if armed:
 		for angle in [-0.85,0.0,0.85]:
-			launch(targets[j],direction.rotated(angle)*Circuit.SPEED,{},damage,j)
+			launch(targets[j],direction.rotated(angle)*Circuit.SPEED,{},damage*0.40,j)
 
 func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bool, blast: int) -> void:
 	apply_damage(j,damage)
@@ -500,6 +527,7 @@ func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bo
 		sparks.append({"p":point,"v":Vector2.RIGHT.rotated(randf()*TAU)*randf_range(52,225),"life":randf_range(0.12,0.29)})
 	if not simulation:
 		ripples.append({"p":point,"life":0.22,"max_life":0.22,"radius":38.0 if hp[j]==0 else 22.0,"color":GOLD if hp[j]==0 else MINT})
+		popups.append({"p":point+Vector2(randf_range(-10,10),-18),"text":"−%.1f" % damage,"life":0.55,"max_life":0.55,"color":GOLD if damage>=16.0 else Display.TEXT})
 	on_hit(j,direction,damage,armed,blast)
 	status = "命散触发" if armed else "命中  /  伤害 %.1f" % damage
 
@@ -658,9 +686,14 @@ func _draw() -> void:
 	label(Vector2(688,41),"击破",13,DIM)
 	label(Vector2(722,42),"%02d" % destroyed,18,GOLD if destroyed>0 else PAPER)
 
-	# 靶场容器与主网格
+	# 靶场容器与精密光学实验室网格 + 射程测距标尺
 	Display.rounded_box(self,FIELD.grow(11),Display.PANEL,Display.BORDER,9,1.2,true)
 	Display.grid(self,FIELD,36)
+	for dist_m in [100, 200, 300, 400, 500]:
+		var rx: float = 199.0 + float(dist_m)
+		if rx < FIELD.end.x - 16:
+			draw_line(Vector2(rx, FIELD.position.y + 4), Vector2(rx, FIELD.position.y + 12), Color(MINT, 0.32), 1.2)
+			draw_string(font, Vector2(rx - 18, FIELD.position.y + 24), "%d" % dist_m, HORIZONTAL_ALIGNMENT_CENTER, 36, 10, Color("567188"))
 	# 靶机巡逻轨道与范围环
 	for j in targets.size():
 		var base_pos: Vector2 = TARGETS[j]
@@ -752,6 +785,9 @@ func _draw() -> void:
 	for s in sparks:
 		var a := clampf(s.life/0.29,0.0,1.0)
 		draw_line(s.p,s.p-s.v*0.038,Color(Display.HOT,a),2.6*a+0.8,true)
+	for pop in popups:
+		var pa: float = clampf(float(pop.life) / float(pop.max_life), 0.0, 1.0)
+		draw_string(font, pop.p, pop.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(pop.color, pa))
 	draw_pilot()
 
 	# 靶场底部状态与掉落胶囊

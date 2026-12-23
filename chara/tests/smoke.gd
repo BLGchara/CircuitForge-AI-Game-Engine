@@ -102,7 +102,7 @@ func test_flight() -> void:
 	frames(1)
 	check(lab.shots.size()==3 and lab.shots[1].index==1,"在途快照和分裂")
 	for shot in lab.shots:
-		check(shot.damage==7,"分裂每支 7 点")
+		check(is_equal_approx(shot.damage,6.0),"分裂每支 6 点（总伤 +20%）")
 	frames(12)
 	for shot in lab.shots:
 		check(is_equal_approx(shot.v.length(),300) and shot.index==2,"分裂继承下游加速")
@@ -113,7 +113,7 @@ func test_flight() -> void:
 	fresh()
 	lab.launch(lab.pilot,Vector2.RIGHT*200,{"steps":["重弹","偏折"]})
 	frames(40)
-	check(lab.shots[0].damage==19 and lab.shots[0].v.y>0,"增伤与偏折")
+	check(is_equal_approx(lab.shots[0].damage,18.0) and lab.shots[0].v.y>0,"重弹 +20% 增伤与偏折")
 	fresh()
 	lab.launch(lab.pilot,Vector2.RIGHT*200,{"armed":true})
 	frames(100)
@@ -128,7 +128,7 @@ func test_flight() -> void:
 
 func test_rewards() -> void:
 	fresh()
-	for i in 4:
+	for i in 5:
 		lab.advance_weapon(0.5)
 		lab.fire()
 	frames(90)
@@ -209,7 +209,7 @@ func test_life_range() -> void:
 	lab.fire()
 	var shot = lab.shots[0]
 	frames(12)
-	check(shot.damage==19 and is_equal_approx(shot.v.length(),160.0),"重弹按时减速")
+	check(is_equal_approx(shot.damage,18.0) and is_equal_approx(shot.v.length(),160.0),"重弹按时减速")
 	frames(110)
 	check(lab.shots.is_empty() and absf(shot.p.x-101-298)<0.01,"实际射程与预览一致")
 	lab.board.owned["重弹"] += 1
@@ -218,7 +218,7 @@ func test_life_range() -> void:
 	lab.fire()
 	shot = lab.shots[0]
 	frames(120)
-	check(shot.damage==23 and absf(shot.p.x-101-216.8)<0.01,"两枚重弹减速和距离叠加")
+	check(is_equal_approx(shot.damage,21.0) and absf(shot.p.x-101-216.8)<0.01,"两枚重弹减速和距离叠加")
 
 func test_power() -> void:
 	fresh()
@@ -270,7 +270,7 @@ func test_gun() -> void:
 	lab.modify("part:快换")
 	lab.modify("slot:5")
 	lab.modify("part:尾弹")
-	check(lab.plan.last and is_equal_approx(lab.plan.reload,0.975),"三槽与快换")
+	check(lab.plan.last and is_equal_approx(lab.plan.reload,1.125),"三槽与快换")
 	lab.board.owned["扩容"]+=1
 	check(not lab.board.equip(true,4,"扩容") and lab.board.gun[4]=="快换","同款不能重复")
 	check(not lab.board.equip(true,9,"速射"),"不能装错部位")
@@ -278,10 +278,10 @@ func test_gun() -> void:
 	lab.modify("part:速射")
 	lab.modify("slot:7")
 	lab.modify("part:慢射")
-	check(lab.board.gun[7]=="" and lab.plan.interval==0.22,"拒绝快慢叠加")
+	check(lab.board.gun[7]=="" and is_equal_approx(lab.plan.interval,0.344),"拒绝快慢叠加")
 	lab.modify("slot:6")
 	lab.modify("part:慢射")
-	check(lab.plan.interval==0.75 and lab.plan.damage==21,"原槽可替换")
+	check(is_equal_approx(lab.plan.interval,0.559) and is_equal_approx(lab.plan.damage,23.0),"原槽可替换")
 	lab.modify("slot:7")
 	lab.modify("part:首击")
 	lab.modify("slot:9")
@@ -290,15 +290,15 @@ func test_gun() -> void:
 	lab.start_reload()
 	lab.fire()
 	check(lab.shots.is_empty(),"换弹时不能射击")
-	lab.advance_weapon(1)
+	lab.advance_weapon(1.2)
 	lab.fire()
 	lab.fire()
-	check(lab.ammo==13 and lab.shots.size()==1 and lab.shots[0].damage==26 and lab.shots[0].v.length()==300,"首击、初速、冷却")
+	check(lab.ammo==13 and lab.shots.size()==1 and is_equal_approx(lab.shots[0].damage,28.75) and lab.shots[0].v.length()==300,"首击、初速、冷却")
 	lab.advance_weapon(0.8)
 	lab.ammo = 1
 	lab.fire()
-	check(lab.shots.back().damage==31 and lab.ammo==0 and lab.reload_left>0,"末发和自动装填")
-	lab.advance_weapon(1.0)
+	check(is_equal_approx(lab.shots.back().damage,29.9) and lab.ammo==0 and lab.reload_left>0,"末发和自动装填")
+	lab.advance_weapon(1.2)
 	check(lab.ammo==14 and lab.reload_left==0,"换弹结束")
 	lab.modify("open")
 	lab.shortcut("remove",panel.cell(3))
@@ -388,7 +388,7 @@ func test_beam() -> void:
 	hold_beam(7)
 	check(lab.beam.paths.size()==1,"到达分裂节点前保持单束")
 	hold_beam(1)
-	check(lab.beam.paths.size()==4 and is_equal_approx(lab.beam.paths[0].points[-1].x,229) and is_equal_approx(lab.beam.paths[1].scale,7.0/15),"经过 30 px 棱镜开始分三束")
+	check(lab.beam.paths.size()==4 and is_equal_approx(lab.beam.paths[0].points[-1].x,229) and is_equal_approx(lab.beam.paths[1].scale,6.0/15),"经过 30 px 棱镜开始分三束")
 	hold_beam(12)
 	var center_len: float = lab.beam.paths[1].points[0].distance_to(lab.beam.paths[1].points[-1])
 	var side_len: float = lab.beam.paths[2].points[0].distance_to(lab.beam.paths[2].points[-1])
@@ -403,7 +403,7 @@ func test_beam() -> void:
 	hold_beam(71)
 	check(lab.hp[1]==75 and lab.shots.is_empty(),"预热不触发爆炸和命散")
 	hold_beam(1)
-	check(lab.shots.size()==3 and is_equal_approx(lab.hp[1],69.6) and lab.hp[2]==75,"满蓄触发邻近溅射和命散")
+	check(lab.shots.size()==3 and is_equal_approx(lab.hp[1],72.03) and lab.hp[2]==75,"满蓄触发邻近溅射和命散")
 	hold_beam(26)
 	check(lab.shots.size()==3,"命中效果限频")
 	hold_beam(1)
@@ -411,13 +411,13 @@ func test_beam() -> void:
 	fresh()
 	lab.targets[1] = Vector2(548,294)
 	lab.strike(0,lab.targets[0],Vector2.RIGHT,15,false,1)
-	check(lab.hp==[54.0,69.0,75.0],"实体弹爆炸范围与主目标增伤")
+	check(is_equal_approx(lab.hp[0],56.7) and is_equal_approx(lab.hp[1],71.7) and lab.hp[2]==75.0,"实体弹爆炸 22% 平衡溅射")
 	fresh()
 	lab.modify("slot:1")
 	lab.modify("upgrade")
 	lab.fire()
 	frames(12)
-	check(lab.shots.size()==3 and lab.shots[0].damage==9 and lab.shots[2].damage==9 and lab.board.power()==10,"升级分裂和功耗")
+	check(lab.shots.size()==3 and is_equal_approx(lab.shots[0].damage,7.0) and is_equal_approx(lab.shots[2].damage,7.0) and lab.board.power()==10,"升级分裂和功耗")
 	var panel = lab.get_node("CircuitPanel")
 	lab.modify(panel.action_at(lab.weapon_button(1).get_center()))
 	check(lab.board.model==1 and lab.plan.laser and lab.ammo==12 and lab.plan.speed==240 and lab.plan.damage==12,"第二把枪独立属性")
@@ -512,6 +512,14 @@ func test_campaign() -> void:
 	var pred: Dictionary = bare_board.predict_best()
 	check(bare_board.can_fire() and bare_board.valid_links() and pred.score>bare_score,"AI 智能预测装配合法且理论伤害显著提升")
 	check(bare_board.gun.count("")<12 and bare_board.grid.count("")<11,"AI 智能预测同时装配枪械配件与弹道芯片")
+	# 实验性模块也可被智能预测推荐并装配
+	var exp_board = Circuit.new()
+	exp_board.bonus_watts = 4
+	var bp_specs := []
+	for bp in Roster.CUSTOM_BLUEPRINTS:
+		bp_specs.append(bp.spec)
+	var exp_res: Dictionary = exp_board.predict_best(bp_specs)
+	check(exp_res.custom != "" and exp_board.grid.has(Circuit.CUSTOM),"AI 智能预测能够主动推荐并装配实验性试制模块")
 	# 测试回路共振（顺序敏感性：先分裂后索敌触发聚焦裂变，反过来不触发）
 	var r1 = Circuit.new()
 	r1.grid.fill(""); r1.grid[0] = "枪械"

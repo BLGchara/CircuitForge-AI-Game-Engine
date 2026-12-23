@@ -379,8 +379,8 @@ func modify(action: String) -> void:
 			tip = board.HELP[part]
 	else:
 		match action:
-			"open": inside = true
-			"back": inside = false
+			"open", "tab:inner": inside = true
+			"back", "tab:outer": inside = false
 			"play", "pause":
 				if board.can_fire():
 					start_wave(wave + 1)
@@ -388,8 +388,9 @@ func modify(action: String) -> void:
 				tip = "当前电力过载，无法进入下一回合！"
 			"roll": board.random_build(inside)
 			"predict":
-				var res: Dictionary = board.predict_best()
-				tip = "AI 智能预测最优高伤装配（含整枪 + 弹道）：理论出力 %.1f，功耗 %d / %d W。" % [res.score, res.power, res.limit]
+				var res: Dictionary = board.predict_best(blueprints)
+				var extra_c := (" · 含试制「%s」" % res.custom) if res.custom != "" else ""
+				tip = "AI 智能预测最优组合%s：理论出力 %.1f，功耗 %d / %d W。" % [extra_c, res.score, res.power, res.limit]
 			"core":
 				board.core = (board.core + 1) % board.CORE_NAMES.size()
 				tip = "%s核心  %d W  基础换弹 %.1f 秒" % [board.CORE_NAMES[board.core], board.limit(), board.RELOAD[board.core]]
@@ -613,7 +614,14 @@ func _unhandled_input(event: InputEvent) -> void:
 					if action.begins_with("slot:") and not inside and action != "slot:0":
 						selected = int(action.get_slice(":", 1))
 						modify("rotate")
+					elif action.begins_with("slot:") and inside:
+						selected_gun = int(action.get_slice(":", 1))
+						modify("remove")
 				elif event.button_index == MOUSE_BUTTON_LEFT:
+					if action.begins_with("part:") and not inside and Input.is_key_pressed(KEY_SHIFT):
+						var next_empty: int = board.grid.find("", 1)
+						if next_empty >= 1:
+							selected = next_empty
 					modify(action)
 		elif phase in ["victory", "defeat"] and event.button_index == MOUSE_BUTTON_LEFT:
 			if end_button(0).has_point(mp):
@@ -756,9 +764,9 @@ func fire() -> void:
 	var eff_mult: float = damage_mult * float(rmod.dmg)
 	var damage: float = float(plan.damage) * eff_mult
 	if plan.first and ammo == plan.capacity:
-		damage += 5.0 * eff_mult
+		damage *= 1.25
 	if plan.last and ammo < 2 * plan.cost:
-		damage += 10.0 * eff_mult
+		damage *= 1.30
 	ammo -= plan.cost
 	fuel_used = 0.0
 	if ammo < plan.cost:
@@ -815,9 +823,9 @@ func sustain_beam(dt: float) -> void:
 	var eff_mult: float = damage_mult * float(rmod.dmg)
 	var dps: float = float(plan.dps) * eff_mult
 	if plan.first and ammo == plan.capacity:
-		dps += 10.0 * eff_mult
+		dps *= 1.25
 	if plan.last and ammo == 1:
-		dps += 20.0 * eff_mult
+		dps *= 1.30
 	for contact in beam.contacts:
 		var j: int = contact.target
 		if j < 0 or j >= enemies.size() or enemies[j].hp <= 0:
@@ -903,10 +911,10 @@ func process_chip(b: Dictionary) -> void:
 		"加速", "加速Ⅱ", "减速", "重弹":
 			b.v = b.v.normalized() * Circuit.speed_after(b.v.length(), chip)
 			if chip == "重弹":
-				b.damage += 4.0 * damage_mult
+				b.damage += 3.0 * damage_mult * float(plan.get("ray_scale", 1.0))
 				b.remaining -= Circuit.HEAVY_PENALTY
 		"分裂", "分裂Ⅱ":
-			b.damage *= (9.0 if chip == "分裂Ⅱ" else 7.0) / 15.0
+			b.damage *= (7.0 if chip == "分裂Ⅱ" else 6.0) / 15.0
 			split_shot(b)
 		"索敌", "索敌Ⅱ":
 			if chip == "索敌Ⅱ":
@@ -970,10 +978,10 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int) 
 		bursts.append({"p": ep, "time": 0.25})
 		for i in enemies.size():
 			if enemies[i].hp > 0 and enemies[i].p.distance_to(ep) <= br + float(enemies[i].radius):
-				damage_enemy(i, damage * 0.4 * blast, enemies[i].p)
+				damage_enemy(i, damage * 0.22 * blast, enemies[i].p)
 	if armed:
 		for angle in [-0.85, 0.0, 0.85]:
-			launch(ep, direction.rotated(angle) * Circuit.SPEED, {}, damage, eid)
+			launch(ep, direction.rotated(angle) * Circuit.SPEED, {}, damage * 0.40, eid)
 
 func end_shot(index: int) -> void:
 	var b: Dictionary = shots[index]
