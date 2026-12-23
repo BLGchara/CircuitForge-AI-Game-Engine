@@ -41,6 +41,8 @@ var form := {}
 var visual := true
 var save_path := SAVE
 var link_status := Label.new()
+var template_picker := OptionButton.new()
+var template_specs := []
 var online_button: Button
 var local_button: Button
 var apply_button: Button
@@ -109,7 +111,7 @@ func _initialize() -> void:
 	call_deferred("after_start")
 
 func after_start() -> void:
-	root.title = "Circuit Forge   /   过载回路 0.9"
+	root.title = "Circuit Forge   /   过载回路 1.0"
 	if "--capture" in OS.get_cmdline_user_args():
 		modal.folder = "user://capture_%d" % OS.get_process_id()
 		for i in 90:
@@ -118,19 +120,19 @@ func after_start() -> void:
 			await process_frame
 		await process_frame
 		await RenderingServer.frame_post_draw
-		viewer.scrub(66)
+		viewer.fire_once_for_test(52)
 		await capture_modal("preview09")
 		prism()
-		viewer.scrub(98)
+		viewer.fire_once_for_test(78)
 		await capture_modal("prism09")
 		close_forge()
 		await capture_modal("entry09")
 		open_forge()
-		viewer.select_baseline(0)
+		viewer.set_laser(false)
 		modal.library()
 		await capture_modal("library09")
 		modal.load_current()
-		viewer.scrub(28)
+		viewer.fire_once_for_test(32)
 		await capture_modal("fusion09")
 		prompt.text = "红蓝子弹融合"
 		send_request(false)
@@ -241,9 +243,6 @@ func send_request(use_ai: bool, continuing:=false) -> void:
 	say("正在请求模型…" if use_ai else "正在解析指令…",BLUE)
 
 func open_forge() -> void:
-	viewer.index = 0
-	viewer.selector.select(0)
-	viewer.aim = Vector2.RIGHT
 	lab.stop_beam()
 	lab.set_physics_process(false)
 	lab.set_process_unhandled_input(false)
@@ -403,14 +402,7 @@ func schedule_preview() -> void:
 	say("正在更新试射…",GOLD)
 
 func refresh_preview() -> void:
-	var frame:float = viewer.cursor
-	var paused:bool = not viewer.running
 	evaluate()
-	if not viewer.current.is_empty():
-		if paused:
-			viewer.scrub(frame)
-		else:
-			viewer.cursor = minf(frame,viewer.timebar.max_value)
 
 func invalidate() -> void:
 	refresh_at = 0
@@ -442,31 +434,33 @@ func evaluate() -> void:
 	draft = parser.data
 	tested = editor.text
 	var base = viewer.baseline()
-	report = bench.compare(draft,viewer.model,viewer.patrol,viewer.aim)
+	report = bench.compare(draft,viewer.model,viewer.patrol,Vector2.RIGHT)
 	var clone = base.copy_board()
-	install_error = clone.install(slot if viewer.index==0 else 1,draft)
-	apply_button.text = "装入电路并返回" if viewer.index==0 else "回当前枪检查"
+	install_error = clone.install(1,draft)
+	var lab_clone = lab.board.copy_board()
+	var lab_err: String = lab_clone.install(slot,draft)
+	apply_button.text = "装入靶场电路并返回"
 	candidate = {}
 	original = {}
 	if install_error=="":
-		candidate = bench.run(clone,true,viewer.patrol,viewer.aim)
-		original = bench.run(base,true,viewer.patrol,viewer.aim)
+		candidate = bench.run(clone,true,viewer.patrol,Vector2.RIGHT)
+		original = bench.run(base,true,viewer.patrol,Vector2.RIGHT)
 		viewer.configure()
-		apply_button.disabled = false
+		apply_button.disabled = (lab_err!="")
 		var valid := 0
 		for row in report:
 			if not row.has("error"):
 				valid += 1
-		say(("已校验   %d / 10 组可运行。装入后替换第 %d 格。" % [valid,slot]) if viewer.index==0 else "裸枪试射中，未修改装备。装配前将切回当前电路。")
+		if lab_err=="":
+			say("已校验 %d / 10 组可运行。可直接右侧裸枪实测，或装入第 %d 格。" % [valid,slot])
+		else:
+			say("裸枪实测可用（当前靶场装配受限：%s）" % lab_err,GOLD)
 	else:
-		apply_button.disabled = viewer.index==0
+		apply_button.disabled = true
 		say(install_error,RED)
 	ui.queue_redraw()
 
 func commit() -> void:
-	if viewer.index!=0:
-		viewer.select_baseline(0)
-		return
 	if tested=="" or tested!=editor.text or install_error!="":
 		return
 	var before = lab.board.copy_board()
@@ -572,28 +566,71 @@ func button(title: String, x: int,y: int,w: int,h: int,fn: Callable,primary:=fal
 	place(b,x,y,w,h)
 	return b
 
+func _finalize() -> void:
+	if is_instance_valid(viewer):
+		viewer.free_sim()
+
 func prism() -> void:
 	pending = 0
 	prompt.text = "「棱镜」分裂3发，42度，每发45%，4W"
 	set_draft({"name":"棱镜","watts":4,"steps":[{"op":"split","count":3,"angle":42,"ratio":0.45}]})
-	viewer.aim = Vector2.RIGHT
-	viewer.select_baseline(4 if viewer.model==1 else 2)
+	viewer.laser = true
+	viewer.laser_btn.text = "弹种 · 激光"
+	evaluate()
+
+func apply_template_spec(spec: Dictionary, desc_text := "") -> void:
+	pending = 0
+	if desc_text != "":
+		prompt.text = desc_text
+	else:
+		var text := PackedStringArray()
+		for step in spec.steps:
+			match step.op:
+				"fusion": text.append("融合 "+Fusion.MODES[step.contact]+" "+Fusion.SCOPES[step.scope]+" 伤害倍率 %.2f 射程 %.1f 倍" % [step.gain,step.range_scale])
+				"trail": text.append(Fusion.TONES[step.tone]+"光幕")
+				"split": text.append("分裂%d发，%d度，每发%.0f%%" % [step.count,step.angle,step.ratio*100])
+				"orbit": text.append("%d颗小星星环绕，半径%d，转速%d" % [step.count,step.radius,step.rpm])
+				"ammo": text.append("消耗%d发" % step.cost)
+				"turn": text.append("偏折%d度" % roundi(step.degrees))
+				"speed": text.append(("加速%.2f倍" if step.factor>=1.0 else "减速%.2f倍") % step.factor)
+				_: text.append(Pattern.TITLES[step.op])
+		prompt.text = "「%s」%s，%dW" % [spec.name,"，".join(text),spec.watts]
+	set_draft(spec.duplicate(true))
+	evaluate()
 
 func build_ui() -> void:
-	button("资源库",365,11,103,36,modal.library)
-	button("试试融合",480,11,115,36,func():
+	template_specs = modal.builtins()
+	place(template_picker,354,11,172,36)
+	style_text(template_picker,14,TEXT)
+	style_text(template_picker.get_popup(),14,TEXT)
+	template_picker.add_theme_stylebox_override("normal",box(Color("162637"),Color(MINT,0.45),8))
+	template_picker.add_item("选择模板实验…")
+	for item in template_specs:
+		template_picker.add_item(item.spec.name+" · "+item.category)
+	template_picker.item_selected.connect(func(idx: int):
+		if idx <= 0:
+			return
+		apply_template_spec(template_specs[idx - 1].spec)
+	)
+	button("资源库",536,11,86,36,modal.library)
+	button("试试融合",630,11,96,36,func():
 		prompt.text = "红蓝子弹融合成紫弹，伤害提高，射程 3 倍"
 		send_request(false)
 	)
-	button("棱镜激光",607,11,131,36,prism)
+	button("棱镜",734,11,48,36,prism)
 	style_text(link_status,14,MINT)
 	place(link_status,824,15,264,30)
 	button("F1   返回靶场",1100,11,160,36,close_forge)
+	var quick_specs := [
+		{"name":"星环","watts":4,"steps":[{"op":"star"},{"op":"ammo","cost":2},{"op":"orbit","count":5,"radius":52,"rpm":90,"seconds":1.2,"ratio":0.3}]},
+		{"name":"折光追击","watts":6,"steps":[{"op":"split","count":3,"angle":50,"ratio":0.45},{"op":"seek"}]},
+		{"name":"星环棱镜","watts":7,"steps":[{"op":"star"},{"op":"ammo","cost":2},{"op":"split","count":3,"angle":44,"ratio":0.45},{"op":"orbit","count":4,"radius":62,"rpm":110,"seconds":1.2,"ratio":0.35}]},
+		{"name":"紫晶裂变","watts":8,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.6,"range_scale":3.5},{"op":"blast"}]}
+	]
 	for i in 4:
-		var fill_preset := func():
-			prompt.text = EXAMPLES[i]
-			send_request(false)
-		button(["星环","折光","星棱","紫晶"][i],155+i*74,80,68,30,fill_preset,false,true)
+		var q_spec: Dictionary = quick_specs[i]
+		var q_text: String = EXAMPLES[i]
+		button(["星环","折光","星棱","紫晶"][i],155+i*74,80,68,30,func(): apply_template_spec(q_spec,q_text),false,true)
 	style_text(prompt,16,TEXT)
 	prompt.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	prompt.add_theme_color_override("caret_color",MINT)
@@ -777,23 +814,27 @@ func finish_test() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(modal.folder))
 	var ammo_before:int = lab.ammo
 	prism()
-	viewer.scrub(98)
-	viewer.swap()
-	check_ok = check_ok and viewer.old and not viewer.running and viewer.cursor==98 and viewer.current.peak==1
-	viewer.swap()
-	check_ok = check_ok and not viewer.old and viewer.timebar.value==98 and viewer.current.peak==3
+	check_ok = check_ok and viewer.laser and is_instance_valid(viewer.sim)
+	viewer.fire_once_for_test(68)
+	check_ok = check_ok and viewer.live_damage>0 and viewer.live_peak>=3
+	viewer.swap_bare()
+	check_ok = check_ok and viewer.bare_only and viewer.live_damage==0
+	viewer.swap_bare()
 	fields.get_child(3).value = 4
 	check_ok = check_ok and refresh_at!=0 and apply_button.disabled
 	refresh_preview()
-	check_ok = check_ok and not viewer.running and viewer.cursor==98 and candidate.peak==4
-	viewer.select_baseline(4)
+	check_ok = check_ok and candidate.peak==4
+	viewer.set_model(1)
 	check_ok = check_ok and viewer.laser and viewer.model==1 and candidate.speed==240 and report[0].model==1
+	viewer.set_laser(false)
+	check_ok = check_ok and not viewer.laser and not viewer.sim.plan.laser
 	viewer.change_targets()
-	check_ok = check_ok and candidate.frames[1].targets!=candidate.frames[20].targets
+	viewer.fire_once_for_test(10)
+	check_ok = check_ok and viewer.patrol and lab.board.grid==before and lab.ammo==ammo_before
 	viewer.change_targets()
-	commit()
-	check_ok = check_ok and viewer.index==0 and ui.visible and lab.board.grid==before and lab.ammo==ammo_before
-	print("Forge integration + library + replay controls ", "PASS" if check_ok else "FAIL")
+	apply_template_spec(template_specs[0].spec)
+	check_ok = check_ok and draft.name==template_specs[0].spec.name and tested!=""
+	print("Forge integration + library + live bare sandbox ", "PASS" if check_ok else "FAIL")
 	if not check_ok:
 		quit(1)
 		return

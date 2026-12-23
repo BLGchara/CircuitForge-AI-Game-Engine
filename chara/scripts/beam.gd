@@ -20,6 +20,7 @@ var stage_reached := 0
 var targets: Array
 var hp: Array
 var field: Rect2
+var obstacles: Array = []
 var branches := 0
 var cur_plan: Dictionary
 var next_branch_id := 0
@@ -40,10 +41,11 @@ func reset() -> void:
 	stage_reached = 0
 	branches = 0
 
-func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false, dt := 1.0 / 60.0) -> void:
+func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false, dt := 1.0 / 60.0, blocks: Array = []) -> void:
 	targets = positions
 	hp = health
 	field = area
+	obstacles = blocks
 	cur_plan = plan
 	step_dt = dt
 	is_full = full
@@ -287,6 +289,12 @@ func segment(state: Dictionary, distance: float) -> Dictionary:
 			if d_wall < end_at:
 				end_at = d_wall
 				wall_axis = axis
+	for block in obstacles:
+		var rect: Rect2 = block
+		var hit_ob := ray_rect(p, dir, rect, end_at)
+		if hit_ob.hit and hit_ob.dist < end_at:
+			end_at = hit_ob.dist
+			wall_axis = hit_ob.axis
 	var entries := []
 	for j in targets.size():
 		if hp[j] <= 0 or j in state.seen:
@@ -322,6 +330,32 @@ func segment(state: Dictionary, distance: float) -> Dictionary:
 		state.left = 0
 		hit_stopped = true
 	return {"moved": end_at, "hit_wall": hit_wall, "wall_axis": wall_axis, "stopped": hit_stopped}
+
+static func ray_rect(p: Vector2, dir: Vector2, rect: Rect2, max_d: float) -> Dictionary:
+	var tmin := 0.0
+	var tmax := max_d
+	var hit_axis := -1
+	for axis in 2:
+		if absf(dir[axis]) < 0.00001:
+			if p[axis] < rect.position[axis] or p[axis] > rect.end[axis]:
+				return {"hit": false, "dist": max_d, "axis": -1}
+		else:
+			var inv := 1.0 / dir[axis]
+			var t1 := (rect.position[axis] - p[axis]) * inv
+			var t2 := (rect.end[axis] - p[axis]) * inv
+			if t1 > t2:
+				var tmp := t1
+				t1 = t2
+				t2 = tmp
+			if t1 > tmin:
+				tmin = t1
+				hit_axis = axis
+			tmax = minf(tmax, t2)
+			if tmin > tmax:
+				return {"hit": false, "dist": max_d, "axis": -1}
+	if hit_axis < 0:
+		return {"hit": false, "dist": max_d, "axis": -1}
+	return {"hit": true, "dist": tmin, "axis": hit_axis}
 
 static func seg_contact(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2, mode: String) -> Variant:
 	var cross = Geometry2D.segment_intersects_segment(a0, a1, b0, b1)

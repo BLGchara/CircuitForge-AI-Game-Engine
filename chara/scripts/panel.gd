@@ -177,7 +177,7 @@ func sketch_gun(spec:Dictionary) -> void:
 			for p in path.points:
 				bounds = bounds.expand(p)
 	else:
-		var sim = lab.get_script().new()
+		var sim = preload("res://scripts/lab.gd").new()
 		sim.simulation = true
 		sim.board = lab.board.copy_board()
 		sim.plan = spec

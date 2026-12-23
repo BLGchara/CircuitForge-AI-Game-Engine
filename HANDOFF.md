@@ -21,28 +21,27 @@
 
 - **更新日期**：2026-12-23
 - **当前更新者**：Antigravity
-- **当前版本**：`v0.9`（《过载回路》+ Circuit Forge 弹道回放与枪型对照）
+- **当前版本**：`v1.0`（《过载回路》5 回合完整可玩关卡 + Circuit Forge 交互式裸枪实测工作台）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
-- **重构激光与全系统的实时联动**（commit 见 `git log`）：
-  - `chara/scripts/circuit.gd` & `pattern.gd`：解除试制件（星形 / 耗弹 / 终结环绕 / 光幕 / 红蓝融合）的“仅实体弹”限制；为激光每段 `stages` 记录当段弹速 `speed` 与 `SPLIT_SPEED_MULT = 1.3`。
-  - `chara/scripts/beam.gd`：改为按 `beam_time` 沿各段实际光头速度实时推进——到达偏折/加速/减速/重弹/索敌节点立即生效；到达分裂棱镜时，中心续行束按原速推进，向两侧分叉的新射线以 **1.3× 速度**高速射出；激光索敌改为**高速平滑扫射**（`1.45×` 推进加速 + `7.2 rad/s` 连续角速度扫射，起手与切靶均呈现清晰激光移动轨迹，不再一帧瞬移）；支持光幕激光穿透与边界反弹，以及红蓝双激光交汇融合为紫光束。
-  - `CircuitForge/dialogs.gd` & `main.gd`：新增 6 组双弹种联动内置预设（紫晶裂变、星环棱镜、折光追击、折射光幕、聚星爆裂、棱镜），顶栏快捷标签升级为「星环 / 折光 / 星棱 / 紫晶」，并完善 `turn`/`speed` 载入提示生成。
-  - `chara/scripts/instruments.gd`：支持红/蓝/紫光幕激光配色、星形光束星芒节点、紫色融合棱晶与推进中光头光环。
-  - `chara/scripts/lab.gd` & `panel.gd`：接入激光耗弹倍率（`ammo.cost`）、激光末端/命中点周期生成星环（`orbit`）、激光融合计数与状态显示、电路板按激光实时推进进度逐格高亮。
-  - `CircuitForge/bench.gd` / `viewer.gd` / `main.gd` / `forge.py`：同步 60 Hz 激光回放时间轴（按触发秒数逐项点亮）、组合试射 10/10 全组合支持与模型 Schema 更新。
-- **美术与 UI 升级**：统一深空青金战术仪器视觉、双翼机甲、动态准星、键帽指引、工作台卡片/回放 HUD 胶囊与弹窗阴影。
+- **《过载回路》升级为完整 5 回合可玩 Roguelite 关卡**：
+  - `chara/scripts/roster.gd`：新增 3 位差异化角色（零式·霓虹 / 星织·棱镜 / 绯刃·过载，预留 `sprite_path`/`portrait_path` 方便后续替换二次元小人立绘）、5 档难度（每档含清晰的正向增益 + 负面压力词条）、3 套非网格科幻战区美术主题与 3 选 1 奖励池。
+  - `chara/scripts/game.gd` + `chara/scenes/main.tscn`：新增游戏初始界面（角色选择、1–5 难度选择与词条预览、「开始 5 回合挑战」与「自由训练靶场」双入口），设为 `project.godot` 主场景。
+  - `chara/scripts/arena.gd` + `beam.gd`：实现 5 回合完整战斗循环——科幻装甲甲板与能量导管地景、实体战术掩体障碍物（阻挡角色/敌弹/普通弹/激光，光幕弹与光幕激光可反弹）、3 种基础敌人（侦察蜂 / 重盾堡垒 / 带预警线的狙击棱镜）+ 第 5 回合二阶段多弹幕 Boss「主脑核心」；战斗中极简全屏视野且禁止改装，击破概率掉落芯片/配件/修复包；回合结束自动弹出 3 选 1 补给，领奖后进入整备改装页（复用 `CircuitPanel`）。
+- **Circuit Forge 交互式裸枪实测与模板直选**：
+  - `CircuitForge/viewer.gd` & `main.gd`：删除录制回放视频形式，改为**未改装基础裸枪实时手操沙盒**（鼠标直接瞄准开火，一键切换机型、**是否使用激光**、固定/巡逻靶、试制/纯裸枪对照）；顶栏新增「选择模板实验…」下拉菜单与 4 个直选快捷标签，直接载入模板草稿即可实测。
+- **激光与全系统联动 + 美术/UI 全面打磨**（见前序提交记录）。
 
 ## 3. 最新基线复测结果（2026-12-23，全部通过）
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体回归 | `chara/tests/smoke.gd` | `Checks: 195   Failures: 0` |
-| 工作台模块与回放 | `CircuitForge/verify.gd` | `Module checks 197 / failures 0` |
+| 游戏本体 + 5 回合关卡回归 | `chara/tests/smoke.gd` | `Checks: 213   Failures: 0` |
+| 工作台模块与预设校验 | `CircuitForge/verify.gd` | `Module checks 197 / failures 0` |
 | Python 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
-| 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Replay / Questions + Live Trial` 全部 `PASS` |
+| 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
 
 ## 4. 未完成事项 / 下一阶段候选方向（待与用户确认优先级）
 

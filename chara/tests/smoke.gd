@@ -48,6 +48,7 @@ func run() -> void:
 	test_gun()
 	test_beam()
 	test_tracking()
+	test_campaign()
 	print("Checks: ",total,"   Failures: ",failed)
 	quit(1 if failed else 0)
 
@@ -444,3 +445,49 @@ func test_tracking() -> void:
 		lab.targets[1] = Vector2(230,240)
 		frames(1)
 		check((lab.shots[0].v.y< -100)==active,"仅持续索敌切换目标")
+
+func test_campaign() -> void:
+	var Roster = preload("res://scripts/roster.gd")
+	check(Roster.CHARACTERS.size()==3,"三位初始角色配置")
+	check(Roster.DIFFICULTIES.size()==5,"五档难度配置")
+	for d in Roster.DIFFICULTIES:
+		check(d.pros.size()>0 and d.cons.size()>0,"每档难度同时具备正向与负面词条")
+	var game = load("res://scenes/main.tscn").instantiate()
+	root.add_child(game)
+	game.selected_char = 1
+	game.selected_diff = 3
+	game.launch_campaign()
+	var arena = game.active_mode
+	arena.set_physics_process(false)
+	check(arena.phase=="combat" and arena.wave==1 and not arena.panel_node.visible,"战斗阶段界面干净且隐藏电路板")
+	check(arena.obstacles.size()>=3 and arena.enemies.size()>=4,"生成障碍物与第一波敌群")
+	var old_grid: Array = arena.board.grid.duplicate()
+	arena.modify("remove")
+	check(arena.board.grid==old_grid,"战斗回合中禁止改装武器与电路")
+	# 障碍物阻挡激光验证
+	var ob: Rect2 = arena.obstacles[0]
+	var blocked_beam = preload("res://scripts/beam.gd").new()
+	var p := Vector2(ob.position.x - 40, ob.get_center().y)
+	blocked_beam.trace(arena.board.compile_plan(), p, Vector2.RIGHT, 1.0, [], [], arena.FIELD, true, 1.0/60.0, [ob])
+	check(blocked_beam.paths.size()>0 and blocked_beam.paths[0].points[-1].x <= ob.position.x + 0.5,"激光被障碍物正确截断")
+	# 清空第一回合触发 3 选 1 奖励
+	arena.enemies.clear()
+	arena._physics_process(1.0/60.0)
+	check(arena.phase=="reward" and arena.reward_choices.size()==3,"回合结束弹出 3 选 1 奖励")
+	arena.claim_reward(0)
+	check(arena.phase=="intermission" and arena.panel_node.visible,"领奖后进入回合间改装阶段并显示电路板")
+	arena.modify("slot:1")
+	arena.modify("remove")
+	check(arena.board.grid[1]=="","回合间允许自由改装")
+	arena.modify("play")
+	check(arena.phase=="combat" and arena.wave==2 and not arena.panel_node.visible,"整备完成后进入下一回合")
+	# 第 5 回合 Boss 战与二阶段验证
+	arena.start_wave(5)
+	check(arena.enemies.size()==1 and arena.enemies[0].kind=="boss","第 5 回合生成 Boss")
+	arena.enemies[0].hp = arena.enemies[0].max_hp * 0.4
+	arena.advance_enemies(1.0/60.0)
+	check(arena.enemies[0].phase2 and arena.enemies.size()==3,"Boss 半血进入二阶段并召唤护卫")
+	arena.enemies.clear()
+	arena._physics_process(1.0/60.0)
+	check(arena.phase=="victory","击败第 5 回合 Boss 触发通关结算")
+	game.queue_free()

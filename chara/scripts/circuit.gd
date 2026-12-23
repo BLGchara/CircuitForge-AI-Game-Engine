@@ -14,6 +14,7 @@ func copy_board():
 	result.design = design.duplicate(true)
 	result.unlimited = unlimited
 	result.core = core
+	result.bonus_watts = bonus_watts
 	return result
 
 # 在克隆上试装，成功后调用者才能替换原电路。
@@ -101,6 +102,7 @@ var dirs := INITIAL.duplicate()
 var owned := {}
 var boosted := [{},{}] # 两块板分别按槽位记录升级，拆下时释放额外功耗。
 var core := 0
+var bonus_watts := 0
 var unlimited := false
 var reason := ""
 
@@ -125,7 +127,7 @@ func upgraded(inside: bool, slot: int) -> bool:
 	return boosted[int(inside)].has(slot)
 
 func limit() -> int:
-	return WATTS[core]
+	return WATTS[core] + bonus_watts
 
 func power() -> int:
 	var total := 0
