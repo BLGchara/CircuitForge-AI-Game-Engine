@@ -223,7 +223,10 @@ func setup_intermission_test_bay() -> void:
 	pilot = Vector2(118, 186)
 	aim = Vector2.RIGHT
 	obstacles = [Rect2(456, 228, 22, 48)]
-	mirrors.clear()
+	# 试射舱顶部内置一面 45° 光学折射镜，装上平行红蓝光即可当场打镜反弹合成超强紫光！
+	var mc_b := Vector2(368, 108)
+	var md_b := Vector2.from_angle(PI * 0.20)
+	mirrors = [{"a": mc_b - md_b * 34.0, "b": mc_b + md_b * 34.0, "n": md_b.orthogonal().normalized()}]
 	enemies.clear()
 	var d_pts := [Vector2(478, 174), Vector2(624, 122), Vector2(624, 252)]
 	for di in d_pts.size():
@@ -2591,7 +2594,13 @@ func sustain_beam(dt: float) -> void:
 	if not beam.fused_events.is_empty() and not beam_fused_logged:
 		beam_fused_logged = true
 		fusions += beam.fused_events.size()
-		play_sfx("fusion", 1.0, 120)
+		var any_super := false
+		for fev in beam.fused_events:
+			if bool(fev.get("super_fused", false)):
+				any_super = true
+				spawn_popup(Vector2(fev.p), "✦ 反弹超强紫光 +35%!", Display.GOLD, 13)
+				break
+		play_sfx("fusion", 1.18 if any_super else 1.0, 120)
 	var eff_mult: float = damage_mult * float(rmod.dmg) * zone_mult * (1.0 + float(plan.get("crit_chance", 0.0)) * 0.75)
 	var dps: float = float(plan.dps) * eff_mult * fire_rate_bonus
 	if plan.first and ammo == plan.capacity:
@@ -3917,11 +3926,18 @@ func draw_intermission_left() -> void:
 	var dps_col := Display.GOLD if bench_dps > 1.0 else Display.DIM
 	Display.pill(self, Rect2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 10, 154, 24), Color("16151C", 0.92), Color(dps_col, 0.65))
 	label(Vector2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 26), "实时 DPS: %.1f" % bench_dps, 12, dps_col, 154)
-	# 试射舱内迷你战术掩体柱（方便立刻测试反弹/偏折/索敌绕柱！）
+	# 试射舱内迷你战术掩体柱 + 45° 折射镜（方便立刻测试反弹/偏折/索敌绕柱与平行红蓝光反弹合成超强紫光！）
 	for ob in obstacles:
 		var obr: Rect2 = ob
 		Display.rounded_box(self, obr, Color("1A2C3E"), Color(Display.CYAN, 0.65), 4, 1.2)
 		label(Vector2(obr.position.x - 14, obr.end.y + 13), "掩体", 10, Display.DIM, obr.size.x + 28)
+	for m in mirrors:
+		var ma: Vector2 = m.a
+		var mb: Vector2 = m.b
+		draw_line(ma, mb, Color(Display.CYAN, 0.24), 11.0, true)
+		draw_line(ma, mb, Color("A8F8FF"), 3.6, true)
+		draw_line(ma, mb, Color.WHITE, 1.4, true)
+		label(Vector2((ma.x + mb.x) * 0.5 - 26, minf(ma.y, mb.y) - 8.0), "◇折射镜", 10, Display.CYAN, 52)
 	# 空闲时叠加轻柔实时弹道预览（严格裁剪在 TEST_BAY 内，绝不溢出下方卡片）
 	if shots.is_empty() and beam_time <= 0.0 and is_instance_valid(panel_node):
 		if plan.laser:

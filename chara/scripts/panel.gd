@@ -374,7 +374,12 @@ func draw_specs() -> void:
 		label(tile.position+Vector2(10,36),kpis[k][1],14,kpis[k][2])
 	var ammo_type := "光头 %d px/s" % (spec.speed*lab.Circuit.HEAD_SCALE) if spec.laser else "初速 %d px/s" % spec.speed
 	var ray_n: int = spec.rays.size() * (2 if spec.tone == "dual" else 1)
-	label(Vector2(126,424),"%s  ·  齐射 ×%d  ·  射程 %d px  ·  %s" % [ammo_type, ray_n, roundi(spec.reach), "持续穿透" if spec.tone != "" else "穿透 %d 次" % spec.pierce],13,MINT)
+	var extra_laser := ""
+	if spec.laser and spec.tone == "dual":
+		extra_laser = "收束直融紫光（反弹更强+35%）" if spec.get("focused", false) else "平行红蓝光（反弹合超强紫光 / 装收束直融）"
+	else:
+		extra_laser = "持续穿透" if spec.tone != "" else "穿透 %d 次" % spec.pierce
+	label(Vector2(126,424),"%s · 齐射 ×%d · %s" % [ammo_type, ray_n, extra_laser],12 if spec.laser and spec.tone == "dual" else 13,MINT)
 	label(Vector2(126,447),"电源核心   /   点击或按 C 切换（决定供电上限与基础换弹）",13,GOLD)
 	for i in 3:
 		var box := core_box(i)

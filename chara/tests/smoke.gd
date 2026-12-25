@@ -426,25 +426,35 @@ func test_beam() -> void:
 		if pth.node_kind != "":
 			kinds.append(pth.node_kind)
 	check("turn" in kinds and "speed_up" in kinds and "heavy" in kinds,"光束路径准确标记每个生效模块节点")
-	# 收束加速红蓝激光融合 + 紫光束继承下游分裂芯片（利用 wait 把分裂安排在融合之后）
+	# 平行红蓝激光（默认不自动融合）+ 反弹后合成超强紫光 (+35%) + 装「收束」直接出膛融合并继承下游分裂
 	plain_laser()
 	var fuse_spec := {"name":"紫光","watts":6,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.5,"range_scale":3},{"op":"wait"}]}
 	lab.board.install(1,fuse_spec)
-	lab.board.equip(false,2,"分裂")
 	lab.modify("play")
 	hold_beam(72)
-	var normal_fuse_t: float = lab.beam.fused_events[0].time if not lab.beam.fused_events.is_empty() else 99.0
+	check(lab.beam.fused_events.is_empty(),"未装「收束」且直射平行红蓝光不自动合成紫光")
+	# 斜射弹墙：红蓝平行光反弹后交叉合成「超强紫光」(super_fused == true)
+	lab.reset_lab()
+	lab.aim = Vector2(0.80, -0.60).normalized()
+	hold_beam(72)
+	var bank_scale: float = float(lab.beam.fused_events[0].scale) if not lab.beam.fused_events.is_empty() else 0.0
+	var bank_super: bool = (not lab.beam.fused_events.is_empty()) and bool(lab.beam.fused_events[0].get("super_fused", false))
+	check(bank_super and bank_scale > 0.0,"平行红蓝光经墙面反弹后交叉合成更强力的反弹超强紫光")
+	# 装「收束」：直射出膛汇聚直融紫光并完整继承下游分裂芯片
+	lab.aim = Vector2.RIGHT
+	lab.board.equip(false,2,"分裂")
 	lab.board.equip(true,0,"收束")
 	lab.modify("play")
 	lab.reset_lab()
 	hold_beam(72)
-	var focused_fuse_t: float = lab.beam.fused_events[0].time if not lab.beam.fused_events.is_empty() else 99.0
+	var focused_scale: float = float(lab.beam.fused_events[0].scale) if not lab.beam.fused_events.is_empty() else 99.0
+	var focused_super: bool = (not lab.beam.fused_events.is_empty()) and bool(lab.beam.fused_events[0].get("super_fused", false))
 	var purple_split := false
 	for pth in lab.beam.paths:
 		if pth.tone == "purple" and pth.split:
 			purple_split = true
-	check(focused_fuse_t < normal_fuse_t * 0.65,"收束缩窄红蓝光束间距，显著提前融合时刻")
-	check(purple_split,"融合先于分裂发生时，紫光束完整继承下游分裂芯片")
+	check(not lab.beam.fused_events.is_empty() and not focused_super and bank_scale > focused_scale * 1.30,"装「收束」可出膛直接融合，且反弹合成紫光威力明显更强（+35%）")
+	check(purple_split,"收束融合先于分裂发生时，紫光束完整继承下游分裂芯片")
 	fresh()
 	lab.targets[1] = Vector2(548,294)
 	lab.strike(0,lab.targets[0],Vector2.RIGHT,15,false,1)
@@ -1470,8 +1480,7 @@ func test_campaign() -> void:
 	for _lf2 in 50:
 		dash_arena.sustain_beam(1.0 / 60.0)
 	check(int(dash_arena.plan.seek) == 2 and dash_arena.plan.timing[2] == 0 and float(dash_arena.enemies[0].hp) < lb_hp0, "激光同装偏折与索敌时，索敌作为常驻属性压过偏折，精准锁定并命中上方敌机")
-	# 第 30 波验证（v4.2.1）：红蓝激光合成紫色激光全场景防呆修复
-	# 1) 紫晶裂变 + 常驻索敌：红蓝双束先自然收敛融合为紫光束，再由紫光束平滑曲线索敌击中双侧目标（不再被索敌拆散！）
+	# 第 30 波验证（v4.3）：平行红蓝光默认态 + 反弹超强紫光（+35%）+ 收束直融紫光 + 高分支防吞 + 零假反射白圈
 	var bp_purple: Dictionary = Roster.CUSTOM_BLUEPRINTS[3].spec # 紫晶裂变
 	dash_arena.setup_run(1, 1, 2047)
 	dash_arena.board.bonus_watts = 20
@@ -1483,23 +1492,48 @@ func test_campaign() -> void:
 	dash_arena.plan = dash_arena.board.compile_plan()
 	dash_arena.start_wave(1)
 	dash_arena.obstacles.clear(); dash_arena.props.clear()
-	dash_arena.pilot = Vector2(200, 360); dash_arena.aim = Vector2.RIGHT
+	dash_arena.pilot = Vector2(200, 360)
 	dash_arena.enemies = [dash_arena.make_enemy("boss", Vector2(520, 230)), dash_arena.make_enemy("boss", Vector2(520, 490))]
+	# 1a) 无「收束」直射：平行红蓝双光不自动融合
+	dash_arena.aim = Vector2.RIGHT
+	for _pf_s in 50:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	check(dash_arena.beam.fused_events.is_empty(), "无「收束」直射时射出平行红蓝光，不自动合成紫光")
+	# 1b) 无「收束」斜射弹墙（或打 45° 折射镜）：反弹后交叉合成更强力的超强紫光 (+35%)，再由紫光束曲线连锁双目标！
+	dash_arena.stop_beam()
+	dash_arena.ammo = dash_arena.plan.capacity
+	dash_arena.aim = Vector2(0.72, -0.69).normalized()
 	var pf_hp0: float = float(dash_arena.enemies[0].hp)
 	var pf_hp1: float = float(dash_arena.enemies[1].hp)
+	for _pf_b in 70:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	var has_bank_super := false
+	for fev in dash_arena.beam.fused_events:
+		if bool(fev.get("super_fused", false)):
+			has_bank_super = true
+	check(has_bank_super and float(dash_arena.enemies[0].hp) < pf_hp0 and float(dash_arena.enemies[1].hp) < pf_hp1, "无收束平行红蓝光借顶墙反弹合成超强紫光，且随后由索敌紫光束曲线连穿双目标")
+	# 1c) 装「收束」直射：直接出膛收敛合成紫光并曲线锁敌双目标
+	dash_arena.board.smart_toggle_gun_part("收束")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.stop_beam()
+	dash_arena.ammo = dash_arena.plan.capacity
+	dash_arena.aim = Vector2.RIGHT
+	var pf2_hp0: float = float(dash_arena.enemies[0].hp)
+	var pf2_hp1: float = float(dash_arena.enemies[1].hp)
 	for _pf_f in 60:
 		dash_arena.sustain_beam(1.0 / 60.0)
 	var has_purp_seek := false
 	for pth in dash_arena.beam.paths:
 		if pth.tone == "purple":
 			has_purp_seek = true
-	check(not dash_arena.beam.fused_events.is_empty() and has_purp_seek and float(dash_arena.enemies[0].hp) < pf_hp0 and float(dash_arena.enemies[1].hp) < pf_hp1, "红蓝激光+索敌不再被拆散：先融合生成高能紫光束，再曲线连锁双目标")
-	# 2) 高分支满载（扇射+并排+分裂+紫晶裂变）：branches 不再吞掉紫光束，每次融合均真实生成紫光束！
+	check(not dash_arena.beam.fused_events.is_empty() and has_purp_seek and float(dash_arena.enemies[0].hp) < pf2_hp0 and float(dash_arena.enemies[1].hp) < pf2_hp1, "装「收束」后红蓝直射即融为紫光束，再曲线连锁双目标")
+	# 2) 高分支满载（扇射+并排+收束+分裂+紫晶裂变）：branches 不再吞掉紫光束且零残留红蓝假反射白圈
 	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
 	dash_arena.board.equip(false, 1, "分裂")
 	dash_arena.board.install(2, bp_purple)
 	dash_arena.board.smart_toggle_gun_part("扇射")
 	dash_arena.board.smart_toggle_gun_part("并排")
+	dash_arena.board.smart_toggle_gun_part("收束")
 	dash_arena.plan = dash_arena.board.compile_plan()
 	dash_arena.stop_beam()
 	dash_arena.ammo = dash_arena.plan.capacity
@@ -1520,11 +1554,12 @@ func test_campaign() -> void:
 					break
 			if not alive_rf:
 				ghost_ref = true
-	check(dash_arena.beam.fused_events.size() >= 4 and p_cnt_high >= 4 and not ghost_ref, "高分支扇射+并排+分裂下融合不再因 branches 触顶丢失紫光束，且零残留红蓝假反射白圈")
-	# 3) 双星超新星满蓄后紫光束延伸到位并只在紫光末端生成环绕星（不残留被裁剪红蓝假 tip）
+	check(dash_arena.beam.fused_events.size() >= 4 and p_cnt_high >= 4 and not ghost_ref, "高分支扇射+并排+收束+分裂下融合不再因 branches 触顶丢失紫光束，且零残留红蓝假反射白圈")
+	# 3) 双星超新星（配收束）满蓄后紫光束延伸到位并只在紫光末端生成环绕星
 	var bp_nova: Dictionary = Roster.CUSTOM_BLUEPRINTS[5].spec # 双星超新星
 	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
 	dash_arena.board.install(1, bp_nova)
+	dash_arena.board.smart_toggle_gun_part("收束")
 	dash_arena.plan = dash_arena.board.compile_plan()
 	dash_arena.stop_beam()
 	dash_arena.ammo = dash_arena.plan.capacity

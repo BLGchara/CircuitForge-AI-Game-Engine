@@ -116,15 +116,25 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 		return
 	var base_tone: String = plan.get("tone", "")
 	var is_dual := (base_tone == "dual")
-	# 收束配件（或缩窄夹角）同步收紧红蓝双激光间距，使融合提前发生！
-	var dual_spread := 26.0
-	if is_dual and plan.get("focused", false):
-		dual_spread = 13.0
+	var is_focused := bool(plan.get("focused", false))
+	var dual_spread := 14.0 if (is_dual and is_focused) else 20.0
 	var pair_seq := 0
 	var root_idx := 0
 	var innate_seek: bool = int(plan.get("seek", 0)) > 0
 	var has_fusion_rule: bool = not plan.get("rule", {}).is_empty()
-	var meet_dist := 48.0 if dual_spread <= 14.0 else 96.0
+	var rico_lv: int = int(plan.get("ricochet", 0))
+	var meet_dist := 54.0
+	# 未装「收束」时平行红蓝光束自动延长前段触壁射程，方便玩家从场地任意位置借墙/掩体/折射镜反弹合成超强紫光！
+	var dual_stages: Array = stages
+	if is_dual and has_fusion_rule and not is_focused:
+		dual_stages = []
+		var acc_l := 0.0
+		for st_i in stages.size():
+			var st_d: Dictionary = stages[st_i].duplicate()
+			if st_i == stages.size() - 1 and (st_d.chip is String and st_d.chip == ""):
+				st_d.length = maxf(float(st_d.length), 540.0 - acc_l)
+			acc_l += float(st_d.length)
+			dual_stages.append(st_d)
 	for ray in plan.rays:
 		root_idx += 1
 		var base_origin: Vector2 = origin + aim.orthogonal() * ray.y
@@ -147,23 +157,27 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 						if not in_ob:
 							break
 						start_p = start_p.lerp(base_origin, 0.5)
-				var dir: Vector2 = (meet_p - start_p).normalized()
-				if dir.is_zero_approx():
-					dir = (base_dir * 104.0 - base_dir.orthogonal() * (side * 26.0)).normalized()
+				# 默认射出「平行红蓝光」；仅装配「收束」时出膛向心汇聚直接合成紫光
+				var dir: Vector2 = base_dir
+				if is_focused:
+					dir = (meet_p - start_p).normalized()
+					if dir.is_zero_approx():
+						dir = base_dir
 				branches += 1
 				next_branch_id += 1
 				var state := {
-					"p": start_p, "dir": dir, "seen": [], "left": 999, "bounces": 4,
-					# 融合前的红蓝双光束先沿收敛角自然交汇融合，融合为紫光束后再激活索敌，避免索敌把红蓝拆散导致无法合成！
+					"p": start_p, "dir": dir, "seen": [], "left": 999, "bounces": 4 + rico_lv,
+					"bounced": 0, "super_fused": false,
+					# 融合前的红蓝双光束不启用索敌，保持精准弹墙/收束可控性；合成紫光束后再激活索敌！
 					"seek": innate_seek and not has_fusion_rule, "scale": 1.0, "depth": 0, "hue": float(side),
 					"tone": "red" if side < 0 else "blue", "star": plan.get("star", false),
-					"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
+					"speed_mult": 2.15 if (has_fusion_rule and not is_focused) else 1.0, "time_left": budget, "elapsed": 0.0,
 					"branch_id": next_branch_id, "parent_branch": 0, "pair": pair_seq,
 					"root_key": "r%d:%d" % [root_idx, side], "seek_dir": Vector2.ZERO, "bounce_grace": 0.0,
 					"lock_idx": -1, "lock_seen": -1,
 					"gun_id": plan.get("model", -1), "module_id": plan.get("module_id", "")
 				}
-				follow(state, stages, 0)
+				follow(state, dual_stages, 0)
 		else:
 			if branches >= max_paths:
 				break
@@ -173,7 +187,8 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 			var state := {
 				"p": base_origin, "dir": base_dir, "seen": [],
 				"left": 999 if toned else 1 + int(plan.get("pierce", 0)),
-				"bounces": 4 if toned else int(plan.get("ricochet", 0)),
+				"bounces": (4 + rico_lv) if toned else rico_lv,
+				"bounced": 0, "super_fused": false,
 				"seek": innate_seek, "scale": 1.0, "depth": 0, "hue": 0.0,
 				"tone": base_tone, "star": plan.get("star", false),
 				"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
@@ -192,18 +207,19 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 		if not rp.get("dropped", false):
 			paths.append({
 				"points": rp.points, "scale": rp.scale, "joint": rp.joint,
-				"split": rp.split, "fused": rp.fused, "node_kind": rp.node_kind,
-				"node_dir": rp.node_dir, "depth": rp.depth,
+				"split": rp.split, "fused": rp.fused, "super_fused": bool(rp.get("super_fused", false)),
+				"node_kind": rp.node_kind, "node_dir": rp.node_dir, "depth": rp.depth,
 				"hue": rp.hue, "tone": rp.tone, "star": rp.star, "growing": rp.growing
 			})
 
-func push_path(line: PackedVector2Array, times: PackedFloat32Array, state: Dictionary, scale: float, joint: bool, split: bool, growing: bool, node_kind := "", stage_idx := 0) -> void:
+func push_path(line: PackedVector2Array, times: PackedFloat32Array, seg_bounced: PackedByteArray, state: Dictionary, scale: float, joint: bool, split: bool, growing: bool, node_kind := "", stage_idx := 0) -> void:
 	var bbox := Rect2(line[0], Vector2.ZERO)
 	for pt_v in line:
 		bbox = bbox.expand(pt_v)
 	raw_paths.append({
-		"points": line, "times": times, "bbox": bbox, "scale": scale, "joint": joint,
-		"split": split, "fused": false, "node_kind": node_kind, "node_dir": state.dir,
+		"points": line, "times": times, "seg_bounced": seg_bounced, "bbox": bbox, "scale": scale, "joint": joint,
+		"split": split, "fused": false, "super_fused": bool(state.get("super_fused", false)),
+		"node_kind": node_kind, "node_dir": state.dir,
 		"depth": state.depth, "hue": state.hue, "tone": state.tone, "star": state.star,
 		"growing": growing, "branch_id": state.branch_id, "parent_branch": int(state.get("parent_branch", 0)),
 		"pair": state.pair,
@@ -213,6 +229,7 @@ func push_path(line: PackedVector2Array, times: PackedFloat32Array, state: Dicti
 func follow(state: Dictionary, stages: Array, index: int) -> void:
 	var line := PackedVector2Array([state.p])
 	var times := PackedFloat32Array([state.elapsed])
+	var seg_bounced := PackedByteArray()
 	var scale: float = state.scale
 	var growing := false
 	var cur_stage_idx := index
@@ -254,9 +271,11 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			state.elapsed += dt_used
 			line.append(state.p)
 			times.append(state.elapsed)
+			seg_bounced.append(int(state.get("bounced", 0)))
 			distance -= moved
 			if seg_hit_mirror and int(state.get("mirror_left", 2)) > 0:
 				state["mirror_left"] = int(state.get("mirror_left", 2)) - 1
+				state["bounced"] = 1
 				state.scale = float(state.scale) * 1.15
 				scale = state.scale
 				reflections.append({"p": state.p, "tone": state.tone if state.tone != "" else "cyan", "branch_id": state.branch_id, "time": state.elapsed})
@@ -270,6 +289,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				continue
 			if seg_hit_wall and state.bounces > 0:
 				state.bounces -= 1
+				state["bounced"] = 1
 				if state.tone == "":
 					state.scale = float(state.scale) * 1.15
 					scale = state.scale
@@ -295,9 +315,10 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			stage_reached = maxi(stage_reached, i + 1)
 			var nkind := chip_visual_kind(stage.chip)
 			var is_split := (nkind == "split")
-			push_path(line, times, state, scale, true, is_split, false, nkind, i)
+			push_path(line, times, seg_bounced, state, scale, true, is_split, false, nkind, i)
 			line = PackedVector2Array([state.p])
 			times = PackedFloat32Array([state.elapsed])
+			seg_bounced = PackedByteArray()
 		if stage.chip is Dictionary:
 			var op: Dictionary = stage.chip
 			if op.op == "turn":
@@ -335,7 +356,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				return
 		scale = state.scale
 	if line.size() > 1:
-		push_path(line, times, state, scale, false, false, growing, "", cur_stage_idx)
+		push_path(line, times, seg_bounced, state, scale, false, false, growing, "", cur_stage_idx)
 	if not growing or state.left <= 0:
 		tips.append({"p": state.p, "scale": scale, "complete": not growing, "branch_id": state.branch_id})
 
@@ -744,19 +765,24 @@ static func interp_time(p0: Vector2, p1: Vector2, t0: float, t1: float, hit: Vec
 		return t0
 	return lerpf(t0, t1, clampf(p0.distance_to(hit) / total, 0.0, 1.0))
 
-func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2, t_fuse: float) -> int:
+func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2, t_fuse: float, is_super := false) -> int:
 	var rp: Dictionary = raw_paths[path_idx]
 	var pts := PackedVector2Array()
 	var tms := PackedFloat32Array()
+	var sbs := PackedByteArray()
 	for k in range(seg_idx + 1):
 		pts.append(rp.points[k])
 		tms.append(rp.times[k])
+		if k < rp.seg_bounced.size():
+			sbs.append(rp.seg_bounced[k])
 	pts.append(hit_p)
 	tms.append(t_fuse)
 	rp.points = pts
 	rp.times = tms
+	rp.seg_bounced = sbs
 	rp.joint = true
 	rp.fused = true
+	rp.super_fused = is_super
 	rp.node_kind = "fused"
 	rp.growing = false
 	# 同时级联裁剪在融合时刻之后分叉出的全部子分支，彻底杜绝悬浮红蓝残影与过期 tips/contacts！
@@ -809,6 +835,8 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 	var used_branches := {}
 	var spawned := []
 	var pair_checks := 0
+	var is_focused_plan := bool(cur_plan.get("focused", false))
+	var rico_lv: int = int(cur_plan.get("ricochet", 0))
 	var pad_seg := 14.0 if rule.contact in ["body", "touch"] else 2.0
 	for i in red_idx:
 		if pair_checks >= 2400:
@@ -834,7 +862,13 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 				var ax1 := maxf(a0.x, a1.x) + pad_seg
 				var ay0 := minf(a0.y, a1.y) - pad_seg
 				var ay1 := maxf(a0.y, a1.y) + pad_seg
+				var ra_bounced: bool = (sa < ra.seg_bounced.size() and int(ra.seg_bounced[sa]) > 0)
 				for sb in range(rb.points.size() - 1):
+					var rb_bounced: bool = (sb < rb.seg_bounced.size() and int(rb.seg_bounced[sb]) > 0)
+					var bounced_fuse: bool = ra_bounced or rb_bounced
+					# 合成门槛：未装「收束」时仅反弹（墙/掩体/折射镜）后的红蓝交叉才能合成超强紫光；装了「收束」可直接出膛合成！
+					if not is_focused_plan and not bounced_fuse:
+						continue
 					var b0: Vector2 = rb.points[sb]
 					var b1: Vector2 = rb.points[sb + 1]
 					if maxf(b0.x, b1.x) < ax0 or minf(b0.x, b1.x) > ax1 or maxf(b0.y, b1.y) < ay0 or minf(b0.y, b1.y) > ay1:
@@ -852,33 +886,37 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 						best_t = tf
 						best = {
 							"ri": i, "bi": j, "sa": sa, "sb": sb, "p": hit, "t": tf,
+							"bank_fused": bounced_fuse,
 							"da": (a1 - a0).normalized(), "db": (b1 - b0).normalized()
 						}
 		if best.is_empty():
 			continue
 		var ra_win: Dictionary = raw_paths[best.ri]
 		var rb_win: Dictionary = raw_paths[best.bi]
+		var is_super: bool = bool(best.bank_fused)
 		used_branches[ra_win.branch_id] = true
 		used_branches[rb_win.branch_id] = true
-		var freed_children := truncate_branch(ra_win.branch_id, best.ri, best.sa, best.p, best.t) + truncate_branch(rb_win.branch_id, best.bi, best.sb, best.p, best.t)
+		var freed_children := truncate_branch(ra_win.branch_id, best.ri, best.sa, best.p, best.t, is_super) + truncate_branch(rb_win.branch_id, best.bi, best.sb, best.p, best.t, is_super)
 		branches = maxi(0, branches - freed_children - 1)
 		var heading: Vector2 = (best.da + best.db).normalized()
 		if heading.is_zero_approx():
 			heading = best.da
-		var fused_scale: float = (ra_win.scale + rb_win.scale) * float(rule.gain)
-		var fused_reach: float = float(cur_plan.get("base_reach", 300.0)) * float(rule.range_scale)
+		# 反弹后合成的超强紫光获得 +35%（叠加反弹模块再 +15%/级）威力与 +20% 射程跃升！
+		var bank_mult := (1.35 + 0.15 * float(rico_lv)) if is_super else 1.0
+		var fused_scale: float = (ra_win.scale + rb_win.scale) * float(rule.gain) * bank_mult
+		var fused_reach: float = float(cur_plan.get("base_reach", 300.0)) * float(rule.range_scale) * (1.20 if is_super else 1.0)
 		var fused_speed: float = clampf(float(cur_plan.get("speed", 200.0)) * 1.2, 80.0, 600.0)
 		var purple_sm: float = clampf(maxf(2.6, float(rule.range_scale) * 1.15), 2.6, 5.0)
 		var resume_idx: int = maxi(int(ra_win.stage_idx), int(rb_win.stage_idx))
 		spawned.append({
 			"p": best.p, "dir": heading, "scale": fused_scale, "reach": fused_reach,
-			"speed": fused_speed, "speed_mult": purple_sm, "t": best.t,
+			"speed": fused_speed, "speed_mult": purple_sm, "t": best.t, "super_fused": is_super,
 			"depth": maxi(ra_win.depth, rb_win.depth), "pair": int(ra_win.pair),
 			"resume_idx": resume_idx
 		})
 	var purple_spawned := 0
 	for sp in spawned:
-		fused_events.append({"p": sp.p, "scale": sp.scale, "reach": sp.reach, "time": sp.t})
+		fused_events.append({"p": sp.p, "scale": sp.scale, "reach": sp.reach, "time": sp.t, "super_fused": bool(sp.super_fused)})
 		# 每次融合都用 1 条紫光束替换了 2 条红蓝前束，绝不因上游 branches 触顶而把紫光束吞掉！
 		if purple_spawned >= max_paths:
 			continue
@@ -898,7 +936,8 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 			consumed += seg_l
 		fused_stages.append({"length": maxf(60.0, float(sp.reach) - consumed), "chip": "", "speed": sp.speed})
 		var pstate := {
-			"p": sp.p, "dir": sp.dir, "seen": [], "left": 999, "bounces": 6,
+			"p": sp.p, "dir": sp.dir, "seen": [], "left": 999, "bounces": 6 + rico_lv,
+			"bounced": 1 if bool(sp.super_fused) else 0, "super_fused": bool(sp.super_fused),
 			"seek": int(cur_plan.get("seek", 0)) > 0, "scale": sp.scale, "depth": sp.depth, "hue": 0.0,
 			"tone": "purple", "star": cur_plan.get("star", false),
 			"speed_mult": float(sp.speed_mult), "time_left": rem_time, "elapsed": sp.t,

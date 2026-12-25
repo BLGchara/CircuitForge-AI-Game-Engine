@@ -162,14 +162,14 @@ const HELP := {
 	"暴击":"[T3] 25% 几率触发 1.75× 会心暴击（激光转化为持续暴击过载增伤）。",
 	"扇射":"[T2] 出膛变为 3 支扇形（总伤 +20%），配收束/特效爆发极强。",
 	"并排":"[T2] 出膛变为 3 支平行弹（总伤 +20%），适合近距叠加触发。",
-	"收束":"[T1] 将前面已生成的夹角和横距减半，提高全弹命中率。",
+	"收束":"[T1] 收窄多发夹角/横距；搭配红蓝融合激光可直接出膛汇聚合成紫光（不装则射平行红蓝光，借反弹合超强紫光）！",
 	"加速":"[T1] 速度 ×1.5，升级后 ×2。配合重弹/爆炸激活「动能过载」。",
 	"偏折":"[T1] 弹道顺时针转 20°，可绕开前排掩体与盾牌（与索敌共存时以索敌优先）。",
 	"重弹":"[T1] 伤害 +3（+20%），速度 ×0.8，额外扣 30 px 射程。",
 	"延时":"[T1] 出膛即生效。寿命 +0.5 秒，控距延后触发后续形变。",
 	"减速":"[T2] 速度 ×0.7。激光只缩短芯片之后的部分。",
 	"索敌":"[T2·属性] 常驻自动索敌（不占时序且逻辑优先级高于偏折），优先锁定场上道具与最近敌机，升级后全程紧追！",
-	"反弹":"[T2] 遇掩体或战场边缘弹射 1 次（Ⅱ级 2 次），每次弹射增伤 +15%！",
+	"反弹":"[T2] 遇掩体或战场边缘弹射 1 次（Ⅱ级 2 次），每次弹射增伤 +15%！配红蓝融合激光反弹合成超强紫光再 +15%/级！",
 	"穿甲":"[T2] 额外穿透 +1 目标（Ⅱ级 +2），且无视 50% 护盾减伤！",
 	"爆炸":"[T3] 命中在 92 px 内溅射范围伤害，多枚/分裂叠炸极强。",
 	"命散":"[T3] 命中散出三发破片副弹，配多发/速射触发「连环弹幕」。",
@@ -923,7 +923,7 @@ func evaluate_build_score(goal := "burst") -> float:
 	var chain_mult: float = 1.0 + 0.26 * float(p.get("chain_lightning", 0))
 	var crit_mult: float = 1.0 + float(p.get("crit_chance", 0.0)) * 0.75
 	var orbit_mult: float = 1.0 + (float(p.orbit.count) * float(p.orbit.ratio) * 0.42 if not p.orbit.is_empty() else 0.0)
-	var fusion_mult: float = float(p.rule.gain) * 1.15 if not p.rule.is_empty() else 1.0
+	var fusion_mult: float = float(p.rule.gain) * (1.28 if (p.laser and p.get("focused", false)) else (1.22 if (p.laser and int(p.get("ricochet", 0)) > 0) else 1.05)) if not p.rule.is_empty() else 1.0
 	var res_mult := 1.0
 	for r in p.get("resonances", []):
 		res_mult += float(r.get("dmg_bonus", 0.0))

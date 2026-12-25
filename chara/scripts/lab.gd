@@ -617,7 +617,12 @@ func sustain_beam(dt: float) -> void:
 	if not beam.fused_events.is_empty() and not beam_fused_logged:
 		beam_fused_logged = true
 		fusions += beam.fused_events.size()
-		play_sfx("fusion", 1.0, 120)
+		var any_super := false
+		for fev in beam.fused_events:
+			if bool(fev.get("super_fused", false)):
+				any_super = true
+				break
+		play_sfx("fusion", 1.18 if any_super else 1.0, 120)
 	var dps: float = plan.dps
 	if plan.first and ammo==plan.capacity:
 		dps *= 1.25
@@ -647,7 +652,14 @@ func sustain_beam(dt: float) -> void:
 				var tip_data: Dictionary = ready_tips[t_idx]
 				spawn_orbit_ring(tip_data.p,dps*0.45*tip_data.scale*beam_power*op.ratio,op)
 	if not beam.fused_events.is_empty():
-		status = "激光融合   蓄能 %d%%   输出 %d%%" % [roundi(beam_ratio*100),roundi(beam_power*100)]
+		var is_bank := false
+		for fev in beam.fused_events:
+			if bool(fev.get("super_fused", false)):
+				is_bank = true
+				break
+		status = ("反弹超强紫光 (+35%%) · 蓄能 %d%%" if is_bank else "收束紫光融合 · 蓄能 %d%% · 输出 %d%%") % ([roundi(beam_ratio*100)] if is_bank else [roundi(beam_ratio*100),roundi(beam_power*100)])
+	elif plan.tone == "dual" and not plan.get("focused", false):
+		status = "平行红蓝双光（弹墙/镜合超强紫光，或装「收束」直融） · %d%%" % roundi(beam_ratio*100)
 	else:
 		status = "蓄能 %d%%    输出 %d%%" % [roundi(beam_ratio*100),roundi(beam_power*100)]
 	fuel_used += used*rate

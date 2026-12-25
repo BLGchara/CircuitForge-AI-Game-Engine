@@ -133,24 +133,29 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 			continue
 		var tone: String = path.get("tone", "")
 		var is_star: bool = path.get("star", false)
+		var is_super: bool = bool(path.get("super_fused", false))
 		var col := MINT
 		if tone != "" and Fusion.COLORS.has(tone):
-			col = Fusion.COLORS[tone]
+			col = Color("E66BFF") if (tone == "purple" and is_super) else Fusion.COLORS[tone]
 		elif is_star and path.depth == 0:
 			col = GOLD
 		elif path.depth > 0:
 			col = BLUE if path.hue < 0 else (IRIS if path.hue > 0 else CYAN)
-		var w := clampf(width * sqrt(path.scale) * pow(0.88, path.depth) * minf(zoom, 1.05), 1.2, 14.0) * (0.45 + 0.55 * alpha)
+		var w := clampf(width * sqrt(path.scale) * pow(0.88, path.depth) * minf(zoom, 1.05) * (1.14 if is_super else 1.0), 1.2, 16.0 if is_super else 14.0) * (0.45 + 0.55 * alpha)
 		# 自适应渲染 LOD：多分支高密光束自动合并光晕通道，防止分裂过多时 2D 抗锯齿 draw call 暴涨掉帧
 		if not dense:
+			if is_super and tone == "purple":
+				c.draw_polyline(pts, Color(GOLD, 0.14 * alpha), w * 4.4, true)
 			c.draw_polyline(pts, Color(col, 0.06 * alpha), w * 4.2, true)
 			c.draw_polyline(pts, Color(col, 0.16 * alpha), w * 2.2, true)
-			c.draw_polyline(pts, Color(col, 0.86 * alpha), w, true)
-			c.draw_polyline(pts, Color("F6FFFF", alpha), maxf(1.1, w * 0.38), true)
+			c.draw_polyline(pts, Color(col, 0.88 * alpha), w, true)
+			c.draw_polyline(pts, Color("FFF8FF" if is_super else "F6FFFF", alpha), maxf(1.2, w * (0.42 if is_super else 0.38)), true)
 		else:
+			if is_super and tone == "purple":
+				c.draw_polyline(pts, Color(GOLD, 0.16 * alpha), w * 2.6, false)
 			c.draw_polyline(pts, Color(col, 0.22 * alpha), w * 2.1, false)
 			c.draw_polyline(pts, Color(col, 0.88 * alpha), w, false)
-			c.draw_polyline(pts, Color("F6FFFF", alpha), maxf(1.0, w * 0.35), false)
+			c.draw_polyline(pts, Color("FFF8FF" if is_super else "F6FFFF", alpha), maxf(1.0, w * 0.35), false)
 		if alpha > 0.5 and not very_dense:
 			var stride := 130.0 if dense else 84.0
 			var travel := fposmod(t * 210.0 + path.hue * 29.0, stride)
@@ -163,7 +168,7 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 				travel -= dist
 		var nkind: String = path.get("node_kind", "")
 		if path.get("fused", false) or nkind == "fused":
-			fused_nodes.append(pts[-1])
+			fused_nodes.append([pts[-1], is_super])
 		elif path.split or nkind == "split":
 			joints.append([pts[-1], is_star, col])
 		elif path.joint and nkind != "":
@@ -232,15 +237,18 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		if not very_dense:
 			for j in 2:
 				c.draw_arc(p, r + 4.2, j * PI + t * 2.2, j * PI + t * 2.2 + 1.55, 16, Color(jcol, 0.85 * alpha), 1.5, not dense)
-	for fp in fused_nodes:
-		var r := 10.5 + sin(9.0 * t) * 1.2
-		glow(c, fp, r * 2.1, Color(Fusion.COLORS.purple, alpha))
+	for fdata in fused_nodes:
+		var fp: Vector2 = fdata[0]
+		var fsuper: bool = bool(fdata[1])
+		var r := (12.0 if fsuper else 10.5) + sin(9.0 * t) * 1.2
+		var fcol: Color = Color("E66BFF") if fsuper else Color(Fusion.COLORS.purple)
+		glow(c, fp, r * (2.5 if fsuper else 2.1), Color(GOLD if fsuper else fcol, alpha))
 		var crystal := PackedVector2Array([fp + Vector2(-r, 0), fp + Vector2(0, -r * 0.85), fp + Vector2(r, 0), fp + Vector2(0, r * 0.85), fp + Vector2(-r, 0)])
-		c.draw_colored_polygon(crystal.slice(0, 4), Color("3A1859", alpha))
-		c.draw_polyline(crystal, Color("F3D6FF", alpha), 2.0, true)
-		c.draw_circle(fp, 4.0, Color(1, 1, 1, alpha))
+		c.draw_colored_polygon(crystal.slice(0, 4), Color("4A1B66" if fsuper else "3A1859", alpha))
+		c.draw_polyline(crystal, Color(GOLD if fsuper else Color("F3D6FF"), alpha), 2.2 if fsuper else 2.0, true)
+		c.draw_circle(fp, 4.4 if fsuper else 4.0, Color(1, 1, 1, alpha))
 		for j in 3:
-			c.draw_arc(fp, r + 5.0, j * TAU / 3.0 + t * 3.0, j * TAU / 3.0 + t * 3.0 + 1.1, 16, Color(Fusion.COLORS.purple, 0.9 * alpha), 1.8, true)
+			c.draw_arc(fp, r + 5.2, j * TAU / 3.0 + t * 3.2, j * TAU / 3.0 + t * 3.2 + 1.1, 16, Color(GOLD if fsuper else fcol, 0.92 * alpha), 2.0 if fsuper else 1.8, true)
 	# 墙面/镜面反射光斑：按距离去重 + 柔光同色光核替代突兀白框圆圈，高密分支同样干净利落
 	var drawn_refs: Array[Vector2] = []
 	for ref in reflections:

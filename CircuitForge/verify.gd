@@ -111,8 +111,14 @@ func _initialize() -> void:
 		{"op":"fusion","contact":"cross","scope":"pair","gain":1.5,"range_scale":3}]}
 	var lgun = bench.baseline(0,true)
 	check(lgun.install(1,lfusion)=="","laser fusion install")
+	var lrun_par: Dictionary = bench.run(lgun,true,false,Vector2.RIGHT)
+	check(lrun_par.fusions==0,"unfocused parallel red-blue laser does not auto-fuse straight ahead")
+	var lrun_bank: Dictionary = bench.run(lgun,true,false,Vector2(0.82,-0.57).normalized())
+	check(lrun_bank.fusions==1,"diagonal bank-shot reflection fuses parallel red-blue into super purple beam")
+	lgun.owned["收束"] = 1
+	lgun.equip(true,2,"收束")
 	var lrun: Dictionary = bench.run(lgun,true)
-	check(lrun.fusions==1 and lrun.damage>0,"laser red-blue fusion creates purple beam")
+	check(lrun.fusions==1 and lrun.damage>0,"focused red-blue laser fusion creates purple beam")
 	var has_purple := false
 	for p in lrun.frames[-1].paths:
 		if p.get("tone","")=="purple":
