@@ -228,6 +228,23 @@ const BONUS_BLUEPRINTS := [
 	{"name":"超星棱镜","watts":7,"desc":"【成就解锁】红蓝极速融合紫光束 + 高能重弹冲击。","spec":{"name":"超星棱镜","watts":7,"steps":[{"op":"speed","factor":1.5},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.9,"range_scale":3.8},{"op":"heavy"}]}}
 ]
 
+static func is_single_use_blueprint(spec: Dictionary) -> bool:
+	if spec.is_empty():
+		return false
+	if bool(spec.get("single_use", false)):
+		return true
+	var nm := String(spec.get("name", ""))
+	if nm.contains("紫晶") or int(spec.get("watts", 0)) >= 7:
+		return true
+	for st in spec.get("steps", []):
+		if st is Dictionary:
+			var op := String(st.get("op", ""))
+			if op == "fusion":
+				return true
+			if op == "split" and int(st.get("count", 0)) >= 5:
+				return true
+	return false
+
 static func all_blueprints(include_bonus := false) -> Array:
 	var out: Array = CUSTOM_BLUEPRINTS.duplicate()
 	if include_bonus:
@@ -314,16 +331,18 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		"max_hp": 25.0,
 		"heal": 55.0
 	})
-	# 5. 试制芯片蓝图（每回合高概率刷出 1 枚强力联动试制件！）
+	# 5. 试制芯片蓝图（强力「紫晶/融合」模组为元气骑士风单次过载限定：实战 1 回合后熔毁）
 	var bp_pool: Array = all_blueprints(include_bonus_bps)
 	var bp: Dictionary = bp_pool[rng.randi() % bp_pool.size()]
+	var is_once := is_single_use_blueprint(bp.spec)
 	pool.append({
 		"kind": "blueprint",
-		"rarity": "传说",
-		"color": Color("B38CFF"),
-		"title": "试制芯片 · " + bp.name,
-		"subtitle": "%d W 联动模组 · 立刻入库" % bp.watts,
-		"desc": bp.desc + "（选择后将在整备页提供一键试装按钮）",
+		"rarity": "紫晶·单次" if is_once else "传说",
+		"color": Color("D47BFF") if is_once else Color("B38CFF"),
+		"title": ("💎 " if is_once else "试制 · ") + bp.name,
+		"subtitle": ("%d W 紫晶过载 · 限实战 1 回合" if is_once else "%d W 联动模组 · 永久入库") % bp.watts,
+		"desc": bp.desc + ("（💎 单次限定：安全屋可无限试枪，带入实战打完 1 波后自动熔毁）" if is_once else "（可于整备改装台自由装卸复用）"),
+		"single_use": is_once,
 		"spec": bp.spec.duplicate(true)
 	})
 	# 6. 战术核心遗物：纳米汲取（击破回甲 + 冲刺冷却缩减）

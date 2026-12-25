@@ -90,6 +90,12 @@ var predict_goal_idx := 0
 var saved_tut_obs: Array = []
 var saved_tut_pilot := Vector2(220, 380)
 var return_to_shop := false
+var return_to_hub := false
+var reward_claimed := false
+var portal_warned := false
+var require_fire_release := true
+var interact_ping_pos := Vector2.ZERO
+var interact_ping_t := 0.0
 var tutorial_mode := false
 var return_to_tutorial := false
 var tutorial := TutorialStage.new()
@@ -389,6 +395,12 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	elapsed = 0.0
 	inside = false
 	editing = false
+	return_to_shop = false
+	return_to_hub = false
+	reward_claimed = false
+	portal_warned = false
+	interact_ping_t = 0.0
+	latch_fire_release()
 	selected = 1
 	selected_gun = 3
 	tip = ""
@@ -397,7 +409,42 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 		motes.append({"p": Vector2(rng.randf_range(FIELD.position.x, FIELD.end.x), rng.randf_range(FIELD.position.y, FIELD.end.y)), "v": Vector2(rng.randf_range(-16, 16), rng.randf_range(-12, 12)), "r": rng.randf_range(1.2, 2.6)})
 	start_wave(1)
 
+func latch_fire_release() -> void:
+	require_fire_release = true
+
+func armed_single_use_name() -> String:
+	if board != null and board.grid.has(Circuit.CUSTOM) and Roster.is_single_use_blueprint(board.design):
+		return String(board.design.get("name", "紫晶芯片"))
+	return ""
+
+func consume_single_use_blueprints() -> Array:
+	var consumed: Array = []
+	var boards_to_check: Array = [board]
+	for m in stored:
+		var sb = stored[m].get("board", null)
+		if sb != null and sb != board:
+			boards_to_check.append(sb)
+	for bd in boards_to_check:
+		if bd == null:
+			continue
+		var idx: int = bd.grid.find(Circuit.CUSTOM)
+		if idx >= 1 and Roster.is_single_use_blueprint(bd.design):
+			var nm: String = String(bd.design.get("name", "紫晶芯片"))
+			bd.grid[idx] = ""
+			bd.boosted[0].erase(idx)
+			bd.design = {}
+			consumed.append(nm)
+			for bi in range(blueprints.size() - 1, -1, -1):
+				if String(blueprints[bi].get("name", "")) == nm:
+					blueprints.remove_at(bi)
+					break
+	if not consumed.is_empty():
+		plan = board.compile_plan()
+		ammo = mini(ammo, plan.capacity)
+	return consumed
+
 func _ready() -> void:
+	latch_fire_release()
 	font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "SimHei"])
 	panel_node = Node2D.new()
 	panel_node.name = "CircuitPanel"
@@ -426,6 +473,7 @@ func setup_tutorial() -> void:
 	guide_enabled = false
 	credits = 20
 	tutorial.reset(self)
+	latch_fire_release()
 	if is_instance_valid(sfx):
 		sfx.set_bgm("combat")
 
@@ -443,12 +491,16 @@ func player_core_pos() -> Vector2:
 func refresh_shop_advisor() -> void:
 	shop_advisor = Advisor.recommend_shop(board, shop_stock, credits, player_hp / maxf(1.0, player_max_hp), wave)
 
-func enter_shop() -> void:
-	phase = "shop"
+func enter_hub(with_shop := false, spawn_rewards := true) -> void:
+	phase = "shop" if with_shop else "hub"
 	inside = false
 	editing = false
 	return_to_shop = false
+	return_to_hub = false
+	portal_warned = false
+	interact_ping_t = 0.0
 	transition_t = 0.26
+	latch_fire_release()
 	if is_instance_valid(panel_node):
 		panel_node.visible = false
 	stop_beam()
@@ -471,12 +523,27 @@ func enter_shop() -> void:
 	shop_dummy_dps = 0.0
 	shop_dummy_total = 0.0
 	shop_dummy_hits.clear()
-	shop_refresh_cost = 15
-	shop_stock = ShopRoom.generate_stock(board, rng, wave, bonus_bps_unlocked)
-	refresh_shop_advisor()
-	shop_speech = "欢迎光临黑市！买完去左侧改装台，还能对着左上角沙袋试枪哦~"
-	if is_instance_valid(sfx):
-		sfx.set_bgm("shop")
+	if spawn_rewards:
+		reward_choices = Roster.build_rewards(board, rng, wave, bonus_bps_unlocked)
+		reward_claimed = false
+	elif reward_choices.is_empty():
+		reward_claimed = true
+	if with_shop:
+		shop_refresh_cost = 15
+		shop_stock = ShopRoom.generate_stock(board, rng, wave, bonus_bps_unlocked)
+		refresh_shop_advisor()
+		shop_speech = "欢迎光临黑市安全屋！走近掉落物、商品或改装台，按 F 或点击交互~"
+		if is_instance_valid(sfx):
+			sfx.set_bgm("shop")
+	else:
+		shop_stock.clear()
+		shop_advisor = {}
+		shop_speech = ""
+		if is_instance_valid(sfx):
+			sfx.set_bgm("shop")
+
+func enter_shop() -> void:
+	enter_hub(true, false)
 
 func record_shop_dummy_hit(amount: float, hit_pt: Vector2) -> void:
 	shop_dummy_flash = 0.14
@@ -547,24 +614,63 @@ func refresh_shop_stock() -> bool:
 	spawn_popup(ShopRoom.REFRESH_POS, "货架已刷新!", Display.CYAN, 13)
 	return true
 
-func interact_shop() -> void:
-	var target: Dictionary = ShopRoom.nearest_interactable(pilot, shop_stock, shop_refresh_cost)
+func execute_room_target(target: Dictionary) -> bool:
 	if target.is_empty():
-		return
+		return false
+	var is_shop_room := (phase == "shop")
 	match String(target.kind):
 		"workbench":
-			return_to_shop = true
+			return_to_shop = is_shop_room
+			return_to_hub = not is_shop_room
 			enter_intermission()
+			return true
 		"portal":
-			if board.can_fire():
-				start_wave(wave + 1)
-			else:
+			if not board.can_fire():
 				shop_speech = "你的武器当前电力过载了，先去左侧改装台调一下再出发吧！"
+				announce("当前电力过载！请先走近左侧「🔧 武器改装台」调整配置", 2.0)
 				play_sfx("deny", 1.0, 90)
+				return false
+			if not reward_claimed and not reward_choices.is_empty() and not portal_warned:
+				portal_warned = true
+				announce("地上还有未拾取的战利品（3选1）！走近拾取，或再次交互直接出发", 2.4)
+				play_sfx("ui", 1.1, 80)
+				return false
+			start_wave(wave + 1)
+			return true
+		"loot":
+			claim_reward(int(target.index))
+			return true
 		"item":
-			buy_shop_item(int(target.index))
+			return buy_shop_item(int(target.index))
 		"refresh":
-			refresh_shop_stock()
+			return refresh_shop_stock()
+	return false
+
+func try_room_click(mp: Vector2) -> bool:
+	var is_shop_room := (phase == "shop")
+	var target: Dictionary = ShopRoom.clicked_interactable(mp, shop_stock, is_shop_room, reward_choices, reward_claimed)
+	if target.is_empty():
+		return false
+	latch_fire_release()
+	if ShopRoom.is_target_in_range(pilot, target, is_shop_room):
+		execute_room_target(target)
+		return true
+	# 严格靠近交互：远处点击不远程触发也不走火，亮起指引光环提醒走近！
+	interact_ping_pos = Vector2(target.get("pos", mp))
+	interact_ping_t = 1.1
+	play_sfx("deny", 1.0, 90)
+	spawn_popup(interact_ping_pos, "请走近交互!", Display.GOLD, 12)
+	announce("距离过远！请走到「%s」附近再点击或按 F 交互" % String(target.get("label", "设施")), 1.8)
+	return true
+
+func interact_shop() -> void:
+	var is_shop_room := (phase == "shop")
+	var target: Dictionary = ShopRoom.nearest_interactable(pilot, shop_stock, shop_refresh_cost, is_shop_room, reward_choices, reward_claimed)
+	if target.is_empty():
+		announce("附近没有可交互设施，请走近战利品、改装台、商品或传送门！", 1.6)
+		play_sfx("deny", 0.95, 90)
+		return
+	execute_room_target(target)
 
 func is_boss_wave(w: int) -> bool:
 	return w >= MAX_WAVES and (w % MAX_WAVES == 0)
@@ -577,6 +683,9 @@ func start_wave(w: int) -> void:
 	phase = "combat"
 	inside = false
 	editing = false
+	return_to_shop = false
+	return_to_hub = false
+	latch_fire_release()
 	if is_instance_valid(panel_node):
 		panel_node.visible = false
 	theme = Roster.theme_for_wave(wave)
@@ -1027,11 +1136,14 @@ func modify(action: String) -> void:
 			"back", "tab:outer": inside = false
 			"play", "pause":
 				if board.can_fire():
-					if return_to_shop:
+					if return_to_shop or return_to_hub:
+						var back_shop := return_to_shop
 						return_to_shop = false
-						phase = "shop"
+						return_to_hub = false
+						phase = "shop" if back_shop else "hub"
 						inside = false
 						editing = false
+						latch_fire_release()
 						stop_beam()
 						beam.reset()
 						shots.clear()
@@ -1039,10 +1151,11 @@ func modify(action: String) -> void:
 						obstacles.clear()
 						popups.clear()
 						pylon_beams.clear()
-						pilot = Vector2(342, 420)
+						pilot = Vector2(318, 396)
 						if is_instance_valid(panel_node):
 							panel_node.visible = false
-						refresh_shop_advisor()
+						if back_shop:
+							refresh_shop_advisor()
 						if is_instance_valid(sfx):
 							sfx.set_bgm("shop")
 						return
@@ -1052,6 +1165,7 @@ func modify(action: String) -> void:
 						phase = "combat"
 						inside = false
 						editing = false
+						latch_fire_release()
 						stop_beam()
 						beam.reset()
 						shots.clear()
@@ -1163,8 +1277,7 @@ func end_button(i: int) -> Rect2:
 func enter_endless_mode() -> void:
 	endless_mode = true
 	player_hp = minf(player_max_hp, player_hp + player_max_hp * 0.35)
-	reward_choices = Roster.build_rewards(board, rng, wave, bonus_bps_unlocked)
-	phase = "reward"
+	enter_hub(false, true)
 
 func build_debrief(won: bool) -> void:
 	debrief_report = Advisor.debrief({
@@ -1323,9 +1436,15 @@ func resonance_mods() -> Dictionary:
 	return {"dmg": dmg, "charge": chg, "reload": rld, "blast": bst}
 
 func claim_reward(index: int) -> void:
-	if phase != "reward" or index < 0 or index >= reward_choices.size():
+	if not (phase in ["hub", "shop", "reward"]) or reward_claimed or index < 0 or index >= reward_choices.size():
 		return
 	var choice: Dictionary = reward_choices[index]
+	var was_legacy_reward := (phase == "reward")
+	var drop_pos: Vector2 = pilot
+	if phase in ["hub", "shop"]:
+		var spots: Array = ShopRoom.loot_spots(phase == "shop")
+		if index < spots.size():
+			drop_pos = Vector2(spots[index])
 	match choice.kind:
 		"flight_pack":
 			for p in choice.parts:
@@ -1353,18 +1472,26 @@ func claim_reward(index: int) -> void:
 		"capacitor":
 			fire_rate_bonus *= float(choice.rate_mult)
 			damage_mult += float(choice.dmg_add)
-	# 回合结束额外护甲恢复；每 3 回合（Wave 3/6/9...）自动进入元气骑士风实体黑市商店！
-	player_hp = minf(player_max_hp, player_hp + float(diff_data.wave_heal))
-	if wave % 3 == 0:
-		enter_shop()
+	reward_claimed = true
+	reward_choices.clear()
+	play_sfx("buy", 1.12, 60)
+	if was_legacy_reward:
+		player_hp = minf(player_max_hp, player_hp + float(diff_data.wave_heal))
+		enter_hub(wave % 3 == 0, false)
 	else:
-		enter_intermission()
+		spawn_popup(drop_pos, "获得 %s!" % String(choice.title), choice.color, 13)
+		if ripples.size() < budget.effective_max_ripples():
+			ripples.append({"p": drop_pos, "life": 0.34, "max_life": 0.34, "radius": 58.0, "color": choice.color})
+		announce("✓ 已拾取战利品「%s」！可走去左侧改装台调枪或右侧传送门出发" % String(choice.title), 2.2)
+		if phase == "shop":
+			refresh_shop_advisor()
 
 func enter_intermission() -> void:
 	phase = "intermission"
 	inside = false
 	editing = true
 	undo_snapshot = {}
+	latch_fire_release()
 	if is_instance_valid(sfx):
 		sfx.set_bgm("")
 	if is_instance_valid(panel_node):
@@ -1388,7 +1515,10 @@ func install_blueprint(bp_index: int) -> void:
 		plan = board.compile_plan()
 		ammo = mini(ammo, plan.capacity)
 		refresh_advisor()
-		tip = "已将试制芯片「%s」装入第 %d 格！（Ctrl+Z 撤销）" % [spec.name, target_slot]
+		if Roster.is_single_use_blueprint(spec):
+			tip = "已装💎单次紫晶「%s」至 %d 格（试射舱免费测，实战1波后熔毁）" % [spec.name, target_slot]
+		else:
+			tip = "已将试制芯片「%s」装入第 %d 格！（Ctrl+Z 撤销）" % [spec.name, target_slot]
 	else:
 		tip = "安装失败：" + err
 
@@ -1400,10 +1530,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if settings_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 			settings_open = false
+			latch_fire_release()
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var mp := get_global_mouse_position()
 			if settings_btn(0).has_point(mp):
 				settings_open = false
+				latch_fire_release()
 			elif settings_btn(1).has_point(mp):
 				var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if is_fs else DisplayServer.WINDOW_MODE_FULLSCREEN)
@@ -1494,14 +1626,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_ESCAPE:
 					stop_beam()
 					settings_open = true
-		elif phase == "shop":
+		elif phase in ["hub", "shop"]:
 			match event.keycode:
 				KEY_1: switch_weapon(0)
 				KEY_2: switch_weapon(1)
+				KEY_R: start_reload()
 				KEY_F, KEY_E: interact_shop()
 				KEY_TAB, KEY_Q:
-					return_to_shop = true
-					enter_intermission()
+					if ShopRoom.is_near_workbench(pilot):
+						return_to_shop = (phase == "shop")
+						return_to_hub = (phase == "hub")
+						enter_intermission()
+					else:
+						interact_ping_pos = ShopRoom.WORKBENCH_RECT.get_center()
+						interact_ping_t = 1.1
+						play_sfx("deny", 1.0, 90)
+						announce("请先走到左侧「🔧 武器改装台」附近再进行改装！", 1.8)
 				KEY_SPACE, KEY_SHIFT:
 					var mv_s := Vector2(
 						int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
@@ -1561,29 +1701,18 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
 		var mp := get_global_mouse_position()
 		if phase == "combat" and event.button_index == MOUSE_BUTTON_LEFT and tutorial_mode and tutorial.stage == 2 and TutorialStage.BENCH_RECT.has_point(mp):
-			return_to_tutorial = true
-			tutorial.bench_open = true
-			enter_intermission()
-			return
-		if phase == "shop" and event.button_index == MOUSE_BUTTON_LEFT:
-			if ShopRoom.WORKBENCH_RECT.has_point(mp):
-				return_to_shop = true
+			latch_fire_release()
+			if TutorialStage.BENCH_RECT.grow(36.0).has_point(pilot):
+				return_to_tutorial = true
+				tutorial.bench_open = true
 				enter_intermission()
+			else:
+				announce("请先走到左侧「🔧 武器改装台」附近再点击打开！", 1.8)
+				play_sfx("deny", 1.0, 90)
+			return
+		if phase in ["hub", "shop"] and event.button_index == MOUSE_BUTTON_LEFT:
+			if try_room_click(mp):
 				return
-			if ShopRoom.PORTAL_RECT.has_point(mp):
-				if board.can_fire():
-					start_wave(wave + 1)
-				else:
-					shop_speech = "当前电力过载，请先到左侧改装台调整！"
-					play_sfx("deny", 1.0, 90)
-				return
-			if mp.distance_to(ShopRoom.REFRESH_POS) <= 56.0:
-				refresh_shop_stock()
-				return
-			for si in shop_stock.size():
-				if not bool(shop_stock[si].sold) and mp.distance_to(Vector2(shop_stock[si].pos)) <= 58.0:
-					buy_shop_item(si)
-					return
 			return
 		if phase == "combat" and event.button_index == MOUSE_BUTTON_RIGHT and FIELD.has_point(mp):
 			trigger_skill()
@@ -1677,10 +1806,13 @@ func push_out_of_obstacles(p: Vector2, radius: float) -> Vector2:
 	return res.clamp(FIELD.position + Vector2.ONE * radius, FIELD.end - Vector2.ONE * radius)
 
 func _physics_process(dt: float) -> void:
+	if require_fire_release and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		require_fire_release = false
 	if settings_open:
 		return
 	elapsed += dt
 	banner_timer = maxf(0.0, banner_timer - dt)
+	interact_ping_t = maxf(0.0, interact_ping_t - dt)
 	transition_t = maxf(0.0, transition_t - dt)
 	hurt_flash = maxf(0.0, hurt_flash - dt)
 	quick_swap_t = maxf(0.0, quick_swap_t - dt)
@@ -1689,7 +1821,7 @@ func _physics_process(dt: float) -> void:
 		m.p += m.v * dt
 		if not FIELD.has_point(m.p):
 			m.p = Vector2(rng.randf_range(FIELD.position.x, FIELD.end.x), rng.randf_range(FIELD.position.y, FIELD.end.y))
-	if phase == "shop":
+	if phase in ["hub", "shop"]:
 		dash_cd = maxf(0.0, dash_cd - dt)
 		shop_dummy_flash = maxf(0.0, shop_dummy_flash - dt)
 		var smove := Vector2(
@@ -1707,14 +1839,9 @@ func _physics_process(dt: float) -> void:
 		var smouse := get_global_mouse_position()
 		if FIELD.has_point(smouse) and pilot.distance_to(smouse) > 2.0:
 			aim = pilot.direction_to(smouse)
-		# 允许玩家在商店内直接按住左键向全息沙袋试枪验货（避开点击商品/改装台/传送门）
-		var over_ui := ShopRoom.WORKBENCH_RECT.has_point(smouse) or ShopRoom.PORTAL_RECT.has_point(smouse) or smouse.distance_to(ShopRoom.REFRESH_POS) <= 56.0
-		if not over_ui:
-			for it_u in shop_stock:
-				if not bool(it_u.sold) and smouse.distance_to(Vector2(it_u.pos)) <= 58.0:
-					over_ui = true
-					break
-		var s_trig := FIELD.has_point(smouse) and not over_ui and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		# 允许玩家在安全屋/黑市内直接按住左键向全息沙袋试枪验货（点击设施时绝不误开火）
+		var over_ui := not ShopRoom.clicked_interactable(smouse, shop_stock, phase == "shop", reward_choices, reward_claimed).is_empty()
+		var s_trig := FIELD.has_point(smouse) and not over_ui and not require_fire_release and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		if plan.laser:
 			if s_trig and cooldown <= 0 and reload_left <= 0:
 				sustain_beam(dt)
@@ -1754,7 +1881,7 @@ func _physics_process(dt: float) -> void:
 		var bmouse := get_global_mouse_position()
 		if TEST_BAY.has_point(bmouse) and pilot.distance_to(bmouse) > 4.0:
 			aim = pilot.direction_to(bmouse)
-		var b_trig := TEST_BAY.has_point(bmouse) and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		var b_trig := TEST_BAY.has_point(bmouse) and not require_fire_release and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		if plan.laser:
 			if b_trig and cooldown <= 0 and reload_left <= 0:
 				sustain_beam(dt)
@@ -1847,7 +1974,7 @@ func _physics_process(dt: float) -> void:
 	var mouse := get_global_mouse_position()
 	if not bot_control and FIELD.has_point(mouse) and pilot.distance_to(mouse) > 2.0:
 		aim = pilot.direction_to(mouse)
-	var trigger := (bot_fire and board.can_fire()) if bot_control else (FIELD.has_point(mouse) and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	var trigger := (bot_fire and board.can_fire()) if bot_control else (FIELD.has_point(mouse) and not require_fire_release and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 	if guide_enabled and not guide_done.combat and (move.length_squared() > 0 or trigger):
 		combat_guide_t += dt
 		if combat_guide_t >= 4.5:
@@ -1897,6 +2024,8 @@ func _physics_process(dt: float) -> void:
 			if String(pickups[i].get("type", "")) == "coin":
 				credits += int(pickups[i].get("amount", 0))
 				pickups.remove_at(i)
+		# 单次限定紫晶芯片在完成本波实战后晶体熔毁消耗（元气骑士风单次过载）
+		var burned: Array = consume_single_use_blueprints()
 		if wave == MAX_WAVES and not endless_mode:
 			if not skip_profile_save and DisplayServer.get_name() != "headless":
 				Profile.unlock_for_wave(wave)
@@ -1910,8 +2039,11 @@ func _physics_process(dt: float) -> void:
 					_unlock_runtime_module(String(nm))
 				if not newly_m.is_empty():
 					announce("★ 模块库扩容！解锁新模块：" + " / ".join(newly_m), 3.0)
-			reward_choices = Roster.build_rewards(board, rng, wave, bonus_bps_unlocked)
-			phase = "reward"
+			player_hp = minf(player_max_hp, player_hp + float(diff_data.wave_heal))
+			enter_hub(wave % 3 == 0, true)
+			if not burned.is_empty():
+				announce("💎 紫晶单次过载芯片「%s」已完成本波使命并熔毁！" % " / ".join(burned), 3.4)
+				play_sfx("blast", 1.18, 60)
 
 func advance_pylons(dt: float) -> void:
 	for i in range(pylons.size() - 1, -1, -1):
@@ -2101,7 +2233,7 @@ func sustain_beam(dt: float) -> void:
 	beam_power = lerpf(0.25, 1.0, beam_ratio)
 	var positions := []
 	var health := []
-	if phase == "shop":
+	if phase in ["hub", "shop"]:
 		positions.append(ShopRoom.DUMMY_POS)
 		health.append(99999.0)
 	else:
@@ -2120,7 +2252,7 @@ func sustain_beam(dt: float) -> void:
 		dps *= 1.25
 	if plan.last and ammo == 1:
 		dps *= 1.30
-	if phase == "shop":
+	if phase in ["hub", "shop"]:
 		for contact in beam.contacts:
 			record_shop_dummy_hit(dps * float(contact.scale) * beam_power * used, Vector2(contact.point))
 	else:
@@ -2639,7 +2771,7 @@ func advance_shots(dt: float) -> void:
 			process_chip(b)
 		var expired: bool = b.life <= 0.000001 or b.remaining <= 0.001
 		var collided := false
-		if phase == "shop":
+		if phase in ["hub", "shop"]:
 			if b.p.distance_to(ShopRoom.DUMMY_POS) <= ShopRoom.DUMMY_RADIUS + 6.0:
 				record_shop_dummy_hit(float(b.damage), b.p)
 				if ripples.size() < budget.effective_max_ripples():
@@ -3241,10 +3373,10 @@ func draw_combat_hud() -> void:
 	draw_rect(m_bar, Display.GRID)
 	var m_prog: float = 1.0 - reload_left / maxf(0.01, reload_duration) if reload_left > 0 else (ammo - fuel_used / Circuit.SECONDS_PER_ROUND) / maxf(1.0, float(plan.capacity))
 	draw_rect(Rect2(m_bar.position, Vector2(m_bar.size.x * clampf(m_prog, 0.0, 1.0), m_bar.size.y)), Display.CYAN if reload_left > 0 else Display.GOLD)
-	# 中央波次进度胶囊 + 信用点/擦弹统计胶囊 + 右侧难度
-	Display.pill(self, Rect2(552, 10, 214, 36), Color("111D2D"), Color(Display.GOLD if (endless_mode or phase == "shop") else diff_data.color, 0.65))
-	var wave_lbl := "黑市商店 · 第 %d 波后" % wave if phase == "shop" else ("🎓 新兵实战引导" if tutorial_mode else (("无尽 WAVE %d · 敌%d" % [wave, remaining_enemy_count()]) if endless_mode else ("WAVE %d/%d · 余敌 %d" % [wave, MAX_WAVES, remaining_enemy_count()])))
-	label(Vector2(552, 33), wave_lbl, 14, Display.GOLD if (endless_mode or phase == "shop") else Display.TEXT, 214)
+	# 中央波次进度胶囊 + 信用点统计胶囊 + 右侧难度
+	Display.pill(self, Rect2(552, 10, 214, 36), Color("111D2D"), Color(Display.GOLD if (endless_mode or phase == "shop") else (Display.MINT if phase == "hub" else diff_data.color), 0.65))
+	var wave_lbl := "黑市安全屋 · 第 %d 波后" % wave if phase == "shop" else ("整备安全屋 · 第 %d 波后" % wave if phase == "hub" else ("🎓 新兵实战引导" if tutorial_mode else (("无尽 WAVE %d · 敌%d" % [wave, remaining_enemy_count()]) if endless_mode else ("WAVE %d/%d · 余敌 %d" % [wave, MAX_WAVES, remaining_enemy_count()]))))
+	label(Vector2(552, 33), wave_lbl, 14, Display.GOLD if (endless_mode or phase == "shop") else (Display.MINT if phase == "hub" else Display.TEXT), 214)
 	# 信用点计数器
 	Display.pill(self, Rect2(776, 12, 134, 32), Color("1A1610"), Color(Display.GOLD, 0.65))
 	label(Vector2(776, 33), "🪙 %d G" % credits, 13, Display.GOLD, 134)
@@ -3266,6 +3398,12 @@ func draw_combat_hud() -> void:
 		var st_str := "激活中" if sk_active else ("就绪 ✓" if sk_ready else "%.1fs" % skill_cd)
 		label(Vector2(sk_r.position.x + 10, sk_r.position.y + 21), "[E] %s" % String(char_data.get("skill_name", "主动技")), 12, Display.TEXT)
 		label(Vector2(sk_r.end.x - 66, sk_r.position.y + 21), st_str, 12, sk_col, 58)
+		# 单次紫晶芯片实战激活指示牌（紧邻主动技右侧）
+		var su_nm := armed_single_use_name()
+		if su_nm != "":
+			var su_r := Rect2(260, FIELD.end.y - 44, 246, 34)
+			Display.rounded_box(self, su_r, Color("201032", 0.92), Color("D47BFF", 0.88), 8, 1.4, true)
+			label(Vector2(su_r.position.x + 10, su_r.position.y + 22), "💎 %s · 单次过载（战后熔毁）" % su_nm, 11, Color("E5B3FF"))
 		# 右上角连破计数脉冲条（≥2 连破出现，≥4 连破激活 +12% 射速/蓄能飙升）
 		if combo_count >= 2 and combo_timer > 0.0:
 			var cb_r := Rect2(FIELD.end.x - 196, FIELD.position.y + 12, 182, 40)
@@ -3296,11 +3434,13 @@ func draw_combat_hud() -> void:
 			draw_rect(cfill, Color("2D1B3B"))
 			draw_rect(Rect2(cfill.position, Vector2(cfill.size.x * clampf(e.hp / e.max_hp, 0.0, 1.0), 5)), Color("DA7BFF"))
 	# 横幅提示
-	if banner_timer > 0.0:
-		var bw := clampf(font.get_string_size(banner_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 48.0, 280.0, 680.0)
-		var rect := Rect2(640.0 - bw * 0.5, 124.0 if (is_boss_wave(wave) or is_midboss_wave(wave)) else 82.0, bw, 36.0)
-		Display.pill(self, rect, Color("0A1624", 0.92), Color(Display.MINT, 0.7))
-		label(Vector2(rect.position.x, rect.position.y + 24), banner_text, 15, Display.TEXT, rect.size.x)
+	if banner_timer > 0.0 and banner_text != "":
+		var in_room := phase in ["hub", "shop"]
+		var bw := clampf(font.get_string_size(banner_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14 if in_room else 16).x + 44.0, 280.0, 740.0)
+		var by := 66.0 if in_room else (124.0 if (is_boss_wave(wave) or is_midboss_wave(wave)) else 82.0)
+		var rect := Rect2(640.0 - bw * 0.5, by, bw, 32.0 if in_room else 36.0)
+		Display.pill(self, rect, Color("0A1624", 0.95), Color(Display.GOLD if in_room else Display.MINT, 0.78))
+		label(Vector2(rect.position.x, rect.position.y + (21 if in_room else 24)), banner_text, 14 if in_room else 15, Display.TEXT, rect.size.x)
 
 func draw_reward_overlay() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("050A12", 0.84))
@@ -3482,15 +3622,18 @@ func draw_intermission_left() -> void:
 		var bp: Dictionary = blueprints[i]
 		var br := blueprint_button(i)
 		var hov := br.has_point(mp)
-		Display.rounded_box(self, br, Color("1D1533") if hov else Color("121024"), Display.IRIS if hov else Color(Display.IRIS, 0.45), 6, 1.1)
-		label(br.position + Vector2(10, 20), "「%s」 · %dW · %d步" % [bp.name, int(bp.watts), bp.steps.size()], 12, Display.TEXT)
+		var is_once_bp := Roster.is_single_use_blueprint(bp)
+		var bp_col := Color("D47BFF") if is_once_bp else Display.IRIS
+		Display.rounded_box(self, br, Color("25153C") if (hov or is_once_bp) else Color("121024"), bp_col if hov else Color(bp_col, 0.55), 6, 1.2 if is_once_bp else 1.1)
+		var bp_lbl := ("💎「%s」%dW·单次" % [bp.name, int(bp.watts)]) if is_once_bp else ("「%s」·%dW·%d步" % [bp.name, int(bp.watts), bp.steps.size()])
+		label(br.position + Vector2(8, 20), bp_lbl, 12, Color("F0CCFF") if is_once_bp else Display.TEXT)
 	# 底部主出击按钮
 	var nb := next_wave_button()
 	var can_go: bool = board.can_fire()
 	var nhov := nb.has_point(mp) and can_go
 	var tut_ready_go := return_to_tutorial and tutorial.modified_weapon and can_go
 	Display.rounded_box(self, nb, Display.MINT if (nhov or (tut_ready_go and int(elapsed * 4.0) % 2 == 0)) else (Color("185A51") if can_go else Color("2A1B20")), Display.GOLD if tut_ready_go else (Display.MINT if can_go else Display.RED), 10, 2.2 if tut_ready_go else 1.6, true)
-	var go_lbl := "返回黑市商店  ←" if return_to_shop else (("★ 改装完成！返回引导战区试射  ←" if tut_ready_go else "返回引导战区  ←") if return_to_tutorial else ("进入第 %d 回合  →" % (wave + 1)))
+	var go_lbl := "返回黑市安全屋  ←" if return_to_shop else ("返回整备安全屋  ←" if return_to_hub else (("★ 改装完成！返回引导战区试射  ←" if tut_ready_go else "返回引导战区  ←") if return_to_tutorial else ("进入第 %d 回合  →" % (wave + 1))))
 	label(Vector2(nb.position.x, nb.position.y + 33), go_lbl if can_go else "电力过载 · 请先减负", 15 if tut_ready_go else 17, Display.BASE if (nhov or (tut_ready_go and int(elapsed * 4.0) % 2 == 0)) else Display.TEXT, nb.size.x)
 
 func draw_end_overlay() -> void:
@@ -3625,7 +3768,7 @@ func _draw() -> void:
 	if phase == "intermission":
 		draw_intermission_left()
 		return
-	if phase == "shop":
+	if phase in ["hub", "shop"]:
 		ShopRoom.draw_room(self, self, elapsed)
 		if fade_t > 0.0 and not fade_paths.is_empty():
 			Display.beam(self, fade_paths, [], fade_width, elapsed, Vector2.ZERO, 1.0, fade_t / 0.16)

@@ -51,7 +51,9 @@ func actions() -> Dictionary:
 	var go_txt := "Tab   开始下波"
 	if in_campaign:
 		if lab.get("return_to_shop") == true:
-			go_txt = "Tab   返回商店"
+			go_txt = "Tab   返回黑市"
+		elif lab.get("return_to_hub") == true:
+			go_txt = "Tab   返回安全屋"
 		elif lab.get("return_to_tutorial") == true:
 			go_txt = "Tab   返回引导"
 	if lab.inside:
@@ -515,7 +517,8 @@ func _draw() -> void:
 	label(upgrade_box().position+Vector2(0,24),up,14,TEXT if can_boost else DIM,196)
 	var hint: String = lab.tip if lab.tip!="" else lab.board.HELP.get(part,"选中空槽后，从库存安装一枚芯片。")
 	if part==lab.board.CUSTOM:
-		hint = "试制件 %s  ·  %d W  ·  %d 个动作" % [lab.board.design.name,lab.board.design.watts,lab.board.design.steps.size()]
+		var once_tag := " · 💎单次限定(实战1波熔毁)" if preload("res://scripts/roster.gd").is_single_use_blueprint(lab.board.design) else ""
+		hint = "试制件 %s  ·  %d W  ·  %d 动作%s" % [lab.board.design.name,lab.board.design.watts,lab.board.design.steps.size(),once_tag]
 	if hover.begins_with("part:") or hover.begins_with("gpart:"):
 		var hp_part := hover.get_slice(":",1)
 		if not lab.board.is_unlocked(hp_part):

@@ -213,7 +213,7 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 		if arena.phase == "defeat":
 			won = false
 			break
-		if arena.phase == "reward":
+		if arena.phase in ["hub", "shop", "reward"]:
 			wave_splits.append({
 				"wave": int(arena.wave),
 				"time_s": snappedf(float(arena.wave_timer), 0.1),
@@ -224,15 +224,15 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 				won = true
 				arena.build_debrief(true)
 				break
-			arena.claim_reward(_choose_reward(arena))
-			continue
-		if arena.phase == "shop":
-			credits_at_shop = int(arena.credits)
-			for si in arena.shop_stock.size():
-				var it: Dictionary = arena.shop_stock[si]
-				if not bool(it.sold) and int(arena.credits) >= int(it.price):
-					if String(it.kind) != "medkit" or float(arena.player_hp) < float(arena.player_max_hp) * 0.85:
-						arena.buy_shop_item(si)
+			if not bool(arena.reward_claimed) and not arena.reward_choices.is_empty():
+				arena.claim_reward(_choose_reward(arena))
+			if arena.phase == "shop":
+				credits_at_shop = int(arena.credits)
+				for si in arena.shop_stock.size():
+					var it: Dictionary = arena.shop_stock[si]
+					if not bool(it.sold) and int(arena.credits) >= int(it.price):
+						if String(it.kind) != "medkit" or float(arena.player_hp) < float(arena.player_max_hp) * 0.85:
+							arena.buy_shop_item(si)
 			arena.enter_intermission()
 			continue
 		if arena.phase == "intermission":

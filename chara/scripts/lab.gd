@@ -107,6 +107,7 @@ func _ready() -> void:
 		DisplayServer.window_set_title("过载回路 0.9")
 	font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "SimHei"])
 	if not simulation:
+		blocked_click = true
 		sfx = Sfx.new()
 		add_child(sfx)
 		nl_modal = ForgeModal.new(self)
@@ -399,6 +400,8 @@ func patrol_targets() -> void:
 			targets[j] = TARGETS[j] + Vector2(0,sin(elapsed*1.3+j*PI)*radius)
 
 func _physics_process(dt: float) -> void:
+	if blocked_click and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		blocked_click = false
 	if editing:
 		return
 	var sim_t0 := Time.get_ticks_usec()

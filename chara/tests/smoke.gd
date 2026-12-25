@@ -534,14 +534,15 @@ func test_campaign() -> void:
 	var p := Vector2(ob.position.x - 40, ob.get_center().y)
 	blocked_beam.trace(arena.board.compile_plan(), p, Vector2.RIGHT, 1.0, [], [], arena.FIELD, true, 1.0/60.0, [ob])
 	check(blocked_beam.paths.size()>0 and blocked_beam.paths[0].points[-1].x <= ob.position.x + 0.5,"激光被障碍物正确截断")
-	# 清空第一回合（含传送门与待增援）触发 3 选 1 奖励
+	# 清空第一回合（含传送门与待增援）进入独立安全屋并投放地面 3 选 1 奖励
 	arena.enemies.clear()
 	arena.spawn_portals.clear()
 	arena.pending_spawns.clear()
 	arena._physics_process(1.0/60.0)
-	check(arena.phase=="reward" and arena.reward_choices.size()==3,"回合结束弹出 3 选 1 奖励")
+	check(arena.phase=="hub" and arena.reward_choices.size()==3 and not arena.reward_claimed,"回合结束进入安全屋并投放地面 3 选 1 奖励")
 	arena.claim_reward(0)
-	check(arena.phase=="intermission" and arena.panel_node.visible,"领奖后进入回合间改装阶段并显示电路板")
+	arena.enter_intermission()
+	check(arena.phase=="intermission" and arena.panel_node.visible,"走近改装台后进入回合间改装界面并显示电路板")
 	# 测试 AI 智能预测最大伤害装配（含枪械配件与弹道板）
 	var bare_board = Circuit.new()
 	bare_board.gun.fill("")
@@ -812,7 +813,7 @@ func test_campaign() -> void:
 	check(dash_arena.popups.size() > 0, "战斗命中/技能伤害自动生成飘字反馈")
 	# 第 8 波迭代验证：无尽过载模式（Wave 6+ 与每 5 波 Boss）+ 本地持久战绩与成就系统
 	dash_arena.enter_endless_mode()
-	check(dash_arena.endless_mode and dash_arena.phase == "reward", "通关后可无缝进入无尽过载模式并发放补给")
+	check(dash_arena.endless_mode and dash_arena.phase == "hub" and not dash_arena.reward_claimed and dash_arena.reward_choices.size() == 3, "通关后可无缝进入无尽过载模式并在安全屋铺放 3 选 1 补给")
 	dash_arena.start_wave(6)
 	check(dash_arena.wave == 6 and not dash_arena.is_boss_wave(6) and dash_arena.is_boss_wave(10), "无尽模式正常推进 Wave 6 并按每 5 波安排 Boss")
 	var Profile = preload("res://scripts/profile.gd")
@@ -930,18 +931,20 @@ func test_campaign() -> void:
 		check(sum_g >= 7 and sum_g <= 13, "重盾堡垒掉落金币严格落在 7–13 G 平衡浮动区间")
 		coin_vals[sum_g] = true
 	check(coin_vals.size() >= 2, "击杀敌机掉落金币为浮动随机值而非固定值")
-	# 元气骑士风实体黑市商店（每 3 回合进入、地上 5 件商品、试枪沙袋实时 DPS、刷新货架、改装台往返）
+	# 元气骑士风实体整备安全屋 & 黑市商店（每波独立安全屋 + 每 3 回合升级黑市、地上 5 件商品、试枪沙袋实时 DPS、刷新货架、改装台往返）
 	dash_arena.wave = 2
 	dash_arena.phase = "reward"
+	dash_arena.reward_claimed = false
 	dash_arena.reward_choices = Roster.build_rewards(dash_arena.board, dash_arena.rng, 2)
 	dash_arena.claim_reward(0)
-	check(dash_arena.phase == "intermission", "第 2 回合领奖后进入常规整备而非商店")
+	check(dash_arena.phase == "hub", "第 2 回合领奖后进入局间整备安全屋而非黑市")
 	dash_arena.wave = 3
 	dash_arena.credits = 150
 	dash_arena.phase = "reward"
+	dash_arena.reward_claimed = false
 	dash_arena.reward_choices = Roster.build_rewards(dash_arena.board, dash_arena.rng, 3)
 	dash_arena.claim_reward(0)
-	check(dash_arena.phase == "shop" and dash_arena.shop_stock.size() == 5, "第 3 回合后正确进入实体黑市商店并铺陈 5 件地面商品")
+	check(dash_arena.phase == "shop" and dash_arena.shop_stock.size() == 5, "第 3 回合后正确进入实体黑市安全屋并铺陈 5 件地面商品")
 	dash_arena.record_shop_dummy_hit(25.0, Vector2(181, 154))
 	check(dash_arena.shop_dummy_total >= 25.0 and dash_arena.shop_dummy_flash > 0.0, "黑市商店内左上角全息试枪沙袋可受击并累计伤害")
 	var p_cost0: int = int(dash_arena.shop_stock[0].price)
@@ -1114,6 +1117,55 @@ func test_campaign() -> void:
 	check(dash_arena.bench_hits.size() == 1 and dash_arena.enemies.size() == 3 and is_equal_approx(dash_arena.total_damage, prev_total_dmg) and dash_arena.kills == prev_kills, "整备靶位打靶实时记录 DPS 且不销毁标靶、不污染战役统计")
 	dash_arena.apply_predict_goal("seek")
 	check(dash_arena.current_predict_goal() == "seek" and not dash_arena.undo_snapshot.is_empty(), "整备页多目标智能预测一键切换「绕柱追猎」并保留事务撤销快照")
+	# 第 23 波元气骑士风安全屋与紫晶单次限定验证（v3.7）：防进场误开火 + 严格靠近交互 + 地面 3 选 1 + 紫晶单次熔毁
+	var ShopRoomRef = preload("res://scripts/shop_room.gd")
+	dash_arena.setup_run(0, 1, 2027)
+	check(dash_arena.require_fire_release, "进入战局默认开启松开左键门闩，彻底消除点击菜单按钮导致的进场误开火")
+	dash_arena.wave = 1
+	dash_arena.enemies.clear()
+	dash_arena.pending_spawns.clear()
+	dash_arena.spawn_portals.clear()
+	dash_arena._physics_process(1.0 / 60.0)
+	check(dash_arena.phase == "hub" and not dash_arena.reward_claimed and dash_arena.reward_choices.size() == 3, "清空第 1 波后自动进入独立可走动整备安全屋并在地面投放 3 选 1 战利品底座")
+	# 远处点击武器改装台与战利品必须被拦截并弹出指引，走近后才可交互！
+	dash_arena.pilot = Vector2(920, 420)
+	dash_arena.try_room_click(ShopRoomRef.WORKBENCH_RECT.get_center())
+	check(dash_arena.phase == "hub" and dash_arena.interact_ping_t > 0.5, "人物远离武器改装台时点击不远程打开且触发高亮走近指引")
+	dash_arena.try_room_click(ShopRoomRef.HUB_LOOT_SPOTS[0])
+	check(not dash_arena.reward_claimed, "人物远离地面战利品底座时点击不可远程拾取")
+	dash_arena.pilot = ShopRoomRef.HUB_LOOT_SPOTS[0] + Vector2(0, 32)
+	dash_arena.try_room_click(ShopRoomRef.HUB_LOOT_SPOTS[0])
+	check(dash_arena.reward_claimed and dash_arena.reward_choices.is_empty(), "人物走近战利品底座后点击顺利拾取并清空其余选项")
+	dash_arena.pilot = Vector2(292, 390)
+	dash_arena.try_room_click(ShopRoomRef.WORKBENCH_RECT.get_center())
+	check(dash_arena.phase == "intermission" and dash_arena.return_to_hub, "人物走近武器改装台后点击成功打开改装界面并记录返回安全屋")
+	dash_arena.modify("play")
+	check(dash_arena.phase == "hub", "改装完成后一键无损返回整备安全屋")
+	# 黑市商店同样严格要求靠近交互
+	dash_arena.wave = 3
+	dash_arena.credits = 200
+	dash_arena.enter_hub(true, false)
+	dash_arena.pilot = Vector2(980, 420)
+	dash_arena.try_room_click(ShopRoomRef.ITEM_SPOTS[0])
+	check(not bool(dash_arena.shop_stock[0].sold), "黑市商店远离商品时点击不可远程购买")
+	dash_arena.pilot = ShopRoomRef.ITEM_SPOTS[0] + Vector2(0, 36)
+	dash_arena.try_room_click(ShopRoomRef.ITEM_SPOTS[0])
+	check(bool(dash_arena.shop_stock[0].sold), "黑市商店走近商品后点击成功购买")
+	# 紫晶等强力试制模块单次使用限制：安全屋可无限试枪，带入实战打完 1 波后自动熔毁并从背包移除
+	var purple_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[3].spec.duplicate(true) # 紫晶裂变 (8W, fusion)
+	var normal_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[0].spec.duplicate(true) # 棱镜 (4W, reusable)
+	check(Roster.is_single_use_blueprint(purple_bp) and not Roster.is_single_use_blueprint(normal_bp), "紫晶融合/高耗能强力试制件正确识别为单次限定，常规蓝图保持可复用")
+	dash_arena.board.bonus_watts = 10
+	dash_arena.blueprints = [purple_bp.duplicate(true), normal_bp.duplicate(true)]
+	dash_arena.enter_intermission()
+	dash_arena.install_blueprint(0)
+	check(dash_arena.armed_single_use_name() == "紫晶裂变" and dash_arena.blueprints.size() == 2, "改装台装入紫晶单次芯片可免费试射且暂不消耗")
+	dash_arena.start_wave(2)
+	dash_arena.enemies.clear()
+	dash_arena.pending_spawns.clear()
+	dash_arena.spawn_portals.clear()
+	dash_arena._physics_process(1.0 / 60.0)
+	check(dash_arena.armed_single_use_name() == "" and not dash_arena.board.grid.has(Circuit.CUSTOM) and dash_arena.blueprints.size() == 1 and String(dash_arena.blueprints[0].name) == "棱镜", "紫晶单次芯片完成 1 波实战后自动熔毁卸除并消耗，常规蓝图不受影响")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()
