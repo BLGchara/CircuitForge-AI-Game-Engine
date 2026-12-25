@@ -608,6 +608,126 @@ func compile_plan() -> Dictionary:
 		"damage":eff_damage, "first":gun.has("首击"), "last":gun.has("尾弹"),
 		"idle":grid.size()-grid.count("")-path.size()}
 
+const RESONANCE_RECIPES := [
+	{"id": "cascade", "name": "聚焦裂变", "bonus": "伤害 +28%", "color": Color("4FEAC8"), "recipe": "弹道板：先装「分裂」→ 再装「索敌」（顺序敏感）", "tip": "分裂出的 3 支子弹全部自动锁敌，单点与清杂皆顶级"},
+	{"id": "prism", "name": "超导光棱", "bonus": "蓄能 -25% · 伤害 +24%", "color": Color("5DEAFF"), "recipe": "星织专属激光 + 「分裂 / 穿透 / 反弹」任一", "tip": "星织·棱镜专属羁绊，满蓄速度与穿刺输出质变"},
+	{"id": "kinetic", "name": "动能过载", "bonus": "爆炸范围 +35% · 伤害 +25%", "color": Color("FFC262"), "recipe": "「加速 / 高速」 + 「重弹 / 爆炸 / 穿甲」任一", "tip": "开局自带基础模块即可轻松凑出的前期最强羁绊"},
+	{"id": "barrage", "name": "连环弹幕", "bonus": "换弹 -25% · 伤害 +22%", "color": Color("B38CFF"), "recipe": "「速射 / 扇射 / 并排」 + 「命散 / 暴击 / 收束 / 首击 / 尾弹」任一", "tip": "整枪配件联动羁绊，大幅缩短换弹空窗并拉高爆发"},
+	{"id": "ricochet_hunt", "name": "跳弹追猎", "bonus": "伤害 +24%", "color": Color("65AEFF"), "recipe": "弹道板：「反弹」 + 「索敌」", "tip": "实弹与激光碰墙/掩体后弹射增伤并自动拐弯锁敌"},
+	{"id": "storm_arc", "name": "雷暴链裂", "bonus": "伤害 +26%", "color": Color("7CF4FF"), "recipe": "弹道板：「链雷」 + 「分裂 / 爆炸」任一", "tip": "多体清屏神技，高频电弧与范围爆破连锁引爆"},
+	{"id": "overdrive", "name": "多重共鸣", "bonus": "额外伤害 +20%", "color": Color("FF7184"), "recipe": "同时激活任意 2 条及以上羁绊自动触发", "tip": "后期毕业终极增益，多羁绊叠乘威力超标"}
+]
+
+func resonance_progress() -> Array:
+	var p := compile_plan()
+	var active_ids := {}
+	for r in p.get("resonances", []):
+		active_ids[String(r.id)] = true
+	var has_split := false
+	var has_seek := false
+	var has_speed := gun.has("高速")
+	var has_heavy := false
+	var split_idx := -1
+	var seek_idx := -1
+	for i in p.steps.size():
+		var s = p.steps[i]
+		if s is Dictionary:
+			if s.op == "split":
+				has_split = true
+				if split_idx < 0: split_idx = i
+			elif s.op == "speed" and float(s.factor) > 1.0:
+				has_speed = true
+		else:
+			if s in ["分裂", "分裂Ⅱ"]:
+				has_split = true
+				if split_idx < 0: split_idx = i
+			elif s in ["索敌", "索敌Ⅱ"]:
+				has_seek = true
+				if seek_idx < 0: seek_idx = i
+			elif s in ["加速", "加速Ⅱ"]:
+				has_speed = true
+			elif s == "重弹":
+				has_heavy = true
+	var has_blast := int(p.blast) > 0
+	var has_rico := int(p.get("ricochet", 0)) > 0
+	var has_ap := int(p.get("armor_pierce", 0)) > 0
+	var has_chain := int(p.get("chain_lightning", 0)) > 0
+	var has_armed := bool(p.armed)
+	var has_barrage_a := gun.has("速射") or gun.has("扇射") or gun.has("并排")
+	var has_barrage_b := has_armed or gun.has("首击") or gun.has("尾弹") or gun.has("收束") or gun.has("暴击")
+	var out: Array = []
+	for rec in RESONANCE_RECIPES:
+		var rid := String(rec.id)
+		var is_act: bool = active_ids.has(rid)
+		var almost := false
+		var need_txt := ""
+		if not is_act:
+			match rid:
+				"cascade":
+					if has_split and has_seek and seek_idx <= split_idx:
+						almost = true
+						need_txt = "顺序反了！请把「分裂」放在「索敌」前面"
+					elif has_split:
+						almost = true
+						need_txt = "差「索敌」" + ("（库存有！）" if available("索敌") > 0 else "（待获取）")
+					elif has_seek:
+						almost = true
+						need_txt = "差「分裂」放在索敌前面" + ("（库存有！）" if available("分裂") > 0 else "（待获取）")
+					else:
+						need_txt = "先装「分裂」再装「索敌」"
+				"prism":
+					if not innate_laser:
+						need_txt = "仅「星织 · 棱镜」专属激光可用"
+					else:
+						almost = true
+						need_txt = "差「分裂 / 穿透 / 反弹」任一"
+				"kinetic":
+					if has_speed:
+						almost = true
+						need_txt = "差「重弹 / 爆炸 / 穿甲」任一"
+					elif has_heavy or has_blast or has_ap:
+						almost = true
+						need_txt = "差「加速」或「高速」"
+					else:
+						need_txt = "装「加速」+「重弹/爆炸/穿甲」"
+				"barrage":
+					if has_barrage_a:
+						almost = true
+						need_txt = "差「命散 / 暴击 / 收束 / 尾弹 / 首击」任一"
+					elif has_barrage_b:
+						almost = true
+						need_txt = "差「速射 / 扇射 / 并排」任一"
+					else:
+						need_txt = "装「速射/扇射」+「命散/暴击/收束」"
+				"ricochet_hunt":
+					if has_rico:
+						almost = true
+						need_txt = "差「索敌」" + ("（库存有！）" if available("索敌") > 0 else "（待获取）")
+					elif has_seek:
+						almost = true
+						need_txt = "差「反弹」" + ("（库存有！）" if available("反弹") > 0 else "（待获取）")
+					else:
+						need_txt = "装「反弹」+「索敌」"
+				"storm_arc":
+					if has_chain:
+						almost = true
+						need_txt = "差「分裂」或「爆炸」"
+					elif has_split or has_blast:
+						almost = true
+						need_txt = "差「链雷」" + ("（库存有！）" if available("链雷") > 0 else "（待获取）")
+					else:
+						need_txt = "装「链雷」+「分裂/爆炸」"
+				"overdrive":
+					var non_od := active_ids.size()
+					almost = (non_od == 1)
+					need_txt = "再凑齐 1 条任意羁绊即可激活！" if non_od == 1 else "需同时激活 2 条其他羁绊"
+		out.append({
+			"id": rid, "name": String(rec.name), "bonus": String(rec.bonus),
+			"color": rec.color, "recipe": String(rec.recipe), "tip": String(rec.tip),
+			"active": is_act, "almost": almost, "need": need_txt
+		})
+	return out
+
 # 7 组强调「芯片顺序与内外层协同」的回路共振：单件约 +20%，多模块组合触发共振后强力超标！
 func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool, ricochet := 0, armor_pierce := 0, chain_lightning := 0) -> Array:
 	var list := []
@@ -687,6 +807,15 @@ const PREDICT_GOALS := [
 	{"id": "sustain", "label": "🔋 轻快续航", "desc": "优先快换、扩容、速射与低负荷稳定手感"}
 ]
 
+# 智能推荐单件合理堆叠上限：杜绝连续塞 2-3 个无收益的「索敌」「命散」「偏折」「减速」！
+const PREDICT_MAX_COPY := {
+	"索敌": 1, "命散": 1, "偏折": 1, "减速": 1, "延时": 1,
+	"加速": 2, "重弹": 2, "反弹": 2, "穿甲": 2, "爆炸": 2, "分裂": 2, "链雷": 2
+}
+
+static func is_non_stackable_flight(part: String) -> bool:
+	return part in ["索敌", "命散"]
+
 static func goal_label(goal_id: String) -> String:
 	for g in PREDICT_GOALS:
 		if String(g.id) == goal_id:
@@ -733,6 +862,9 @@ func evaluate_build_score(goal := "burst") -> float:
 	var seek_bonus := 1.0
 	var speed_bonus := 1.0
 	var has_seek := false
+	var seek_count := 0
+	var turn_count := 0
+	var slow_count := 0
 	for step in p.steps:
 		if step is Dictionary:
 			if step.op == "split":
@@ -741,6 +873,7 @@ func evaluate_build_score(goal := "burst") -> float:
 				speed_bonus += 0.08
 			elif step.op == "seek":
 				has_seek = true
+				seek_count += 1
 		else:
 			match step:
 				"分裂": split_mult *= 3.0 * (6.0 / 15.0)
@@ -749,11 +882,26 @@ func evaluate_build_score(goal := "burst") -> float:
 				"索敌":
 					seek_bonus = maxf(seek_bonus, 1.14)
 					has_seek = true
+					seek_count += 1
 				"索敌Ⅱ":
 					seek_bonus = maxf(seek_bonus, 1.24)
 					has_seek = true
+					seek_count += 1
 				"加速": speed_bonus += 0.06
 				"加速Ⅱ": speed_bonus += 0.11
+				"偏折": turn_count += 1
+				"减速": slow_count += 1
+	# 严厉惩罚冗余无效堆叠（连续放多枚索敌/命散/偏折/减速浪费电量和时序）
+	var waste_pen := 1.0
+	if seek_count > 1:
+		waste_pen *= pow(0.68, float(seek_count - 1))
+	var armed_cnt := grid.count("命散")
+	if armed_cnt > 1:
+		waste_pen *= pow(0.68, float(armed_cnt - 1))
+	if turn_count > 1:
+		waste_pen *= pow(0.80, float(turn_count - 1))
+	if slow_count > 0:
+		waste_pen *= pow(0.86, float(slow_count))
 	var blast_mult: float = 1.0 + 0.24 * float(p.blast)
 	var pierce_mult: float = 1.0 + (0.28 if p.pierce > 0 or p.tone != "" else 0.0) + 0.10 * float(p.get("armor_pierce", 0))
 	var armed_mult: float = 1.24 if p.armed else 1.0
@@ -804,7 +952,7 @@ func evaluate_build_score(goal := "burst") -> float:
 			if float(p.get("crit_chance", 0.0)) > 0.0: goal_mult += 0.24
 			if split_mult > 1.1: goal_mult += 0.22
 			if gun.has("首击") or gun.has("尾弹"): goal_mult += 0.14
-	return raw_score * goal_mult
+	return raw_score * goal_mult * waste_pen
 
 # AI 智能预测：支持 4 种策略目标（burst / seek / aoe / sustain），同时优化整枪配件、弹道芯片、实验性试制模块与 Ⅱ 级升级。
 func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
@@ -883,10 +1031,24 @@ func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
 						var empty_s: int = cand.gun.find("", base_s)
 						if empty_s >= base_s and empty_s < base_s + 3:
 							cand.equip(true, empty_s, gp)
+				# 双阶段配装：第一轮每款最多放 1 枚优先凑出丰富羁绊（杜绝「索敌→索敌→索敌」无脑堆叠！）
 				for fp in f_ord:
+					if slot_i >= route.size():
+						break
+					if not cand.is_unlocked(fp) or cand.available(fp) <= 0:
+						continue
+					if cand.grid.count(fp) >= 1:
+						continue
+					if cand.equip(false, route[slot_i], fp):
+						slot_i += 1
+				# 第二轮仅对真正可叠加收益的强力芯片补第 2 枚（绝不重复塞索敌/命散/偏折/减速）
+				for fp in f_ord:
+					if slot_i >= route.size():
+						break
 					if not cand.is_unlocked(fp):
 						continue
-					while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < MAX_SAME_MODULE:
+					var cap_f: int = mini(MAX_SAME_MODULE, int(PREDICT_MAX_COPY.get(fp, 1)))
+					while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < cap_f:
 						if not cand.equip(false, route[slot_i], fp):
 							break
 						slot_i += 1
@@ -952,10 +1114,21 @@ func apply_style(style_id: String) -> Dictionary:
 			var empty_s: int = cand.gun.find("", base_s)
 			if empty_s >= base_s and empty_s < base_s + 3:
 				cand.equip(true, empty_s, gp)
+	# 同样采用两阶段装配：先每款 1 枚凑羁绊，再仅对有效叠加芯片补叠，杜绝重复塞索敌/命散
 	for fp in f_order:
+		if slot_i >= route.size():
+			break
+		if not cand.is_unlocked(fp) or cand.available(fp) <= 0 or cand.grid.count(fp) >= 1:
+			continue
+		if cand.equip(false, route[slot_i], fp):
+			slot_i += 1
+	for fp in f_order:
+		if slot_i >= route.size():
+			break
 		if not cand.is_unlocked(fp):
 			continue
-		while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < MAX_SAME_MODULE:
+		var cap_f: int = mini(MAX_SAME_MODULE, int(PREDICT_MAX_COPY.get(fp, 1)))
+		while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < cap_f:
 			if not cand.equip(false, route[slot_i], fp):
 				break
 			slot_i += 1

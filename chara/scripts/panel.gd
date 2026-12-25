@@ -478,6 +478,9 @@ func _draw() -> void:
 			elif at_cap:
 				sub_txt = "已满 3/3"
 				sub_col = Color(GOLD, 0.72)
+			elif lab.board.is_non_stackable_flight(part) and equipped >= 1:
+				sub_txt = "已生效·勿重"
+				sub_col = Color(GOLD, 0.78)
 			elif left <= 0:
 				sub_txt = "无库存"
 			label(box.position + Vector2(0, 38), sub_txt, 10, sub_col, box.size.x)
@@ -561,6 +564,8 @@ func _draw() -> void:
 				hint = "尚未获取枪械配件「%s」：可通过波次战利品、击破精英敌机或黑市商店购买获得！" % hp_part
 			elif not lab.inside and hp_eq >= lab.board.MAX_SAME_MODULE:
 				hint = "同种模块每把枪最多装 %d 个，已达上限。" % lab.board.MAX_SAME_MODULE
+			elif not lab.inside and lab.board.is_non_stackable_flight(hp_part) and hp_eq >= 1:
+				hint = "⚠️ 板上已有「%s」：连续放多枚不叠加增伤，建议改配其他芯片凑羁绊（按 H 看全部羁绊配方）！" % hp_part
 		if lab.board.reason!="":
 			hint = lab.board.reason
 	elif hover == "predict" and not predict_is_open():
@@ -604,3 +609,50 @@ func _draw() -> void:
 	else:
 		draw_string(lab.font, Vector2(842,658), hint, HORIZONTAL_ALIGNMENT_LEFT, 412, 12, TEXT if lab.board.can_fire() else GOLD)
 		draw_string(lab.font, Vector2(842,686), footer, HORIZONTAL_ALIGNMENT_LEFT, 412, 12, GOLD if is_condensed and res_list.is_empty() else DIM)
+
+const RES_CODEX_CARD := Rect2(198, 66, 884, 588)
+const RES_CODEX_CLOSE := Rect2(546, 602, 188, 38)
+
+static func draw_resonance_codex(c: CanvasItem, font: Font, board, mp: Vector2) -> void:
+	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.84))
+	var card := RES_CODEX_CARD
+	Display.rounded_box(c, card, Display.PANEL, Display.CYAN, 14, 1.8, true)
+	Display.brackets(c, card, Display.CYAN, 14.0, 2.2)
+	var list: Array = board.resonance_progress()
+	var act_n := 0
+	for it in list:
+		if bool(it.active):
+			act_n += 1
+	c.draw_string(font, Vector2(card.position.x, 108), "✦ 回路羁绊配方图鉴  （当前已激活 %d / %d）" % [act_n, list.size()], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 21, Display.CYAN)
+	c.draw_string(font, Vector2(card.position.x, 134), "把对应模块同时装入当前武器即可激活强力羁绊！标有「⚡差1枚」的羁绊只差最后一块芯片。", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 12, Display.DIM)
+	c.draw_line(Vector2(224, 148), Vector2(1056, 148), Display.GRID, 1.0)
+	for i in list.size():
+		var item: Dictionary = list[i]
+		var col: Color = item.color
+		var is_act: bool = bool(item.active)
+		var is_alm: bool = bool(item.almost)
+		var col_i := i % 2
+		var row_i := i / 2
+		var rw := 832.0 if (i == list.size() - 1 and list.size() % 2 == 1) else 408.0
+		var rx := 224.0 + (0.0 if rw > 500.0 else float(col_i) * 424.0)
+		var ry := 162.0 + float(row_i) * 106.0
+		var r := Rect2(rx, ry, rw, 94.0)
+		var bg := Color(col, 0.14) if is_act else (Color("0F1E2E") if is_alm else Color("0B131E"))
+		var bd := col if is_act else (Display.CYAN if is_alm else Display.BORDER)
+		Display.rounded_box(c, r, bg, bd, 9, 1.8 if is_act else (1.4 if is_alm else 1.0), is_act or is_alm)
+		# 状态角标
+		var st_r := Rect2(r.end.x - 86, r.position.y + 10, 74, 20)
+		var st_col := MINT if is_act else (Display.CYAN if is_alm else Display.DIM)
+		Display.pill(c, st_r, Color(st_col, 0.18), st_col)
+		c.draw_string(font, Vector2(st_r.position.x, st_r.position.y + 14), "✓ 已激活" if is_act else ("⚡ 差1枚" if is_alm else "未激活"), HORIZONTAL_ALIGNMENT_CENTER, st_r.size.x, 10, st_col)
+		# 标题与效果加成
+		c.draw_string(font, Vector2(r.position.x + 14, r.position.y + 26), "✦ %s   ·   %s" % [String(item.name), String(item.bonus)], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 108, 14, col if (is_act or is_alm) else Display.TEXT)
+		# 配方公式
+		c.draw_string(font, Vector2(r.position.x + 14, r.position.y + 52), "配方：" + String(item.recipe), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 28, 12, Display.TEXT if (is_act or is_alm) else Display.DIM)
+		# 实时凑法提示
+		var guide_s := "✓ 当前武装已享受此羁绊全部增益！" if is_act else ("→ " + String(item.need))
+		c.draw_string(font, Vector2(r.position.x + 14, r.position.y + 76), guide_s, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 28, 11, MINT if is_act else (GOLD if is_alm else Color("6B8096")))
+	var cb := RES_CODEX_CLOSE
+	var chov := cb.has_point(mp)
+	Display.rounded_box(c, cb, Display.CYAN if chov else Color(Display.CYAN, 0.16), Display.CYAN, 8, 1.4)
+	c.draw_string(font, Vector2(cb.position.x, cb.position.y + 25), "关闭图鉴  (H / Esc)", HORIZONTAL_ALIGNMENT_CENTER, cb.size.x, 14, Display.BASE if chov else Display.CYAN)

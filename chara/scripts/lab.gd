@@ -29,6 +29,9 @@ var budget := SandboxBudget.new()
 var sfx: Node
 var nl_modal: CanvasLayer
 var show_telemetry := false
+var res_guide_open := false
+var codex_layer: CanvasLayer = null
+var codex_draw: Node2D = null
 var undo_snapshot := {}
 var predict_goal_idx := 0
 var dash_cd := 0.0
@@ -119,10 +122,22 @@ func _ready() -> void:
 			Sfx.selected_bgm = String(pdata.get("bgm_track", "starlight"))
 			sfx.set_bgm("title")
 		add_child(nl_modal)
+		codex_layer = CanvasLayer.new()
+		codex_draw = Node2D.new()
+		codex_layer.layer = 18
+		add_child(codex_layer)
+		codex_layer.add_child(codex_draw)
+		codex_draw.draw.connect(func():
+			if res_guide_open:
+				preload("res://scripts/panel.gd").draw_resonance_codex(codex_draw, font, board, get_global_mouse_position())
+		)
 	plan = board.compile_plan()
 
 func forge_button_rect() -> Rect2:
 	return Rect2(654, 78, 124, 30)
+
+func lab_codex_button_rect() -> Rect2:
+	return Rect2(552, 78, 96, 30)
 
 func play_sfx(kind: String, pitch := 1.0, gap_ms := 40) -> void:
 	if not simulation and is_instance_valid(sfx):
@@ -133,10 +148,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 			nl_modal.close_modal()
 		return
+	if res_guide_open:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_H]:
+			res_guide_open = false
+			blocked_click = true
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var mp_rg := get_global_mouse_position()
+			var Pnl = preload("res://scripts/panel.gd")
+			if Pnl.RES_CODEX_CLOSE.has_point(mp_rg) or not Pnl.RES_CODEX_CARD.has_point(mp_rg):
+				res_guide_open = false
+				blocked_click = true
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_1: switch_weapon(0)
 			KEY_2: switch_weapon(1)
+			KEY_H:
+				res_guide_open = not res_guide_open
+				blocked_click = true
+				play_sfx("ui")
 			KEY_N:
 				if is_instance_valid(nl_modal):
 					nl_modal.open_modal()
@@ -182,6 +212,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			blocked_click = not FIELD.has_point(get_global_mouse_position())
 		if event.pressed and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
+			if event.button_index == MOUSE_BUTTON_LEFT and lab_codex_button_rect().has_point(get_global_mouse_position()):
+				res_guide_open = true
+				blocked_click = true
+				play_sfx("ui")
+				return
 			if event.button_index == MOUSE_BUTTON_LEFT and is_instance_valid(nl_modal) and forge_button_rect().has_point(get_global_mouse_position()):
 				nl_modal.open_modal()
 				return
@@ -422,7 +457,7 @@ func patrol_targets() -> void:
 func _physics_process(dt: float) -> void:
 	if blocked_click and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		blocked_click = false
-	if editing:
+	if editing or res_guide_open:
 		return
 	var sim_t0 := Time.get_ticks_usec()
 	beam.max_paths = budget.effective_max_paths()
@@ -854,6 +889,8 @@ func advance_shots(dt: float) -> void:
 func _process(_dt: float) -> void:
 	queue_redraw()
 	$CircuitPanel.queue_redraw()
+	if is_instance_valid(codex_draw):
+		codex_draw.queue_redraw()
 
 func label(p: Vector2, value: String, size: int, color: Color) -> void:
 	draw_string(font,p,value,HORIZONTAL_ALIGNMENT_LEFT,-1,size,color)
@@ -1062,8 +1099,12 @@ func _draw() -> void:
 		label(box.position+Vector2(14,23),"%d  %s · %s" % [index+1,Circuit.GUN_NAMES[index],"重击实弹" if index==0 else "星织激光"],15,MINT if active else DIM)
 	var mode := ("实体弹 %d发/次" % plan.cost) if not plan.laser else "激光 %.1fs/匣" % (plan.capacity*Circuit.SECONDS_PER_ROUND/maxf(1.0,float(plan.cost)))
 	var dmg_txt := ("%.1f/s" % plan.dps) if plan.laser else "%d 基伤" % plan.damage
-	Display.pill(self,Rect2(378,78,266,30),Color("0E1824"),Display.GRID)
-	label(Vector2(392,98),mode+"   ·   "+dmg_txt,14,Display.TEXT)
+	Display.pill(self,Rect2(378,78,168,30),Color("0E1824"),Display.GRID)
+	label(Vector2(388,98),mode+" · "+dmg_txt,12,Display.TEXT)
+	var cb_r := lab_codex_button_rect()
+	var chov := cb_r.has_point(mouse)
+	Display.rounded_box(self,cb_r,Color(Display.CYAN,0.24 if chov else 0.12),Display.CYAN,7,1.2)
+	draw_string(font,cb_r.position+Vector2(0,20),"📖 羁绊 H",HORIZONTAL_ALIGNMENT_CENTER,cb_r.size.x,12,Display.TEXT if chov else Display.CYAN)
 	var fb := forge_button_rect()
 	var fhov := fb.has_point(mouse)
 	Display.rounded_box(self,fb,Color(Display.IRIS,0.24 if fhov else 0.12),Display.IRIS,7,1.3)

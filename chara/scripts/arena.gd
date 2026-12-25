@@ -164,6 +164,7 @@ var overlay_draw := Node2D.new()
 var motes: Array = []
 var settings_open := false
 var stats_open := false
+var res_guide_open := false
 var show_aim_guide := true
 var high_fx := true
 var budget := SandboxBudget.new()
@@ -472,6 +473,8 @@ func _ready() -> void:
 	overlay_draw.draw.connect(func():
 		if settings_open:
 			draw_settings_overlay(overlay_draw)
+		elif res_guide_open:
+			PanelScript.draw_resonance_codex(overlay_draw, font, board, get_global_mouse_position())
 		elif stats_open:
 			draw_stats_overlay(overlay_draw)
 		elif guide_enabled:
@@ -543,6 +546,7 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	dash_t = 0.0
 	dash_cd = 0.0
 	stats_open = false
+	res_guide_open = false
 	shop_dummy_flash = 0.0
 	shop_dummy_dps = 0.0
 	shop_dummy_total = 0.0
@@ -1313,6 +1317,9 @@ func recommended_goal_idx_for_wave(next_w: int) -> int:
 		return 2 # 群怪清场
 	return 3 # 轻快续航
 
+func res_guide_btn() -> Rect2:
+	return Rect2(544, 348, 110, 26)
+
 func undo_btn() -> Rect2:
 	return Rect2(662, 348, 86, 26)
 
@@ -1653,6 +1660,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 			nl_modal.close_modal()
 		return
+	if res_guide_open:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_H]:
+			res_guide_open = false
+			latch_fire_release()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var mp_rg := get_global_mouse_position()
+			if PanelScript.RES_CODEX_CLOSE.has_point(mp_rg) or not PanelScript.RES_CODEX_CARD.has_point(mp_rg):
+				res_guide_open = false
+				latch_fire_release()
+		return
 	if stats_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_I]:
 			stats_open = false
@@ -1825,6 +1842,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_R: modify("rotate")
 				KEY_C: modify("core")
 				KEY_G: modify("predict")
+				KEY_H:
+					res_guide_open = not res_guide_open
+					latch_fire_release()
+					play_sfx("ui")
 				KEY_N:
 					if not inside and is_instance_valid(nl_modal):
 						nl_modal.open_modal()
@@ -1882,6 +1903,11 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 		elif phase == "intermission":
 			if event.button_index == MOUSE_BUTTON_LEFT and not inside:
+				if res_guide_btn().has_point(mp):
+					res_guide_open = true
+					latch_fire_release()
+					play_sfx("ui")
+					return
 				if undo_btn().has_point(mp):
 					undo_last_build()
 					return
@@ -1953,7 +1979,7 @@ func push_out_of_obstacles(p: Vector2, radius: float) -> Vector2:
 func _physics_process(dt: float) -> void:
 	if require_fire_release and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		require_fire_release = false
-	if settings_open or stats_open:
+	if settings_open or stats_open or res_guide_open:
 		return
 	elapsed += dt
 	banner_timer = maxf(0.0, banner_timer - dt)
@@ -3678,13 +3704,15 @@ func draw_intermission_left() -> void:
 		var obr: Rect2 = ob
 		Display.rounded_box(self, obr, Color("1A2C3E"), Color(Display.CYAN, 0.65), 4, 1.2)
 		label(Vector2(obr.position.x - 14, obr.end.y + 13), "掩体", 10, Display.DIM, obr.size.x + 28)
-	# 空闲时叠加轻柔实时弹道预览（改芯瞬间即刻看见轨迹变化）
+	# 空闲时叠加轻柔实时弹道预览（严格裁剪在 TEST_BAY 内，绝不溢出下方卡片）
 	if shots.is_empty() and beam_time <= 0.0 and is_instance_valid(panel_node):
-		panel_node.sketch_gun(plan)
-		var sk_shift := pilot - Vector2(199, 361)
 		if plan.laser:
-			Display.beam(self, panel_node.paths, [], 6.5, elapsed, sk_shift, 1.0, 0.42)
+			var prev_beam := Beam.new()
+			prev_beam.trace(plan, pilot, aim, 1.0, [], [], TEST_BAY, true, 1.0 / 60.0, obstacles, mirrors)
+			Display.beam(self, prev_beam.paths, [], 6.5, elapsed, Vector2.ZERO, 1.0, 0.42, prev_beam.reflections)
 		else:
+			panel_node.sketch_gun(plan)
+			var sk_shift := pilot - Vector2(199, 361)
 			for pair in panel_node.sketch:
 				var p_a: Vector2 = pair[0] + sk_shift
 				var p_b: Vector2 = pair[1] + sk_shift
@@ -3744,18 +3772,27 @@ func draw_intermission_left() -> void:
 	Display.rounded_box(self, acard, Display.PANEL, Color(Display.IRIS, 0.50), 10, 1.3, true)
 	var res_list: Array = plan.get("resonances", [])
 	if res_list.is_empty():
-		label(Vector2(60, 366), "当前共振：无（点击右栏闪青「✦触发共振」芯片，或直接选下方一键配装）", 12, Display.CYAN)
+		var alm_hint := "点右侧闪青「✦触发共振」或点右边看全部配方"
+		for prog in board.resonance_progress():
+			if bool(prog.almost):
+				alm_hint = "⚡ 差1枚凑「%s」：%s" % [String(prog.name), String(prog.need)]
+				break
+		label(Vector2(60, 366), alm_hint, 11, Display.CYAN)
 	else:
 		var rx := 60.0
 		for r in res_list.slice(0, 3):
 			var bonus_pct := roundi(float(r.get("dmg_bonus", 0.0)) * 100.0)
 			var txt_r := "✦ %s +%d%%" % [r.name, bonus_pct]
 			var rw := float(font.get_string_size(txt_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 14.0
-			if rx + rw > 646.0:
+			if rx + rw > 534.0:
 				break
 			Display.pill(self, Rect2(rx, 350, rw, 22), Color(r.color, 0.16), r.color)
 			label(Vector2(rx, 365), txt_r, 11, r.color, rw)
 			rx += rw + 6.0
+	var rgbtn := res_guide_btn()
+	var rghov := rgbtn.has_point(mp)
+	Display.rounded_box(self, rgbtn, Display.CYAN if rghov else Color(Display.CYAN, 0.14), Display.CYAN, 6, 1.2)
+	label(Vector2(rgbtn.position.x, rgbtn.position.y + 18), "📖 羁绊 %d/7" % res_list.size(), 11, Display.BASE if rghov else Display.CYAN, rgbtn.size.x)
 	var ubtn := undo_btn()
 	var has_undo := not undo_snapshot.is_empty()
 	var uhov := has_undo and ubtn.has_point(mp)

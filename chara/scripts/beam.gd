@@ -11,8 +11,9 @@ const MAX_PATHS := 24
 const MAX_SPLIT_DEPTH := 2
 const MAX_SEGMENTS := 640
 const TURN_RATE := 0.015
-const SEEK_CURVE_RATE := 0.038
-const SEEK_SWEEP_RATE := 7.5
+const SEEK_CURVE_RATE := 0.048
+const SEEK_CLOSE_CURVE_RATE := 0.165
+const SEEK_SWEEP_RATE := 10.5
 const SEEK_SPEED_MULT := 1.45
 const HEAD_SCALE := 1.25
 const SPLIT_SPEED_MULT := 1.3
@@ -371,7 +372,56 @@ func has_line_of_sight(from_p: Vector2, to_p: Vector2) -> bool:
 			return false
 	return true
 
-# 智能分靶 + 视线优先 + 单分支缓存目标（每条分支每帧只选靶一次，消除逐段 O(N*M) 重复开销）：
+# 智能绕柱避障导向：当目标藏在障碍物柱后时，自动寻找最近的安全柱角绕行航点，令索敌光束优雅绕柱击敌！
+func _steer_dir(from_p: Vector2, to_p: Vector2) -> Vector2:
+	var direct := to_p - from_p
+	var dist := direct.length()
+	if dist <= 1.0:
+		return Vector2.RIGHT
+	var dir_n := direct / dist
+	if obstacles.is_empty():
+		return dir_n
+	var hit_rect := Rect2()
+	var best_t := dist
+	var found := false
+	for block in obstacles:
+		var rect: Rect2 = block
+		var t_hit := ray_rect_dist(from_p.x, from_p.y, dir_n.x, dir_n.y, rect, best_t)
+		if t_hit >= 0.0 and t_hit < best_t:
+			best_t = t_hit
+			hit_rect = rect
+			found = true
+	if not found:
+		return dir_n
+	var pad := hit_rect.grow(20.0)
+	var corners := [
+		Vector2(pad.position.x, pad.position.y),
+		Vector2(pad.end.x, pad.position.y),
+		Vector2(pad.position.x, pad.end.y),
+		Vector2(pad.end.x, pad.end.y)
+	]
+	var best_wp := Vector2.ZERO
+	var best_cost := INF
+	for c_pt in corners:
+		var wp: Vector2 = Vector2(c_pt).clamp(field.position + Vector2.ONE * 8.0, field.end - Vector2.ONE * 8.0)
+		if from_p.distance_to(wp) < 8.0:
+			continue
+		if not has_line_of_sight(from_p, wp):
+			continue
+		var cost := from_p.distance_to(wp) + wp.distance_to(to_p)
+		if not has_line_of_sight(wp, to_p):
+			cost += 120.0
+		if cost < best_cost:
+			best_cost = cost
+			best_wp = wp
+	if best_cost < INF:
+		return from_p.direction_to(best_wp)
+	return dir_n
+
+# 升级版激光智能索敌：
+# 1. 多分支自动分靶 + 视线优先，避免多光束扎堆打同一残血目标；
+# 2. 保留帧间高速平滑扫射（绝不瞬移），同时每段实时跟踪目标当前方位（修复旧版陈旧 seek_dir 擦肩脱靶 Bug）；
+# 3. 障碍物智能绕柱航点 + 近距自适应收口曲率（彻底消除贴脸绕圈打不中）。
 func bend(state: Dictionary, step: float) -> void:
 	var best_idx: int = int(state.lock_idx)
 	var need_pick: bool = (best_idx < 0 or best_idx >= targets.size() or float(hp[best_idx]) <= 0.0 or best_idx in state.seen or int(state.lock_seen) != state.seen.size())
@@ -386,7 +436,7 @@ func bend(state: Dictionary, step: float) -> void:
 			var dist := delta.length()
 			var score := dist
 			if not has_line_of_sight(state.p, targets[i]):
-				score += 420.0
+				score += 240.0
 			if is_multi:
 				var claims: int = int(claimed_targets.get(i, 0))
 				score += float(claims) * 260.0
@@ -399,27 +449,38 @@ func bend(state: Dictionary, step: float) -> void:
 		state.lock_seen = state.seen.size()
 	if best_idx < 0:
 		return
-	var desired: Vector2 = (targets[best_idx] - state.p).normalized()
+	var tgt_p: Vector2 = targets[best_idx]
+	var dist_to_tgt: float = state.p.distance_to(tgt_p)
+	var desired: Vector2 = _steer_dir(state.p, tgt_p)
 	var key := "%s:%d" % [state.root_key, state.seen.size()]
 	var swept: Vector2 = state.seek_dir
+	var sweep_off: float = float(state.get("seek_sweep_off", 0.0))
 	if not active_seek_keys.has(key):
 		active_seek_keys[key] = true
 		claimed_targets[best_idx] = int(claimed_targets.get(best_idx, 0)) + 1
 		if is_full:
 			swept = desired
+			sweep_off = 0.0
 		else:
 			var prev: Vector2 = seek_headings.get(key, state.dir)
 			var diff := prev.angle_to(desired)
 			var max_turn := SEEK_SWEEP_RATE * step_dt
 			swept = prev.rotated(clampf(diff, -max_turn, max_turn))
 			seek_headings[key] = swept
+			sweep_off = desired.angle_to(swept)
 		state.seek_dir = swept
+		state["seek_sweep_off"] = sweep_off
 	elif swept.is_zero_approx():
 		swept = seek_headings.get(key, desired)
 		state.seek_dir = swept
-	var goal_dir: Vector2 = desired if absf(swept.angle_to(desired)) < 0.14 else swept
+	# 切靶摆动期间沿 swept 匀速扫射（绝不一帧瞬移）；一旦扫射到位（|sweep_off| < 0.14）即每段实时跟踪最新 desired + 绕柱 + 近距自适应收口！
+	var locked_in := (is_full or absf(sweep_off) < 0.14)
+	var goal_dir: Vector2 = desired if locked_in else swept
+	var eff_curve: float = SEEK_CURVE_RATE
+	if locked_in and dist_to_tgt < 150.0:
+		eff_curve = lerpf(SEEK_CURVE_RATE, SEEK_CLOSE_CURVE_RATE, clampf(1.0 - dist_to_tgt / 150.0, 0.0, 1.0))
 	var angle: float = state.dir.angle_to(goal_dir)
-	state.dir = state.dir.rotated(clampf(angle, -step * SEEK_CURVE_RATE, step * SEEK_CURVE_RATE))
+	state.dir = state.dir.rotated(clampf(angle, -step * eff_curve, step * eff_curve))
 
 # 零分配热路径：射线求交场地边框、障碍物与圆形靶（避免每段反复分配 Dictionary/Array）。
 func segment(state: Dictionary, distance: float, head_speed: float) -> void:
@@ -550,6 +611,8 @@ func segment(state: Dictionary, distance: float, head_speed: float) -> void:
 			"branch_id": state.branch_id, "time": state.elapsed + first_at * inv_spd
 		})
 		seen_arr.append(first_j)
+		state.lock_idx = -1
+		state.seek_dir = Vector2.ZERO
 		state.left -= 1
 		if state.left == 0:
 			end_at = first_at
@@ -566,6 +629,8 @@ func segment(state: Dictionary, distance: float, head_speed: float) -> void:
 				"branch_id": state.branch_id, "time": state.elapsed + ex_at * inv_spd
 			})
 			seen_arr.append(j)
+			state.lock_idx = -1
+			state.seek_dir = Vector2.ZERO
 			state.left -= 1
 			if state.left == 0:
 				end_at = ex_at

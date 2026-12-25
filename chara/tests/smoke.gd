@@ -1224,6 +1224,68 @@ func test_campaign() -> void:
 		dash_arena.board.owned[gp] = 1
 	var full_stock: Array = ShopRoomRef.generate_stock(dash_arena.board, dash_arena.rng, 3, false)
 	check(String(full_stock[1].kind) == "dmg", "集齐全部枪械配件后黑市不再刷新重复配件，自动替换为伤害强化件")
+	# 第 26 波智能推荐去重、羁绊图鉴进度与激光绕柱/近距/穿透链锁索敌验证（v4.0）
+	var no_dup_ok := true
+	for g_info in Circuit.PREDICT_GOALS:
+		var pb := Circuit.new(1, 1)
+		pb.bonus_watts = 6
+		for fp in Circuit.FLIGHT_PARTS:
+			pb.owned[fp] = 3
+		for gp in Circuit.GUN_PARTS:
+			pb.owned[gp] = 2
+		pb.predict_best([], String(g_info.id))
+		if pb.grid.count("索敌") > 1 or pb.grid.count("命散") > 1 or pb.grid.count("偏折") > 1 or pb.grid.count("减速") > 1:
+			no_dup_ok = false
+	check(no_dup_ok, "全部 4 目标智能预测严格杜绝连续堆叠无收益的索敌/命散/偏折/减速")
+	var pen_b := Circuit.new(0, 0)
+	pen_b.owned["索敌"] = 3
+	pen_b.clear_layer(false)
+	pen_b.equip(false, 1, "索敌")
+	var sc_one: float = pen_b.evaluate_build_score("seek")
+	pen_b.equip(false, 2, "索敌")
+	var sc_two: float = pen_b.evaluate_build_score("seek")
+	check(sc_two < sc_one, "评分引擎惩罚连续放置多余「索敌」，避免推荐冗余浪费电力")
+	# 羁绊配方图鉴与实时差 1 枚提示验证
+	var prog_b := Circuit.new(0, 0)
+	prog_b.owned["分裂"] = 2; prog_b.owned["索敌"] = 2
+	prog_b.clear_layer(false)
+	prog_b.equip(false, 1, "分裂")
+	var pr1: Array = prog_b.resonance_progress()
+	check(pr1.size() == 7 and bool(pr1[0].almost) and not bool(pr1[0].active) and String(pr1[0].need).contains("索敌"), "羁绊图鉴准确识别「聚焦裂变」差 1 枚索敌并提示库存状态")
+	prog_b.clear_layer(false)
+	prog_b.equip(false, 1, "索敌"); prog_b.equip(false, 2, "分裂")
+	var pr_rev: Array = prog_b.resonance_progress()
+	check(bool(pr_rev[0].almost) and String(pr_rev[0].need).contains("顺序反了"), "装反「索敌→分裂」时羁绊图鉴直接点出顺序反转原因")
+	dash_arena.enter_intermission()
+	var key_h := InputEventKey.new()
+	key_h.keycode = KEY_H
+	key_h.pressed = true
+	dash_arena._unhandled_input(key_h)
+	check(dash_arena.res_guide_open, "整备页按 H 键顺利打开「羁绊配方图鉴」弹窗")
+	dash_arena._unhandled_input(key_h)
+	check(not dash_arena.res_guide_open, "再按 H 键关闭「羁绊配方图鉴」弹窗")
+	# 激光索敌三大升级：智能绕柱避障、近距陡角防绕圈、穿透即时链锁多目标
+	var BeamRef = preload("res://scripts/beam.gd")
+	var lb_board := Circuit.new(1, 1)
+	lb_board.clear_layer(false)
+	lb_board.gun.fill("")
+	lb_board.equip(false, 1, "索敌")
+	lb_board.equip(true, 9, "穿透")
+	lb_board.equip(true, 10, "高速")
+	var lb_plan: Dictionary = lb_board.compile_plan()
+	var beam_obs = BeamRef.new()
+	var pillar := [Rect2(360, 315, 36, 90)]
+	for _bf in 40:
+		beam_obs.trace(lb_plan, Vector2(180, 360), Vector2.RIGHT, 1.4, [Vector2(540, 360)], [100.0], Rect2(26, 66, 1228, 628), false, 1.0 / 60.0, pillar)
+	check(not beam_obs.contacts.is_empty() and int(beam_obs.contacts[0].target) == 0, "升级版激光索敌自动沿安全柱角绕过掩体并精准命中柱后敌机")
+	var beam_close = BeamRef.new()
+	for _cf in 35:
+		beam_close.trace(lb_plan, Vector2(220, 360), Vector2.RIGHT, 1.2, [Vector2(310, 260)], [100.0], Rect2(26, 66, 1228, 628), false, 1.0 / 60.0)
+	check(not beam_close.contacts.is_empty(), "升级版激光索敌近距陡角自适应收口，彻底告别贴脸绕圈脱靶")
+	var beam_chain = BeamRef.new()
+	for _chf in 45:
+		beam_chain.trace(lb_plan, Vector2(180, 360), Vector2.RIGHT, 1.5, [Vector2(420, 330), Vector2(540, 415)], [100.0, 100.0], Rect2(26, 66, 1228, 628), false, 1.0 / 60.0)
+	check(beam_chain.contacts.size() == 2, "穿透索敌激光命中首个目标后立即清锁，连续弧线链锁第 2 台敌机")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()
