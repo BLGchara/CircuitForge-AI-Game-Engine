@@ -1509,7 +1509,18 @@ func test_campaign() -> void:
 	for pth in dash_arena.beam.paths:
 		if pth.tone == "purple":
 			p_cnt_high += 1
-	check(dash_arena.beam.fused_events.size() >= 4 and p_cnt_high >= 4, "高分支扇射+并排+分裂下融合不再因 branches 触顶丢失紫光束")
+	var ghost_ref := false
+	for rf in dash_arena.beam.reflections:
+		if String(rf.get("tone", "")) in ["red", "blue"]:
+			var rf_bid: int = int(rf.get("branch_id", -1))
+			var alive_rf := false
+			for rp in dash_arena.beam.raw_paths:
+				if not rp.dropped and int(rp.branch_id) == rf_bid and float(rf.get("time", 0.0)) <= float(rp.times[-1]) + 0.001:
+					alive_rf = true
+					break
+			if not alive_rf:
+				ghost_ref = true
+	check(dash_arena.beam.fused_events.size() >= 4 and p_cnt_high >= 4 and not ghost_ref, "高分支扇射+并排+分裂下融合不再因 branches 触顶丢失紫光束，且零残留红蓝假反射白圈")
 	# 3) 双星超新星满蓄后紫光束延伸到位并只在紫光末端生成环绕星（不残留被裁剪红蓝假 tip）
 	var bp_nova: Dictionary = Roster.CUSTOM_BLUEPRINTS[5].spec # 双星超新星
 	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")

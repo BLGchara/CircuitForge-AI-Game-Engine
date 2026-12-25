@@ -259,7 +259,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				state["mirror_left"] = int(state.get("mirror_left", 2)) - 1
 				state.scale = float(state.scale) * 1.15
 				scale = state.scale
-				reflections.append({"p": state.p, "tone": state.tone if state.tone != "" else "cyan"})
+				reflections.append({"p": state.p, "tone": state.tone if state.tone != "" else "cyan", "branch_id": state.branch_id, "time": state.elapsed})
 				var mn: Vector2 = seg_mirror_normal
 				if state.dir.dot(mn) > 0.0:
 					mn = -mn
@@ -273,7 +273,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				if state.tone == "":
 					state.scale = float(state.scale) * 1.15
 					scale = state.scale
-				reflections.append({"p": state.p, "tone": state.tone if state.tone != "" else "cyan"})
+				reflections.append({"p": state.p, "tone": state.tone if state.tone != "" else "cyan", "branch_id": state.branch_id, "time": state.elapsed})
 				var axis: int = seg_wall_axis
 				state.dir[axis] *= -1.0
 				state.seek_dir = state.dir
@@ -783,6 +783,10 @@ func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2
 	for k in range(tips.size() - 1, -1, -1):
 		if dead_ids.has(int(tips[k].get("branch_id", -1))):
 			tips.remove_at(k)
+	for k in range(reflections.size() - 1, -1, -1):
+		var rfbid: int = int(reflections[k].get("branch_id", -1))
+		if dead_ids.has(rfbid) and (rfbid != branch_id or float(reflections[k].get("time", 0.0)) > t_fuse + 0.0001):
+			reflections.remove_at(k)
 	return dropped_child_branches
 
 func resolve_fusion(budget: float, stages: Array) -> void:

@@ -241,12 +241,22 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		c.draw_circle(fp, 4.0, Color(1, 1, 1, alpha))
 		for j in 3:
 			c.draw_arc(fp, r + 5.0, j * TAU / 3.0 + t * 3.0, j * TAU / 3.0 + t * 3.0 + 1.1, 16, Color(Fusion.COLORS.purple, 0.9 * alpha), 1.8, true)
+	# 墙面/镜面反射光斑：按距离去重 + 柔光同色光核替代突兀白框圆圈，高密分支同样干净利落
+	var drawn_refs: Array[Vector2] = []
 	for ref in reflections:
 		var rp: Vector2 = transform * ref.p
+		var dup_ref := false
+		for prev_rp in drawn_refs:
+			if prev_rp.distance_squared_to(rp) < 121.0:
+				dup_ref = true
+				break
+		if dup_ref:
+			continue
+		drawn_refs.append(rp)
 		var rcol: Color = Fusion.COLORS.get(ref.get("tone", ""), CYAN)
-		if not very_dense:
-			glow(c, rp, 8.0, Color(rcol, alpha))
-		c.draw_arc(rp, 7.5, 0, TAU, 14, Color(1, 1, 1, 0.8 * alpha), 1.5, not dense)
+		c.draw_circle(rp, 7.2, Color(rcol, 0.22 * alpha))
+		c.draw_circle(rp, 3.8, Color(rcol, 0.72 * alpha))
+		c.draw_circle(rp, 1.9, Color(1, 1, 1, 0.92 * alpha))
 	if alpha > 0.5:
 		var max_hits: int = mini(contacts.size(), 10 if dense else contacts.size())
 		var spark_n: int = 3 if dense else 6
