@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import adapter
 import forge
 import sandbox
 
@@ -31,9 +32,18 @@ HANDOFF_PATH = HERE.parent / "HANDOFF.md"
 
 TOOLS: list[dict[str, Any]] = [
     {
-        "name": "get_engine_schema",
-        "description": "Query the live Godot 4.8 engine for weapon models, cores, flight/gun modules, power costs, max-3 module caps, DSL whitelist rules, and built-in presets.",
+        "name": "list_adapters",
+        "description": "List all registered Engine Adapters behind this MCP server (proving multi-project AI engine decoupling).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "get_engine_schema",
+        "description": "Query the selected engine adapter (default 'overload-circuit') for weapon/entity rules, limits, costs, and DSL whitelist.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"adapter": {"type": "string", "description": "Adapter ID (default: 'overload-circuit')"}},
+            "additionalProperties": False,
+        },
     },
     {
         "name": "parse_module_prompt",
@@ -50,11 +60,12 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "validate_module_spec",
-        "description": "Validate a custom module JSON spec against both the Python sandbox precheck and Godot's authoritative pattern.gd whitelist.",
+        "description": "Validate a custom module/entity JSON spec against the selected engine adapter's authoritative sandbox whitelist.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "spec": {"type": "object", "description": "Candidate module JSON: {name, watts, steps}"},
+                "adapter": {"type": "string", "description": "Adapter ID (default: 'overload-circuit')"},
+                "spec": {"type": "object", "description": "Candidate DSL JSON object"},
             },
             "required": ["spec"],
             "additionalProperties": False,
@@ -62,11 +73,12 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "simulate_module",
-        "description": "Execute a real 60 Hz headless Godot sandbox simulation (bench.gd + lab.gd + beam.gd) for a module spec and return damage, peak entities, fusions, resonances, budget telemetry, and 10-mode matrix.",
+        "description": "Execute a real sandboxed simulation via the selected engine adapter and return structured damage, efficiency, and execution budget telemetry.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "spec": {"type": "object", "description": "Validated module JSON: {name, watts, steps}"},
+                "adapter": {"type": "string", "description": "Adapter ID (default: 'overload-circuit')"},
+                "spec": {"type": "object", "description": "Validated DSL JSON"},
                 "model": {"type": "integer", "enum": [0, 1], "description": "0=折线 (heavy), 1=星弧 (fast)"},
                 "laser": {"type": "boolean", "description": "True to test in laser beam mode, false for projectile mode"},
                 "patrol": {"type": "boolean", "description": "True for moving patrol targets, false for fixed triple targets"},
@@ -75,6 +87,7 @@ TOOLS: list[dict[str, Any]] = [
                 "gun_parts": {"type": "array", "items": {"type": "string"}},
                 "extra_chips": {"type": "array", "items": {"type": "string"}},
                 "include_matrix": {"type": "boolean", "description": "Include 10-mode combo comparison matrix (default true)"},
+                "enemies": {"type": "integer", "minimum": 5, "maximum": 20},
             },
             "required": ["spec"],
             "additionalProperties": False,
@@ -82,16 +95,18 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "optimize_loadout",
-        "description": "Run Godot's Circuit.predict_best() optimizer to compute the highest-output legal weapon + circuit + blueprint build respecting power limits and max-3 module caps.",
+        "description": "Run the selected engine adapter's optimizer under resource/sandbox constraints.",
         "inputSchema": {
             "type": "object",
             "properties": {
+                "adapter": {"type": "string", "description": "Adapter ID (default: 'overload-circuit')"},
                 "model": {"type": "integer", "enum": [0, 1]},
                 "core": {"type": "integer", "enum": [0, 1, 2]},
                 "bonus_watts": {"type": "integer", "minimum": 0, "maximum": 12},
                 "owned": {"type": "object", "description": "Optional inventory override map {module_name: count}"},
                 "include_campaign_blueprints": {"type": "boolean"},
                 "candidate_specs": {"type": "array", "items": {"type": "object"}},
+                "budget": {"type": "integer", "minimum": 40, "maximum": 200},
             },
             "additionalProperties": False,
         },
@@ -192,14 +207,26 @@ def run_godot_action(payload: dict[str, Any], timeout: float = sandbox.MAX_SIM_T
                 pass
 
 
+ADAPTER_REGISTRY: dict[str, adapter.EngineAdapter] = adapter.build_registry(run_godot_action)
+
+
+def _select_adapter(arguments: dict[str, Any]) -> adapter.EngineAdapter:
+    aid = str(arguments.get("adapter", "overload-circuit")).strip() or "overload-circuit"
+    if aid not in ADAPTER_REGISTRY:
+        raise sandbox.SandboxError(f"未知引擎适配器：{aid!r}，可选：{sorted(ADAPTER_REGISTRY.keys())}")
+    return ADAPTER_REGISTRY[aid]
+
+
 def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     t0 = time.perf_counter()
     try:
         if not isinstance(arguments, dict):
             raise sandbox.SandboxError("工具参数必须为 JSON 对象。")
 
-        if name == "get_engine_schema":
-            data = run_godot_action({"action": "schema"})
+        if name == "list_adapters":
+            data = {"ok": True, "adapters": [a.describe() for a in ADAPTER_REGISTRY.values()]}
+        elif name == "get_engine_schema":
+            data = _select_adapter(arguments).get_schema()
         elif name == "parse_module_prompt":
             prompt = str(arguments.get("prompt", "")).strip()
             followup = str(arguments.get("followup", "")).strip()
@@ -214,38 +241,11 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 val = run_godot_action({"action": "validate", "spec": spec})
                 data = {"ok": True, "needs_clarification": False, "spec": spec, "validation": val}
         elif name == "validate_module_spec":
-            spec = arguments.get("spec")
-            sandbox.precheck_spec(spec)
-            data = run_godot_action({"action": "validate", "spec": spec})
+            data = _select_adapter(arguments).validate_spec(arguments.get("spec"))
         elif name == "simulate_module":
-            spec = arguments.get("spec")
-            sandbox.precheck_spec(spec)
-            req = {
-                "action": "simulate",
-                "spec": spec,
-                "model": int(arguments.get("model", 0)),
-                "laser": bool(arguments.get("laser", False)),
-                "patrol": bool(arguments.get("patrol", False)),
-                "core": int(arguments.get("core", 0)),
-                "bonus_watts": int(arguments.get("bonus_watts", 0)),
-                "gun_parts": list(arguments.get("gun_parts", [])),
-                "extra_chips": list(arguments.get("extra_chips", [])),
-                "include_matrix": bool(arguments.get("include_matrix", True)),
-            }
-            data = run_godot_action(req)
+            data = _select_adapter(arguments).simulate(arguments.get("spec"), arguments)
         elif name == "optimize_loadout":
-            req = {
-                "action": "optimize",
-                "model": int(arguments.get("model", 0)),
-                "core": int(arguments.get("core", 0)),
-                "bonus_watts": int(arguments.get("bonus_watts", 0)),
-                "owned": arguments.get("owned", {}),
-                "include_campaign_blueprints": bool(arguments.get("include_campaign_blueprints", True)),
-                "candidate_specs": list(arguments.get("candidate_specs", [])),
-            }
-            for sp in req["candidate_specs"]:
-                sandbox.precheck_spec(sp)
-            data = run_godot_action(req)
+            data = _select_adapter(arguments).optimize(arguments)
         elif name == "save_sandbox_preset":
             pid = sandbox.sanitize_preset_id(arguments.get("preset_id", ""))
             category = str(arguments.get("category", "复合模块"))

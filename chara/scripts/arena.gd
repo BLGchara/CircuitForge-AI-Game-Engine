@@ -96,6 +96,15 @@ var banner_text := ""
 var banner_timer := 0.0
 var kills := 0
 var total_damage := 0.0
+var laser_damage := 0.0
+var proj_damage := 0.0
+var skill_damage := 0.0
+var skills_used := 0
+var dashes_used := 0
+var total_condensed := 0
+var peak_shots_run := 0
+var peak_beams_run := 0
+var debrief_report := {}
 var run_time := 0.0
 var panel_node: Node2D
 var overlay_layer := CanvasLayer.new()
@@ -163,6 +172,16 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	wave = 1
 	kills = 0
 	total_damage = 0.0
+	laser_damage = 0.0
+	proj_damage = 0.0
+	skill_damage = 0.0
+	skills_used = 0
+	dashes_used = 0
+	total_condensed = 0
+	peak_shots_run = 0
+	peak_beams_run = 0
+	debrief_report = {}
+	budget.reset_counters()
 	run_time = 0.0
 	elapsed = 0.0
 	inside = false
@@ -569,7 +588,16 @@ func guide_dismiss_btn() -> Rect2:
 	return Rect2(b.end.x - 94, b.position.y + (b.size.y - 26) * 0.5, 84, 26)
 
 func end_button(i: int) -> Rect2:
-	return Rect2(416 + i * 236, 488, 212, 50)
+	return Rect2(416 + i * 236, 566, 212, 46)
+
+func build_debrief(won: bool) -> void:
+	debrief_report = Advisor.debrief({
+		"total_damage": total_damage, "run_time": run_time,
+		"laser_damage": laser_damage, "proj_damage": proj_damage, "skill_damage": skill_damage,
+		"skills_used": skills_used, "dashes_used": dashes_used,
+		"condensed": total_condensed, "ema_ms": budget.ema_ms, "peak_ms": budget.peak_ms,
+		"peak_shots": peak_shots_run, "peak_beams": peak_beams_run, "throttle_trips": budget.throttle_trips
+	}, board, won, wave, int(diff_data.level))
 
 func dash_cooldown_max() -> float:
 	var base := 1.20 if String(char_data.get("id", "")) == "striker" else 1.55
@@ -594,6 +622,7 @@ func trigger_dash(move_vec := Vector2.ZERO) -> bool:
 	dash_ghost_tick = 0.0
 	invuln = maxf(invuln, 0.24)
 	dash_ghosts.append({"p": pilot, "angle": aim.angle(), "life": 0.22, "max_life": 0.22})
+	dashes_used += 1
 	if ripples.size() < budget.effective_max_ripples():
 		ripples.append({"p": pilot, "life": 0.22, "max_life": 0.22, "radius": 34.0, "color": char_data.accent})
 	play_sfx("dash", 1.05 if String(char_data.get("id", "")) == "striker" else 1.0, 50)
@@ -607,6 +636,7 @@ func trigger_skill() -> bool:
 		return false
 	var cid: String = String(char_data.get("id", "vanguard"))
 	skill_cd = skill_cooldown_max()
+	skills_used += 1
 	if cid == "vanguard":
 		# 零式 · 相位过载：瞬间满弹 + 4 秒高频高移速爆发
 		ammo = plan.capacity
@@ -649,7 +679,7 @@ func trigger_skill() -> bool:
 			var ep: Vector2 = enemies[ei].p
 			var closest := Geometry2D.get_closest_point_to_segment(ep, start_p, pilot)
 			if ep.distance_to(closest) <= float(enemies[ei].radius) + 42.0:
-				damage_enemy(ei, slash_dmg, closest)
+				damage_enemy(ei, slash_dmg, closest, "skill")
 		for k in 6:
 			var ang := dir.angle() + TAU * float(k) / 6.0
 			launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.45), {"shard": true, "blast": 1, "life": 0.65, "distance": 180.0}, 16.0 * damage_mult)
@@ -1018,12 +1048,18 @@ func _physics_process(dt: float) -> void:
 		if ripples[i].life <= 0:
 			ripples.remove_at(i)
 	var sim_ms := (Time.get_ticks_usec() - sim_t0) / 1000.0
-	budget.record_frame(sim_ms, shots.size(), beam.branches if beam_time > 0.0 else 0, beam.condensed_splits)
+	var active_beams := beam.branches if beam_time > 0.0 else 0
+	peak_shots_run = maxi(peak_shots_run, shots.size())
+	peak_beams_run = maxi(peak_beams_run, active_beams)
+	if beam_time > 0.0 and beam.condensed_splits > 0:
+		total_condensed += 1
+	budget.record_frame(sim_ms, shots.size(), active_beams, beam.condensed_splits)
 	high_fx = budget.high_fx_enabled()
 	# 回合清场判定（全部实体、传送门与待增援敌人都清空才算胜利）
 	if remaining_enemy_count() == 0 and phase == "combat":
 		stop_beam()
 		if wave >= MAX_WAVES:
+			build_debrief(true)
 			phase = "victory"
 		else:
 			reward_choices = Roster.build_rewards(board, rng, wave)
@@ -1058,7 +1094,7 @@ func advance_pylons(dt: float) -> void:
 				py.fire_cd = 0.42
 				var tp: Vector2 = enemies[best_j].p
 				pylon_beams.append({"a": py_p, "b": tp, "life": 0.16, "max_life": 0.16})
-				damage_enemy(best_j, 18.0 * damage_mult, tp)
+				damage_enemy(best_j, 18.0 * damage_mult, tp, "skill")
 				play_sfx("laser_tick", 1.32, 110)
 
 func advance_sector_event(dt: float) -> void:
@@ -1216,7 +1252,7 @@ func sustain_beam(dt: float) -> void:
 		if j < 0 or j >= enemies.size() or enemies[j].hp <= 0:
 			continue
 		var amount: float = dps * contact.scale * beam_power * used
-		damage_enemy(j, amount, contact.point)
+		damage_enemy(j, amount, contact.point, "laser")
 		var eid: int = enemies[j].id
 		if beam_ratio >= 1.0 and float(proc_wait.get(eid, 0.0)) <= 0.000001:
 			proc_wait[eid] = 0.45
@@ -1275,6 +1311,7 @@ func split_shot(b: Dictionary, angles: Array = [0.0, -0.25, 0.25]) -> void:
 	var allowed: int = 0 if cur_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, budget.effective_max_shots() - shots.size()))
 	var skipped: int = want_extra - allowed
 	if skipped > 0:
+		total_condensed += skipped
 		b.damage *= float(ordered.size()) / float(1 + allowed)
 		b.effect = 0.22
 	b.split_depth = cur_depth + 1
@@ -1328,7 +1365,7 @@ func retarget(b: Dictionary) -> void:
 			heading = b.p.direction_to(e.p)
 	b.v = heading * b.v.length()
 
-func damage_enemy(index: int, amount: float, hit_pt: Vector2) -> void:
+func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> void:
 	if index < 0 or index >= enemies.size():
 		return
 	var e: Dictionary = enemies[index]
@@ -1347,6 +1384,9 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2) -> void:
 		e.shield_hp = float(e.shield_hp) - absorb
 		eff_amt -= absorb
 		total_damage += absorb
+		if src == "laser": laser_damage += absorb
+		elif src == "skill": skill_damage += absorb
+		else: proj_damage += absorb
 		e.flash = 0.06
 		if eff_amt <= 0.001:
 			play_sfx("ui", 1.2, 70)
@@ -1355,6 +1395,9 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2) -> void:
 	e.hp = maxf(0.0, e.hp - eff_amt)
 	e.flash = 0.08
 	total_damage += dealt
+	if src == "laser": laser_damage += dealt
+	elif src == "skill": skill_damage += dealt
+	else: proj_damage += dealt
 	if e.hp <= 0.0001:
 		e.hp = 0.0
 		kills += 1
@@ -1724,6 +1767,7 @@ func hurt_player(dmg: float) -> void:
 		ripples.append({"p": pilot, "life": 0.25, "max_life": 0.25, "radius": 36.0, "color": Display.RED})
 	if player_hp <= 0.001:
 		stop_beam()
+		build_debrief(false)
 		phase = "defeat"
 
 func collect_drops(dt: float) -> void:
@@ -2083,30 +2127,49 @@ func draw_intermission_left() -> void:
 func draw_end_overlay() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("050911", 0.88))
 	var win := (phase == "victory")
+	if debrief_report.is_empty():
+		build_debrief(win)
 	var accent := Display.MINT if win else Display.RED
-	var card := Rect2(310, 146, 660, 428)
+	var card := Rect2(246, 84, 788, 552)
 	Display.rounded_box(self, card, Display.PANEL, accent, 14, 2.0, true)
 	Display.brackets(self, card, accent, 16.0, 2.2)
-	label(Vector2(card.position.x, 214), "行动完成 · 主脑核心已摧毁！" if win else "机体过载 · 行动中止", 30, accent, card.size.x)
-	label(Vector2(card.position.x, 254), "%s   ·   %s" % [char_data.name, diff_data.name], 16, Display.DIM, card.size.x)
+	label(Vector2(card.position.x, 142), "行动完成 · 主脑核心已摧毁！" if win else "机体过载 · 行动中止", 28, accent, card.size.x)
+	label(Vector2(card.position.x, 174), "%s   ·   %s" % [char_data.name, diff_data.name], 15, Display.DIM, card.size.x)
+	var grade: String = String(debrief_report.get("grade", "A"))
+	Display.pill(self, Rect2(card.end.x - 118, 114, 88, 34), Color(Display.GOLD, 0.20), Display.GOLD)
+	label(Vector2(card.end.x - 118, 137), "评级 " + grade, 16, Display.GOLD, 88)
 	var stats := [
 		["抵达回合", "%d / %d" % [wave, MAX_WAVES]],
 		["总计击破", "%d 台" % kills],
-		["累计输出", "%.0f" % total_damage],
+		["输出 / DPS", "%.0f (%.1f/s)" % [total_damage, float(debrief_report.get("avg_dps", 0.0))]],
 		["战斗用时", "%.1f 秒" % run_time]
 	]
 	for i in 4:
-		var tile := Rect2(354 + i * 146, 294, 134, 86)
+		var tile := Rect2(278 + i * 184, 198, 172, 74)
 		Display.rounded_box(self, tile, Display.FIELD, Display.GRID, 8, 1.0)
-		label(Vector2(tile.position.x, tile.position.y + 30), stats[i][0], 13, Display.DIM, tile.size.x)
-		label(Vector2(tile.position.x, tile.position.y + 62), stats[i][1], 20, Display.TEXT, tile.size.x)
+		label(Vector2(tile.position.x, tile.position.y + 26), stats[i][0], 12, Display.DIM, tile.size.x)
+		label(Vector2(tile.position.x, tile.position.y + 54), stats[i][1], 16, Display.TEXT, tile.size.x)
+	# ECHO AI 战后复盘诊断卡片
+	var dbox := Rect2(278, 288, 724, 256)
+	Display.rounded_box(self, dbox, Color("0C1624"), Color(Display.IRIS, 0.55), 10, 1.3, true)
+	draw_circle(Vector2(298, 314), 4.2, Display.IRIS)
+	label(Vector2(310, 320), "ECHO AI 战后复盘与沙盒遥测报告", 15, Display.IRIS)
+	draw_line(Vector2(296, 334), Vector2(984, 334), Display.GRID, 1.0)
+	label(Vector2(298, 360), "输出构成：  " + String(debrief_report.get("breakdown", "")), 13, Display.CYAN)
+	label(Vector2(298, 386), "引擎遥测：  " + String(debrief_report.get("sandbox_line", "")), 13, Display.MINT)
+	draw_line(Vector2(296, 404), Vector2(984, 404), Display.GRID, 1.0)
+	label(Vector2(298, 428), "AI 战术改进建议：", 13, Display.GOLD)
+	var iy := 456
+	for ins in debrief_report.get("insights", []):
+		label(Vector2(304, iy), "• " + String(ins), 13, Display.TEXT)
+		iy += 32
 	var mp := get_global_mouse_position()
 	for i in 2:
 		var br := end_button(i)
 		var hov := br.has_point(mp)
 		var primary := (i == 0)
 		Display.rounded_box(self, br, (Display.MINT if hov else Color("17564E")) if primary else (Color("1C2D3F") if hov else Color("121E2B")), Display.MINT if primary else Display.BORDER, 8, 1.4)
-		label(Vector2(br.position.x, br.position.y + 32), "再来一局" if primary else "返回主界面", 16, Display.BASE if (primary and hov) else Display.TEXT, br.size.x)
+		label(Vector2(br.position.x, br.position.y + 30), "再来一局" if primary else "返回主界面", 16, Display.BASE if (primary and hov) else Display.TEXT, br.size.x)
 
 func draw_guide_bar(c: CanvasItem) -> void:
 	var msg := ""

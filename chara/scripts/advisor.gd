@@ -204,3 +204,57 @@ static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp
 		"custom": custom_name,
 		"snapshot": best_board.snapshot()
 	}
+
+# 战后 AI 复盘分析报告：统计本局输出结构、沙盒执行效率，并生成 2 条可执行的下局构筑建议。
+static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, diff_level: int) -> Dictionary:
+	var total_dmg: float = maxf(0.0, float(stats.get("total_damage", 0.0)))
+	var run_t: float = maxf(1.0, float(stats.get("run_time", 1.0)))
+	var avg_dps := total_dmg / run_t
+	var l_dmg: float = float(stats.get("laser_damage", 0.0))
+	var p_dmg: float = float(stats.get("proj_damage", 0.0))
+	var s_dmg: float = float(stats.get("skill_damage", 0.0))
+	var sum_src := maxf(1.0, l_dmg + p_dmg + s_dmg)
+	var l_pct := roundi(l_dmg / sum_src * 100.0)
+	var p_pct := roundi(p_dmg / sum_src * 100.0)
+	var s_pct := maxi(0, 100 - l_pct - p_pct)
+
+	var p: Dictionary = board.compile_plan()
+	var res_n: int = p.get("resonances", []).size()
+	var grade := "B"
+	if won:
+		if diff_level >= 4 or (diff_level >= 2 and avg_dps >= 32.0):
+			grade = "S+"
+		elif avg_dps >= 24.0 or res_n >= 2:
+			grade = "S"
+		else:
+			grade = "A"
+	elif wave >= 4:
+		grade = "A"
+
+	var insights: Array[String] = []
+	if not won and wave == 5:
+		insights.append("主脑核心二阶段弹幕密集：善用 Space 无敌冲刺穿弹，并用「分裂→索敌」或激光穿透绕柱稳打输出。")
+	elif not won:
+		insights.append("第 %d 回合失守：优先在整备页点击「一键应用参谋」，并注意绕到棱镜护卫背后避开 60% 减伤光盾。" % wave)
+	else:
+		insights.append("本局平均实战 DPS %.1f，成功突破 %d 档难度！下局可尝试更高难度或携带「双星超新星」冲击 S+。" % [avg_dps, diff_level])
+
+	if res_n == 0:
+		insights.append("电路尚未触发「回路共振」：调整芯片顺序（如先分裂后索敌、提速+爆炸）可额外获得 +22%~+48% 增伤。")
+	elif int(stats.get("skills_used", 0)) < 2:
+		insights.append("本局主动技使用偏少（%d 次）：战斗中多按 E / 右键释放角色专属技能，能显著拉高爆发与容错。" % int(stats.get("skills_used", 0)))
+	elif int(stats.get("condensed", 0)) > 0:
+		insights.append("触发过载合束 %d 次：超额分裂已自动浓缩为增伤并稳住帧率，实机模拟均值 %.2f ms/帧。" % [int(stats.get("condensed", 0)), float(stats.get("ema_ms", 0.0))])
+	else:
+		insights.append("已激活 %d 项回路共振，功耗利用 %d/%d W；可继续叠加同款模块（上限 3 枚）压榨极限伤害。" % [res_n, board.power(), board.limit()])
+
+	return {
+		"grade": grade,
+		"avg_dps": snappedf(avg_dps, 0.1),
+		"breakdown": "激光 %d%%  ·  实弹 %d%%  ·  主动技 %d%%  |  冲刺 %d 次 · 技能 %d 次" % [l_pct, p_pct, s_pct, int(stats.get("dashes_used", 0)), int(stats.get("skills_used", 0))],
+		"sandbox_line": "沙盒均值 %.2f ms/帧 · 峰值 %.2f ms · 峰值弹/光 %d/%d · 熔断 %d 次" % [
+			float(stats.get("ema_ms", 0.0)), float(stats.get("peak_ms", 0.0)),
+			int(stats.get("peak_shots", 0)), int(stats.get("peak_beams", 0)), int(stats.get("throttle_trips", 0))
+		],
+		"insights": insights
+	}

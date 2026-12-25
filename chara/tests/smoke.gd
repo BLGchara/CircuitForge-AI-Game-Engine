@@ -800,6 +800,9 @@ func test_campaign() -> void:
 	var ba_hp0: float = float(dash_arena.enemies[0].hp)
 	var sp0: Vector2 = dash_arena.pilot
 	check(dash_arena.trigger_skill() and dash_arena.pilot.x > sp0.x + 120.0 and float(dash_arena.enemies[0].hp) < ba_hp0 - 40.0, "绯刃主动技「绯红闪刃」无敌穿透重创敌机并位移")
+	# 第 4 波迭代验证：战后 ECHO AI 复盘报告生成与伤害源分类统计
+	dash_arena.build_debrief(true)
+	check(dash_arena.skill_damage > 40.0 and dash_arena.debrief_report.has("grade") and dash_arena.debrief_report.insights.size() >= 2, "战后 ECHO AI 复盘报告正确汇总输出构成与 2 条改进建议")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

@@ -116,7 +116,29 @@ class McpServerTest(unittest.TestCase):
         lines = [json.loads(line) for line in proc.stdout.strip().splitlines() if line.strip()]
         self.assertEqual([m["id"] for m in lines], [10, 11, 12])
         self.assertEqual(lines[1]["result"], {})
-        self.assertGreaterEqual(len(lines[2]["result"]["tools"]), 7)
+        self.assertGreaterEqual(len(lines[2]["result"]["tools"]), 8)
+
+    def test_universal_adapter_cross_project(self):
+        listed = mcp_server.call_tool("list_adapters", {})
+        self.assertFalse(listed["isError"])
+        ids = {a["adapter_id"] for a in listed["structuredContent"]["adapters"]}
+        self.assertEqual(ids, {"overload-circuit", "tower-defense-demo"})
+
+        # Second heterogeneous project (Tower Defense) through exact same MCP tool interface
+        td_schema = mcp_server.call_tool("get_engine_schema", {"adapter": "tower-defense-demo"})
+        self.assertFalse(td_schema["isError"])
+        self.assertIn("chain", td_schema["structuredContent"]["allowed_effects"])
+
+        bad_td = mcp_server.call_tool("validate_module_spec", {"adapter": "tower-defense-demo", "spec": {"name": "非法", "cost": 100, "damage": 20, "fire_rate": 1.0, "range": 150, "effects": [{"op": "eval_script"}]}})
+        self.assertFalse(bad_td["structuredContent"]["valid"])
+
+        td_opt = mcp_server.call_tool("optimize_loadout", {"adapter": "tower-defense-demo", "budget": 140})
+        self.assertFalse(td_opt["isError"])
+        self.assertGreater(td_opt["structuredContent"]["simulation"]["kills"], 0)
+        self.assertTrue(td_opt["structuredContent"]["simulation"]["budget"]["budget_ok"])
+
+        unknown_adapter = mcp_server.call_tool("get_engine_schema", {"adapter": "does-not-exist"})
+        self.assertTrue(unknown_adapter["isError"])
 
 
 if __name__ == "__main__":
