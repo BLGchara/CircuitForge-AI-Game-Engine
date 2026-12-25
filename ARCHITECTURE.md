@@ -98,7 +98,7 @@ flowchart TD
 | 过载合束能量守恒 | `扇射 (3路) + 3×分裂` 理论 `5.184×` | **实测 `5.184×`（误差 `0.0%`）** | ✅ 限流不亏伤害 |
 | MCP 实机试射延迟 | `simulate_module`（含冷启动 Godot 无头 + 10 组矩阵） | **`453.6 ms`**（第二适配器 `0.47 ms`） | ✅ 秒级闭环反馈 |
 | 沙盒安全攻防拦截 | 7 类越权注入 / 路径穿越 / 分支炸图 / 超长负载 | **`7 / 7（100.0%）`** | 🛡️ 全部拦截并审计 |
-| 自动化测试覆盖 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`278 + 207 + 8 + 7 + 4` 全部 0 失败** | ✅ 全绿门禁 |
+| 自动化测试覆盖 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`286 + 207 + 8 + 8 + 4` 全部 0 失败** | ✅ 全绿门禁 |
 
 ---
 
@@ -106,7 +106,7 @@ flowchart TD
 
 | JD 核心职责 | 本项目对应工程落地 |
 | --- | --- |
-| 1. 引擎与 AI 智能体通信模块开发与优化 | `CircuitForge/mcp_server.py`（标准 MCP JSON-RPC 2.0，8 Tools + 3 Resources）+ `forge.py`（本地 WebSocket 鉴权桥）+ `adapter.py`（双项目通用适配） |
+| 1. 引擎与 AI 智能体通信模块开发与优化 | `CircuitForge/mcp_server.py`（标准 MCP JSON-RPC 2.0，9 Tools 含 `diff_modules` A/B 对比 + 3 Resources）+ `forge.py`（本地 WebSocket 鉴权桥）+ `adapter.py`（双项目通用适配） |
 | 2. AI 原生游戏引擎沙盒搭建与资源隔离安全管控 | `sandbox.py` + `pattern.gd` 声明式白名单 + `Circuit.apply_transaction()` 原子回滚 + `sandbox_budget.gd` 性能预算与动态熔断 |
 | 3. AI 辅助游戏开发工具链（内容生成与逻辑修改） | Circuit Forge 交互式工作台（自然语言多轮澄清 → 声明式弹道生成 → 裸枪实时沙盒对照 → 一键试装与撤销）+ 游戏内 AI 战术参谋 & 战后复盘 |
 | 4. 技术方案设计与原型验证 | 完整 5 回合可玩 Godot 4.8 游戏 + 可复现压测套件 `benchmark_suite.py` + C++20 GDExtension 热路径核心原型 `native_proto/beam_kernel.hpp` |

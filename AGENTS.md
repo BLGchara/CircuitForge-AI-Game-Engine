@@ -27,11 +27,13 @@
 | `chara/scripts/sandbox_budget.gd` | 性能预算三档（节能/标准/高配）、实时帧耗时监控与动态熔断降级 HUD |
 | `chara/scripts/advisor.gd` | 游戏内波次感知 AI 战术参谋（敌群/Boss 弱点研判、方案推荐与事务快照） |
 | `chara/scripts/sfx.gd` | 零依赖程序化 PCM 科幻合成音效引擎（12 组波形 + 8 路复音池 + headless 安全） |
-| `chara/scripts/roster.gd` | 3 角色、5 难度正负面词条、3 科幻地图主题、3 选 1 奖励与 6 枚试制蓝图 |
-| `chara/scripts/arena.gd` | 5 回合 Roguelite 实战循环、分批跃迁刷怪、多弹幕 Boss 与整备改装界面 |
-| `chara/tests/smoke.gd` | 游戏本体、关卡、合束、事务沙盒与 AI 参谋无头回归测试 |
+| `chara/scripts/profile.gd` | 局外持久战绩档案（`user://overload_profile.json`）与 8 项战术成就系统 |
+| `chara/scripts/nl_forge.gd` + `forge_modal.gd` | 游戏内纯 GDScript 离线自然语言直造试制芯片解析器与靶场弹窗（`N`） |
+| `chara/scripts/roster.gd` | 3 位 2D 女性 Q 版机师与 5 款 2D 机甲敌机/Boss 精灵加载、5 难度、3 主题与 6 蓝图 |
+| `chara/scripts/arena.gd` | 5 回合 + 无尽过载（Wave 6+）实战循环、分批跃迁刷怪、精英/战区事件、主动技与 AI 复盘 |
+| `chara/tests/smoke.gd` | 游戏本体、关卡、无尽、成就、自然语言工坊、事务沙盒与 AI 参谋无头回归测试 |
 | `CircuitForge/forge.py` | 本机 WebSocket 服务、本地规则解析、多轮澄清逻辑、可选 Anthropic API 请求 |
-| `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（8 Tools + 3 Resources） |
+| `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（9 Tools + 3 Resources） |
 | `CircuitForge/adapter.py` | 可插拔 `EngineAdapter` 抽象层（`overload-circuit` + 第二验证项目 `tower-defense-demo`） |
 | `CircuitForge/mcp_runner.gd` | 无头 Godot 4.8 沙盒执行器，供 MCP Server 调用实机校验/试射/优化 |
 | `CircuitForge/sandbox.py` | 动态资源隔离、路径穿越防护、动作白名单预检与结构化审计日志 |

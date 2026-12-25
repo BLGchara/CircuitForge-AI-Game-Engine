@@ -100,6 +100,7 @@ func _ready() -> void:
 	var pbox := Panel.new()
 	pbox.position = Vector2(26, 192)
 	pbox.size = Vector2(756, 174)
+	pbox.clip_contents = true
 	pbox.add_theme_stylebox_override("panel", _box(Display.FIELD, Display.GRID, 8))
 	card.add_child(pbox)
 
@@ -149,7 +150,12 @@ func refresh_parse() -> void:
 	var res := NlForge.parse(input.text)
 	if res.ok:
 		parsed_spec = res.spec
-		preview_lbl.text = "编译结果：%s\n\n安全白名单 DSL：\n%s" % [String(res.summary), JSON.stringify(parsed_spec, "  ")]
+		var step_lines := PackedStringArray()
+		for si in parsed_spec.steps.size():
+			step_lines.append("  %d. %s" % [si + 1, JSON.stringify(parsed_spec.steps[si], "", false)])
+		preview_lbl.text = "编译结果：%s\n\n安全白名单 DSL（%dW · %d 步）：\n%s" % [
+			String(res.summary), int(parsed_spec.watts), parsed_spec.steps.size(), "\n".join(step_lines)
+		]
 		status_lbl.text = "✓ 已通过 pattern.gd 沙盒白名单校验，可安全装入当前弹道槽位（自动支持 Ctrl+Z 回滚）。"
 		status_lbl.add_theme_color_override("font_color", Display.MINT)
 		install_btn.disabled = false

@@ -21,11 +21,21 @@
 
 - **更新日期**：2026-12-25
 - **当前更新者**：Antigravity
-- **当前版本**：`v2.0`（6 波连续迭代全部完成：2D 二次元女性 Q 版机师实机精灵 + 程序化科幻音效 + 无敌冲刺 + 棱镜护卫/精英词条/战区事件 + 3 角色专属主动技 + 通用 MCP Adapter 跨项目验证 + 战后 AI 复盘 + 量化压测与 `ARCHITECTURE.md`）
+- **当前版本**：`v2.4`（10 波连续全景迭代完成：3 位 2D 二次元女性 Q 版机师 + 5 款 2D 科幻机甲敌机/Boss + 战斗飘字 + 无尽过载模式 Wave 6+ + 局外持久战绩与 8 项成就 + 游戏内离线自然语言试制工坊 + 标准 MCP 9 工具/双适配器 + 量化压测与 `ARCHITECTURE.md`）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
+- **第 10 波 · v2.4 全页面 GPU 视觉验收与最终抛光**：
+  - 抓取并逐张检查 5 款新 2D 机甲敌机/Boss 同屏激战、战绩与成就弹窗、无尽过载 3 按钮结算页与离线自然语言工坊实机截图；修复自然语言工坊 JSON 预览行数溢出问题（改为单步紧凑排版 + `clip_contents` 边界裁切）并复验零重叠。
+- **第 9 波 · 游戏内离线自然语言试制工坊 & MCP A/B 对比工具**（提交 `7959a51`）：
+  - `chara/scripts/nl_forge.gd` + `forge_modal.gd` + `lab.gd`：实现 100% 纯 GDScript 零外部依赖的中文自然语言→安全白名单 DSL 解析器与弹窗 UI（训练靶场按 `N` 或点 `✨ 试制工坊 N` 即开，内置 4 套模板、实时白名单校验与一键试装/回滚，解锁「试制工匠」成就）。
+  - `CircuitForge/mcp_server.py` + `test_mcp.py`：新增第 9 个 MCP 工具 **`diff_modules`**，跨 `overload-circuit`（Godot 4.8）与 `tower-defense-demo` 执行 A/B 模拟对比并输出伤害差值、百分比与胜者判定。
+- **第 8 波 · 无尽过载模式（Wave 6+）与局外持久战绩/成就系统**（提交 `6c4faea`）：
+  - `chara/scripts/profile.gd` + `arena.gd` + `game.gd`：通关第 5 回合后解锁金按钮「进入无尽过载 (6+) →」，无限递增波次且每 5 波再战强化主脑 Boss；新增本地持久化战绩档案（`user://overload_profile.json`）与 8 项战术成就，标题页右上角新增「🏆 战绩与成就」弹窗，结算页提示本局新解锁成就。
+- **第 7 波 · 5 款 2D 赛博机甲敌机与 Boss 精灵 + 战斗伤害/破盾飘字**（提交 `2b4c97a`）：
+  - `chara/assets/enemies/{scout,bastion,sniper,warden,boss}.png`：生成并精细抠图去白边 5 款与二次元主角画风高度一致的赛博机甲敌机与主脑核心 Boss 透明 RGBA 精灵，支持左右朝向自适应翻转、悬停呼吸、受击高亮与 Boss 二阶段过载脉冲环。
+  - `chara/scripts/arena.gd`：新增实战伤害飘字（普通/暴击/光盾减伤/`破盾!`/吸血回复，受 `MAX_POPUPS = 22` 预算保护）。
 - **第 6 波 · 全页面 GPU 视觉 QA 巡检与细节打磨**：
   - 逐张抓取并目视检查标题页、选人页、多波实战、主动技、设置弹窗、整备页、战后复盘与训练靶场 1280×720 实机 GPU 截图；修复无敌帧期间小人整帧闪烁消失的问题（改为高光半透明相移闪烁 + 青色相环），抬高带护盾精英敌机头顶标签间距消除贴边。
 - **第 5 波 · 量化压测套件、C++20 原型与架构文档**（提交 `7a81975`）：
@@ -83,10 +93,10 @@
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 关卡 + 2D精灵/音效/冲刺/主动技/精英/沙盒/AI复盘回归 | `chara/tests/smoke.gd` | `Checks: 278   Failures: 0` |
+| 游戏本体 + 关卡 + 精灵/无尽/成就/自然语言工坊/沙盒/AI复盘回归 | `chara/tests/smoke.gd` | `Checks: 286   Failures: 0` |
 | 工作台模块与 16+ 预设校验 | `CircuitForge/verify.gd` | `Module checks 207 / failures 0` |
 | Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
-| MCP 协议 + 双适配器 + 实机工具 + 沙盒攻防测试 | `CircuitForge/test_mcp.py` | `Ran 7 tests ... OK` |
+| MCP 协议 + 双适配器 + A/B 对比 + 沙盒攻防测试 | `CircuitForge/test_mcp.py` | `Ran 8 tests ... OK` |
 | 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
 | 极端多分裂 120 帧压力基准（`benchmark_suite.py`） | 激光 / 实体弹 3×分裂+索敌+融合+4掩体+8靶 | 激光均值 `2.746 ms/帧` · 实体弹 `1.056 ms/帧` · 合束误差 `0.0%` · 攻击拦截 `7/7 (100%)` |
 
