@@ -31,9 +31,12 @@
 | `chara/scripts/arena.gd` | 5 回合 Roguelite 实战循环、分批跃迁刷怪、多弹幕 Boss 与整备改装界面 |
 | `chara/tests/smoke.gd` | 游戏本体、关卡、合束、事务沙盒与 AI 参谋无头回归测试 |
 | `CircuitForge/forge.py` | 本机 WebSocket 服务、本地规则解析、多轮澄清逻辑、可选 Anthropic API 请求 |
-| `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（7 Tools + 3 Resources） |
+| `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（8 Tools + 3 Resources） |
+| `CircuitForge/adapter.py` | 可插拔 `EngineAdapter` 抽象层（`overload-circuit` + 第二验证项目 `tower-defense-demo`） |
 | `CircuitForge/mcp_runner.gd` | 无头 Godot 4.8 沙盒执行器，供 MCP Server 调用实机校验/试射/优化 |
 | `CircuitForge/sandbox.py` | 动态资源隔离、路径穿越防护、动作白名单预检与结构化审计日志 |
+| `CircuitForge/benchmark_suite.py` | 可复现 120 帧压测、能量守恒校验、MCP 延迟与安全攻防评测套件 |
+| `ARCHITECTURE.md` | 面向面试官的系统架构图、6 层安全沙盒说明与实测量化报告 |
 | `CircuitForge/main.gd` | 工作台主入口、表单/JSON 双向同步、防抖校验、试装与单枪撤销 |
 | `CircuitForge/bench.gd` | 场景树外 60 Hz 独立沙盒试射与 10 组组合矩阵报告 |
 | `CircuitForge/viewer.gd` | 裸枪实时交互试射沙盒、试制/裸枪对照、激光开关与模板直选 |

@@ -21,11 +21,24 @@
 
 - **更新日期**：2026-12-25
 - **当前更新者**：Antigravity
-- **当前版本**：`v1.4`（2D 二次元 Q 版女性机师实机精灵上线 + 5小时连续迭代第 1/6 波完成；含程序化音效、无敌冲刺、MCP 引擎通信层、沙盒预算熔断与 AI 战术参谋）
+- **当前版本**：`v2.0`（6 波连续迭代全部完成：2D 二次元女性 Q 版机师实机精灵 + 程序化科幻音效 + 无敌冲刺 + 棱镜护卫/精英词条/战区事件 + 3 角色专属主动技 + 通用 MCP Adapter 跨项目验证 + 战后 AI 复盘 + 量化压测与 `ARCHITECTURE.md`）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
+- **第 6 波 · 全页面 GPU 视觉 QA 巡检与细节打磨**：
+  - 逐张抓取并目视检查标题页、选人页、多波实战、主动技、设置弹窗、整备页、战后复盘与训练靶场 1280×720 实机 GPU 截图；修复无敌帧期间小人整帧闪烁消失的问题（改为高光半透明相移闪烁 + 青色相环），抬高带护盾精英敌机头顶标签间距消除贴边。
+- **第 5 波 · 量化压测套件、C++20 原型与架构文档**（提交 `7a81975`）：
+  - `CircuitForge/benchmark_suite.py` + `bench_runner.gd` + `BENCHMARK_REPORT.md`：一键复现 120 帧极限激光/弹幕压测、过载合束能量守恒误差校验（`0.0%`）、MCP 端到端延迟与 7 类安全攻防测试（`100%` 拦截）。
+  - `CircuitForge/native_proto/`：提供与 `beam.gd` 算法严格对齐的 C++20 零分配光学求交核心（`beam_kernel.hpp` + `bench_main.cpp`），预留 GDExtension 下沉路径。
+  - `ARCHITECTURE.md`：面向面试官的完整系统架构文档（含 Mermaid 架构图、6 层沙盒防御图、量化指标与 TapTap JD 逐条对照）。
+- **第 4 波 · 通用 MCP EngineAdapter 跨项目验证 & 战后 AI 复盘**（提交 `b7bf636`）：
+  - `CircuitForge/adapter.py` + `mcp_server.py` + `test_mcp.py`：抽象统一 `EngineAdapter` 接口，接入 `overload-circuit`（Godot 4.8）与第二异构项目 `tower-defense-demo`（60-Tick 塔防沙盒），新增 `list_adapters`（共 8 Tools + 3 Resources），验证同一套 MCP 工具链可跨项目复用。
+  - `chara/scripts/advisor.gd` + `arena.gd`：通关/失败结算页升级为 **ECHO AI 战后复盘与沙盒遥测报告**（评级 S+–B、激光/实弹/主动技伤害占比、平均帧耗时与合束统计、2 条个性化改进建议）。
+- **第 3 波 · 3 位角色专属主动技能（`E` / 右键）**（提交 `3ecfc51`）：
+  - 零式·霓虹「**相位过载**」（瞬满弹匣 + 4s 射速/移速爆发）、星织·棱镜「**全息折光塔**」（6.5s 自动追踪光束 + 穿过友弹 +35% 增伤）、绯刃·过载「**绯红闪刃**」（无敌穿透斩击 + 落点 6 向爆裂火花）；左下角新增专属技能冷却/激活 HUD 卡片，选人页同步展示技能详情。
+- **第 2 波 · 新敌人、精英词条、战区事件与战术遗物**（提交 `9219a9d`）：
+  - 新增第 4 种敌人「**棱镜护卫 / Warden**」（正面 120° 旋转定向光盾减伤 60%，鼓励绕后/偏折/分裂索敌）、3 种黄金精英词条（`急速` / `强盾` / `裂弹`，击破必掉补给）、波次动态战区事件（`过载充能圈 +25% 伤/速` / `纳米补给信标`），奖励池新增「纳米汲取核心」与「超导电容阵列」。
 - **2D 二次元女性 Q 版机师精灵与直立视角重制（应用户需求优先完成）**：
   - `chara/assets/chars/{vanguard,prism,striker}.png`：生成并精细抠图去白边（256×256 透明 RGBA PNG）的 3 位独立二游风格女性 Q 版机师精灵（零式·霓虹青双马尾步枪 / 星织·棱镜紫长发晶杖 / 绯刃·过载绯红高马尾双枪感速射枪）。
   - `chara/scripts/roster.gd` & `game.gd` & `arena.gd` & `lab.gd` & `CircuitForge/viewer.gd`：全面淘汰圆环/战机占位，升级为**直立 2D Q 版小人视角**——按瞄准左右自动水平翻转（永不倒立旋转）、待机呼吸与奔跑微弹跳/倾身、开火后坐力、脚底椭圆投影与柔和背光晕、冲刺使用真实 2D 小人透明幻影残影；选人页、整备页、实战、训练靶场与 Circuit Forge 沙盒全线同步，采用免 `.import` 直读缓存，双点 `Play.cmd` 即刻生效。
@@ -70,12 +83,12 @@
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 关卡 + 2D精灵/音效/冲刺/沙盒/AI参谋回归 | `chara/tests/smoke.gd` | `Checks: 267   Failures: 0` |
+| 游戏本体 + 关卡 + 2D精灵/音效/冲刺/主动技/精英/沙盒/AI复盘回归 | `chara/tests/smoke.gd` | `Checks: 278   Failures: 0` |
 | 工作台模块与 16+ 预设校验 | `CircuitForge/verify.gd` | `Module checks 207 / failures 0` |
 | Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
-| MCP 协议 + 实机工具 + 沙盒安全攻防测试 | `CircuitForge/test_mcp.py` | `Ran 6 tests ... OK` |
+| MCP 协议 + 双适配器 + 实机工具 + 沙盒攻防测试 | `CircuitForge/test_mcp.py` | `Ran 7 tests ... OK` |
 | 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
-| 极端多分裂 120 帧压力基准 | 激光 / 实体弹 3×分裂+索敌+融合+4掩体+8靶 | 激光均值 `5.90 ms/帧` · 实体弹均值 `0.335 ms/帧` |
+| 极端多分裂 120 帧压力基准（`benchmark_suite.py`） | 激光 / 实体弹 3×分裂+索敌+融合+4掩体+8靶 | 激光均值 `2.746 ms/帧` · 实体弹 `1.056 ms/帧` · 合束误差 `0.0%` · 攻击拦截 `7/7 (100%)` |
 
 ## 4. 下一阶段可选进阶方向（简历冲刺 / 面试加分）
 

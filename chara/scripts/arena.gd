@@ -1933,7 +1933,8 @@ func draw_enemy_unit(e: Dictionary) -> void:
 			draw_rect(Rect2(bar.position.x, bar.position.y - 4.5, bw * sr, 3.0), Display.CYAN)
 		if elite_tag != "":
 			var etxt: String = String({"swift": "精英·急速", "shielded": "精英·强盾", "splitter": "精英·裂弹"}.get(elite_tag, "精英"))
-			label(Vector2(p.x - 36, bar.position.y - 7), etxt, 10, Display.GOLD, 72)
+			var ey_off := 12.0 if float(e.get("shield_max", 0.0)) > 0.0 else 7.0
+			label(Vector2(p.x - 36, bar.position.y - ey_off), etxt, 10, Display.GOLD, 72)
 
 func draw_combat_hud() -> void:
 	# 干净的极简战斗顶栏（无武器电路面板）
@@ -2402,9 +2403,13 @@ func _draw() -> void:
 	for gh in dash_ghosts:
 		var ga := clampf(float(gh.life) / maxf(0.01, float(gh.max_life)), 0.0, 1.0)
 		Roster.draw_character(self, char_data, gh.p, float(gh.angle), plan.laser, elapsed, 0.96, 0.0, false, Color(char_data.accent, ga * 0.45), false)
-	# 玩家 2D 机师小人与冲刺充能条、准星
-	if invuln <= 0.0 or int(elapsed * 20.0) % 2 == 0:
-		Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown, pilot_moving)
+	# 玩家 2D 机师小人（无敌帧改为高光半透明相移闪烁而非完全消失，保证观感清晰）
+	var inv_tint := Color.WHITE
+	if invuln > 0.0:
+		if int(elapsed * 20.0) % 2 == 1:
+			inv_tint = Color(0.85, 0.96, 1.0, 0.58)
+		draw_arc(pilot, 30.0, 0, TAU, 24, Color(Display.CYAN, 0.42), 1.6, true)
+	Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown, pilot_moving, inv_tint)
 	if dash_cd > 0.0:
 		var prog := 1.0 - clampf(dash_cd / dash_cooldown_max(), 0.0, 1.0)
 		var bar_r := Rect2(pilot.x - 18.0, pilot.y + 30.0, 36.0, 3.5)
