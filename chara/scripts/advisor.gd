@@ -20,7 +20,7 @@ static func wave_profile(next_wave: int) -> Dictionary:
 			"kind": "heavy",
 			"title": "第 %d 回合 · 狙击重盾混编" % next_wave,
 			"threat": "狙击棱镜预警 + 重盾子母弹 + 多掩体地形",
-			"strategy": "建议「先分裂再索敌」自动分靶绕柱，或装配爆炸/激光穿透快速拆掉狙击与重盾。"
+			"strategy": "建议「分裂 + 索敌」自动分靶绕柱，或装配爆炸/激光穿透快速拆掉狙击与重盾。"
 		}
 	if next_wave == 2:
 		return {
@@ -44,7 +44,7 @@ static func score_for_wave(board: Circuit, profile_kind: String, hp_ratio: float
 		return base
 	var p: Dictionary = board.compile_plan()
 	var mult := 1.0
-	var has_seek := false
+	var has_seek := int(p.get("seek", 0)) > 0
 	var has_split := false
 	for st in p.steps:
 		if st is Dictionary:
@@ -247,14 +247,14 @@ static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, dif
 
 	var insights: Array[String] = []
 	if not won and wave == 5:
-		insights.append("主脑核心二阶段弹幕密集：善用 Space 无敌冲刺穿弹，并用「分裂→索敌」或激光穿透绕柱稳打输出。")
+		insights.append("主脑核心二阶段弹幕密集：善用 Space 无敌冲刺穿弹，并用「分裂 + 索敌」或激光穿透绕柱稳打输出。")
 	elif not won:
 		insights.append("第 %d 回合失守：优先在整备页点击「一键应用参谋」，并注意绕到棱镜护卫背后避开 60% 减伤光盾。" % wave)
 	else:
 		insights.append("本局平均实战 DPS %.1f，成功突破 %d 档难度！下局可尝试更高难度或携带「双星超新星」冲击 S+。" % [avg_dps, diff_level])
 
 	if res_n == 0:
-		insights.append("电路尚未触发「回路共振」：调整芯片顺序（如先分裂后索敌、提速+爆炸）可额外获得 +22%~+48% 增伤。")
+		insights.append("电路尚未触发「回路共振」：搭配共生模块（如分裂+索敌、提速+爆炸）可额外获得 +22%~+48% 增伤。")
 	elif int(stats.get("skills_used", 0)) < 2:
 		insights.append("本局主动技使用偏少（%d 次）：战斗中多按 E / 右键释放角色专属技能，能显著拉高爆发与容错。" % int(stats.get("skills_used", 0)))
 	elif int(stats.get("condensed", 0)) > 0:

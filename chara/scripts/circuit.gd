@@ -164,11 +164,11 @@ const HELP := {
 	"并排":"[T2] 出膛变为 3 支平行弹（总伤 +20%），适合近距叠加触发。",
 	"收束":"[T1] 将前面已生成的夹角和横距减半，提高全弹命中率。",
 	"加速":"[T1] 速度 ×1.5，升级后 ×2。配合重弹/爆炸激活「动能过载」。",
-	"偏折":"[T1] 弹道顺时针转 20°，可绕开前排掩体与盾牌。",
+	"偏折":"[T1] 弹道顺时针转 20°，可绕开前排掩体与盾牌（与索敌共存时以索敌优先）。",
 	"重弹":"[T1] 伤害 +3（+20%），速度 ×0.8，额外扣 30 px 射程。",
 	"延时":"[T1] 出膛即生效。寿命 +0.5 秒，控距延后触发后续形变。",
 	"减速":"[T2] 速度 ×0.7。激光只缩短芯片之后的部分。",
-	"索敌":"[T2] 自动优先锁定场上道具（充能球/晶簇）与最近敌机。放在分裂后激活「聚焦裂变」共振！",
+	"索敌":"[T2·属性] 常驻自动索敌（不占时序且逻辑优先级高于偏折），优先锁定场上道具与最近敌机，升级后全程紧追！",
 	"反弹":"[T2] 遇掩体或战场边缘弹射 1 次（Ⅱ级 2 次），每次弹射增伤 +15%！",
 	"穿甲":"[T2] 额外穿透 +1 目标（Ⅱ级 +2），且无视 50% 护盾减伤！",
 	"爆炸":"[T3] 命中在 92 px 内溅射范围伤害，多枚/分裂叠炸极强。",
@@ -481,6 +481,7 @@ func compile_plan() -> Dictionary:
 	var timing := {}
 	var life := LIFETIME
 	var armed := false
+	var seek := 0
 	var laser := innate_laser
 	var blast := 0
 	var ricochet := 0
@@ -528,12 +529,13 @@ func compile_plan() -> Dictionary:
 						_: steps.append(action.duplicate())
 			"延时": life += EXTEND
 			"命散": armed = true
+			"索敌": seek = maxi(seek, 2 if (upgraded(false,slot) or laser) else 1)
 			"爆炸": blast += 1
 			"反弹": ricochet += 2 if upgraded(false,slot) else 1
 			"穿甲": armor_pierce += 2 if upgraded(false,slot) else 1
 			"链雷": chain_lightning += 2 if upgraded(false,slot) else 1
 			_:
-				var boosted_step: bool = upgraded(false,slot) or (laser and grid[slot]=="索敌")
+				var boosted_step: bool = upgraded(false,slot)
 				steps.append(grid[slot]+("Ⅱ" if boosted_step else ""))
 				timing[slot] = steps.size()
 		slot = next_slot(slot)
@@ -595,9 +597,9 @@ func compile_plan() -> Dictionary:
 			split_product = mini(999, split_product * 3)
 	var max_branches: int = rays.size() * (2 if tone == "dual" else 1) * split_product
 	var condensed: bool = (split_count > 2 or max_branches > (24 if laser else 48))
-	var resonances := detect_resonances(steps, laser, blast, armed, ricochet, armor_pierce, chain_lightning)
+	var resonances := detect_resonances(steps, laser, blast, armed, ricochet, armor_pierce, chain_lightning, seek)
 	var crit_chance := 0.25 if gun.has("暴击") else 0.0
-	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"ricochet":ricochet,"armor_pierce":armor_pierce,"chain_lightning":chain_lightning,"crit_chance":crit_chance,"stages":stages,"base_reach":base_reach,
+	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"ricochet":ricochet,"armor_pierce":armor_pierce,"chain_lightning":chain_lightning,"crit_chance":crit_chance,"seek":seek,"stages":stages,"base_reach":base_reach,
 		"resonances":resonances,"ray_scale":ray_scale,"focused":gun.has("收束"),
 		"max_branches":max_branches,"split_depth":split_count,"condensed":condensed,
 		"charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":rays, "path":path, "steps":steps, "timing":timing,
@@ -609,7 +611,7 @@ func compile_plan() -> Dictionary:
 		"idle":grid.size()-grid.count("")-path.size()}
 
 const RESONANCE_RECIPES := [
-	{"id": "cascade", "name": "聚焦裂变", "bonus": "伤害 +28%", "color": Color("4FEAC8"), "recipe": "弹道板：先装「分裂」→ 再装「索敌」（顺序敏感）", "tip": "分裂出的 3 支子弹全部自动锁敌，单点与清杂皆顶级"},
+	{"id": "cascade", "name": "聚焦裂变", "bonus": "伤害 +28%", "color": Color("4FEAC8"), "recipe": "弹道板：「分裂」 + 「索敌」（常驻属性，任意顺序生效）", "tip": "分裂出的 3 支子弹/光束全部自动锁敌，单点与清杂皆顶级"},
 	{"id": "prism", "name": "超导光棱", "bonus": "蓄能 -25% · 伤害 +24%", "color": Color("5DEAFF"), "recipe": "星织专属激光 + 「分裂 / 穿透 / 反弹」任一", "tip": "星织·棱镜专属羁绊，满蓄速度与穿刺输出质变"},
 	{"id": "kinetic", "name": "动能过载", "bonus": "爆炸范围 +35% · 伤害 +25%", "color": Color("FFC262"), "recipe": "「加速 / 高速」 + 「重弹 / 爆炸 / 穿甲」任一", "tip": "开局自带基础模块即可轻松凑出的前期最强羁绊"},
 	{"id": "barrage", "name": "连环弹幕", "bonus": "换弹 -25% · 伤害 +22%", "color": Color("B38CFF"), "recipe": "「速射 / 扇射 / 并排」 + 「命散 / 暴击 / 收束 / 首击 / 尾弹」任一", "tip": "整枪配件联动羁绊，大幅缩短换弹空窗并拉高爆发"},
@@ -624,26 +626,23 @@ func resonance_progress() -> Array:
 	for r in p.get("resonances", []):
 		active_ids[String(r.id)] = true
 	var has_split := false
-	var has_seek := false
+	var has_seek := int(p.get("seek", 0)) > 0
 	var has_speed := gun.has("高速")
 	var has_heavy := false
-	var split_idx := -1
-	var seek_idx := -1
 	for i in p.steps.size():
 		var s = p.steps[i]
 		if s is Dictionary:
 			if s.op == "split":
 				has_split = true
-				if split_idx < 0: split_idx = i
 			elif s.op == "speed" and float(s.factor) > 1.0:
 				has_speed = true
+			elif s.op == "seek":
+				has_seek = true
 		else:
 			if s in ["分裂", "分裂Ⅱ"]:
 				has_split = true
-				if split_idx < 0: split_idx = i
 			elif s in ["索敌", "索敌Ⅱ"]:
 				has_seek = true
-				if seek_idx < 0: seek_idx = i
 			elif s in ["加速", "加速Ⅱ"]:
 				has_speed = true
 			elif s == "重弹":
@@ -664,17 +663,14 @@ func resonance_progress() -> Array:
 		if not is_act:
 			match rid:
 				"cascade":
-					if has_split and has_seek and seek_idx <= split_idx:
-						almost = true
-						need_txt = "顺序反了！请把「分裂」放在「索敌」前面"
-					elif has_split:
+					if has_split:
 						almost = true
 						need_txt = "差「索敌」" + ("（库存有！）" if available("索敌") > 0 else "（待获取）")
 					elif has_seek:
 						almost = true
-						need_txt = "差「分裂」放在索敌前面" + ("（库存有！）" if available("分裂") > 0 else "（待获取）")
+						need_txt = "差「分裂」" + ("（库存有！）" if available("分裂") > 0 else "（待获取）")
 					else:
-						need_txt = "先装「分裂」再装「索敌」"
+						need_txt = "装「分裂」+「索敌」即可激活"
 				"prism":
 					if not innate_laser:
 						need_txt = "仅「星织 · 棱镜」专属激光可用"
@@ -729,33 +725,34 @@ func resonance_progress() -> Array:
 	return out
 
 # 7 组强调「芯片顺序与内外层协同」的回路共振：单件约 +20%，多模块组合触发共振后强力超标！
-func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool, ricochet := 0, armor_pierce := 0, chain_lightning := 0) -> Array:
+func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool, ricochet := 0, armor_pierce := 0, chain_lightning := 0, seek := 0) -> Array:
 	var list := []
-	var split_idx := -1
-	var seek_idx := -1
+	var has_split := false
+	var has_seek := seek > 0
 	var has_speed := gun.has("高速")
 	var has_heavy := false
 	for i in steps.size():
 		var s = steps[i]
 		if s is Dictionary:
-			if s.op == "split" and split_idx < 0: split_idx = i
+			if s.op == "split": has_split = true
 			elif s.op == "speed" and float(s.factor) > 1.0: has_speed = true
+			elif s.op == "seek": has_seek = true
 		else:
-			if s in ["分裂", "分裂Ⅱ"] and split_idx < 0: split_idx = i
-			elif s in ["索敌", "索敌Ⅱ"] and seek_idx < 0: seek_idx = i
+			if s in ["分裂", "分裂Ⅱ"]: has_split = true
+			elif s in ["索敌", "索敌Ⅱ"]: has_seek = true
 			elif s in ["加速", "加速Ⅱ"]: has_speed = true
 			elif s == "重弹": has_heavy = true
-	if split_idx >= 0 and seek_idx > split_idx:
-		list.append({"id":"cascade","name":"聚焦裂变","short":"先分裂后索敌 · 伤+28%","color":Color("4FEAC8"),"dmg_bonus":0.28})
-	if laser and (split_idx >= 0 or gun.has("穿透") or ricochet > 0):
+	if has_split and has_seek:
+		list.append({"id":"cascade","name":"聚焦裂变","short":"分裂+索敌 · 全支路锁敌 伤+28%","color":Color("4FEAC8"),"dmg_bonus":0.28})
+	if laser and (has_split or gun.has("穿透") or ricochet > 0):
 		list.append({"id":"prism","name":"超导光棱","short":"专属激光+分裂/穿透/反弹 · 蓄能-25% 伤+24%","color":Color("5DEAFF"),"dmg_bonus":0.24,"charge_mult":0.75})
 	if has_speed and (has_heavy or blast > 0 or armor_pierce > 0):
 		list.append({"id":"kinetic","name":"动能过载","short":"提速+重弹/爆炸/穿甲 · 范围+35% 伤+25%","color":Color("FFC262"),"dmg_bonus":0.25,"blast_mult":1.35})
 	if (gun.has("速射") or gun.has("扇射") or gun.has("并排")) and (armed or gun.has("首击") or gun.has("尾弹") or gun.has("收束") or gun.has("暴击")):
 		list.append({"id":"barrage","name":"连环弹幕","short":"多发/速射+协同 · 换弹-25% 伤+22%","color":Color("B38CFF"),"dmg_bonus":0.22,"reload_mult":0.75})
-	if ricochet > 0 and seek_idx >= 0:
+	if ricochet > 0 and has_seek:
 		list.append({"id":"ricochet_hunt","name":"跳弹追猎","short":"反弹+索敌 · 弹射锁敌 伤+24%","color":Color("65AEFF"),"dmg_bonus":0.24})
-	if chain_lightning > 0 and (split_idx >= 0 or blast > 0):
+	if chain_lightning > 0 and (has_split or blast > 0):
 		list.append({"id":"storm_arc","name":"雷暴链裂","short":"链雷+分裂/爆炸 · 电弧过载 伤+26%","color":Color("7CF4FF"),"dmg_bonus":0.26})
 	if list.size() >= 2:
 		list.append({"id":"overdrive","name":"多重共鸣","short":"双共振叠加 · 额外伤+20%","color":Color("FF7184"),"dmg_bonus":0.20})
@@ -872,10 +869,11 @@ func evaluate_build_score(goal := "burst") -> float:
 	var rays: float = float(p.rays.size() * (2 if p.tone == "dual" else 1))
 	var split_mult := 1.0
 	var heavy_bonus := 0.0
-	var seek_bonus := 1.0
+	var p_seek: int = int(p.get("seek", 0))
+	var seek_bonus := 1.24 if p_seek >= 2 else (1.14 if p_seek == 1 else 1.0)
 	var speed_bonus := 1.0
-	var has_seek := false
-	var seek_count := 0
+	var has_seek := p_seek > 0
+	var seek_count := grid.count("索敌")
 	var turn_count := 0
 	var slow_count := 0
 	for step in p.steps:
@@ -885,6 +883,7 @@ func evaluate_build_score(goal := "burst") -> float:
 			elif step.op == "speed" and float(step.factor) > 1.0:
 				speed_bonus += 0.08
 			elif step.op == "seek":
+				seek_bonus = maxf(seek_bonus, 1.24)
 				has_seek = true
 				seek_count += 1
 		else:
@@ -904,7 +903,7 @@ func evaluate_build_score(goal := "burst") -> float:
 				"加速Ⅱ": speed_bonus += 0.11
 				"偏折": turn_count += 1
 				"减速": slow_count += 1
-	# 严厉惩罚冗余无效堆叠（连续放多枚索敌/命散/偏折/减速浪费电量和时序）
+	# 严厉惩罚冗余无效堆叠（连续放多枚索敌/命散/偏折/减速，或将已被索敌覆盖的偏折与索敌同装）
 	var waste_pen := 1.0
 	if seek_count > 1:
 		waste_pen *= pow(0.68, float(seek_count - 1))
@@ -913,6 +912,8 @@ func evaluate_build_score(goal := "burst") -> float:
 		waste_pen *= pow(0.68, float(armed_cnt - 1))
 	if turn_count > 1:
 		waste_pen *= pow(0.80, float(turn_count - 1))
+	if has_seek and turn_count > 0:
+		waste_pen *= pow(0.88, float(turn_count))
 	if slow_count > 0:
 		waste_pen *= pow(0.86, float(slow_count))
 	var blast_mult: float = 1.0 + 0.24 * float(p.blast)

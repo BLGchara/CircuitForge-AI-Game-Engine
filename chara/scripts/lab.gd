@@ -662,14 +662,18 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
 	if shots.size() >= shot_cap:
 		return
-	shots.append({"p":origin,"v":velocity,"steps":spec.get("steps",[]),"index":0,
+	var sk_lv: int = int(spec.get("seek", 0))
+	var shot_d := {"p":origin,"v":velocity,"steps":spec.get("steps",[]),"index":0,
 		"tone":spec.get("tone",""),"pair":spec.get("pair",0),"rule":spec.get("rule",{}),
 		"gun_id":spec.get("model",-1),"module_id":spec.get("module_id",""),"bounces":0,
 		"base_range":spec.get("reach",spec.get("distance",400.0)),"hit_wait":{},
 		"star":spec.get("star",false),"orbit":spec.get("orbit",{}),"shard":spec.get("shard",false),
-		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"armed":spec.get("armed",false),"blast":spec.get("blast",0),
+		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"armed":spec.get("armed",false),"blast":spec.get("blast",0),"seek":sk_lv,
 		"life":spec.get("life",Circuit.LIFETIME),"remaining":spec.get("distance",Circuit.SPEED*Circuit.LIFETIME),
-		"trail":[],"effect":0.0,"pierce":spec.get("pierce",0),"seen":[],"tracking":false,"split_depth":0})
+		"trail":[],"effect":0.0,"pierce":spec.get("pierce",0),"seen":[],"tracking":sk_lv >= 2,"split_depth":0}
+	if sk_lv >= 1:
+		retarget(shot_d)
+	shots.append(shot_d)
 
 func split_shot(b: Dictionary, angles: Array=[0.0,-0.25,0.25]) -> void:
 	# 性能与玩法双控：超过 2 层分裂深度或同屏子弹预算时，触发「过载合束」——
@@ -723,11 +727,16 @@ func process_chip(b: Dictionary) -> void:
 			if chip=="索敌Ⅱ":
 				b.tracking = true
 			retarget(b)
-		"偏折": b.v = b.v.rotated(deg_to_rad(20))
+		"偏折":
+			# 索敌逻辑优先级高于偏折：开启索敌且存在有效目标时不被偏折打偏
+			if (int(b.get("seek", 0)) > 0 or b.tracking) and has_homing_target(b):
+				retarget(b)
+			else:
+				b.v = b.v.rotated(deg_to_rad(20))
 
-func retarget(b: Dictionary) -> void:
+func _homing_dir(b: Dictionary) -> Vector2:
 	var best := INF
-	var heading: Vector2 = b.v.normalized()
+	var heading := Vector2.ZERO
 	for j in targets.size():
 		if hp[j]<=0 or j in b.seen:
 			continue
@@ -735,7 +744,23 @@ func retarget(b: Dictionary) -> void:
 		if dist<best and dist>0.01:
 			best = dist
 			heading = b.p.direction_to(targets[j])
-	b.v = heading*b.v.length()
+	return heading
+
+func has_homing_target(b: Dictionary) -> bool:
+	return not _homing_dir(b).is_zero_approx()
+
+func retarget(b: Dictionary) -> void:
+	var heading := _homing_dir(b)
+	if not heading.is_zero_approx():
+		b.v = heading*b.v.length()
+
+func steer_toward_target(b: Dictionary, dt: float, turn_rate := 3.8) -> void:
+	var heading := _homing_dir(b)
+	if heading.is_zero_approx() or b.v.length_squared() < 0.01:
+		return
+	var cur: Vector2 = Vector2(b.v).normalized()
+	var diff: float = cur.angle_to(heading)
+	b.v = cur.rotated(clampf(diff, -turn_rate * dt, turn_rate * dt)) * Vector2(b.v).length()
 
 func apply_damage(j: int, damage: float) -> void:
 	if hp[j]<=0:
@@ -848,6 +873,8 @@ func advance_shots(dt: float) -> void:
 			continue
 		if b.tracking:
 			retarget(b)
+		elif int(b.get("seek", 0)) >= 1:
+			steer_toward_target(b, dt, 3.8)
 		var speed: float = b.v.length()
 		var step := minf(dt,minf(b.life,b.remaining/speed))
 		b.p += b.v * step

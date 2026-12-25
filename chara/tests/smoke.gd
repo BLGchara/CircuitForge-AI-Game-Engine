@@ -67,7 +67,7 @@ func test_board() -> void:
 	check(not board.equip(true,0,"偏折") and not board.equip(false,4,"扇射"),"层间隔离")
 	check(not board.equip(false,7,"加速"),"不能重复装备")
 	check(board.equip(false,7,"命散") and board.rotate_slot(7),"命散允许转向")
-	check(board.compile_plan().steps==["分裂","加速","索敌"] and board.compile_plan().armed,"顺序")
+	check(board.compile_plan().steps==["分裂","加速"] and board.compile_plan().armed and int(board.compile_plan().seek)==1,"顺序与属性分离")
 	board.rotate_slot(1)
 	check(board.compile_plan().steps==["分裂"] and board.compile_plan().idle==3,"跳过离线片段")
 	board.rotate_slot(1)
@@ -107,7 +107,7 @@ func test_flight() -> void:
 	for shot in lab.shots:
 		check(is_equal_approx(shot.v.length(),300) and shot.index==2,"分裂继承下游加速")
 	frames(12)
-	check(lab.shots.size()==3 and lab.shots[1].index==3,"索敌只触发一次")
+	check(lab.shots.size()==3 and lab.shots[1].index==2 and int(lab.shots[1].seek)==1,"常驻索敌不占时序步")
 	frames(54)
 	check(lab.hits==3,"默认三发命中")
 	fresh()
@@ -164,8 +164,8 @@ func test_attributes() -> void:
 	lab.board.equip(false,2,"延时")
 	lab.board.equip(false,7,"命散")
 	lab.modify("play")
-	check(lab.plan.armed and lab.plan.life==2.5 and lab.plan.steps==["分裂","索敌"],"出膛属性不占时序")
-	check(lab.plan.timing[7]==0 and lab.plan.timing[3]==2,"时序与面板一致")
+	check(lab.plan.armed and int(lab.plan.seek)==1 and lab.plan.life==2.5 and lab.plan.steps==["分裂"],"出膛常驻属性（含索敌/延时/命散）不占时序")
+	check(lab.plan.timing[7]==0 and lab.plan.timing[3]==0 and lab.plan.timing[1]==1,"时序与面板一致")
 	lab.fire()
 	frames(12)
 	check(lab.shots.size()==3,"第 12 帧分裂")
@@ -355,10 +355,8 @@ func test_beam() -> void:
 	lab.board.equip(false,1,"索敌")
 	lab.modify("play")
 	lab.targets[0] = Vector2(430,285)
-	hold_beam(7)
-	check(lab.hp[0]==75 and lab.beam.paths.size()==1,"到达索敌节点前保持直线")
 	hold_beam(65)
-	check(lab.plan.steps==["索敌Ⅱ"] and lab.hp[0]<75 and lab.beam.paths[-1].points.size()>5,"经过索敌节点后沿光路快速扫射锁定")
+	check(int(lab.plan.seek)==2 and lab.plan.steps.is_empty() and lab.plan.timing[1]==0 and lab.hp[0]<75 and lab.beam.paths[-1].points.size()>5,"常驻属性索敌激光出膛即平滑扫射锁定目标")
 	lab.targets[1] = Vector2(356,412)
 	var before_tip: Vector2 = lab.beam.paths[-1].points[-1]
 	hold_beam(1)
@@ -471,7 +469,7 @@ func test_tracking() -> void:
 	fresh()
 	var panel = lab.get_node("CircuitPanel")
 	lab.shortcut("upgrade",panel.cell(3))
-	check(lab.plan.steps[2]=="索敌Ⅱ" and lab.board.power()==11,"升级索敌")
+	check(int(lab.plan.seek)==2 and lab.plan.timing[3]==0 and lab.board.power()==11,"升级常驻索敌为索敌Ⅱ")
 	lab.shortcut("upgrade",panel.cell(2))
 	check(lab.plan.steps[1]=="加速Ⅱ" and lab.plan.reach==720 and lab.board.power()==12,"升级加速")
 	lab.shortcut("remove",panel.cell(2))
@@ -560,7 +558,7 @@ func test_campaign() -> void:
 		bp_specs.append(bp.spec)
 	var exp_res: Dictionary = exp_board.predict_best(bp_specs)
 	check(exp_res.custom != "" and exp_board.grid.has(Circuit.CUSTOM),"AI 智能预测能够主动推荐并装配实验性试制模块")
-	# 测试回路共振（顺序敏感性：先分裂后索敌触发聚焦裂变，反过来不触发）
+	# 测试回路共振（索敌为常驻属性后，分裂+索敌任意连通顺序均触发聚焦裂变）
 	var r1 = Circuit.new()
 	r1.grid.fill(""); r1.grid[0] = "枪械"
 	r1.equip(false, 1, "分裂"); r1.equip(false, 2, "索敌")
@@ -569,7 +567,7 @@ func test_campaign() -> void:
 	r2.grid.fill(""); r2.grid[0] = "枪械"
 	r2.equip(false, 1, "索敌"); r2.equip(false, 2, "分裂")
 	var rev_cascade: bool = r2.compile_plan().resonances.any(func(x): return x.id == "cascade")
-	check(has_cascade and not rev_cascade,"回路共振具备顺序深度（先分裂后索敌生效）")
+	check(has_cascade and rev_cascade,"索敌改为常驻属性后，分裂与索敌任意顺序连通均激活「聚焦裂变」")
 	# 测试空槽自动续接（减少手动旋转）
 	var ac = Circuit.new()
 	ac.grid.fill(""); ac.grid[0] = "枪械"; ac.dirs = Circuit.INITIAL.duplicate()
@@ -1256,7 +1254,7 @@ func test_campaign() -> void:
 	prog_b.clear_layer(false)
 	prog_b.equip(false, 1, "索敌"); prog_b.equip(false, 2, "分裂")
 	var pr_rev: Array = prog_b.resonance_progress()
-	check(bool(pr_rev[0].almost) and String(pr_rev[0].need).contains("顺序反了"), "装反「索敌→分裂」时羁绊图鉴直接点出顺序反转原因")
+	check(bool(pr_rev[0].active),"常驻属性索敌放前面同样直接激活「聚焦裂变」")
 	dash_arena.enter_intermission()
 	var key_h := InputEventKey.new()
 	key_h.keycode = KEY_H
@@ -1434,6 +1432,44 @@ func test_campaign() -> void:
 	dash_arena.pylons = [{"p": Vector2(280, 360), "life": 5.0, "max_life": 5.0, "fire_cd": 0.05}]
 	dash_arena.advance_pylons(0.10)
 	check(float(dash_arena.props[0].hp) < cry_hp0 and is_equal_approx(float(dash_arena.enemies[0].hp), boss_p_hp0), "星织全息折光塔同样优先锁定场上战术道具而非近处敌机")
+	# 第 29 波验证（v4.2）：索敌常驻属性化 + 索敌逻辑优先级大于偏折（实弹与激光同验）
+	# 1) 实弹：同装「偏折 + 索敌」面对上方目标时，经过偏折节点不被顺时针打偏，依然锁向目标
+	dash_arena.setup_run(0, 1, 2045)
+	dash_arena.board.owned["偏折"] = 1; dash_arena.board.owned["索敌"] = 1
+	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "偏折"); dash_arena.board.equip(false, 2, "索敌")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	check(int(dash_arena.plan.seek) == 1 and dash_arena.plan.timing[2] == 0 and dash_arena.plan.steps == ["偏折"], "实弹「索敌」为常驻属性（timing==0）且不占用偏折等时序步")
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear(); dash_arena.props.clear()
+	dash_arena.pilot = Vector2(200, 360); dash_arena.aim = Vector2.RIGHT
+	dash_arena.enemies = [dash_arena.make_enemy("boss", Vector2(460, 260))]
+	var eb_hp0: float = float(dash_arena.enemies[0].hp)
+	dash_arena.fire()
+	for _pf in 90:
+		dash_arena.advance_shots(1.0 / 60.0)
+	check(float(dash_arena.enemies[0].hp) < eb_hp0, "实弹同装偏折与索敌时，索敌逻辑大于偏折，精准命中上方敌机不被偏折打偏")
+	# 2) 无目标空场时，偏折仍照常顺时针偏转（v.y > 0）
+	dash_arena.enemies.clear(); dash_arena.shots.clear()
+	dash_arena.cooldown = 0.0
+	dash_arena.fire()
+	for _ef2 in 16:
+		dash_arena.advance_shots(1.0 / 60.0)
+	check(not dash_arena.shots.is_empty() and dash_arena.shots[0].v.y > 10.0, "场上无任何索敌目标时，偏折仍按 +20° 正常生效")
+	# 3) 激光：同装「偏折 + 索敌」面对上方目标，索敌压过偏折平滑锁定并命中上方目标
+	dash_arena.setup_run(1, 1, 2046)
+	dash_arena.board.owned["偏折"] = 1; dash_arena.board.owned["索敌"] = 1
+	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "偏折"); dash_arena.board.equip(false, 2, "索敌")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear(); dash_arena.props.clear()
+	dash_arena.pilot = Vector2(200, 360); dash_arena.aim = Vector2.RIGHT
+	dash_arena.enemies = [dash_arena.make_enemy("boss", Vector2(440, 265))]
+	var lb_hp0: float = float(dash_arena.enemies[0].hp)
+	for _lf2 in 50:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	check(int(dash_arena.plan.seek) == 2 and dash_arena.plan.timing[2] == 0 and float(dash_arena.enemies[0].hp) < lb_hp0, "激光同装偏折与索敌时，索敌作为常驻属性压过偏折，精准锁定并命中上方敌机")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

@@ -1541,7 +1541,7 @@ func trigger_skill() -> bool:
 		fuel_used = 0.0
 		overdrive_t = minf(5.2, 4.0 + (s_dmg - 1.0) * 0.75)
 		var needle_spec := {
-			"shard": true, "steps": ["索敌"], "life": 0.9, "distance": 420.0,
+			"shard": true, "seek": 1, "life": 0.9, "distance": 420.0,
 			"blast": int(sp.blast), "ricochet": int(sp.ricochet),
 			"armor_pierce": int(sp.armor_pierce), "chain_lightning": int(sp.chain_lightning),
 			"crit_chance": float(sp.crit_chance)
@@ -2642,19 +2642,23 @@ func sustain_beam(dt: float) -> void:
 func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0, source := -1) -> void:
 	if shots.size() >= budget.effective_max_shots():
 		return
-	shots.append({
+	var sk_lv: int = int(spec.get("seek", 0))
+	var shot_d := {
 		"p": origin, "v": velocity, "steps": spec.get("steps", []), "index": 0,
 		"tone": spec.get("tone", ""), "pair": spec.get("pair", 0), "rule": spec.get("rule", {}),
 		"gun_id": spec.get("model", -1), "module_id": spec.get("module_id", ""), "bounces": 0,
 		"base_range": spec.get("reach", spec.get("distance", 400.0)), "hit_wait": {},
 		"star": spec.get("star", false), "orbit": spec.get("orbit", {}), "shard": spec.get("shard", false),
 		"delay": Circuit.INTERVAL, "damage": damage, "source": source,
-		"armed": spec.get("armed", false), "blast": spec.get("blast", 0),
+		"armed": spec.get("armed", false), "blast": spec.get("blast", 0), "seek": sk_lv,
 		"ricochet": int(spec.get("ricochet", 0)), "armor_pierce": int(spec.get("armor_pierce", 0)),
 		"chain_lightning": int(spec.get("chain_lightning", 0)), "crit_chance": float(spec.get("crit_chance", 0.0)),
 		"life": spec.get("life", Circuit.LIFETIME), "remaining": spec.get("distance", Circuit.SPEED * Circuit.LIFETIME),
-		"trail": [], "effect": 0.0, "pierce": spec.get("pierce", 0), "seen": [], "tracking": false, "split_depth": 0
-	})
+		"trail": [], "effect": 0.0, "pierce": spec.get("pierce", 0), "seen": [], "tracking": sk_lv >= 2, "split_depth": 0
+	}
+	if sk_lv >= 1:
+		retarget(shot_d)
+	shots.append(shot_d)
 
 func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
 	var count := mini(int(op.count), CAP - shots.size())
@@ -2717,17 +2721,21 @@ func process_chip(b: Dictionary) -> void:
 			if chip == "索敌Ⅱ":
 				b.tracking = true
 			retarget(b)
-		"偏折": b.v = b.v.rotated(deg_to_rad(20))
+		"偏折":
+			# 索敌逻辑优先级高于偏折：开启索敌且存在有效目标时不被偏折打偏
+			if (int(b.get("seek", 0)) > 0 or b.tracking) and has_homing_target(b):
+				retarget(b)
+			else:
+				b.v = b.v.rotated(deg_to_rad(20))
 
-func retarget(b: Dictionary) -> void:
-	var best := INF
-	var heading: Vector2 = b.v.normalized()
+func _homing_dir(b: Dictionary) -> Vector2:
 	if phase in ["hub", "shop"]:
 		if b.p.distance_squared_to(ShopRoom.DUMMY_POS) > 4.0:
-			b.v = b.p.direction_to(ShopRoom.DUMMY_POS) * b.v.length()
-		return
+			return b.p.direction_to(ShopRoom.DUMMY_POS)
+		return Vector2.ZERO
 	# 优先索敌场上道具（充能球/电容柱、过载晶簇），自动集火充能或引爆清场！
-	var found_prop := false
+	var best := INF
+	var heading := Vector2.ZERO
 	for pi in props.size():
 		var pr: Dictionary = props[pi]
 		if float(pr.hp) <= 0.0:
@@ -2739,10 +2747,8 @@ func retarget(b: Dictionary) -> void:
 		if dist_p < best and dist_p > 0.01:
 			best = dist_p
 			heading = b.p.direction_to(Vector2(pr.p))
-			found_prop = true
-	if found_prop:
-		b.v = heading * b.v.length()
-		return
+	if not heading.is_zero_approx():
+		return heading
 	for e in enemies:
 		if e.hp <= 0 or e.id in b.seen:
 			continue
@@ -2750,7 +2756,23 @@ func retarget(b: Dictionary) -> void:
 		if dist < best and dist > 0.01:
 			best = dist
 			heading = b.p.direction_to(e.p)
-	b.v = heading * b.v.length()
+	return heading
+
+func has_homing_target(b: Dictionary) -> bool:
+	return not _homing_dir(b).is_zero_approx()
+
+func retarget(b: Dictionary) -> void:
+	var heading := _homing_dir(b)
+	if not heading.is_zero_approx():
+		b.v = heading * b.v.length()
+
+func steer_toward_target(b: Dictionary, dt: float, turn_rate := 3.8) -> void:
+	var heading := _homing_dir(b)
+	if heading.is_zero_approx() or b.v.length_squared() < 0.01:
+		return
+	var cur: Vector2 = Vector2(b.v).normalized()
+	var diff: float = cur.angle_to(heading)
+	b.v = cur.rotated(clampf(diff, -turn_rate * dt, turn_rate * dt)) * Vector2(b.v).length()
 
 func spawn_popup(pos: Vector2, text: String, col: Color, sz := 12) -> void:
 	if popups.size() >= MAX_POPUPS:
@@ -3073,6 +3095,8 @@ func advance_shots(dt: float) -> void:
 			continue
 		if b.tracking:
 			retarget(b)
+		elif int(b.get("seek", 0)) >= 1:
+			steer_toward_target(b, dt, 3.8)
 		var prev_p: Vector2 = b.p
 		var speed: float = b.v.length()
 		var step := minf(dt, minf(b.life, b.remaining / maxf(1.0, speed)))

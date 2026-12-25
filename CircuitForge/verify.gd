@@ -35,7 +35,7 @@ func _initialize() -> void:
 	check(board.install(2,design)!="","one per board")
 	var result: Dictionary = bench.run(board,true)
 	check(is_equal_approx(result.damage,22.5) and result.peak==5,"split damage")
-	check(result.log.size()==4 and "0.60" in result.log[2],"downstream order")
+	check(result.log.size()==3 and "0.60" in result.log[2],"downstream order")
 	var before := board.compile_plan()
 	design.steps[0].ratio = 0.6
 	check(before.steps[0].ratio==0.3 and board.design.steps[0].ratio==0.3,"snapshot isolated")
@@ -52,7 +52,7 @@ func _initialize() -> void:
 	var stars := {"name":"星环","watts":4,"steps":[{"op":"star"},{"op":"ammo","cost":2},
 		{"op":"orbit","count":5,"radius":52,"rpm":90,"seconds":1.2,"ratio":0.3}]}
 	board = Circuit.new()
-	check(board.install(1,stars)=="" and board.compile_plan().steps==["加速","索敌"],"attributes do not consume slots")
+	check(board.install(1,stars)=="" and board.compile_plan().steps==["加速"] and int(board.compile_plan().seek)==1,"attributes do not consume slots")
 	check(alt.install(1,stars)=="","star orbit and ammo now work on laser")
 	var laser_short: Dictionary = bench.run(alt,true)
 	var wide_stars: Dictionary = stars.duplicate(true)

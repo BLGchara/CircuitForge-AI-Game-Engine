@@ -122,6 +122,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 		dual_spread = 13.0
 	var pair_seq := 0
 	var root_idx := 0
+	var innate_seek: bool = int(plan.get("seek", 0)) > 0
 	for ray in plan.rays:
 		root_idx += 1
 		var base_origin: Vector2 = origin + aim.orthogonal() * ray.y
@@ -139,7 +140,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 				next_branch_id += 1
 				var state := {
 					"p": start_p, "dir": dir, "seen": [], "left": 999, "bounces": 4,
-					"seek": false, "scale": 1.0, "depth": 0, "hue": float(side),
+					"seek": innate_seek, "scale": 1.0, "depth": 0, "hue": float(side),
 					"tone": "red" if side < 0 else "blue", "star": plan.get("star", false),
 					"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
 					"branch_id": next_branch_id, "pair": pair_seq,
@@ -158,7 +159,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 				"p": base_origin, "dir": base_dir, "seen": [],
 				"left": 999 if toned else 1 + int(plan.get("pierce", 0)),
 				"bounces": 4 if toned else int(plan.get("ricochet", 0)),
-				"seek": false, "scale": 1.0, "depth": 0, "hue": 0.0,
+				"seek": innate_seek, "scale": 1.0, "depth": 0, "hue": 0.0,
 				"tone": base_tone, "star": plan.get("star", false),
 				"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
 				"branch_id": next_branch_id, "pair": 0,
@@ -299,7 +300,10 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			"索敌", "索敌Ⅱ":
 				state.seek = true
 				state.seek_dir = Vector2.ZERO
-			"偏折": state.dir = state.dir.rotated(deg_to_rad(20))
+			"偏折":
+				# 索敌逻辑优先级高于偏折：当光束具备索敌且场上有有效目标时，不被偏折打偏
+				if not (state.seek and _has_valid_target(state)):
+					state.dir = state.dir.rotated(deg_to_rad(20))
 			"重弹": state.scale *= 1.20
 			"分裂", "分裂Ⅱ":
 				state.scale *= (7.0 if stage.chip == "分裂Ⅱ" else 6.0) / 15.0
@@ -319,6 +323,8 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 func fork(state: Dictionary, stages: Array, i: int, angles: Array) -> void:
 	# 性能与玩法双控：超过分叉深度上限或场地分支预算时，触发「过载合束」——
 	# 不再生成卡顿的多余细光束，而是把被截断分支的能量浓缩叠加回现有分支！
+	if int(state.lock_idx) >= 0 and claimed_targets.has(state.lock_idx):
+		claimed_targets[state.lock_idx] = maxi(0, int(claimed_targets[state.lock_idx]) - 1)
 	var ordered := angles.duplicate()
 	ordered.sort_custom(func(a, b): return absf(a) < absf(b))
 	var direction: Vector2 = state.dir
@@ -373,6 +379,12 @@ func has_line_of_sight(from_p: Vector2, to_p: Vector2) -> bool:
 		if ray_rect_dist(from_p.x, from_p.y, dx, dy, rect, dist) >= 0.0:
 			return false
 	return true
+
+func _has_valid_target(state: Dictionary) -> bool:
+	for i in targets.size():
+		if float(hp[i]) > 0.0 and not (i in state.seen):
+			return true
+	return false
 
 # 智能绕柱避障导向：当目标藏在障碍物柱后时，自动寻找最近的安全柱角绕行航点，令索敌光束优雅绕柱击敌！
 func _steer_dir(from_p: Vector2, to_p: Vector2) -> Vector2:
@@ -832,7 +844,7 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 		fused_stages.append({"length": maxf(60.0, float(sp.reach) - consumed), "chip": "", "speed": sp.speed})
 		var pstate := {
 			"p": sp.p, "dir": sp.dir, "seen": [], "left": 999, "bounces": 6,
-			"seek": false, "scale": sp.scale, "depth": sp.depth, "hue": 0.0,
+			"seek": int(cur_plan.get("seek", 0)) > 0, "scale": sp.scale, "depth": sp.depth, "hue": 0.0,
 			"tone": "purple", "star": cur_plan.get("star", false),
 			"speed_mult": 1.0, "time_left": rem_time, "elapsed": sp.t,
 			"branch_id": next_branch_id, "pair": 0,

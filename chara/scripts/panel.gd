@@ -195,7 +195,8 @@ func draw_grid() -> void:
 		if k>0:
 			sub = "第%d步 %s" % [k, sub]
 		elif k==0:
-			sub = ("满蓄 " if lab.plan.laser else "常驻 ")+sub
+			var full_charge_only: bool = bool(lab.plan.laser) and (board.grid[i] in ["命散", "爆炸"])
+			sub = ("满蓄 " if full_charge_only else "常驻 ")+sub
 		elif kind!="":
 			sub = "未连通 "+sub
 		label(p+Vector2(-40,21),sub,12,Color(color,0.88),80)
@@ -530,7 +531,7 @@ func _draw() -> void:
 				label(Vector2(rx, 585), rtxt, 11, rcol, rw)
 				rx += rw + 6.0
 		else:
-			label(Vector2(835, 586), "提示：先分裂再索敌 / 反弹+索敌 / 链雷+爆炸 触发共振", 11, Color("6B8096"))
+			label(Vector2(835, 586), "提示：分裂+索敌 / 反弹+索敌 / 链雷+爆炸 触发共振", 11, Color("6B8096"))
 		draw_line(Vector2(827,593),Vector2(1262,593),Display.GRID,1.0)
 		draw_circle(Vector2(839,612),4.0,GOLD if lab.board.can_fire() else Display.RED)
 		label(Vector2(850,618),"芯片说明",15,GOLD)
@@ -571,7 +572,7 @@ func _draw() -> void:
 	elif hover == "predict" and not predict_is_open():
 		hint = "解锁满 14 枚模块后自动开放 AI 智能预测（主界面输入 chara 可一键全开）。"
 	if lab.plan.laser and (hover in ["part:索敌", "fpart:索敌"] or (part=="索敌" and hover=="")):
-		hint = "星织专属光束成型后自动弯向最近目标，无需升级。"
+		hint = "常驻属性（优先级高于偏折）：星织专属激光出膛自动优先锁道具与最近敌机，无需升级。"
 	if hover=="power" and not in_camp:
 		hint = "切换电力上限（仅靶场可开无限电力）。"
 	if not lab.board.can_fire():
