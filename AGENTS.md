@@ -25,21 +25,22 @@
 | `chara/scripts/instruments.gd` | 靶场、改装预览与工作台共用的示波器网格、靶机与光束渲染 |
 | `chara/scripts/panel.gd` | 弹道板与整枪改装 UI、命中检测、无靶出膛预览、同款上限与过载合束指示 |
 | `chara/scripts/sandbox_budget.gd` | 性能预算三档（节能/标准/高配）、实时帧耗时监控与动态熔断降级 HUD |
-| `chara/scripts/advisor.gd` | 游戏内波次感知 AI 战术参谋（敌群/Boss 弱点研判、方案推荐与事务快照） |
+| `chara/scripts/advisor.gd` | 游戏内波次感知 AI 战术参谋、黑市商店 ECHO 智能导购（`recommend_shop`）与战后复盘 |
 | `chara/scripts/sfx.gd` | 零依赖元气骑士/杀戮尖塔风 PCM 音效（19 组）+ 3 套循环合成 BGM（`combat`/`boss`/`shop`） |
-| `chara/scripts/shop_room.gd` | 元气骑士风实体黑市商店安全屋（2D 商人露娜、地上 5 商品、刷新座、场内改装台与传送门） |
-| `chara/scripts/tutorial_stage.gd` | 强制性 4 阶段实战新兵引导关（核心擦弹 → 射击技能 → 现场改装台 → 晶簇毕业演练） |
-| `chara/scripts/profile.gd` | 局外持久战绩档案（`user://overload_profile.json`）、新手引导解锁态与 9 项战术成就 |
-| `chara/scripts/nl_forge.gd` + `forge_modal.gd` | 游戏内纯 GDScript 离线自然语言试制工坊 + 跨局持久化自制芯片库（靶场/战役 `N` 通用） |
-| `chara/scripts/roster.gd` | 3 位 2D 女性 Q 版机师与 6 款 2D 机甲敌机/中 Boss/主脑精灵加载、5 难度、3 主题与 6 蓝图 |
-| `chara/scripts/arena.gd` | 5 回合 + 无尽过载（Wave 6+）、第 3 回合指挥官扫射激光、可破坏晶簇/电容柱、主动技与 AI 复盘 |
-| `chara/tests/smoke.gd` | 游戏本体、关卡、折射镜、速切、黑市商店/沙袋、强制引导关与事务沙盒回归测试（331 项） |
+| `chara/scripts/shop_room.gd` | 元气骑士风实体黑市商店安全屋（2D 商人露娜、地上 5 商品 + `🤖 ECHO 推荐`、试枪沙袋、改装台与传送门） |
+| `chara/scripts/tutorial_stage.gd` | 强制性 4 阶段实战新兵引导关（走位冲刺 → 射击技能 → 现场改装台 → 晶簇毕业演练） |
+| `chara/scripts/profile.gd` | 局外持久战绩档案（`user://overload_profile.json`）、新手引导解锁态、9 项成就与局外解锁加成 |
+| `chara/scripts/nl_forge.gd` + `forge_modal.gd` | 游戏内纯 GDScript 离线自然语言试制工坊 + `🤖 ECHO 灵感生成` 构筑定制 + 跨局自制芯片库 |
+| `chara/scripts/roster.gd` | 3 位 2D 女性 Q 版机师与 6 款 2D 机甲敌机/中 Boss/主脑精灵加载、5 难度、3 主题与 8 蓝图 |
+| `chara/scripts/arena.gd` | 5 回合 + 无尽过载（Wave 6+）、小队协同 AI、45° 折射镜、双枪速切、ECHO 实战提示与 AI 复盘 |
+| `chara/tests/smoke.gd` | 游戏本体、关卡、ECHO 导购/工坊 AI、小队护航、黑市商店/沙袋、强制引导关与沙盒回归测试（335 项） |
 | `CircuitForge/forge.py` | 本机 WebSocket 服务、本地规则解析、多轮澄清逻辑、可选 Anthropic API 请求 |
-| `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（10 Tools + 3 Resources） |
+| `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（12 Tools + 3 Resources） |
 | `CircuitForge/adapter.py` | 可插拔 `EngineAdapter` 抽象层（`overload-circuit` + 第二验证项目 `tower-defense-demo`） |
-| `CircuitForge/mcp_runner.gd` | 无头 Godot 4.8 沙盒执行器，供 MCP Server 调用实机校验/试射/优化 |
-| `CircuitForge/playtest_runner.gd` + `ai_playtester.py` | 全自动无头 AI 平衡试玩机器人与 `BALANCE_REPORT.md` 生成器 |
-| `CircuitForge/demo_mcp_pipeline.py` + `INTERVIEW_DEMO.md` | 1 键 6 阶段实时 MCP 现场演示脚本与 3 分钟面试讲解稿 |
+| `CircuitForge/mcp_runner.gd` | 无头 Godot 4.8 沙盒执行器（校验/试射/优化/`audit_modules`/`batch_simulate`） |
+| `CircuitForge/ai_evolver.py` | 闭环多代进化式 DSL 芯片合成器（MCP Tool #11 `evolve_module`） |
+| `CircuitForge/balance_auditor.py` + `playtest_runner.gd` + `ai_playtester.py` | 双人格（`human` vs `pro`）30 场全维度自动平衡审计官（MCP Tool #12）与 `BALANCE_REPORT.md` 生成器 |
+| `CircuitForge/demo_mcp_pipeline.py` + `INTERVIEW_DEMO.md` | 1 键 7 阶段实时 MCP 现场演示脚本与 3 分钟面试讲解稿 |
 | `CircuitForge/sandbox.py` | 动态资源隔离、路径穿越防护、动作白名单预检与结构化审计日志 |
 | `CircuitForge/benchmark_suite.py` | 可复现 120 帧压测、能量守恒校验、MCP 延迟与安全攻防评测套件 |
 | `ARCHITECTURE.md` | 面向面试官的系统架构图、6 层安全沙盒说明与实测量化报告 |

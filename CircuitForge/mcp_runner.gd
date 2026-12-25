@@ -41,6 +41,10 @@ func _init() -> void:
 			res = handle_simulate(parsed)
 		"optimize":
 			res = handle_optimize(parsed)
+		"audit_modules":
+			res = handle_audit_modules(parsed)
+		"batch_simulate":
+			res = handle_batch_simulate(parsed)
 		_:
 			res = {"ok": false, "error": "Unknown engine action: " + action}
 	res["engine_ms"] = snappedf((Time.get_ticks_usec() - t0) / 1000.0, 0.01)
@@ -252,3 +256,112 @@ func handle_optimize(req: Dictionary) -> Dictionary:
 		"dps": snappedf(float(plan.dps), 0.01),
 		"damage_per_shot": snappedf(float(plan.damage), 0.01)
 	}
+
+func handle_audit_modules(req: Dictionary) -> Dictionary:
+	var bench = load(OS.get_environment("FORGE_DIR") + "/bench.gd")
+	var model: int = clampi(int(req.get("model", 0)), 0, 1)
+	var base_proj: Dictionary = bench.run(bench.baseline(model, false), false, false)
+	var base_laser: Dictionary = bench.run(bench.baseline(model, true), false, false)
+	var bp_dmg := maxf(1.0, float(base_proj.damage))
+	var bl_dmg := maxf(1.0, float(base_laser.damage))
+
+	var flight_rows: Array = []
+	for fp in Circuit.FLIGHT_PARTS:
+		var b_p = bench.baseline(model, false)
+		b_p.owned[fp] = 1
+		b_p.equip(false, 1, fp)
+		var rp: Dictionary = bench.run(b_p, false, false)
+		var b_l = bench.baseline(model, true)
+		b_l.owned[fp] = 1
+		b_l.equip(false, 1, fp)
+		var rl: Dictionary = bench.run(b_l, false, false)
+		var watts: int = int(Circuit.COST.get(fp, 1))
+		var p_pct := snappedf((float(rp.damage) - bp_dmg) / bp_dmg * 100.0, 0.1)
+		var l_pct := snappedf((float(rl.damage) - bl_dmg) / bl_dmg * 100.0, 0.1)
+		# 命散为命中后扇形穿透破片模块：在标准纵深靶阵（patrol=true 纵深分布）额外核验破片命中表现
+		if fp == "命散":
+			var base_sp: Dictionary = bench.run(bench.baseline(model, false), false, true)
+			var rp_sp: Dictionary = bench.run(b_p, false, true)
+			if float(base_sp.damage) > 0.5:
+				p_pct = maxf(p_pct, snappedf((float(rp_sp.damage) - float(base_sp.damage)) / float(base_sp.damage) * 100.0, 0.1))
+		var best_pct := maxf(p_pct, l_pct)
+		var flag := "OK"
+		var op_cap := 85.0 if fp in ["爆炸", "命散"] else 55.0
+		if best_pct > op_cap:
+			flag = "OVERPOWERED"
+		elif fp in ["分裂", "爆炸", "命散", "重弹", "加速"] and best_pct < 5.0:
+			flag = "UNDERPOWERED"
+		flight_rows.append({
+			"name": fp, "watts": watts,
+			"proj_dmg": snappedf(float(rp.damage), 0.1), "proj_pct": p_pct,
+			"laser_dmg": snappedf(float(rl.damage), 0.1), "laser_pct": l_pct,
+			"gain_per_watt": snappedf(best_pct / maxf(1.0, float(watts)), 0.1),
+			"status": flag
+		})
+
+	var bp_rows: Array = []
+	for bp in Roster.all_blueprints(true):
+		var sp: Dictionary = bp.spec
+		var bp_b = bench.baseline(model, false)
+		bp_b.core = 1
+		bp_b.install(1, sp)
+		var r1: Dictionary = bench.run(bp_b, false, false)
+		var bl_b = bench.baseline(model, true)
+		bl_b.core = 1
+		bl_b.install(1, sp)
+		var r2: Dictionary = bench.run(bl_b, false, false)
+		var w_bp: int = int(sp.watts)
+		var max_d := maxf(float(r1.damage), float(r2.damage))
+		bp_rows.append({
+			"name": String(bp.name), "watts": w_bp,
+			"proj_dmg": snappedf(float(r1.damage), 0.1),
+			"laser_dmg": snappedf(float(r2.damage), 0.1),
+			"dmg_per_watt": snappedf(max_d / maxf(1.0, float(w_bp)), 0.1),
+			"peak_entities": maxi(int(r1.peak), int(r2.peak))
+		})
+	return {
+		"ok": true,
+		"model": Circuit.GUN_NAMES[model],
+		"baseline_proj": snappedf(bp_dmg, 0.1),
+		"baseline_laser": snappedf(bl_dmg, 0.1),
+		"flight_modules": flight_rows,
+		"blueprints": bp_rows
+	}
+
+func handle_batch_simulate(req: Dictionary) -> Dictionary:
+	var bench = load(OS.get_environment("FORGE_DIR") + "/bench.gd")
+	var specs: Array = req.get("specs", [])
+	var model: int = clampi(int(req.get("model", 0)), 0, 1)
+	var laser: bool = bool(req.get("laser", false))
+	var patrol: bool = bool(req.get("patrol", false))
+	var core: int = clampi(int(req.get("core", 1)), 0, 2)
+	var base_b = bench.baseline(model, laser)
+	base_b.core = core
+	var base_s: Dictionary = bench.run(base_b, false, patrol)
+	var base_dmg := maxf(1.0, float(base_s.damage))
+	var out: Array = []
+	for i in mini(specs.size(), 24):
+		var sp = specs[i]
+		var err := Pattern.validate(sp)
+		if err != "":
+			out.append({"index": i, "valid": false, "error": err, "damage": 0.0})
+			continue
+		var bd = bench.baseline(model, laser)
+		bd.core = core
+		var ierr: String = bd.install(1, sp)
+		if ierr != "":
+			out.append({"index": i, "valid": false, "error": ierr, "damage": 0.0})
+			continue
+		var t0 := Time.get_ticks_usec()
+		var s: Dictionary = bench.run(bd, false, patrol)
+		var ms := snappedf((Time.get_ticks_usec() - t0) / 1000.0, 0.01)
+		out.append({
+			"index": i, "valid": true,
+			"damage": snappedf(float(s.damage), 0.1),
+			"gain_pct": snappedf((float(s.damage) - base_dmg) / base_dmg * 100.0, 0.1),
+			"watts": int(sp.watts),
+			"peak": int(s.peak),
+			"fusions": int(s.fusions),
+			"sim_ms": ms
+		})
+	return {"ok": true, "baseline_damage": snappedf(base_dmg, 0.1), "results": out}

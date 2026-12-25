@@ -166,6 +166,24 @@ class McpServerTest(unittest.TestCase):
         self.assertGreaterEqual(r0["wave_reached"], 1)
         self.assertGreater(len(sc["balance_findings"]), 0)
 
+    def test_evolve_module_closed_loop(self):
+        res = mcp_server.call_tool("evolve_module", {"goal": "watt_efficient", "max_watts": 6, "model": 0, "laser": True, "generations": 2, "seed": 42})
+        self.assertFalse(res["isError"], res["structuredContent"])
+        sc = res["structuredContent"]
+        self.assertEqual(len(sc["history"]), 2)
+        self.assertLessEqual(sc["best_spec"]["watts"], 6)
+        self.assertGreater(sc["best_metrics"]["damage"], 0)
+        val = mcp_server.call_tool("validate_module_spec", {"spec": sc["best_spec"]})
+        self.assertTrue(val["structuredContent"]["valid"])
+
+    def test_audit_game_balance_tool(self):
+        res = mcp_server.call_tool("audit_game_balance", {"max_waves": 2, "quick": True})
+        self.assertFalse(res["isError"], res["structuredContent"])
+        sc = res["structuredContent"]
+        self.assertIn(sc["verdict"], ("HEALTHY", "NEEDS_TUNING", "IMBALANCED"))
+        self.assertGreaterEqual(len(sc["module_audit_heavy"]["flight_modules"]), 9)
+        self.assertEqual(len(sc["character_parity"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -258,3 +258,87 @@ static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, dif
 		],
 		"insights": insights
 	}
+
+# 黑市商店 AI 导购参谋：结合当前持枪形态、库存共振缺口、血量与信用点，精准标注最具性价比的 1 件地面商品。
+static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio: float, wave: int) -> Dictionary:
+	var best_idx := -1
+	var best_score := -1.0
+	var best_reason := ""
+	var best_affordable := false
+	var p: Dictionary = board.compile_plan()
+	var has_split: bool = int(board.owned.get("分裂", 0)) > 0
+	var has_seek: bool = int(board.owned.get("索敌", 0)) > 0
+	var has_blast: bool = int(board.owned.get("爆炸", 0)) > 0
+	var has_speed: bool = int(board.owned.get("加速", 0)) > 0
+	for i in stock.size():
+		var it: Dictionary = stock[i]
+		if bool(it.get("sold", false)):
+			continue
+		var price: int = int(it.get("price", 999))
+		var can_afford := credits >= price
+		var k: String = String(it.get("kind", ""))
+		var score := 10.0
+		var reason := "综合属性稳健提升。"
+		match k:
+			"medkit":
+				if hp_ratio < 0.60:
+					score = 96.0
+					reason = "当前护甲偏低（%d%%），优先回复并扩充最大护甲备战高难波！" % roundi(hp_ratio * 100.0)
+				else:
+					score = 26.0
+					reason = "护甲健康，可先投资输出与电力强化。"
+			"blueprint":
+				score = 86.0 if board.limit() >= 20 else 70.0
+				reason = "传说试制蓝图可一步激活高联动弹道，性价比极高！"
+			"watts":
+				score = 82.0 if board.power() >= board.limit() - 2 else 68.0
+				reason = "当前供电接近满载（%d/%dW），扩容 +2W 能立刻塞入更多芯片！" % [board.power(), board.limit()]
+			"dmg":
+				score = 80.0
+				reason = "永久 +12% 全局伤害乘区，对实弹、激光与主动技同时生效！"
+			"rate":
+				score = 78.0
+				reason = "永久 +14% 射速/蓄能提速，显著拉高持续 DPS 与手感。"
+			"cd":
+				score = 72.0
+				reason = "同时缩短冲刺与主动技 15% 冷却，攻防循环更丝滑。"
+			"flight_part":
+				var fp: String = String(it.get("part", ""))
+				var owned_n: int = int(board.owned.get(fp, 0))
+				if owned_n >= Circuit.MAX_SAME_MODULE:
+					score = 12.0
+					reason = "该芯片库存已达单枪上限 3/3，不建议重复购入。"
+				elif fp == "分裂" and has_seek:
+					score = 90.0
+					reason = "与库存「索敌」直出【聚焦裂变 +30%】回路共振，强烈推荐！"
+				elif fp == "索敌" and has_split:
+					score = 89.0
+					reason = "搭配现有「分裂」可立即激活【聚焦裂变 +30%】自动分靶绕柱！"
+				elif fp == "爆炸" and has_speed:
+					score = 84.0
+					reason = "与「加速」触发【动能过载】爆裂范围 +35%、伤 +25%！"
+				elif fp == "加速" and has_blast:
+					score = 83.0
+					reason = "与「爆炸」触发【动能过载】大幅提速并扩爆！"
+				else:
+					score = 62.0 - float(owned_n) * 10.0
+					reason = "补齐弹道核心拼图「%s」，便于在左侧改装台搭出共振。" % fp
+			"gun_part":
+				var gp: String = String(it.get("part", ""))
+				if int(board.owned.get(gp, 0)) >= 1:
+					score = 18.0
+					reason = "已持有该枪械配件，建议优先选购未解锁组件。"
+				elif gp in ["激光", "扇射", "穿透", "速射", "收束"]:
+					score = 81.0 if (not p.laser or gp != "激光") else 32.0
+					reason = "核心整枪配件「%s」，可显著质变武器输出形态！" % gp
+				else:
+					score = 60.0
+					reason = "新整枪配件「%s」，扩展双枪差异化构筑空间。" % gp
+		# 性价比微调 + 优先推荐当前买得起的商品
+		var eff_score := score * (1.28 if can_afford else 0.52) - float(price) * 0.12 + float(wave) * 0.5
+		if eff_score > best_score:
+			best_score = eff_score
+			best_idx = i
+			best_reason = reason
+			best_affordable = can_afford
+	return {"index": best_idx, "reason": best_reason, "affordable": best_affordable}

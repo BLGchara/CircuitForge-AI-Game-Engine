@@ -98,9 +98,10 @@ flowchart TD
 | 过载合束能量守恒 | `扇射 (3路) + 3×分裂` 理论 `5.184×` | **实测 `5.184×`（误差 `0.0%`）** | ✅ 限流不亏伤害 |
 | MCP 实机试射延迟 | `simulate_module`（含冷启动 Godot 无头 + 10 组矩阵） | **`453.6 ms`**（第二适配器 `0.47 ms`） | ✅ 秒级闭环反馈 |
 | 沙盒安全攻防拦截 | 7 类越权注入 / 路径穿越 / 分支炸图 / 超长负载 | **`7 / 7（100.0%）`** | 🛡️ 全部拦截并审计 |
-| 自动化测试覆盖 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`298 + 207 + 8 + 9 + 4` 全部 0 失败** | ✅ 全绿门禁 |
-| AI 自动平衡试玩与闭环调优 | `ai_playtester.py`（3 角色 × 5 难度 = 15 场实机战役） | **零式调优 `55.1 → 65.3 DPS (+18.5%)`，三角色极差收窄至 `13.5%`** | ✅ 闭环平衡验证 |
-| 1 键实时 MCP 现场演示 | `python CircuitForge/demo_mcp_pipeline.py` | **6 阶段端到端（含攻防拦截与 AI 试玩）`~2.6s` 全通过** | ✅ 面试即点即演 |
+| 自动化测试覆盖 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`335 + 207 + 8 + 11 + 4` 全部 0 失败** | ✅ 全绿门禁 |
+| 双人格全维度 AI 平衡审计与闭环调优 | `balance_auditor.py`（`human` vs `pro` 30 场全 5 波 + 9 模块 + 8 蓝图 + 黑市经济） | **`verdict: HEALTHY`（0 异常）：`human` 极差 `64.6% → 18.6%`，黑市 `251.4G → 162.4G`** | ✅ 闭环平衡验证 |
+| 闭环进化式 AI 芯片合成（Tool #11） | `evolve_module`（Godot 无头 `batch_simulate` 多代进化） | **2 代实机筛选出 `+191.9%` 高伤安全芯片，耗时 `~1.0s`** | ✅ 闭环内容生成 |
+| 1 键实时 MCP 现场演示 | `python CircuitForge/demo_mcp_pipeline.py` | **7 阶段端到端（含攻防拦截、进化合成与 AI 试玩）`~3.6s` 全通过** | ✅ 面试即点即演 |
 
 ---
 
@@ -108,7 +109,7 @@ flowchart TD
 
 | JD 核心职责 | 本项目对应工程落地 |
 | --- | --- |
-| 1. 引擎与 AI 智能体通信模块开发与优化 | `CircuitForge/mcp_server.py`（标准 MCP JSON-RPC 2.0，10 Tools 含 `diff_modules` 与 `run_balance_playtest` + 3 Resources）+ `forge.py`（本地 WebSocket 鉴权桥）+ `adapter.py`（双项目通用适配） |
+| 1. 引擎与 AI 智能体通信模块开发与优化 | `CircuitForge/mcp_server.py`（标准 MCP JSON-RPC 2.0，12 Tools 含 `diff_modules`、`evolve_module`、`run_balance_playtest` 与 `audit_game_balance` + 3 Resources）+ `forge.py`（本地 WebSocket 鉴权桥）+ `adapter.py`（双项目通用适配） |
 | 2. AI 原生游戏引擎沙盒搭建与资源隔离安全管控 | `sandbox.py` + `pattern.gd` 声明式白名单 + 磁盘读取二次白名单校验 + `Circuit.apply_transaction()` 原子回滚 + `sandbox_budget.gd` 性能预算与动态熔断 |
-| 3. AI 辅助游戏开发工具链（内容生成与逻辑修改） | Circuit Forge 交互式工作台 + 游戏内离线自然语言直造试制芯片与跨局芯片库 + 波次感知 AI 战术参谋 + 全自动 AI 平衡试玩机器人（`BALANCE_REPORT.md`） |
+| 3. AI 辅助游戏开发工具链（内容生成与逻辑修改） | Circuit Forge 交互式工作台 + 闭环多代进化式 DSL 合成器（`ai_evolver.py`）+ 游戏内离线工坊（含 `🤖 ECHO 灵感生成`）+ 黑市 ECHO 导购与波次参谋 + 双人格 30 场 AI 平衡审计官（`BALANCE_REPORT.md`） |
 | 4. 技术方案设计与原型验证 | 完整 5 回合可玩 Godot 4.8 游戏 + 可复现压测套件 `benchmark_suite.py` + C++20 GDExtension 热路径核心原型 `native_proto/beam_kernel.hpp` |

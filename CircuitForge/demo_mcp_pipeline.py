@@ -1,12 +1,13 @@
 """1-Click Live MCP End-to-End Demo Script for TapTap AI Game Engine Interviews.
 
-Spawns `CircuitForge/mcp_server.py` over real JSON-RPC 2.0 stdio and runs 6 live stages:
+Spawns `CircuitForge/mcp_server.py` over real JSON-RPC 2.0 stdio and runs 7 live stages:
   1. Protocol Handshake + Pluggable Multi-Project Adapter Discovery (`list_adapters`)
   2. Natural-Language Prompt -> Declarative DSL Compilation (`parse_module_prompt`)
   3. Live Sandbox Defense Demo (blocks code injection & path traversal)
   4. Real Godot 4.8 Headless A/B Sandbox Simulation (`diff_modules`)
   5. Constrained Loadout Optimization under Max-3 & Power Limits (`optimize_loadout`)
-  6. Autonomous Headless AI Playtest Bot & Balance Telemetry (`run_balance_playtest`)
+  6. Closed-Loop Evolutionary DSL Synthesizer (`evolve_module`, MCP Tool #11)
+  7. Autonomous Headless AI Playtest Bot & Balance Telemetry (`run_balance_playtest`)
 
 Usage:
   python F:/godot/CircuitForge/demo_mcp_pipeline.py
@@ -70,7 +71,7 @@ class StdioMcpClient:
 
 
 def banner(step: int, title: str) -> None:
-    print(f"\n[{step}/6] === {title} ===")
+    print(f"\n[{step}/7] === {title} ===")
 
 
 def main() -> int:
@@ -126,8 +127,17 @@ def main() -> int:
         print(f"  Optimal : {odata['model']} ({odata['core']}) · {odata['power']}/{odata['limit']} W · score={odata['score']}")
         print(f"  Circuit : {' -> '.join(odata['circuit_order'])} | Resonances: {odata['resonances']} ({ms5:.1f} ms)")
 
-        # 6. Autonomous AI playtest bot
-        banner(6, "Autonomous Headless AI Playtest Bot (run_balance_playtest)")
+        # 6. Closed-loop evolutionary DSL synthesizer
+        banner(6, "Closed-Loop Evolutionary DSL Synthesizer (evolve_module, Tool #11)")
+        evo_res, ms_evo = client.call_tool("evolve_module", {"goal": "high_dps", "model": 0, "laser": True, "generations": 2, "max_watts": 8, "seed": 2026})
+        edata = evo_res["structuredContent"]
+        bspec = edata["best_spec"]
+        bmet = edata["best_metrics"]
+        print(f"  Best   : {bspec['name']} ({bspec['watts']}W) | dmg={bmet['damage']} ({bmet['gain_pct']:+.1f}%) | fitness={edata['best_fitness']} | peak={bmet['peak']}")
+        print(f"  Curve  : {' -> '.join(str(g['best_damage']) for g in edata['history'])} across {edata['generations']} real Godot gens ({ms_evo:.1f} ms)")
+
+        # 7. Autonomous AI playtest bot
+        banner(7, "Autonomous Headless AI Playtest Bot (run_balance_playtest)")
         pt_res, ms6 = client.call_tool("run_balance_playtest", {"char_index": 0, "difficulty": 1, "max_waves": 2, "seeds": 1})
         pt = pt_res["structuredContent"]
         r0 = pt["results"][0]
@@ -135,7 +145,7 @@ def main() -> int:
         print(f"  Insight : {pt['balance_findings'][0]} (wall {ms6:.1f} ms)")
 
         total_s = time.perf_counter() - t_start
-        print(f"\nALL 6 LIVE MCP STAGES PASSED in {total_s:.2f}s!")
+        print(f"\nALL 7 LIVE MCP STAGES PASSED in {total_s:.2f}s!")
         return 0
     finally:
         client.close()

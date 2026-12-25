@@ -71,8 +71,11 @@ var status := ""
 # 关卡与战斗状态
 var phase := "combat" # combat / reward / shop / intermission / victory / defeat
 var wave := 1
-var credits := 15
+var credits := 10
 var shop_stock: Array = []
+var shop_advisor: Dictionary = {}
+var echo_tips_shown: Dictionary = {}
+var warden_blocks := 0
 var shop_refresh_cost := 15
 var shop_speech := ""
 var shop_buys := 0
@@ -216,8 +219,11 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	cooldown = 0.0
 	wave = 1
 	kills = 0
-	credits = 15 + meta_gold
+	credits = 10 + meta_gold
 	shop_stock.clear()
+	shop_advisor.clear()
+	echo_tips_shown.clear()
+	warden_blocks = 0
 	shop_refresh_cost = 15
 	shop_speech = ""
 	shop_buys = 0
@@ -303,6 +309,9 @@ func complete_tutorial() -> void:
 func player_core_pos() -> Vector2:
 	return pilot + Vector2(0.0, -2.0)
 
+func refresh_shop_advisor() -> void:
+	shop_advisor = Advisor.recommend_shop(board, shop_stock, credits, player_hp / maxf(1.0, player_max_hp), wave)
+
 func enter_shop() -> void:
 	phase = "shop"
 	inside = false
@@ -333,6 +342,7 @@ func enter_shop() -> void:
 	shop_dummy_hits.clear()
 	shop_refresh_cost = 15
 	shop_stock = ShopRoom.generate_stock(board, rng, wave, bonus_bps_unlocked)
+	refresh_shop_advisor()
 	shop_speech = "欢迎光临黑市！买完去左侧改装台，还能对着左上角沙袋试枪哦~"
 	if is_instance_valid(sfx):
 		sfx.set_bgm("shop")
@@ -382,6 +392,7 @@ func buy_shop_item(index: int) -> bool:
 		"blueprint":
 			blueprints.append(it.spec.duplicate(true))
 	play_sfx("buy", 1.0, 70)
+	refresh_shop_advisor()
 	shop_speech = "成交！已购入「%s」，快去左侧改装台试试威力吧~" % String(it.name)
 	spawn_popup(Vector2(it.pos), "购入 %s!" % String(it.name), Display.GOLD, 13)
 	if ripples.size() < budget.effective_max_ripples():
@@ -398,6 +409,7 @@ func refresh_shop_stock() -> bool:
 	credits -= shop_refresh_cost
 	shop_refresh_cost += 5
 	shop_stock = ShopRoom.generate_stock(board, rng, wave, bonus_bps_unlocked)
+	refresh_shop_advisor()
 	shop_speech = "刚从星港调来一批新货，快看看有没有合眼缘的！"
 	play_sfx("buy", 1.16, 70)
 	spawn_popup(ShopRoom.REFRESH_POS, "货架已刷新!", Display.CYAN, 13)
@@ -478,6 +490,7 @@ func start_wave(w: int) -> void:
 	var ev_tag := (" · " + String(sector_event.get("name", ""))) if not sector_event.is_empty() else ""
 	var wave_head := ("无尽第 %d 回合 · BOSS 战" % wave) if (endless_mode and is_boss_wave(wave)) else (("第 %d 回合 · BOSS 战" % wave) if is_boss_wave(wave) else (("第 %d 回合 · 指挥官遭遇战" % wave) if is_midboss_wave(wave) else (("无尽第 %d 回合" % wave) if endless_mode else ("第 %d / %d 回合开始" % [wave, MAX_WAVES]))))
 	announce(wave_head + "   ·   " + theme.name + ev_tag, 2.6)
+	warden_blocks = 0
 	combo_count = 0
 	combo_timer = 0.0
 	if is_instance_valid(sfx):
@@ -848,6 +861,7 @@ func modify(action: String) -> void:
 						editing = false
 						if is_instance_valid(panel_node):
 							panel_node.visible = false
+						refresh_shop_advisor()
 						if is_instance_valid(sfx):
 							sfx.set_bgm("shop")
 						return
@@ -1624,10 +1638,10 @@ func advance_pylons(dt: float) -> void:
 					best_d = d
 					best_j = j
 			if best_j >= 0:
-				py.fire_cd = 0.42
+				py.fire_cd = 0.46
 				var tp: Vector2 = enemies[best_j].p
 				pylon_beams.append({"a": py_p, "b": tp, "life": 0.16, "max_life": 0.16})
-				damage_enemy(best_j, 18.0 * damage_mult, tp, "skill")
+				damage_enemy(best_j, 14.0 * damage_mult, tp, "skill")
 				play_sfx("laser_tick", 1.32, 110)
 
 func advance_sector_event(dt: float) -> void:
@@ -2034,6 +2048,10 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> 
 			eff_amt *= 0.40
 			shielded_hit = true
 			play_sfx("shield_block", rng.randf_range(0.95, 1.12), 75)
+			warden_blocks += 1
+			if warden_blocks == 3 and not tutorial_mode and not echo_tips_shown.has("warden"):
+				echo_tips_shown["warden"] = true
+				announce("🤖 ECHO：棱镜护卫正面减伤 60%！试试射 45° 折射镜或绕后侧击！", 2.8)
 	# 强盾精英吸收护盾层
 	if float(e.get("shield_hp", 0.0)) > 0.0:
 		var absorb := minf(float(e.shield_hp), eff_amt)
@@ -2087,17 +2105,17 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> 
 		play_sfx("hit", rng.randf_range(0.92, 1.12), 55)
 
 func spawn_coin_drop(e: Dictionary) -> void:
-	var lo := 5
-	var hi := 11
+	var lo := 3
+	var hi := 7
 	match String(e.kind):
-		"sniper": lo = 8; hi = 15
-		"warden": lo = 10; hi = 18
-		"bastion": lo = 11; hi = 20
-		"commander": lo = 38; hi = 62
-		"boss": lo = 80; hi = 120
+		"sniper": lo = 5; hi = 9
+		"warden": lo = 6; hi = 11
+		"bastion": lo = 7; hi = 13
+		"commander": lo = 24; hi = 38
+		"boss": lo = 55; hi = 80
 	if String(e.get("elite", "")) != "":
-		lo += 6
-		hi += 14
+		lo += 4
+		hi += 9
 	var total_val: int = rng.randi_range(lo, hi)
 	var pieces: int = 3 if total_val >= 35 else (2 if total_val >= 14 else 1)
 	var left_v := total_val
@@ -2154,12 +2172,13 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, 
 		play_sfx("blast", rng.randf_range(0.92, 1.08), 80)
 		for i in enemies.size():
 			if enemies[i].hp > 0 and enemies[i].p.distance_to(ep) <= br + float(enemies[i].radius):
-				damage_enemy(i, damage * 0.22 * blast, enemies[i].p)
+				var splash_ratio := 0.14 if i == j else 0.22
+				damage_enemy(i, damage * splash_ratio * blast, enemies[i].p)
 	if armed:
 		var spd := Circuit.SPEED * (1.5 if from_laser else 1.0)
 		var shard_spec := {"shard": true} if from_laser else {}
-		for angle in [-0.85, 0.0, 0.85]:
-			launch(ep, direction.rotated(angle) * spd, shard_spec, damage * 0.40, eid)
+		for angle in [-0.52, 0.0, 0.52]:
+			launch(ep, direction.rotated(angle) * spd, shard_spec, damage * 0.45, eid)
 
 func end_shot(index: int) -> void:
 	var b: Dictionary = shots[index]
@@ -2338,7 +2357,15 @@ func advance_enemies(dt: float) -> void:
 		var desired_v := Vector2.ZERO
 		if e.kind == "scout":
 			var orbit_dir := dir.orthogonal() * (1.0 if (e.id % 2 == 0) else -1.0)
-			desired_v = (dir * (0.65 if dist > 230 else -0.45) + orbit_dir * 0.9).normalized() * e.speed
+			# 小队协同 AI：同类侦察蜂自动保持 85px 侧翼包夹间距，形成双钳夹击而非扎堆重叠
+			var sep := Vector2.ZERO
+			for other in enemies:
+				if other.id != e.id and other.kind == "scout" and float(other.hp) > 0.0:
+					var dv: Vector2 = Vector2(e.p) - Vector2(other.p)
+					var d_len := dv.length()
+					if d_len > 0.1 and d_len < 85.0:
+						sep += dv / d_len * ((85.0 - d_len) / 85.0) * 1.15
+			desired_v = (dir * (0.65 if dist > 230 else -0.45) + orbit_dir * 0.9 + sep).normalized() * e.speed
 			e.fire_cd -= dt * fire_rate
 			if e.fire_cd <= 0:
 				e.fire_cd = rng.randf_range(1.25, 1.75)
@@ -2351,11 +2378,24 @@ func advance_enemies(dt: float) -> void:
 					if wave >= 3:
 						spawn_enemy_bullet(e.p + dir.rotated(0.14) * 18, dir.rotated(0.14) * 225.0 * float(diff_data.enemy_speed_mult), 8.0, Display.RED, 4.5)
 		elif e.kind == "warden":
-			# 棱镜护卫：缓慢旋转定向光盾朝向玩家，发射双联青色旋转弧弹
+			# 棱镜护卫 + 小队护航 AI：主动卡位掩护高价值远程/指挥官/Boss，同时保持定向光盾朝向玩家
 			var target_ang := dir.angle()
 			e.shield_angle = float(e.shield_angle) + clampf(angle_difference(float(e.shield_angle), target_ang), -1.45 * dt, 1.45 * dt)
-			var keep_w := dir * (0.7 if dist > 290 else (-0.4 if dist < 190 else 0.0)) + dir.orthogonal() * sin(e.ai_t * 1.1) * 0.85
-			desired_v = keep_w.normalized() * e.speed
+			var escort_target: Vector2 = Vector2.ZERO
+			var has_escort := false
+			var best_ally_d := 360.0
+			for ally in enemies:
+				if ally.id != e.id and float(ally.hp) > 0.0 and String(ally.kind) in ["sniper", "commander", "boss"]:
+					var ad: float = Vector2(e.p).distance_to(Vector2(ally.p))
+					if ad < best_ally_d:
+						best_ally_d = ad
+						escort_target = Vector2(ally.p).lerp(pilot, 0.34)
+						has_escort = true
+			if has_escort and Vector2(e.p).distance_to(escort_target) > 26.0:
+				desired_v = Vector2(e.p).direction_to(escort_target) * e.speed
+			else:
+				var keep_w := dir * (0.7 if dist > 290 else (-0.4 if dist < 190 else 0.0)) + dir.orthogonal() * sin(e.ai_t * 1.1) * 0.85
+				desired_v = keep_w.normalized() * e.speed
 			e.fire_cd -= dt * fire_rate
 			if e.fire_cd <= 0:
 				e.fire_cd = rng.randf_range(1.65, 2.15)
@@ -2570,6 +2610,9 @@ func hurt_player(dmg: float) -> void:
 			sfx.set_bgm("")
 		build_debrief(false)
 		phase = "defeat"
+	elif skill_cd <= 0.01 and not tutorial_mode and not echo_tips_shown.has("skill"):
+		echo_tips_shown["skill"] = true
+		announce("🤖 ECHO：专属主动技已就绪！按 E 或右键可瞬开爆发/保命！", 2.5)
 
 func collect_drops(dt: float) -> void:
 	for i in range(pickups.size() - 1, -1, -1):

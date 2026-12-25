@@ -231,20 +231,29 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	Display.rounded_box(c, pt_cta, Display.MINT if pt_near else Color(Display.MINT, 0.18), Display.MINT, 7, 1.2)
 	c.draw_string(font, Vector2(pt_cta.position.x, pt_cta.position.y + 20), "进入第 %d 回合 →" % (int(arena.wave) + 1), HORIZONTAL_ALIGNMENT_CENTER, pt_cta.size.x, 12, Display.BASE if pt_near else Display.MINT)
 
-	# 5. 地上陈列的 5 件实体商品（底座 + 悬浮物品 + 价签）
+	# 5. 地上陈列的 5 件实体商品（底座 + 悬浮物品 + 价签 + ECHO AI 智能推荐标牌）
 	var stock: Array = arena.shop_stock
+	var rec: Dictionary = arena.shop_advisor
+	var rec_idx: int = int(rec.get("index", -1))
 	var focus_item := {}
+	var focus_is_rec := false
 	for i in stock.size():
 		var it: Dictionary = stock[i]
 		var ip: Vector2 = it.pos
 		var col: Color = it.color
 		var sold: bool = bool(it.sold)
+		var is_rec := (not sold and i == rec_idx)
 		var near := not sold and (pilot.distance_to(ip) < 86.0 or mp.distance_to(ip) < 48.0)
 		if near:
 			focus_item = it
+			focus_is_rec = is_rec
 		# 地面发光陈列垫
 		var pad := Rect2(ip.x - 52, ip.y - 28, 104, 56)
-		Display.rounded_box(c, pad, Color("1A1224", 0.90) if not sold else Color("12101A", 0.55), col if near else (Color(col, 0.42) if not sold else Display.BORDER), 9, 2.0 if near else 1.1, near)
+		Display.rounded_box(c, pad, Color("1A1224", 0.90) if not sold else Color("12101A", 0.55), Display.CYAN if (is_rec and not near) else (col if near else (Color(col, 0.42) if not sold else Display.BORDER)), 9, 2.0 if (near or is_rec) else 1.1, near or is_rec)
+		if is_rec:
+			var rpill := Rect2(ip.x - 46, ip.y - 47, 92, 18)
+			Display.pill(c, rpill, Color("0A2430", 0.95), Display.CYAN)
+			c.draw_string(font, Vector2(rpill.position.x, rpill.position.y + 13), "🤖 ECHO 推荐", HORIZONTAL_ALIGNMENT_CENTER, rpill.size.x, 10, Display.CYAN)
 		if sold:
 			c.draw_string(font, Vector2(pad.position.x, ip.y + 5), "已售罄", HORIZONTAL_ALIGNMENT_CENTER, pad.size.x, 13, Display.DIM)
 			continue
@@ -282,13 +291,15 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 
 	# 7. 商品悬浮说明卡（走近或鼠标悬停时在底部居中展示，清晰不遮挡人物与货架）
 	if not focus_item.is_empty():
-		var card := Rect2(356, 610, 594, 68)
-		var fcol: Color = focus_item.color
+		var card := Rect2(356, 608, 594, 72)
+		var fcol: Color = Display.CYAN if focus_is_rec else focus_item.color
 		var can_f := credits >= int(focus_item.price)
-		Display.rounded_box(c, card, Color("0A1220", 0.95), fcol, 10, 1.5, true)
-		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 24), "[%s] %s   ·   价格 🪙 %d G" % [String(focus_item.tag), String(focus_item.name), int(focus_item.price)], HORIZONTAL_ALIGNMENT_LEFT, 430, 14, fcol)
-		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 49), String(focus_item.desc), HORIZONTAL_ALIGNMENT_LEFT, 435, 12, Display.TEXT)
-		var bpill := Rect2(card.end.x - 134, card.position.y + 17, 118, 34)
+		Display.rounded_box(c, card, Color("0A1220", 0.96), fcol, 10, 1.5, true)
+		var head_tag := "🤖 ECHO 推荐 · " if focus_is_rec else ""
+		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 22), "%s[%s] %s   ·   🪙 %d G" % [head_tag, String(focus_item.tag), String(focus_item.name), int(focus_item.price)], HORIZONTAL_ALIGNMENT_LEFT, 435, 13, fcol)
+		var sub_txt: String = ("ECHO 点评：" + String(rec.get("reason", ""))) if focus_is_rec else String(focus_item.desc)
+		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 49), sub_txt, HORIZONTAL_ALIGNMENT_LEFT, 435, 12, Display.TEXT)
+		var bpill := Rect2(card.end.x - 134, card.position.y + 19, 118, 34)
 		Display.rounded_box(c, bpill, Display.GOLD if can_f else Color("2A161D"), Display.GOLD if can_f else Display.RED, 7, 1.2)
 		c.draw_string(font, Vector2(bpill.position.x, bpill.position.y + 22), "[F / 点击] 购买" if can_f else "信用点不足", HORIZONTAL_ALIGNMENT_CENTER, bpill.size.x, 12, Display.BASE if can_f else Display.RED)
 	else:

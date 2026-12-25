@@ -928,7 +928,7 @@ func test_campaign() -> void:
 		for pk in dash_arena.pickups:
 			if String(pk.type) == "coin":
 				sum_g += int(pk.amount)
-		check(sum_g >= 11 and sum_g <= 20, "重盾堡垒掉落金币严格落在 11–20 G 浮动区间")
+		check(sum_g >= 7 and sum_g <= 13, "重盾堡垒掉落金币严格落在 7–13 G 平衡浮动区间")
 		coin_vals[sum_g] = true
 	check(coin_vals.size() >= 2, "击杀敌机掉落金币为浮动随机值而非固定值")
 	# 元气骑士风实体黑市商店（每 3 回合进入、地上 5 件商品、试枪沙袋实时 DPS、刷新货架、改装台往返）
@@ -975,6 +975,31 @@ func test_campaign() -> void:
 	dash_arena.enemies.clear()
 	dash_arena.tutorial.step(dash_arena, 0.016)
 	check(dash_arena.tutorial.stage == 4, "清空毕业演练敌机完成全部新兵引导考核")
+	# 第 19 波迭代验证：黑市 ECHO AI 导购推荐 + 工坊构筑感知灵感生成 + 护卫小队护航 AI + ECHO 实战提示
+	var Adv = preload("res://scripts/advisor.gd")
+	var Nlf = preload("res://scripts/nl_forge.gd")
+	dash_arena.tutorial_mode = false
+	dash_arena.wave = 3
+	dash_arena.credits = 120
+	dash_arena.enter_shop()
+	check(int(dash_arena.shop_advisor.get("index", -1)) >= 0 and String(dash_arena.shop_advisor.get("reason", "")) != "", "黑市商店自动激活 ECHO AI 导购并给出具体理由")
+	var rec_low: Dictionary = Adv.recommend_shop(dash_arena.board, dash_arena.shop_stock, 120, 0.35, 3)
+	check(String(dash_arena.shop_stock[int(rec_low.index)].kind) == "medkit", "低护甲时 ECHO 导购优先推荐纳米急救试剂")
+	var synth_bp: Dictionary = Nlf.synthesize_for_board(dash_arena.board, 2026)
+	check(synth_bp.get("ok", false) and Pattern.validate(synth_bp.get("spec", {})) == "", "离线工坊 ECHO 灵感生成产出 100% 通过白名单校验的构筑适配芯片")
+	# 棱镜护卫小队护航 AI：检测到附近狙击/指挥官时自动向其前方拦截位靠拢
+	dash_arena.start_wave(3)
+	dash_arena.obstacles.clear()
+	dash_arena.enemies.clear()
+	dash_arena.pilot = Vector2(200, 360)
+	var sn_e: Dictionary = dash_arena.make_enemy("sniper", Vector2(780, 360))
+	var wd_e: Dictionary = dash_arena.make_enemy("warden", Vector2(760, 500))
+	dash_arena.enemies.append(sn_e)
+	dash_arena.enemies.append(wd_e)
+	var y_before_escort: float = float(dash_arena.enemies[1].p.y)
+	for _ef in 30:
+		dash_arena.advance_enemies(1.0 / 60.0)
+	check(float(dash_arena.enemies[1].p.y) < y_before_escort - 10.0, "棱镜护卫小队 AI 主动移动至高价值狙击手前方卡位护航")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

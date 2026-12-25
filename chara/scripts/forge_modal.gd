@@ -20,6 +20,7 @@ var save_btn := Button.new()
 var install_btn := Button.new()
 var parsed_spec: Dictionary = {}
 var saved_library: Array = []
+var synth_seq := 0
 var prev_editing := false
 var is_open := false
 
@@ -90,8 +91,8 @@ func _ready() -> void:
 	for i in 4:
 		var eb := Button.new()
 		eb.text = ex_names[i]
-		eb.position = Vector2(26 + i * 202, 136)
-		eb.size = Vector2(190, 30)
+		eb.position = Vector2(26 + i * 160, 136)
+		eb.size = Vector2(150, 30)
 		eb.add_theme_font_override("font", host.font)
 		eb.add_theme_font_size_override("font_size", 12)
 		eb.add_theme_color_override("font_color", Display.CYAN)
@@ -102,6 +103,25 @@ func _ready() -> void:
 			refresh_parse()
 		)
 		card.add_child(eb)
+
+	var ai_btn := Button.new()
+	ai_btn.text = "🤖 ECHO 灵感生成"
+	ai_btn.position = Vector2(26 + 4 * 160, 136)
+	ai_btn.size = Vector2(156, 30)
+	ai_btn.add_theme_font_override("font", host.font)
+	ai_btn.add_theme_font_size_override("font_size", 12)
+	ai_btn.add_theme_color_override("font_color", Display.GOLD)
+	ai_btn.add_theme_stylebox_override("normal", _box(Color("221830"), Color(Display.GOLD, 0.78), 6))
+	ai_btn.pressed.connect(func():
+		synth_seq += 1
+		var syn: Dictionary = NlForge.synthesize_for_board(host.board, synth_seq)
+		if bool(syn.get("ok", false)):
+			input.text = String(syn.prompt)
+			refresh_parse()
+			status_lbl.text = "🤖 " + String(syn.rationale) + "（可再点切换新创意）"
+			status_lbl.add_theme_color_override("font_color", Display.GOLD)
+	)
+	card.add_child(ai_btn)
 
 	var pbox := Panel.new()
 	pbox.position = Vector2(26, 178)

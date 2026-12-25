@@ -21,11 +21,23 @@
 
 - **更新日期**：2026-12-25
 - **当前更新者**：Antigravity
-- **当前版本**：`v3.2`（移除擦弹机制并保留高对比绯红敌弹与胸口 7.5px 核心判定；新增双枪速切增幅与后台自动换弹、45° 光学折射镜柱、黑市商店全息试枪沙袋、低血量/受击红边警报与扫描线过场、成就局外解锁加成、难度 IV–V 强化与深渊 Boss 二阶段护盾、旗舰根目录 `README.md` 与实机截图展示）
+- **当前版本**：`v3.3`（全维度双人格自动平衡性判定与闭环调优 `verdict: HEALTHY` 0 异常；AI 开发工具链升级至 **12 MCP Tools**——新增实机闭环进化芯片合成器 `evolve_module` 与全维度自动平衡审计官 `audit_game_balance` 及 7 阶段现场演示；游戏内 AI 升级——黑市商店 `🤖 ECHO 推荐` AI 导购、试制工坊 `🤖 ECHO 灵感生成` 构筑定制、侦察蜂/护卫小队协同 AI 与非刷屏实战提示）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
+- **第 19 波 · v3.3 全维度平衡性判定与闭环调优 + AI 开发工具链（12 MCP Tools）& 游戏内 AI 深度升级**：
+  - **双人格全维度自动化平衡性审计与闭环调优**（`CircuitForge/balance_auditor.py` + `playtest_runner.gd` + `mcp_runner.gd` + `BALANCE_REPORT.md`）：
+    - 升级无头自动试玩机器人支持 **`human`（0.22s 反应延迟、±0.11 rad 瞄准抖动、基础流派）vs `pro`（极限微操 + ECHO 最优配装）**双人格 30 场全 5 波实机战役，联合审计单件模块 ROI、8 枚试制蓝图性价比、第 3 波黑市经济与难度/角色曲线。
+    - 初检精准定位 4 处真实失衡（`IMBALANCED`）：难度 III→IV 断崖（`human` 胜率 `100%→0%`）、黑市经济过剩（`251.4 G`，无脑买 `4.0/5` 件）、`human` 三角色 DPS 极差 `64.6%`、`双星超新星` 7W 过强（`16.1 dmg/W`）及 `命散` ±49° 散射过宽。
+    - 闭环调优后（`roster.gd` + `arena.gd`）复测 **30 场全绿 `verdict: "HEALTHY"`（0 异常）**：`human` 难度 I–IV `100%`（残甲 `91%→64%→61%→66%`）→ 难度 V 真正深渊考验（`pro 100%`）；三角色 `human` 胜率同为 `80.0%`、DPS 极差由 `64.6%` 骤降至 **`18.6%`**（`pro 69.8 / 70.3 / 82.5`）；第 3 波黑市到店均持由 `251.4 G` 校准至 **`162.4 G`**（均购 `3.41/5` 件）；9 枚弹道芯片 `9/9 OK`，8 枚蓝图均衡分布于 `8.2–14.1 dmg/W`。
+  - **AI 开发应用升级（12 MCP Tools + 7 阶段现场演示）**（`CircuitForge/ai_evolver.py` + `mcp_server.py` + `mcp_runner.gd` + `demo_mcp_pipeline.py` + `test_mcp.py`）：
+    - 新增 **MCP Tool #11 `evolve_module`**：闭环多代进化式 DSL 芯片合成器，通过 Godot 4.8 无头单次批量物理仿真（`batch_simulate`）在真实 60 Hz 沙盒内按「伤害 × 瓦特效率 × 性能预算」帕累托目标自动变异筛选最优芯片（2 代仅耗时 `~1.0s`）。
+    - 新增 **MCP Tool #12 `audit_game_balance`**：将全维度自动平衡审计官暴露给外部 AI 智能体一键调用；`demo_mcp_pipeline.py` 扩展至 **7 阶段**全通过（`3.63s`），`test_mcp.py` 扩展至 **11 项全绿**。
+  - **AI 游戏内应用升级**（`chara/scripts/advisor.gd` + `shop_room.gd` + `nl_forge.gd` + `forge_modal.gd` + `arena.gd`）：
+    - **黑市商店 ECHO AI 导购**（`Advisor.recommend_shop()`）：综合玩家血量、持枪形态、库存共振缺口与信用点，在最具性价比的地面商品上方亮起 **`🤖 ECHO 推荐`** 青色铭牌，并在走近/悬停底部说明卡给出个性化购买点评。
+    - **试制工坊构筑感知 AI 灵感生成**（`NlForge.synthesize_for_board()`）：离线工坊新增第 5 枚金色按钮 **`🤖 ECHO 灵感生成`**，实时读取当前激光/实弹回路与可用瓦数余量，一键定制通过 `pattern.gd` 校验的高协同芯片配方。
+    - **小队协同敌方 AI + 非刷屏 ECHO 实战播报**（`arena.gd`）：棱镜护卫（Warden）主动卡位掩护附近狙击/指挥官/Boss，侦察蜂保持 85px 侧翼双钳包夹；战斗中遇护卫连续正面格挡或残血未交主动技时，由 ECHO 触发一次性精准战术提示。
 - **第 18 波 · v3.2 玩法手感全面进阶、移除擦弹与简历门面 `README.md`**：
   - 按用户要求干净移除擦弹逻辑与外圈擦弹环，保留高对比绯红敌弹（深黑外描边）与胸口 `7.5px` 白色核心源精准判定；同步精简新兵引导 1/4 为走位 + `Space` 冲刺。
   - **双枪速切战术联动**（`chara/scripts/arena.gd`）：副枪收枪后台自动慢速换弹，战斗中切换 `[1]/[2]` 触发 `1.8s` **✦ 速切增幅（+25% 伤害/充能）**。
@@ -123,13 +135,13 @@
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 关卡 + 折射镜/速切/试枪沙袋/商店/引导关/成就加成/沙盒回归 | `chara/tests/smoke.gd` | `Checks: 331   Failures: 0` |
+| 游戏本体 + 关卡 + ECHO 导购/工坊 AI + 小队护航 AI + 商店/引导关/沙盒回归 | `chara/tests/smoke.gd` | `Checks: 335   Failures: 0` |
 | 工作台模块与 16+ 预设校验 | `CircuitForge/verify.gd` | `Module checks 207 / failures 0` |
 | Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
-| MCP 协议 + 双适配器 + A/B 对比 + AI 自动试玩 + 沙盒攻防测试 | `CircuitForge/test_mcp.py` | `Ran 9 tests ... OK` |
+| MCP 协议 + 12 Tools（含进化合成器与平衡审计官）+ 攻防测试 | `CircuitForge/test_mcp.py` | `Ran 11 tests ... OK` |
 | 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
-| 6 阶段实时 MCP 现场演示脚本（`demo_mcp_pipeline.py`） | stdio JSON-RPC 2.0 实机全链路 | `ALL 6 LIVE MCP STAGES PASSED`（~2.6s） |
-| 全自动 AI 平衡试玩矩阵（`ai_playtester.py`） | 3 角色 × 5 难度 = 15 场全 5 波实机战役 | `15/15` 完成 · 调优后三角色均伤 `65.3 / 68.0 / 74.1 DPS`（极差 `13.5%`） |
+| 7 阶段实时 MCP 现场演示脚本（`demo_mcp_pipeline.py`） | stdio JSON-RPC 2.0 实机全链路（含 `evolve_module`） | `ALL 7 LIVE MCP STAGES PASSED`（`3.63s`） |
+| 双人格全维度 AI 平衡审计（`balance_auditor.py --write-report`） | `human` vs `pro` 30 场全 5 波 + 9 模块 + 8 蓝图 + 黑市经济 | **`verdict: HEALTHY`（0 异常）** · 黑市均持 `162.4G` · 三角色 `human` DPS 极差 `18.6%` |
 | 极端多分裂 120 帧压力基准（`benchmark_suite.py`） | 激光 / 实体弹 3×分裂+索敌+融合+4掩体+8靶 | 激光均值 `2.746 ms/帧` · 实体弹 `1.056 ms/帧` · 合束误差 `0.0%` · 攻击拦截 `7/7 (100%)` |
 
 ## 4. 下一阶段可选进阶方向（简历冲刺 / 面试加分）

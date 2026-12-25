@@ -208,3 +208,29 @@ static func parse(prompt: String) -> Dictionary:
 	for st in spec.steps:
 		titles.append(Pattern.title(st))
 	return {"ok": true, "spec": spec, "summary": "「%s」 %dW · %s" % [spec.name, spec.watts, " → ".join(titles)]}
+
+# ECHO 语境感知自动灵感芯片合成器：读取玩家当前枪械类型、剩余电力余量与已有共振，一键量身定制可装入的高协同试制芯片。
+static func synthesize_for_board(board, seed_i := 0) -> Dictionary:
+	var p: Dictionary = board.compile_plan()
+	var is_laser: bool = bool(p.get("laser", false))
+	var old_custom_w: int = int(board.design.get("watts", 0)) if board.grid.has("试制") else 0
+	var free_w: int = maxi(3, int(board.limit()) - int(board.power()) + old_custom_w)
+	var target_w: int = clampi(free_w, 3, 8)
+	var laser_prompts := [
+		"「光折」分裂3发，44度，每发45%%，索敌，%dW" % mini(target_w, 5),
+		"「虹爆」加速1.5倍，分裂3发，46度，每发44%%，爆炸，%dW" % mini(target_w, 6),
+		"「紫虹」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍，%dW" % clampi(target_w, 5, 7),
+		"「棱切」偏折-18度，加速1.6倍，索敌，爆炸，%dW" % mini(target_w, 5)
+	]
+	var proj_prompts := [
+		"「星爆」星形，分裂3发，48度，每发45%%，爆炸，%dW" % mini(target_w, 6),
+		"「星雨」星形，消耗2发，5颗小星星环绕，半径58，转速115，持续1.2秒，%dW" % mini(target_w, 4),
+		"「追猎」加速1.6倍，分裂3发，40度，每发44%%，索敌，%dW" % mini(target_w, 5),
+		"「紫星」星形，红蓝融合，弹体触尾，指定弹对，伤害1.8倍，射程3.4倍，%dW" % clampi(target_w, 6, 7)
+	]
+	var pool: Array = laser_prompts if is_laser else proj_prompts
+	var chosen: String = String(pool[absi(seed_i) % pool.size()])
+	var parsed: Dictionary = parse(chosen)
+	parsed["prompt"] = chosen
+	parsed["rationale"] = "ECHO 根据当前【%s · 可用 %dW】自动定制协同配方" % ["激光回路" if is_laser else "实弹回路", free_w]
+	return parsed

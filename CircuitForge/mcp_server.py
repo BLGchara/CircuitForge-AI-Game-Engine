@@ -18,7 +18,9 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import adapter
+import ai_evolver
 import ai_playtester
+import balance_auditor
 import forge
 import sandbox
 
@@ -160,6 +162,35 @@ TOOLS: list[dict[str, Any]] = [
                 "difficulty": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Difficulty tier 1..5 (default: 1)"},
                 "max_waves": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Waves to simulate per run (default: 3)"},
                 "seeds": {"type": "integer", "minimum": 1, "maximum": 2, "description": "Deterministic seed runs per character (default: 1)"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "evolve_module",
+        "description": "Run a closed-loop multi-generation evolutionary DSL search inside headless Godot 4.8 (`batch_simulate`) to synthesize a Pareto-optimal custom module for a design goal under power and entity budget limits.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "goal": {"type": "string", "enum": ["high_dps", "watt_efficient", "anti_cover"], "description": "Optimization goal (default: 'high_dps')"},
+                "max_watts": {"type": "integer", "minimum": 3, "maximum": 14, "description": "Maximum allowed watt cost (default: 8)"},
+                "model": {"type": "integer", "enum": [0, 1], "description": "0=折线, 1=星弧"},
+                "laser": {"type": "boolean", "description": "Optimize for laser mode (default: true)"},
+                "patrol": {"type": "boolean", "description": "Evaluate against moving patrol targets"},
+                "generations": {"type": "integer", "minimum": 1, "maximum": 4, "description": "Evolution generations (default: 3)"},
+                "seed": {"type": "integer", "description": "Deterministic evolution seed"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_game_balance",
+        "description": "Execute a full automated game balance audit combining single-module ROI, experimental blueprint efficiency, Wave 3 shop economy, and Dual-Persona (`human` vs `pro`) headless Godot playtesting.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "max_waves": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Waves per playtest match (default: 3 for fast MCP response, up to 5)"},
+                "quick": {"type": "boolean", "description": "True samples Diff 1/3/5 (default: true); false runs full Diff 1..5"},
             },
             "additionalProperties": False,
         },
@@ -364,6 +395,21 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             if len(cases) > 6:
                 raise sandbox.SandboxError("单次 MCP 自动试玩最多运行 6 局。")
             data = ai_playtester.run_playtest(cases, max_waves=max_waves, timeout=24.0)
+        elif name == "evolve_module":
+            data = ai_evolver.evolve_module(
+                goal=str(arguments.get("goal", "high_dps")),
+                max_watts=int(arguments.get("max_watts", 8)),
+                model=int(arguments.get("model", 0)),
+                laser=bool(arguments.get("laser", True)),
+                patrol=bool(arguments.get("patrol", False)),
+                generations=int(arguments.get("generations", 3)),
+                seed=int(arguments.get("seed", 2026)),
+            )
+        elif name == "audit_game_balance":
+            mw = int(arguments.get("max_waves", 3))
+            if not (1 <= mw <= 5):
+                raise sandbox.SandboxError("max_waves 须在 1–5 之间。")
+            data = balance_auditor.run_full_audit(max_waves=mw, quick=bool(arguments.get("quick", True)))
         else:
             raise sandbox.SandboxError(f"未知工具：{name}")
 

@@ -11,7 +11,7 @@
 | :---: | :---: |
 | ![Title Screen](docs/screenshots/01_title_screen.png) | ![Combat Mirror & Commander](docs/screenshots/02_combat_mirror_commander.png) |
 
-| 元气骑士风实体黑市商店（2D 商人 + 地上商品 + 试枪沙袋 + 改装台） | 回合整备：双层弹道编程 + ECHO AI 战术参谋 + 离线试制工坊 |
+| 元气骑士风实体黑市商店（2D 商人 + `🤖 ECHO 推荐` 导购 + 试枪沙袋 + 改装台） | 回合整备：双层弹道编程 + ECHO AI 战术参谋 + 离线试制工坊 |
 | :---: | :---: |
 | ![Shop Room & DPS Dummy](docs/screenshots/03_shop_room_dummy.png) | ![Intermission AI Advisor](docs/screenshots/04_intermission_ai_advisor.png) |
 
@@ -20,16 +20,17 @@
 ## ✨ 核心工程与玩法亮点
 
 ### 1. AI 游戏引擎控制面（`CircuitForge/`）
-- **标准 MCP（JSON-RPC 2.0 over stdio）10 工具服务端**（[CircuitForge/mcp_server.py](CircuitForge/mcp_server.py)）：零第三方依赖，直接接入 Antigravity / Desktop GPT / Claude Desktop / Cursor。
+- **标准 MCP（JSON-RPC 2.0 over stdio）12 工具服务端**（[CircuitForge/mcp_server.py](CircuitForge/mcp_server.py)）：零第三方依赖，直接接入 Antigravity / Desktop GPT / Claude Desktop / Cursor。
 - **可插拔跨项目 `EngineAdapter` 抽象层**（[CircuitForge/adapter.py](CircuitForge/adapter.py)）：同一套 MCP 协议与沙盒同时驱动真实 Godot 4.8 引擎 (`overload-circuit`) 与异构验证项目 (`tower-defense-demo`)。
+- **闭环多代进化式 DSL 芯片合成器**（[CircuitForge/ai_evolver.py](CircuitForge/ai_evolver.py) + MCP Tool #11 `evolve_module`）：在真实无头 Godot 4.8 单次批量物理仿真（`batch_simulate`）中按「伤害 × 瓦特效率 × 性能预算」帕累托适应度自动变异、淘汰并产出安全高伤芯片。
+- **双人格全维度 AI 平衡审计官**（[CircuitForge/balance_auditor.py](CircuitForge/balance_auditor.py) + MCP Tool #12 `audit_game_balance`）：以 `human`（拟人反应延迟与抖动）vs `pro`（极限微操 + ECHO 最优配装）跑完 **30 场全 5 波实机战役**并联动审计 9 枚弹道芯片、8 枚试制蓝图与第 3 波黑市经济，输出 [CircuitForge/BALANCE_REPORT.md](CircuitForge/BALANCE_REPORT.md) —— 闭环调优后达到 **`verdict: HEALTHY`（0 异常）**，拟人三角色 DPS 极差由 `64.6%` 收窄至 **`18.6%`**，黑市均持由 `251.4 G` 校准至 **`162.4 G`**。
 - **6 层纵深安全沙盒**（[CircuitForge/sandbox.py](CircuitForge/sandbox.py) + [chara/scripts/pattern.gd](chara/scripts/pattern.gd)）：声明式 12 动作白名单（杜绝任意代码执行）、目录穿越隔离、环境变量密钥剥离、12s 进程熔断、事务快照原子回滚（`Circuit.apply_transaction()`）与 3 档运行时帧预算熔断（`SandboxBudget`）。
-- **全自动无头 AI 平衡试玩机器人**（[CircuitForge/ai_playtester.py](CircuitForge/ai_playtester.py) + `run_balance_playtest`）：自动跑完 **3 角色 × 5 难度 = 15 场全 5 波实机战役**，生成量化报告 [CircuitForge/BALANCE_REPORT.md](CircuitForge/BALANCE_REPORT.md)，据此将零式·霓虹均伤从 `55.1` 闭环调优至 `69.2 DPS`（三角色均伤极差收窄至 `16.9%`）。
 - **零分配光学求交与 C++20 GDExtension 原型**（[chara/scripts/beam.gd](chara/scripts/beam.gd) + [CircuitForge/native_proto/beam_kernel.hpp](CircuitForge/native_proto/beam_kernel.hpp)）：过载合束能量守恒误差 **`0.0%`**，极限 3× 分裂激光 + 融合 + 4 掩体 + 8 靶 120 帧均值仅 **`~2.7 ms/帧`**。
 
 ### 2. 完整可玩肉鸽游戏本体（`chara/` · 零外部依赖双击即玩）
 - **美术与视听**：3 位 2D 二次元女性 Q 版机师 + 6 款赛博机甲敌机/中 Boss/主脑 + 2D 黑市商人「露娜」；零外部音频文件实现 19 组元气骑士/杀戮尖塔风分层瞬态打击/护盾/金币音效 + 3 套无缝循环合成 BGM（`combat` / `boss` / `shop`）。
-- **双层弹道编程 + 离线自然语言试制工坊（`N`）**：支持「整枪形态 × 弹道顺序芯片 × 5 组回路共振」、跨局持久化本地自制芯片库（读取二次白名单校验防篡改）、双枪速切增幅与副枪后台自动换弹。
-- **硬核肉鸽循环**：强制性 4 阶段实战新兵引导关、胸口 `7.5px` 核心源精准判定 + 高对比绯红敌弹、45° 光学折射镜柱、可破坏过载晶簇/电容柱、打怪浮动金币、每 3 回合进入**可自由走动的实体黑市安全屋（含地上 5 商品、全息试枪沙袋、场内改装台与传送门）**、无尽过载模式（Wave 6+）与 9 项成就局外加成。
+- **游戏内多维离线 AI 协同**：回合整备 **ECHO 战术参谋** + 黑市商店 **`🤖 ECHO 推荐` 智能导购**（实时评估血量/共振缺口/信用点）+ 试制工坊 **`🤖 ECHO 灵感生成`**（读取当前激光/实弹与剩余瓦数一键定制安全配方）+ **敌方小队协同 AI**（护卫卡位掩护狙击/指挥官、侦察蜂双钳包夹）+ 战后 AI 复盘报告。
+- **硬核肉鸽循环**：强制性 4 阶段实战新兵引导关、胸口 `7.5px` 核心源精准判定 + 高对比绯红敌弹、45° 光学折射镜柱、双枪速切与后台换弹、可破坏过载晶簇/电容柱、打怪浮动金币、每 3 回合进入**可自由走动的实体黑市安全屋（含地上 5 商品、全息试枪沙袋、场内改装台与传送门）**、无尽过载模式（Wave 6+）与 9 项成就局外加成。
 
 ---
 
@@ -39,9 +40,9 @@
 | --- | --- | --- |
 | 极限激光 / 弹幕 120 帧模拟 | `python CircuitForge/benchmark_suite.py` | 激光均值 **`2.7 ms/帧`** · 实弹 **`1.0 ms/帧`** · 合束误差 **`0.0%`** |
 | 沙盒安全攻防拦截 | `python CircuitForge/benchmark_suite.py` | 7 类注入 / 路径穿越 / 分支炸图 **`7 / 7 (100%)` 拦截** |
-| 6 阶段实时 MCP 全链路演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B 对比 / 优化 / AI 试玩 **`~2.6s` 全通过** |
-| 15 场全自动 AI 平衡试玩 | `python CircuitForge/ai_playtester.py` | 三角色均伤 `69.2 / 79.6 / 68.1 DPS`，自动产出 `BALANCE_REPORT.md` |
-| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`331 + 207 + 8 + 9 + 4` 全部 `0` 失败** |
+| 7 阶段实时 MCP 全链路演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B 对比 / 优化 / 进化合成 / AI 试玩 **`~3.6s` 全通过** |
+| 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：拟人三角色 DPS 极差 **`18.6%`**，黑市均持 **`162.4 G`** |
+| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`335 + 207 + 8 + 11 + 4` 全部 `0` 失败** |
 
 ---
 
@@ -54,8 +55,11 @@
 # 2. 启动外挂式 Circuit Forge 弹道开发工作台
 .\chara\Forge.cmd
 
-# 3. 1 键现场演示 6 阶段标准 MCP 引擎通信 + 安全攻防 + AI 自动试玩（约 2.6 秒）
+# 3. 1 键现场演示 7 阶段标准 MCP 引擎通信 + 安全攻防 + 闭环进化合成 + AI 自动试玩（约 3.6 秒）
 python .\CircuitForge\demo_mcp_pipeline.py
+
+# 4. 运行双人格 30 场全维度自动化平衡性审计并更新 BALANCE_REPORT.md
+python .\CircuitForge\balance_auditor.py --write-report
 ```
 
 更多技术文档：
@@ -69,6 +73,6 @@ python .\CircuitForge\demo_mcp_pipeline.py
 ## 📄 简历项目描述参考（可直接粘贴至 TapTap AI 游戏引擎开发实习简历）
 
 > **《过载回路 / Overload Circuit》× CircuitForge · AI 原生游戏引擎与弹道构筑原型（Godot 4.8 / Python / C++20）**
-> - **引擎↔AI 标准通信与跨项目解耦**：基于零第三方依赖 Python 实现标准 MCP（JSON-RPC 2.0 over stdio）10 工具服务端及可插拔 `EngineAdapter` 抽象层，通过无头 Godot 4.8 子进程驱动实机校验、60 Hz A/B 物理试射与受约束配装优化，并接入第二异构塔防适配器验证跨项目复用性。
+> - **引擎↔AI 标准通信与跨项目解耦**：基于零第三方依赖 Python 实现标准 MCP（JSON-RPC 2.0 over stdio）12 工具服务端及可插拔 `EngineAdapter` 抽象层，通过无头 Godot 4.8 子进程驱动实机校验、60 Hz A/B 物理试射、受约束配装优化、多代进化芯片合成（`evolve_module`）与双人格平衡审计（`audit_game_balance`），并接入第二异构塔防适配器验证跨项目复用性。
 > - **AI 沙盒安全隔离与性能熔断**：设计声明式 12 动作白名单 DSL（杜绝任意代码执行）、目录穿越隔离、密钥剥离、事务快照原子回滚与「过载合束」能量守恒限流算法（7 类安全攻防 100% 拦截；极限 3× 分裂激光 120 帧均值 2.7 ms/帧、合束能量误差 0.0%），并提供与热路径对齐的 C++20 GDExtension 核心原型。
-> - **AI 辅助开发工具链与闭环平衡验证**：实现自然语言→DSL 离线试制工坊、波次感知 AI 战术参谋及无头 AI 自动试玩机器人（3 角色 × 5 难度 = 15 场实机战役），依据遥测将角色均伤极差由 37% 闭环调优至 <17%。
+> - **AI 辅助开发工具链与闭环平衡验证**：实现构筑感知自然语言试制工坊、黑市 AI 导购、敌方小队协同 AI 及双人格（`human` vs `pro`）30 场全自动平衡审计官，依据实测遥测闭环修复难度断崖与经济过剩（拟人角色极差 `64.6% → 18.6%`，黑市均持 `251.4G → 162.4G`，审计评级 `IMBALANCED → HEALTHY`）。

@@ -35,7 +35,8 @@ func _init() -> void:
 				clampi(int(c.get("char_index", 0)), 0, Roster.CHARACTERS.size() - 1),
 				clampi(int(c.get("difficulty", 1)), 1, 5),
 				int(c.get("seed", 2026)),
-				max_waves
+				max_waves,
+				String(c.get("persona", "pro"))
 			))
 	var wall_ms := snappedf((Time.get_ticks_usec() - wall_t0) / 1000.0, 0.1)
 	emit_result({"ok": true, "max_waves": max_waves, "wall_ms": wall_ms, "results": results}, 0)
@@ -91,12 +92,15 @@ func _choose_target(arena) -> Vector2:
 			best_p = ep
 	return best_p
 
-func _compute_move_and_dash(arena, target_p: Vector2) -> Dictionary:
+func _compute_move_and_dash(arena, target_p: Vector2, human_like := false) -> Dictionary:
 	var pilot: Vector2 = arena.pilot
 	var field: Rect2 = arena.FIELD
 	var desired := Vector2.ZERO
 	var urgent_dash := false
 	var dash_v := Vector2.ZERO
+	var dodge_r := 92.0 if human_like else 145.0
+	var dash_r := 36.0 if human_like else 56.0
+	var dodge_w := 1.45 if human_like else 2.6
 
 	# 1. Bullet & Commander sweeping laser avoidance
 	for s in arena.enemy_shots:
@@ -104,16 +108,16 @@ func _compute_move_and_dash(arena, target_p: Vector2) -> Dictionary:
 		var sv: Vector2 = s.v
 		var to_p := pilot - sp
 		var d := to_p.length()
-		if d < 145.0 and d > 0.01:
+		if d < dodge_r and d > 0.01:
 			var vel_n := sv.normalized()
 			var closing := vel_n.dot(to_p / d)
-			if closing > 0.15:
+			if closing > (0.35 if human_like else 0.15):
 				var perp := vel_n.orthogonal()
 				if perp.dot(to_p) < 0.0:
 					perp = -perp
-				var w := (145.0 - d) / 145.0
-				desired += (perp * 1.4 + to_p.normalized() * 0.6) * (2.6 * w)
-				if d < 56.0:
+				var w := (dodge_r - d) / dodge_r
+				desired += (perp * 1.4 + to_p.normalized() * 0.6) * (dodge_w * w)
+				if d < dash_r:
 					urgent_dash = true
 					dash_v = perp
 	for e in arena.enemies:
@@ -180,8 +184,9 @@ func _compute_move_and_dash(arena, target_p: Vector2) -> Dictionary:
 		desired = (target_p - pilot).orthogonal()
 	return {"move": desired.normalized() if desired.length_squared() > 0.01 else Vector2.ZERO, "dash": urgent_dash, "dash_dir": dash_v}
 
-func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves: int) -> Dictionary:
+func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves: int, persona := "pro") -> Dictionary:
 	var t0 := Time.get_ticks_usec()
+	var human_like := (persona == "human")
 	var arena := Node2D.new()
 	arena.set_script(ArenaScript)
 	arena.skip_profile_save = true
@@ -195,6 +200,11 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 	var max_wave_time := 95.0
 	var wave_splits: Array = []
 	var won := false
+	var credits_at_shop := 0
+	var react_timer := 0.0
+	var cached_move := Vector2.ZERO
+	var bot_rng := RandomNumberGenerator.new()
+	bot_rng.seed = seed_val + 991
 
 	for _step in 18000:
 		if arena.phase == "victory":
@@ -217,7 +227,7 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 			arena.claim_reward(_choose_reward(arena))
 			continue
 		if arena.phase == "shop":
-			# Buy affordable high-priority upgrades in the Soul Knight-style Shop Room
+			credits_at_shop = int(arena.credits)
 			for si in arena.shop_stock.size():
 				var it: Dictionary = arena.shop_stock[si]
 				if not bool(it.sold) and int(arena.credits) >= int(it.price):
@@ -226,9 +236,13 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 			arena.enter_intermission()
 			continue
 		if arena.phase == "intermission":
-			# Use real ECHO AI Tactical Advisor to optimize weapon loadout between waves
-			arena.refresh_advisor()
-			arena.apply_advisor_plan()
+			if human_like:
+				# 拟人玩家使用基础流派构筑而非全空间穷举最优解
+				var style_pick: String = ["burst", "prism", "barrage"][char_index % 3]
+				arena.board.apply_style(style_pick)
+			else:
+				arena.refresh_advisor()
+				arena.apply_advisor_plan()
 			if not arena.board.can_fire():
 				arena.board.apply_style("burst")
 			arena.start_wave(int(arena.wave) + 1)
@@ -240,16 +254,30 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 
 		var tgt := _choose_target(arena)
 		if tgt != Vector2.ZERO:
-			arena.aim = arena.pilot.direction_to(tgt)
+			var aim_d: Vector2 = arena.pilot.direction_to(tgt)
+			if human_like:
+				aim_d = aim_d.rotated(bot_rng.randf_range(-0.11, 0.11))
+			arena.aim = aim_d
 			arena.bot_fire = true
 			if float(arena.skill_cd) <= 0.01 and not arena.enemies.is_empty():
-				arena.trigger_skill()
+				if not human_like or bot_rng.randf() < 0.08:
+					arena.trigger_skill()
 		else:
 			arena.bot_fire = false
-		var mv: Dictionary = _compute_move_and_dash(arena, tgt)
-		arena.bot_move = mv.move
-		if bool(mv.dash) and float(arena.dash_cd) <= 0.01:
-			arena.trigger_dash(mv.dash_dir)
+		if human_like:
+			react_timer -= dt
+			if react_timer <= 0.0:
+				react_timer = 0.22
+				var mv_h: Dictionary = _compute_move_and_dash(arena, tgt, true)
+				cached_move = mv_h.move
+				if bool(mv_h.dash) and float(arena.dash_cd) <= 0.01 and bot_rng.randf() < 0.65:
+					arena.trigger_dash(mv_h.dash_dir)
+			arena.bot_move = cached_move
+		else:
+			var mv: Dictionary = _compute_move_and_dash(arena, tgt, false)
+			arena.bot_move = mv.move
+			if bool(mv.dash) and float(arena.dash_cd) <= 0.01:
+				arena.trigger_dash(mv.dash_dir)
 		arena._physics_process(dt)
 
 	if won and (wave_splits.is_empty() or int(wave_splits[-1].wave) != int(arena.wave)):
@@ -261,6 +289,7 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 		})
 	var avg_dps := float(arena.total_damage) / maxf(1.0, float(arena.run_time))
 	var res := {
+		"persona": persona,
 		"char_index": char_index,
 		"char_id": String(arena.char_data.id),
 		"char_name": String(arena.char_data.name),
@@ -279,6 +308,9 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 		"avg_dps": snappedf(avg_dps, 0.1),
 		"skills_used": int(arena.skills_used),
 		"dashes_used": int(arena.dashes_used),
+		"credits_at_shop": credits_at_shop,
+		"shop_buys": int(arena.shop_buys),
+		"credits_end": int(arena.credits),
 		"grade": String(arena.debrief_report.get("grade", "B")),
 		"wave_splits": wave_splits,
 		"sim_wall_ms": snappedf((Time.get_ticks_usec() - t0) / 1000.0, 0.1)
