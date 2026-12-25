@@ -811,6 +811,16 @@ func test_campaign() -> void:
 			enemy_tex_ok = false
 	check(enemy_tex_ok, "全部 5 款 2D 敌机与 Boss 透明 PNG 精灵加载正常")
 	check(dash_arena.popups.size() > 0, "战斗命中/技能伤害自动生成飘字反馈")
+	# 第 8 波迭代验证：无尽过载模式（Wave 6+ 与每 5 波 Boss）+ 本地持久战绩与成就系统
+	dash_arena.enter_endless_mode()
+	check(dash_arena.endless_mode and dash_arena.phase == "reward", "通关后可无缝进入无尽过载模式并发放补给")
+	dash_arena.start_wave(6)
+	check(dash_arena.wave == 6 and not dash_arena.is_boss_wave(6) and dash_arena.is_boss_wave(10), "无尽模式正常推进 Wave 6 并按每 5 波安排 Boss")
+	var Profile = preload("res://scripts/profile.gd")
+	var tmp_prof := "user://smoke_profile_%d.json" % OS.get_process_id()
+	var rec: Dictionary = Profile.record_run({"won": true, "wave": 7, "diff_level": 4, "avg_dps": 36.5, "kills": 30, "grade": "S+", "condensed": 6, "resonances": 3, "skills_used": 6, "dashes_used": 14}, tmp_prof)
+	check(rec.newly_unlocked.size() == 7 and int(rec.profile.best_wave) == 7 and String(rec.profile.best_grade) == "S+", "本地战绩档案正确持久化并解锁 7 项实战成就")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof))
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

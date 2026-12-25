@@ -2,6 +2,7 @@ extends Node2D
 
 const Display = preload("res://scripts/instruments.gd")
 const Roster = preload("res://scripts/roster.gd")
+const Profile = preload("res://scripts/profile.gd")
 const ArenaScript = preload("res://scripts/arena.gd")
 const LabScene = preload("res://scenes/lab.tscn")
 
@@ -12,6 +13,8 @@ var selected_diff := 1 # 1..5
 var active_mode: Node = null
 var mode_name := "title" # title / setup / campaign / lab
 var quit_prompt := false
+var profile_open := false
+var profile_data := {}
 var lab_menu := false
 var menu_layer := CanvasLayer.new()
 var menu_draw := Node2D.new()
@@ -27,6 +30,7 @@ func _ready() -> void:
 	menu_draw.draw.connect(draw_lab_overlay)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261223
+	profile_data = Profile.load_profile()
 	for _i in 64:
 		stars.append({
 			"p": Vector2(rng.randf_range(0, 1280), rng.randf_range(0, 720)),
@@ -40,6 +44,12 @@ func title_btn(i: int) -> Rect2:
 
 func quit_dialog_btn(i: int) -> Rect2:
 	return Rect2(442 + i * 208, 412, 188, 46)
+
+func profile_badge_btn() -> Rect2:
+	return Rect2(1038, 38, 192, 38)
+
+func profile_close_btn() -> Rect2:
+	return Rect2(546, 566, 188, 40)
 
 func lab_menu_btn(i: int) -> Rect2:
 	return Rect2(468, 276 + i * 58, 344, 46)
@@ -86,6 +96,8 @@ func clear_active() -> void:
 func show_title() -> void:
 	clear_active()
 	quit_prompt = false
+	profile_open = false
+	profile_data = Profile.load_profile()
 	lab_menu = false
 	mode_name = "title"
 
@@ -130,6 +142,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if mode_name == "lab":
 		return
 	if mode_name == "title":
+		if profile_open:
+			if (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE) or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and profile_close_btn().has_point(get_global_mouse_position())):
+				profile_open = false
+			return
 		if quit_prompt:
 			if event is InputEventKey and event.pressed and not event.echo:
 				if event.keycode == KEY_ESCAPE:
@@ -150,7 +166,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				quit_prompt = true
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var mp := get_global_mouse_position()
-			if title_btn(0).has_point(mp):
+			if profile_badge_btn().has_point(mp):
+				profile_data = Profile.load_profile()
+				profile_open = true
+			elif title_btn(0).has_point(mp):
 				show_setup()
 			elif title_btn(1).has_point(mp):
 				launch_lab()
@@ -292,6 +311,42 @@ func draw_title_screen() -> void:
 		txt(Vector2(r.position.x + 22, r.position.y + 43), labels[i][1], 12, accent if hov else Display.DIM)
 
 	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 调出退出确认   ·   开发者可从 Forge.cmd 启动 Circuit Forge 工作台", 13, Color("667B91"))
+	# 右上角战绩与成就快捷胶囊
+	var pb := profile_badge_btn()
+	var phov := pb.has_point(mp)
+	var achs_n: int = profile_data.get("achievements", []).size()
+	Display.rounded_box(self, pb, Color(Display.GOLD, 0.20 if phov else 0.10), Color(Display.GOLD, 0.78 if phov else 0.45), 9, 1.3)
+	txt(Vector2(pb.position.x, pb.position.y + 25), "🏆 战绩与成就  %d / %d" % [achs_n, Profile.ACHIEVEMENTS.size()], 13, Display.GOLD, pb.size.x)
+	if profile_open:
+		draw_rect(Rect2(0, 0, 1280, 720), Color("04070F", 0.84))
+		var pcard := Rect2(236, 92, 808, 536)
+		Display.rounded_box(self, pcard, Display.PANEL, Color(Display.GOLD, 0.72), 14, 1.8, true)
+		Display.brackets(self, pcard, Display.GOLD, 16.0, 2.0)
+		txt(Vector2(pcard.position.x, 138), "指挥官生涯战绩  &  战术成就", 24, Display.GOLD, pcard.size.x)
+		var kpis := [
+			["行动 / 通关", "%d / %d" % [int(profile_data.get("runs", 0)), int(profile_data.get("victories", 0))]],
+			["最高波次", "Wave %d" % int(profile_data.get("best_wave", 0))],
+			["最高实战 DPS", "%.1f /s" % float(profile_data.get("best_dps", 0.0))],
+			["击破 / 最佳评级", "%d · %s" % [int(profile_data.get("total_kills", 0)), String(profile_data.get("best_grade", "-")) if String(profile_data.get("best_grade", "")) != "" else "-"]]
+		]
+		for k in 4:
+			var tile := Rect2(268 + k * 188, 160, 176, 66)
+			Display.rounded_box(self, tile, Display.FIELD, Display.GRID, 8, 1.0)
+			txt(Vector2(tile.position.x, tile.position.y + 24), kpis[k][0], 11, Display.DIM, tile.size.x)
+			txt(Vector2(tile.position.x, tile.position.y + 48), kpis[k][1], 16, Display.TEXT, tile.size.x)
+		var unlocked: Array = profile_data.get("achievements", [])
+		for ai in Profile.ACHIEVEMENTS.size():
+			var ach: Dictionary = Profile.ACHIEVEMENTS[ai]
+			var ok: bool = String(ach.id) in unlocked
+			var ar := Rect2(268 + (ai % 2) * 378, 246 + (ai / 2) * 76, 366, 64)
+			var acol := Display.GOLD if ok else Display.BORDER
+			Display.rounded_box(self, ar, Color(Display.GOLD, 0.12) if ok else Display.FIELD, acol, 8, 1.3 if ok else 1.0)
+			txt(Vector2(ar.position.x + 14, ar.position.y + 25), ("★ " if ok else "○ ") + String(ach.name), 14, Display.GOLD if ok else Display.DIM)
+			txt(Vector2(ar.position.x + 14, ar.position.y + 48), String(ach.desc), 12, Display.TEXT if ok else Color("6B7E92"))
+		var cb := profile_close_btn()
+		var chov := cb.has_point(mp)
+		Display.rounded_box(self, cb, Display.MINT if chov else Color(Display.MINT, 0.16), Display.MINT, 8, 1.4)
+		txt(Vector2(cb.position.x, cb.position.y + 26), "关闭  (Esc)", 14, Display.BASE if chov else Display.MINT, cb.size.x)
 	if quit_prompt:
 		draw_rect(Rect2(0, 0, 1280, 720), Color("04070F", 0.80))
 		var dlg := Rect2(400, 240, 480, 256)

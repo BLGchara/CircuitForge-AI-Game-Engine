@@ -11,6 +11,7 @@ const Display = preload("res://scripts/instruments.gd")
 const Roster = preload("res://scripts/roster.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 const Advisor = preload("res://scripts/advisor.gd")
+const Profile = preload("res://scripts/profile.gd")
 const Sfx = preload("res://scripts/sfx.gd")
 const PanelScript = preload("res://scripts/panel.gd")
 
@@ -107,6 +108,9 @@ var total_condensed := 0
 var peak_shots_run := 0
 var peak_beams_run := 0
 var debrief_report := {}
+var endless_mode := false
+var newly_unlocked_achs: Array = []
+var skip_profile_save := false
 var run_time := 0.0
 var panel_node: Node2D
 var overlay_layer := CanvasLayer.new()
@@ -183,6 +187,8 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	peak_shots_run = 0
 	peak_beams_run = 0
 	debrief_report = {}
+	endless_mode = false
+	newly_unlocked_achs.clear()
 	budget.reset_counters()
 	run_time = 0.0
 	elapsed = 0.0
@@ -216,6 +222,9 @@ func _ready() -> void:
 	)
 	if board == null:
 		setup_run(0, 1)
+
+func is_boss_wave(w: int) -> bool:
+	return w >= MAX_WAVES and (w % MAX_WAVES == 0)
 
 func start_wave(w: int) -> void:
 	wave = w
@@ -262,7 +271,8 @@ func start_wave(w: int) -> void:
 	setup_sector_event(wave)
 	spawn_wave_enemies(wave)
 	var ev_tag := (" · " + String(sector_event.get("name", ""))) if not sector_event.is_empty() else ""
-	announce(("第 5 回合 · BOSS 战" if wave == MAX_WAVES else "第 %d / %d 回合开始" % [wave, MAX_WAVES]) + "   ·   " + theme.name + ev_tag, 2.6)
+	var wave_head := ("无尽第 %d 回合 · BOSS 战" % wave) if (endless_mode and is_boss_wave(wave)) else (("第 %d 回合 · BOSS 战" % wave) if is_boss_wave(wave) else (("无尽第 %d 回合" % wave) if endless_mode else ("第 %d / %d 回合开始" % [wave, MAX_WAVES])))
+	announce(wave_head + "   ·   " + theme.name + ev_tag, 2.6)
 
 func setup_sector_event(w: int) -> void:
 	in_overcharge_zone = false
@@ -277,7 +287,7 @@ func build_obstacles(w: int) -> void:
 	obstacles.clear()
 	var cx: float = FIELD.get_center().x
 	var cy: float = FIELD.get_center().y
-	if w == MAX_WAVES:
+	if is_boss_wave(w):
 		# Boss 战：四角战术掩体柱，保留中央大空域
 		obstacles = [
 			Rect2(cx - 320, cy - 190, 56, 118),
@@ -349,7 +359,8 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		speed = 76.0
 		fire_cd = 1.75
 	elif kind == "boss":
-		base_hp = 620.0 * float(diff_data.enemy_hp_mult)
+		var boss_tier := 1.0 + maxf(0.0, float(wave - MAX_WAVES) * 0.14)
+		base_hp = 620.0 * float(diff_data.enemy_hp_mult) * boss_tier
 		hp_mult = 1.0
 		radius = 46.0
 		speed = 68.0
@@ -402,10 +413,10 @@ func spawn_wave_enemies(w: int) -> void:
 	enemies.clear()
 	pending_spawns.clear()
 	spawn_portals.clear()
-	if w == MAX_WAVES:
+	if is_boss_wave(w):
 		queue_portal("boss", Vector2(FIELD.end.x - 210, FIELD.get_center().y), 1.0)
 		return
-	var total := 3 + w + int(diff_data.extra_enemies)
+	var total := mini(12, 3 + w + int(diff_data.extra_enemies))
 	var kinds := ["scout", "bastion", "sniper", "warden"]
 	var elite_mods := ["swift", "shielded", "splitter"]
 	var list := []
@@ -591,7 +602,15 @@ func guide_dismiss_btn() -> Rect2:
 	return Rect2(b.end.x - 94, b.position.y + (b.size.y - 26) * 0.5, 84, 26)
 
 func end_button(i: int) -> Rect2:
+	if phase == "victory":
+		return Rect2(292 + i * 240, 566, 218, 46)
 	return Rect2(416 + i * 236, 566, 212, 46)
+
+func enter_endless_mode() -> void:
+	endless_mode = true
+	player_hp = minf(player_max_hp, player_hp + player_max_hp * 0.35)
+	reward_choices = Roster.build_rewards(board, rng, wave)
+	phase = "reward"
 
 func build_debrief(won: bool) -> void:
 	debrief_report = Advisor.debrief({
@@ -601,6 +620,15 @@ func build_debrief(won: bool) -> void:
 		"condensed": total_condensed, "ema_ms": budget.ema_ms, "peak_ms": budget.peak_ms,
 		"peak_shots": peak_shots_run, "peak_beams": peak_beams_run, "throttle_trips": budget.throttle_trips
 	}, board, won, wave, int(diff_data.level))
+	if not skip_profile_save and DisplayServer.get_name() != "headless":
+		var rec := Profile.record_run({
+			"won": won, "wave": wave, "diff_level": int(diff_data.level),
+			"avg_dps": float(debrief_report.get("avg_dps", 0.0)), "kills": kills,
+			"grade": String(debrief_report.get("grade", "B")),
+			"condensed": total_condensed, "resonances": plan.get("resonances", []).size(),
+			"skills_used": skills_used, "dashes_used": dashes_used
+		})
+		newly_unlocked_achs = rec.newly_unlocked
 
 func dash_cooldown_max() -> float:
 	var base := 1.20 if String(char_data.get("id", "")) == "striker" else 1.55
@@ -936,7 +964,14 @@ func _unhandled_input(event: InputEvent) -> void:
 						if next_empty >= 1:
 							selected = next_empty
 					modify(action)
-		elif phase in ["victory", "defeat"] and event.button_index == MOUSE_BUTTON_LEFT:
+		elif phase == "victory" and event.button_index == MOUSE_BUTTON_LEFT:
+			if end_button(0).has_point(mp):
+				enter_endless_mode()
+			elif end_button(1).has_point(mp):
+				setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
+			elif end_button(2).has_point(mp):
+				return_to_title.emit()
+		elif phase == "defeat" and event.button_index == MOUSE_BUTTON_LEFT:
 			if end_button(0).has_point(mp):
 				setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
 			elif end_button(1).has_point(mp):
@@ -1066,7 +1101,7 @@ func _physics_process(dt: float) -> void:
 	# 回合清场判定（全部实体、传送门与待增援敌人都清空才算胜利）
 	if remaining_enemy_count() == 0 and phase == "combat":
 		stop_beam()
-		if wave >= MAX_WAVES:
+		if wave == MAX_WAVES and not endless_mode:
 			build_debrief(true)
 			phase = "victory"
 		else:
@@ -2004,9 +2039,10 @@ func draw_combat_hud() -> void:
 	draw_rect(m_bar, Display.GRID)
 	var m_prog: float = 1.0 - reload_left / maxf(0.01, reload_duration) if reload_left > 0 else (ammo - fuel_used / Circuit.SECONDS_PER_ROUND) / maxf(1.0, float(plan.capacity))
 	draw_rect(Rect2(m_bar.position, Vector2(m_bar.size.x * clampf(m_prog, 0.0, 1.0), m_bar.size.y)), Display.CYAN if reload_left > 0 else Display.GOLD)
-	# 中央波次进度胶囊（含待增援计数）
-	Display.pill(self, Rect2(560, 10, 236, 36), Color("111D2D"), Color(diff_data.color, 0.6))
-	label(Vector2(560, 33), "WAVE  %d / %d   ·   余敌 %d" % [wave, MAX_WAVES, remaining_enemy_count()], 15, Display.TEXT, 236)
+	# 中央波次进度胶囊（含无尽波次与待增援计数）
+	Display.pill(self, Rect2(560, 10, 236, 36), Color("111D2D"), Color(Display.GOLD if endless_mode else diff_data.color, 0.65))
+	var wave_lbl := ("无尽 WAVE %d · 余敌 %d" % [wave, remaining_enemy_count()]) if endless_mode else ("WAVE  %d / %d   ·   余敌 %d" % [wave, MAX_WAVES, remaining_enemy_count()])
+	label(Vector2(560, 33), wave_lbl, 14 if endless_mode else 15, Display.GOLD if endless_mode else Display.TEXT, 236)
 	# 右侧难度与快捷提示
 	Display.pill(self, Rect2(816, 12, 152, 32), Color("0E1824"), Color(diff_data.color, 0.45))
 	label(Vector2(816, 33), diff_data.name, 13, diff_data.color, 152)
@@ -2091,13 +2127,14 @@ func draw_intermission_left() -> void:
 	var card := Rect2(46, 114, 716, 558)
 	Display.rounded_box(self, card, Display.PANEL, Display.BORDER, 12, 1.4, true)
 	Display.brackets(self, card, Color(Display.MINT, 0.55), 14.0, 1.8)
-	label(Vector2(72, 148), "回合整备 · 准备迎接第 %d / %d 回合" % [wave + 1, MAX_WAVES], 22, Display.TEXT)
+	var next_w_lbl := ("无尽第 %d 回合" % (wave + 1)) if endless_mode else ("第 %d / %d 回合" % [wave + 1, MAX_WAVES])
+	label(Vector2(72, 148), "回合整备 · 准备迎接" + next_w_lbl, 22, Display.TEXT)
 	var next_theme := Roster.theme_for_wave(wave + 1)
 	Display.pill(self, Rect2(72, 162, 340, 26), Color("0D1926"), Color(next_theme.wall_edge, 0.45))
 	label(Vector2(86, 180), "下一战区：" + next_theme.name, 12, next_theme.wall_edge)
-	if wave + 1 == MAX_WAVES:
+	if is_boss_wave(wave + 1):
 		Display.pill(self, Rect2(424, 162, 204, 26), Color("281124"), Color(Display.RED, 0.7))
-		label(Vector2(424, 180), "⚠ 最终回合 · BOSS 战", 12, Display.RED, 204)
+		label(Vector2(424, 180), "⚠ BOSS 战 · 主脑核心", 12, Display.RED, 204)
 	# 角色预览与当前属性 + 已激活回路共振
 	var pcard := Rect2(72, 196, 664, 108)
 	Display.rounded_box(self, pcard, Display.FIELD, Display.GRID, 8, 1.0)
@@ -2209,14 +2246,26 @@ func draw_end_overlay() -> void:
 	var iy := 456
 	for ins in debrief_report.get("insights", []):
 		label(Vector2(304, iy), "• " + String(ins), 13, Display.TEXT)
-		iy += 32
+		iy += 30
+	if not newly_unlocked_achs.is_empty():
+		label(Vector2(304, 526), "🏆 本局新解锁成就：" + " / ".join(newly_unlocked_achs), 13, Display.GOLD)
 	var mp := get_global_mouse_position()
-	for i in 2:
-		var br := end_button(i)
-		var hov := br.has_point(mp)
-		var primary := (i == 0)
-		Display.rounded_box(self, br, (Display.MINT if hov else Color("17564E")) if primary else (Color("1C2D3F") if hov else Color("121E2B")), Display.MINT if primary else Display.BORDER, 8, 1.4)
-		label(Vector2(br.position.x, br.position.y + 30), "再来一局" if primary else "返回主界面", 16, Display.BASE if (primary and hov) else Display.TEXT, br.size.x)
+	if win:
+		var btns := [["进入无尽过载 (6+) →", Display.GOLD, true], ["再来一局", Display.MINT, false], ["返回主界面", Display.DIM, false]]
+		for i in 3:
+			var br := end_button(i)
+			var hov := br.has_point(mp)
+			var col: Color = btns[i][1]
+			var prim: bool = btns[i][2]
+			Display.rounded_box(self, br, (col if hov else Color(col, 0.22)) if prim else (Color(col, 0.22) if hov else Color("121E2B")), col if (prim or hov) else Display.BORDER, 8, 1.5 if prim else 1.2)
+			label(Vector2(br.position.x, br.position.y + 29), btns[i][0], 15, Display.BASE if (prim and hov) else (col if prim else Display.TEXT), br.size.x)
+	else:
+		for i in 2:
+			var br := end_button(i)
+			var hov := br.has_point(mp)
+			var primary := (i == 0)
+			Display.rounded_box(self, br, (Display.MINT if hov else Color("17564E")) if primary else (Color("1C2D3F") if hov else Color("121E2B")), Display.MINT if primary else Display.BORDER, 8, 1.4)
+			label(Vector2(br.position.x, br.position.y + 30), "再来一局" if primary else "返回主界面", 16, Display.BASE if (primary and hov) else Display.TEXT, br.size.x)
 
 func draw_guide_bar(c: CanvasItem) -> void:
 	var msg := ""

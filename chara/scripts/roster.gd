@@ -220,9 +220,10 @@ const CUSTOM_BLUEPRINTS := [
 ]
 
 static func theme_for_wave(wave: int) -> Dictionary:
-	if wave >= 5:
+	if wave % 5 == 0:
 		return MAP_THEMES[2]
-	if wave >= 3:
+	var cycle := (wave - 1) % 4
+	if cycle >= 2:
 		return MAP_THEMES[1]
 	return MAP_THEMES[0]
 
