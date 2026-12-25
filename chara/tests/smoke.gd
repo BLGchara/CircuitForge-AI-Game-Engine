@@ -1050,6 +1050,21 @@ func test_campaign() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof_v34))
 	# 4 首轻柔舒缓配乐曲目校验
 	check(Sfx.BGM_TRACKS.size() == 4 and "starlight" in Sfx.bgm_names() and "rain_neon" in Sfx.bgm_names() and "prism_waltz" in Sfx.bgm_names() and "lounge" in Sfx.bgm_names(), "新增 4 首轻柔舒缓可选配乐曲目")
+	# 第 21 波新人体验优化验证（v3.5）：货架共振金光预检 + 引导关无空场补怪 + 教学高光分裂索敌试用
+	var res_probe := Circuit.new(0, 0)
+	res_probe.grid.fill(""); res_probe.grid[0] = "枪械"; res_probe.grid[1] = "分裂"
+	check(res_probe.would_trigger_new_resonance(false, 2, "索敌") == "聚焦裂变", "货架共振预检精准识别「索敌」可立即触发「聚焦裂变」")
+	dash_arena.setup_tutorial()
+	dash_arena.tutorial.stage = 1
+	dash_arena.enemies.clear()
+	dash_arena.skills_used = 0
+	dash_arena.tutorial.did_skill = false
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	check(dash_arena.tutorial.skill_bonus_spawned and dash_arena.enemies.size() == 3, "引导 2/4 提前清空敌机未放技能时自动投放 3 台全息靶群，消除空场等待")
+	dash_arena.enemies.clear()
+	dash_arena.skills_used = 1
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	check(dash_arena.tutorial.stage == 2 and dash_arena.board.available("分裂") >= 1 and dash_arena.board.available("索敌") >= 1 and dash_arena.selected == 2, "引导 3/4 自动提供「分裂+索敌」高光试装并预选空槽")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

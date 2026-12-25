@@ -925,8 +925,20 @@ func modify(action: String) -> void:
 			selected = i
 	elif action.begins_with("part:"):
 		var part := action.get_slice(":", 1)
+		var prev_res_n: int = plan.get("resonances", []).size()
 		if board.equip(inside, slot, part):
-			tip = board.HELP[part]
+			var new_p: Dictionary = board.compile_plan()
+			if new_p.get("resonances", []).size() > prev_res_n:
+				var r_new: Dictionary = new_p.resonances[-1]
+				tip = "✦ 触发回路共振：【%s】（%s）！" % [String(r_new.name), String(r_new.short)]
+				play_sfx("combo", 1.15, 60)
+			else:
+				tip = board.HELP[part]
+			# 引导关改装体验优化：装完一枚芯片自动跳到下一个空槽，连续两次点击即可轻松搭出「分裂→索敌」共振！
+			if return_to_tutorial and not inside:
+				var nxt_e: int = board.grid.find("", 1)
+				if nxt_e >= 1:
+					selected = nxt_e
 	else:
 		match action:
 			"open", "tab:inner": inside = true
@@ -3174,28 +3186,33 @@ func draw_intermission_left() -> void:
 	if is_boss_wave(wave + 1):
 		Display.pill(self, Rect2(424, 162, 204, 26), Color("281124"), Color(Display.RED, 0.7))
 		label(Vector2(424, 180), "⚠ BOSS 战 · 主脑核心", 12, Display.RED, 204)
-	# 角色预览与当前属性 + 已激活回路共振
+	# 角色预览、已激活回路共振 + 实时动态弹道预览示波器（改芯即变，零成本直观展示核心亮点！）
 	var pcard := Rect2(72, 196, 664, 108)
 	Display.rounded_box(self, pcard, Display.FIELD, Display.GRID, 8, 1.0)
-	Roster.draw_character(self, char_data, Vector2(126, 254), 0.0, plan.laser, elapsed, 1.32, 0.0, false, Color.WHITE, false)
+	Roster.draw_character(self, char_data, Vector2(124, 254), 0.0, plan.laser, elapsed, 1.28, 0.0, false, Color.WHITE, false)
 	var rmod: Dictionary = resonance_mods()
-	label(Vector2(186, 222), "%s   ·   %s" % [char_data.name, diff_data.name], 16, char_data.accent)
-	label(Vector2(186, 245), "总伤倍率 ×%.2f   ·   换弹 ×%.2f   ·   累计击破 %d" % [damage_mult * float(rmod.dmg), float(char_data.reload_mult) * float(rmod.reload), kills], 12, Display.TEXT)
+	label(Vector2(182, 221), "%s  ·  %s" % [char_data.name, diff_data.name], 15, char_data.accent)
+	label(Vector2(182, 243), "伤×%.2f · 换弹×%.2f · 击破%d" % [damage_mult * float(rmod.dmg), float(char_data.reload_mult) * float(rmod.reload), kills], 12, Display.TEXT)
 	var res_list: Array = plan.get("resonances", [])
 	if res_list.is_empty():
-		label(Vector2(186, 274), "当前无共振 · 试试「先分裂再索敌」或下方 AI 参谋激发强力共振！", 12, Display.DIM)
+		label(Vector2(182, 271), "无共振 · 点击右栏闪青「✦触发共振」芯片！", 11, Display.CYAN)
 	else:
-		var rx := 186.0
-		for r in res_list.slice(0, 4):
+		var rx := 182.0
+		for r in res_list.slice(0, 2):
 			var bonus_pct := roundi(float(r.get("dmg_bonus", 0.0)) * 100.0)
-			var txt_r := "✦ %s  +%d%%" % [r.name, bonus_pct]
-			var rw := float(font.get_string_size(txt_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 18.0
-			if rx + rw > pcard.end.x - 10.0:
+			var txt_r := "✦ %s +%d%%" % [r.name, bonus_pct]
+			var rw := float(font.get_string_size(txt_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 14.0
+			if rx + rw > 478.0:
 				break
-			Display.pill(self, Rect2(rx, 258, rw, 21), Color(r.color, 0.16), r.color)
-			label(Vector2(rx, 273), txt_r, 11, r.color, rw)
+			Display.pill(self, Rect2(rx, 256, rw, 21), Color(r.color, 0.16), r.color)
+			label(Vector2(rx, 271), txt_r, 11, r.color, rw)
 			rx += rw + 6.0
-	label(Vector2(186, 297), "技巧：空槽紧邻活跃线路末端点芯片自动连线；同款弹道模块每枪限 3 枚。", 11, Color("728BA3"))
+	if return_to_tutorial:
+		label(Vector2(182, 295), "① 点右侧闪金芯片 → ② 看右侧实时预览 → ③ 返回清场！", 11, Display.GOLD)
+	else:
+		label(Vector2(182, 295), "空槽紧邻线路末端点芯片自动连线 · 同款限 3 枚", 11, Color("728BA3"))
+	if is_instance_valid(panel_node) and panel_node.has_method("draw_mini_preview"):
+		panel_node.draw_mini_preview(self, Rect2(486, 202, 242, 96), plan, elapsed)
 	# AI 战术参谋诊断卡片（波次针对性出装推荐 + 一键事务应用与撤销）
 	if advisor_brief.is_empty():
 		refresh_advisor()
@@ -3249,9 +3266,10 @@ func draw_intermission_left() -> void:
 	var nb := next_wave_button()
 	var can_go: bool = board.can_fire()
 	var nhov := nb.has_point(mp) and can_go
-	Display.rounded_box(self, nb, Display.MINT if nhov else (Color("185A51") if can_go else Color("2A1B20")), Display.MINT if can_go else Display.RED, 10, 1.6, true)
-	var go_lbl := "返回黑市商店  ←" if return_to_shop else ("返回引导战区  ←" if return_to_tutorial else ("进入第 %d 回合  →" % (wave + 1)))
-	label(Vector2(nb.position.x, nb.position.y + 33), go_lbl if can_go else "电力过载 · 请先减负", 17, Display.BASE if nhov else Display.TEXT, nb.size.x)
+	var tut_ready_go := return_to_tutorial and tutorial.modified_weapon and can_go
+	Display.rounded_box(self, nb, Display.MINT if (nhov or (tut_ready_go and int(elapsed * 4.0) % 2 == 0)) else (Color("185A51") if can_go else Color("2A1B20")), Display.GOLD if tut_ready_go else (Display.MINT if can_go else Display.RED), 10, 2.2 if tut_ready_go else 1.6, true)
+	var go_lbl := "返回黑市商店  ←" if return_to_shop else (("★ 改装完成！返回引导战区试射  ←" if tut_ready_go else "返回引导战区  ←") if return_to_tutorial else ("进入第 %d 回合  →" % (wave + 1)))
+	label(Vector2(nb.position.x, nb.position.y + 33), go_lbl if can_go else "电力过载 · 请先减负", 15 if tut_ready_go else 17, Display.BASE if (nhov or (tut_ready_go and int(elapsed * 4.0) % 2 == 0)) else Display.TEXT, nb.size.x)
 
 func draw_end_overlay() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("050911", 0.88))

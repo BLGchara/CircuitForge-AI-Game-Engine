@@ -414,8 +414,23 @@ func draw_title_screen() -> void:
 	txt(Vector2(96, 232), "过载回路", 64, Color(Display.CYAN, 0.25))
 	txt(Vector2(92, 228), "过载回路", 64, Display.TEXT)
 	txt(Vector2(96, 268), "O V E R L O A D   C I R C U I T", 18, Display.IRIS)
-	txt(Vector2(94, 320), "弹道构筑 · 光路裂变 · 5 回合过载突围", 17, Display.DIM)
-	txt(Vector2(94, 348), "自由编排飞行芯片与枪械电路，对抗多阶段主脑弹幕", 14, Color("7489A0"))
+	txt(Vector2(94, 320), "可视化子弹编程 · 回路共振 · 渐进肉鸽突围", 17, Display.TEXT)
+	# 3 枚极简核心玩法循环徽章，让新人 1 秒看懂游戏最大亮点
+	var loop_pills := [
+		["① 编排子弹电路", Display.MINT],
+		["② 激发回路共振", Display.GOLD],
+		["③ 越打越爽突围", Display.CYAN]
+	]
+	var lx := 94.0
+	for pi in loop_pills.size():
+		var ptxt: String = loop_pills[pi][0]
+		var pcol: Color = loop_pills[pi][1]
+		var pw := 124.0
+		Display.pill(self, Rect2(lx, 344, pw, 24), Color(pcol, 0.14), Color(pcol, 0.65))
+		txt(Vector2(lx, 360), ptxt, 11, pcol, pw)
+		lx += pw + 18.0
+		if pi < 2:
+			txt(Vector2(lx - 15.0, 360), "→", 12, Display.DIM)
 
 	# 极简启动菜单按钮
 	var need_tut := not bool(profile_data.get("tutorial_done", false))
@@ -557,7 +572,11 @@ func draw_setup_screen() -> void:
 		var x := 56 + i * 14
 		draw_line(Vector2(x, 82), Vector2(x + 12, 34), Display.MINT if i < 2 else Display.CYAN, 7.0, true)
 	txt(Vector2(114, 68), "出击整备   MISSION SETUP", 32, Display.TEXT)
-	txt(Vector2(116, 98), "选定出战角色与难度词条，开启 5 回合弹道构筑突围", 15, Display.DIM)
+	txt(Vector2(116, 98), "选定出战角色与难度词条 · 提示：按顺序组装子弹电路激发「回路共振」威力飙升！", 14, Display.DIM)
+	var unl_cnt: int = profile_data.get("unlocked_modules", Circuit.STARTER_UNLOCKED).size()
+	var mpill := Rect2(812, 44, 248, 36)
+	Display.pill(self, mpill, Color("0F1D2C"), Color(Display.GOLD if unl_cnt >= 24 else Display.CYAN, 0.65))
+	txt(Vector2(mpill.position.x, mpill.position.y + 23), "模块图鉴 %d / %d%s" % [unl_cnt, Circuit.all_modules().size(), " · 智能预测已开" if Profile.is_predict_unlocked(profile_data) else " · 14解锁预测"], 12, Display.GOLD if unl_cnt >= 24 else Display.CYAN, mpill.size.x)
 	var mp := get_global_mouse_position()
 	var bt := back_title_btn()
 	var bh := bt.has_point(mp)
@@ -595,7 +614,7 @@ func draw_setup_screen() -> void:
 	Display.rounded_box(self, bio, Display.PANEL, Display.BORDER, 10, 1.2, true)
 	txt(Vector2(76, 542), "%s   /   %s" % [cdata.name, cdata.codename], 18, cdata.accent)
 	txt(Vector2(76, 568), cdata.desc, 13, Display.TEXT)
-	txt(Vector2(76, 594), "[E / 右键] 专属主动技「%s」（冷却 %.1fs）：%s" % [String(cdata.skill_name), float(cdata.skill_cd), String(cdata.skill_desc)], 13, Display.CYAN)
+	txt(Vector2(76, 594), "[E / 右键] 专属主动技「%s」（冷却 %.1fs）：%s" % [String(cdata.skill_name), float(cdata.skill_cd), String(cdata.skill_desc)], 12, Display.CYAN)
 	txt(Vector2(76, 618), "规则：共 5 回合（第 5 回合多阶段 Boss），Space 无敌冲刺，回合清空后 3 选 1 补给并整备。", 12, Display.DIM)
 
 	# 右侧：难度选择 1–5

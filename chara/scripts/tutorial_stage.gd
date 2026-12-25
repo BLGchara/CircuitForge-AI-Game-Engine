@@ -21,6 +21,7 @@ var turret_cd := 0.4
 var finish_delay := 0.0
 var last_pilot := Vector2.ZERO
 var bench_open := false
+var skill_bonus_spawned := false
 
 func reset(arena) -> void:
 	stage = 0
@@ -33,6 +34,7 @@ func reset(arena) -> void:
 	turret_cd = 0.55
 	finish_delay = 0.0
 	bench_open = false
+	skill_bonus_spawned = false
 	arena.obstacles = [Rect2(560, 168, 52, 118), Rect2(560, 466, 52, 118)]
 	arena.enemies.clear()
 	arena.pending_spawns.clear()
@@ -57,27 +59,35 @@ func _advance_to(arena, next_stage: int) -> void:
 		d2.hp = 34.0; d2.max_hp = 34.0; d2.speed = 22.0; d2.fire_cd = 3.0
 		arena.enemies.append(d1)
 		arena.enemies.append(d2)
-		arena.announce("【引导 2/4】左键摧毁 2 台训练机 + 按 E/右键释放专属主动技！（提示：激光为「星织」专属）", 3.6)
+		arena.announce("【引导 2/4】左键摧毁训练机 + 按 E/右键释放大招！（提示：激光为「星织」专属）", 3.6)
 	elif stage == 2:
-		arena.board.owned["加速"] = maxi(int(arena.board.owned.get("加速", 0)), 2)
-		arena.board.owned["偏折"] = maxi(int(arena.board.owned.get("偏折", 0)), 2)
+		# 教学高光试用：临时借给新人「分裂 + 索敌」（仅本教学有效，不写入正式解锁表），2 次点击体验「聚焦裂变」核心魔力！
+		arena.board.grid.fill("")
+		arena.board.grid[0] = "枪械"
+		arena.board.grid[1] = "加速"
+		arena.board.owned["分裂"] = maxi(int(arena.board.owned.get("分裂", 0)), 1)
+		arena.board.owned["索敌"] = maxi(int(arena.board.owned.get("索敌", 0)), 1)
 		arena.board.owned["重弹"] = maxi(int(arena.board.owned.get("重弹", 0)), 1)
-		arena.announce("【引导 3/4】跟着青色箭头走进「武器改装台」（或按 Tab），亲手拼装 1 枚基础芯片感受弹道变化！", 3.8)
+		if not arena.board.unlocked_set.is_empty():
+			arena.board.unlocked_set["分裂"] = true
+			arena.board.unlocked_set["索敌"] = true
+		arena.selected = 2
+		arena.plan = arena.board.compile_plan()
+		arena.announce("【核心亮点 3/4】走上改装台（或按 Tab），点闪金芯片装入「分裂→索敌」感受子弹编程魔力！", 4.0)
 	elif stage == 3:
-		var s1: Dictionary = arena.make_enemy("scout", Vector2(810, 325))
-		s1.hp = 42.0; s1.max_hp = 42.0; s1.fire_cd = 2.2
-		var s2: Dictionary = arena.make_enemy("scout", Vector2(830, 435))
-		s2.hp = 42.0; s2.max_hp = 42.0; s2.fire_cd = 2.4
-		arena.enemies.append(s1)
-		arena.enemies.append(s2)
+		# 高光毕业清场：3 台侦察机围在金色过载晶簇旁，用刚装好的分裂索敌一枪引爆全清！
+		for off in [Vector2(48, -62), Vector2(72, 0), Vector2(48, 62)]:
+			var sc: Dictionary = arena.make_enemy("scout", Vector2(775, 380) + off)
+			sc.hp = 40.0; sc.max_hp = 40.0; sc.speed = 26.0; sc.fire_cd = 2.3
+			arena.enemies.append(sc)
 		arena.props = [
-			{"kind": "crystal", "p": Vector2(775, 380), "hp": 18.0, "max_hp": 18.0, "radius": 18.0, "flash": 0.0}
+			{"kind": "crystal", "p": Vector2(775, 380), "hp": 16.0, "max_hp": 16.0, "radius": 18.0, "flash": 0.0}
 		]
-		arena.announce("【毕业演练 4/4】跟着箭头射击金色「⚡过载晶簇」引爆范围冲击波，轻松清空敌机！", 3.6)
+		arena.announce("【高光清场 4/4】对着金色「⚡过载晶簇」开火！看分裂索敌子弹引爆晶簇一波全清！", 3.8)
 	elif stage == 4:
 		finish_delay = 1.4
 		arena.play_sfx("victory", 1.0, 100)
-		arena.announce("★ 新兵引导圆满毕业！模块库将随关卡渐进升级，祝你玩得开心！", 2.8)
+		arena.announce("★ 太棒了！你已掌握「子弹编程」核心玩法，正式战役从基础芯片一路升级！", 3.0)
 
 func step(arena, dt: float) -> void:
 	# 教学关温柔护航：护甲绝不低于 50%，零挫败安心上手
@@ -108,8 +118,16 @@ func step(arena, dt: float) -> void:
 		if arena.enemies.is_empty() and did_skill:
 			_advance_to(arena, 2)
 		elif arena.enemies.is_empty() and not did_skill:
-			if float(arena.banner_timer) <= 0.05:
-				arena.announce("靶机已清空！按 E 或鼠标右键释放一次专属主动技即可继续~", 2.2)
+			# 消除空场尴尬等待：自动投放 3 台全息靶机供玩家一招大招爽快全清！
+			if not skill_bonus_spawned:
+				skill_bonus_spawned = true
+				for off in [Vector2(0, -48), Vector2(36, 0), Vector2(0, 48)]:
+					var bd: Dictionary = arena.make_enemy("scout", Vector2(760, 380) + off)
+					bd.hp = 24.0; bd.max_hp = 24.0; bd.speed = 14.0; bd.fire_cd = 3.5
+					arena.enemies.append(bd)
+				arena.announce("全息靶群已投放！按 E 或右键释放大招「相位过载」一举清场！", 2.8)
+			elif float(arena.banner_timer) <= 0.05:
+				arena.announce("按 E 或鼠标右键释放大招即可进入下一步~", 2.0)
 	elif stage == 2:
 		if modified_weapon and not bench_open:
 			_advance_to(arena, 3)
@@ -135,9 +153,19 @@ func _draw_guide_arrow(c: CanvasItem, from_p: Vector2, to_p: Vector2, col: Color
 	var head := PackedVector2Array([tip + dir * 10.0, tip - dir * 4.0 + side * 7.0, tip - dir * 4.0 - side * 7.0])
 	c.draw_colored_polygon(head, Color(col, pulse))
 
+func _draw_pilot_cue(c: CanvasItem, arena, txt: String, col: Color, elapsed: float) -> void:
+	var font: Font = arena.font
+	var w := clampf(font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 22.0, 110.0, 240.0)
+	var p: Vector2 = arena.pilot + Vector2(-w * 0.5, -58.0 + sin(elapsed * 5.0) * 2.5)
+	var r := Rect2(p, Vector2(w, 22.0))
+	Display.pill(c, r, Color("07131E", 0.92), Color(col, 0.85))
+	c.draw_string(font, Vector2(r.position.x, r.position.y + 15.0), txt, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, col)
+
 func draw_world(c: CanvasItem, arena, elapsed: float) -> void:
 	var font: Font = arena.font
 	if stage == 0:
+		var cue0 := "按 Space 施展无敌冲刺！" if moved_dist >= 85.0 else "WASD 移动 + Space 冲刺"
+		_draw_pilot_cue(c, arena, cue0, Display.MINT, elapsed)
 		# 胸口核心源聚焦光环标注
 		var cp: Vector2 = arena.player_core_pos()
 		var pr := 15.0 + sin(elapsed * 6.0) * 2.5
@@ -150,19 +178,25 @@ func draw_world(c: CanvasItem, arena, elapsed: float) -> void:
 		c.draw_arc(tp, 22.0, elapsed * 2.0, elapsed * 2.0 + TAU * 0.75, 24, Display.RED, 2.4, true)
 		c.draw_circle(tp, 7.0, Display.HOT)
 		c.draw_string(font, Vector2(tp.x - 54, tp.y - 32), "弹幕训练发射器", HORIZONTAL_ALIGNMENT_CENTER, 108, 12, Display.RED)
+	elif stage == 1:
+		var cue1 := "按 E / 右键 释放大招！" if not did_skill else "左键击破剩余训练机"
+		_draw_pilot_cue(c, arena, cue1, Display.GOLD if not did_skill else Display.CYAN, elapsed)
 	elif stage == 2:
+		_draw_pilot_cue(c, arena, "走上改装台或按 Tab 拼装芯片", Display.MINT, elapsed)
 		_draw_guide_arrow(c, arena.pilot, BENCH_RECT.get_center(), Display.MINT, elapsed)
 		var near := BENCH_RECT.grow(18.0).has_point(arena.pilot)
 		Display.rounded_box(c, BENCH_RECT, Color("0D202C", 0.90), Display.MINT if near else Color(Display.CYAN, 0.72), 12, 2.2, true)
 		Display.brackets(c, BENCH_RECT, Display.MINT, 12.0, 2.0)
 		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 62), "🔧 武器改装台", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 17, Display.MINT)
 		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 92), "按 F / Tab / 点击打开", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 12, Display.TEXT)
-		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 118), "亲手点选空槽装 1 枚芯片", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 11, Display.GOLD)
-		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 138), "装完点「返回引导战区」", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 11, Display.CYAN)
-	elif stage == 3 and not arena.props.is_empty():
-		var cp_cry: Vector2 = Vector2(arena.props[0].p)
-		_draw_guide_arrow(c, arena.pilot, cp_cry, Display.GOLD, elapsed)
-		c.draw_arc(cp_cry, 28.0 + sin(elapsed * 7.0) * 3.0, 0.0, TAU, 24, Color(Display.GOLD, 0.78), 1.8, true)
+		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 118), "点闪金「分裂/索敌」体验共振", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 11, Display.GOLD)
+		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 138), "装完点「返回引导战区」试射", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 11, Display.CYAN)
+	elif stage == 3:
+		_draw_pilot_cue(c, arena, "射击金色晶簇引爆清场！" if not arena.props.is_empty() else "清空残余敌机即可毕业！", Display.GOLD, elapsed)
+		if not arena.props.is_empty():
+			var cp_cry: Vector2 = Vector2(arena.props[0].p)
+			_draw_guide_arrow(c, arena.pilot, cp_cry, Display.GOLD, elapsed)
+			c.draw_arc(cp_cry, 28.0 + sin(elapsed * 7.0) * 3.0, 0.0, TAU, 24, Color(Display.GOLD, 0.78), 1.8, true)
 
 func draw_hud(c: CanvasItem, arena) -> void:
 	var font: Font = arena.font

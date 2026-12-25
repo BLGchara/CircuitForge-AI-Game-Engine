@@ -194,6 +194,53 @@ var last_plan := {}
 var sketch := []
 var paths := []
 var bounds := Rect2()
+var res_hint_cache := {}
+var res_hint_sig := ""
+
+func _refresh_res_hints() -> void:
+	var sig := "%d|%s|%s|%d|%d" % [lab.board.model, str(lab.board.grid), str(lab.board.gun), int(lab.inside), lab.selected_gun if lab.inside else lab.selected]
+	if sig == res_hint_sig:
+		return
+	res_hint_sig = sig
+	res_hint_cache.clear()
+	var slot_i: int = lab.selected_gun if lab.inside else lab.selected
+	for p in parts():
+		var rn: String = lab.board.would_trigger_new_resonance(lab.inside, slot_i, String(p))
+		if rn != "":
+			res_hint_cache[String(p)] = rn
+
+# 通用实时迷你弹道示波器（复用缓存的 sketch_gun 数据，支持回合整备页外层弹道板即时可视化预览！）
+func draw_mini_preview(c: CanvasItem, vp: Rect2, spec: Dictionary, t_now: float) -> void:
+	sketch_gun(spec)
+	Display.rounded_box(c, vp, Color("07101B"), Color(MINT, 0.48), 7, 1.1)
+	Display.grid(c, vp.grow(-2), 20)
+	var b_size: Vector2 = bounds.size
+	var z := minf(1.5, minf((vp.size.x - 36.0) / maxf(b_size.x, 1.0), (vp.size.y - 24.0) / maxf(b_size.y, 1.0)))
+	var shift := vp.get_center() - bounds.get_center() * z
+	var p := Vector2(199, 361) * z + shift
+	if spec.laser:
+		Display.beam(c, paths, [], clampf(3.6 / maxf(0.2, z), 5.0, 14.0), t_now, shift, z)
+		p.x -= 8.0
+	else:
+		var pulse_phase := fposmod(t_now * 1.4, 1.0)
+		var n_seg := sketch.size()
+		for si in n_seg:
+			var pair = sketch[si]
+			var col: Color = lab.Fusion.COLORS.get(pair[2], GOLD if spec.star else MINT)
+			var a_pt: Vector2 = pair[0] * z + shift
+			var b_pt: Vector2 = pair[1] * z + shift
+			c.draw_line(a_pt, b_pt, Color(col, 0.24), 4.0, true)
+			c.draw_line(a_pt, b_pt, col, 1.7, true)
+			if pair[3]:
+				c.draw_circle(b_pt, 2.6, TEXT)
+		if n_seg > 0:
+			var hi_i := mini(n_seg - 1, int(pulse_phase * float(n_seg)))
+			var hp_pt: Vector2 = sketch[hi_i][1] * z + shift
+			Display.glow(c, hp_pt, 6.0, Display.CYAN)
+			c.draw_circle(hp_pt, 3.0, Color.WHITE)
+	Display.glow(c, p, 5.0, MINT)
+	c.draw_colored_polygon(PackedVector2Array([p + Vector2(9, 0), p + Vector2(-6, -5), p - Vector2(3, 0), p + Vector2(-6, 5)]), TEXT)
+	c.draw_string(lab.font, Vector2(vp.position.x + 8, vp.position.y + 15), "⚡ 实时弹道预览（改芯即变）", HORIZONTAL_ALIGNMENT_LEFT, vp.size.x - 16, 10, Display.CYAN)
 
 # 枪械改装时用独立弹丸实例计算无目标的出膛轨迹。只在配置改变后重建。
 func sketch_gun(spec:Dictionary) -> void:
@@ -318,6 +365,16 @@ func _draw() -> void:
 	if lab.inside:
 		title = lab.board.SECTIONS[lab.selected_gun/3]+"  ·  同款限一枚，速射与慢射互斥"
 	label(Vector2(835,361),title,13,DIM)
+	_refresh_res_hints()
+	var in_tut_bench: bool = (lab.get("return_to_tutorial") == true) and not lab.inside
+	var tut_pick := ""
+	if in_tut_bench:
+		if lab.board.available("分裂") > 0 and not lab.board.grid.has("分裂"):
+			tut_pick = "分裂"
+		elif lab.board.available("索敌") > 0 and not lab.board.grid.has("索敌"):
+			tut_pick = "索敌"
+		elif lab.board.available("重弹") > 0 and not lab.board.grid.has("重弹"):
+			tut_pick = "重弹"
 	for i in parts().size():
 		var part: String = parts()[i]
 		var unlocked: bool = lab.board.is_unlocked(part)
@@ -327,6 +384,8 @@ func _draw() -> void:
 		var cap_n: int = 1 if lab.inside else lab.board.MAX_SAME_MODULE
 		var at_cap: bool = equipped >= cap_n
 		var usable: bool = unlocked and left > 0 and not at_cap
+		var res_new: String = String(res_hint_cache.get(part, ""))
+		var is_tut_hi := (tut_pick != "" and part == tut_pick and usable)
 		var box := shelf(i)
 		var cat_col := MINT
 		if tier == 3:
@@ -334,17 +393,24 @@ func _draw() -> void:
 		elif tier == 2:
 			cat_col = BLUE
 		var color := cat_col if usable else Color("495C6E")
-		chip_rect(box, color, hover == "part:" + part, 6)
+		var pulse_border := is_tut_hi or (res_new != "" and usable)
+		chip_rect(box, GOLD if is_tut_hi else (Display.CYAN if (res_new != "" and usable) else color), hover == "part:" + part or is_tut_hi, 6)
 		if unlocked and usable:
-			draw_rect(Rect2(box.position.x + 5, box.position.y + 2, box.size.x - 10, 2.2), Color(cat_col, 0.72))
+			draw_rect(Rect2(box.position.x + 5, box.position.y + 2, box.size.x - 10, 2.2), Color(GOLD if pulse_border else cat_col, 0.85 if pulse_border else 0.72))
 		if not unlocked:
 			label(box.position + Vector2(0, 19), "🔒" + part, 12 if not lab.inside else 13, Color("5B6E82"), box.size.x)
 			label(box.position + Vector2(0, 38), "T%d 待解锁" % tier, 10, Color("4C5D6F"), box.size.x)
 		else:
-			label(box.position + Vector2(0, 19), part + " ×" + str(left), 12 if not lab.inside else 14, color, box.size.x)
+			label(box.position + Vector2(0, 19), part + " ×" + str(left), 12 if not lab.inside else 14, GOLD if is_tut_hi else color, box.size.x)
 			var sub_txt := "T%d·%dW" % [tier, lab.board.COST[part]]
 			var sub_col := DIM if usable else Color("495A6B")
-			if at_cap:
+			if is_tut_hi:
+				sub_txt = "★ 点我装!"
+				sub_col = GOLD
+			elif res_new != "" and usable:
+				sub_txt = "✦ 触发共振"
+				sub_col = Display.CYAN
+			elif at_cap:
 				sub_txt = "已装1/1" if lab.inside else "上限%d/%d" % [equipped, cap_n]
 				sub_col = Color(GOLD, 0.72)
 			elif not lab.inside and equipped > 0:
@@ -401,7 +467,8 @@ func _draw() -> void:
 		if not lab.board.is_unlocked(hp_part):
 			hint = "「%s」(T%d) 尚未解锁：通关波次/黑市采购逐步解锁，或主界面输入作弊码 chara 全开！" % [hp_part, int(lab.board.MODULE_TIER.get(hp_part, 2))]
 		else:
-			hint = lab.board.HELP[hp_part]
+			var r_hit: String = String(res_hint_cache.get(hp_part, ""))
+			hint = ("★ 装入可立即激活「%s」回路共振！ " % r_hit if r_hit != "" else "") + lab.board.HELP[hp_part]
 			var hp_eq: int = lab.board.gun.count(hp_part) if lab.inside else lab.board.grid.count(hp_part)
 			if hp_eq >= (1 if lab.inside else lab.board.MAX_SAME_MODULE):
 				hint = "同种枪械模块只能安装一枚，已达上限。" if lab.inside else "同种模块每把枪最多添加 %d 个，已达上限。" % lab.board.MAX_SAME_MODULE
@@ -415,7 +482,7 @@ func _draw() -> void:
 		hint = "切换电力上限。两层已安装模块共同耗电。"
 	if not lab.board.can_fire():
 		hint = "电力过载，暂停开火。请卸下组件或按 P。"
-	label(Vector2(842,658),hint,14,TEXT if lab.board.can_fire() else GOLD)
+	label(Vector2(842,658),hint,12,TEXT if lab.board.can_fire() else GOLD)
 	var footer := "光头沿回路实时推进，分裂支路 1.3× 速射。" if lab.plan.laser else "悬停按 X 快拆。右键旋转，金色属性常驻。"
 	var is_condensed: bool = lab.plan.get("condensed", false)
 	if not res_list.is_empty():

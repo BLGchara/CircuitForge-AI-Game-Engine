@@ -75,6 +75,15 @@ static func load_profile(path := DEFAULT_PATH) -> Dictionary:
 				data[k] = parsed[k]
 	if not (data.achievements is Array):
 		data.achievements = []
+	var valid_ach_ids := {}
+	for a in ACHIEVEMENTS:
+		valid_ach_ids[String(a.id)] = true
+	var clean_achs: Array = []
+	for aid in data.achievements:
+		var s := String(aid)
+		if valid_ach_ids.has(s) and s not in clean_achs:
+			clean_achs.append(s)
+	data.achievements = clean_achs
 	if not (data.unlocked_modules is Array) or data.unlocked_modules.is_empty():
 		data.unlocked_modules = Circuit.STARTER_UNLOCKED.duplicate()
 	# 确保初始基础模块始终可用，并过滤已移除旧模块名（如旧版「激光」）

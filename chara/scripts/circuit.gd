@@ -213,6 +213,31 @@ func set_unlocked_list(list: Array) -> void:
 	for p in list:
 		unlocked_set[String(p)] = true
 
+# 检查将某枚芯片装入目标槽位后是否会激活「新的回路共振」，用于货架金光共振指引（降低新手门槛、放大组装爽感）
+func would_trigger_new_resonance(is_inner: bool, slot_idx: int, part: String) -> String:
+	if part == "" or not is_unlocked(part) or available(part) < 1:
+		return ""
+	if is_inner and gun.has(part):
+		return ""
+	if not is_inner and grid.count(part) >= MAX_SAME_MODULE:
+		return ""
+	var cur_ids := {}
+	for r in compile_plan().get("resonances", []):
+		cur_ids[String(r.id)] = true
+	var probe = copy_board()
+	var target_s := slot_idx
+	if not is_inner:
+		if target_s < 1 or target_s >= probe.grid.size() or probe.grid[target_s] != "":
+			var empty_f: int = probe.grid.find("", 1)
+			if empty_f >= 1:
+				target_s = empty_f
+	if not probe.equip(is_inner, target_s, part):
+		return ""
+	for r in probe.compile_plan().get("resonances", []):
+		if not cur_ids.has(String(r.id)):
+			return String(r.name)
+	return ""
+
 func available(part: String) -> int:
 	return owned.get(part,0) - gun.count(part) - grid.count(part)
 

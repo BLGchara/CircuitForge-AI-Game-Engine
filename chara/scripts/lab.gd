@@ -255,8 +255,15 @@ func modify(action: String) -> void:
 			selected = i
 	elif action.begins_with("part:"):
 		var part := action.get_slice(":",1)
+		var prev_res_n: int = plan.get("resonances", []).size()
 		if board.equip(inside,slot,part):
-			tip = board.HELP[part]
+			var new_p: Dictionary = board.compile_plan()
+			if new_p.get("resonances", []).size() > prev_res_n:
+				var r_new: Dictionary = new_p.resonances[-1]
+				tip = "✦ 回路共振激活：【%s】（%s）！" % [String(r_new.name), String(r_new.short)]
+				play_sfx("combo", 1.12, 60)
+			else:
+				tip = board.HELP[part]
 	else:
 		match action:
 			"open", "tab:inner":
