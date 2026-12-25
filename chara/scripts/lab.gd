@@ -30,6 +30,7 @@ var sfx: Node
 var nl_modal: CanvasLayer
 var show_telemetry := false
 var undo_snapshot := {}
+var predict_goal_idx := 0
 var dash_cd := 0.0
 var dash_t := 0.0
 var dash_dir := Vector2.RIGHT
@@ -91,6 +92,16 @@ var font := SystemFont.new()
 func weapon_button(index: int) -> Rect2:
 	return Rect2(37+168*index,76,158,34)
 
+func grant_lab_stock() -> void:
+	# 自由训练靶场慷慨提供每个弹道模块 3 枚（满上限）与每个枪械配件 2 枚（双枪可同时装配），畅快测试任意叠加组合！
+	for fp in Circuit.FLIGHT_PARTS:
+		board.owned[fp] = Circuit.MAX_SAME_MODULE
+	for gp in Circuit.GUN_PARTS:
+		board.owned[gp] = 2
+
+func current_predict_goal() -> String:
+	return String(Circuit.PREDICT_GOALS[predict_goal_idx % Circuit.PREDICT_GOALS.size()].id)
+
 func _ready() -> void:
 	if DisplayServer.get_name()!="headless":
 		DisplayServer.window_set_title("过载回路 0.9")
@@ -100,6 +111,7 @@ func _ready() -> void:
 		add_child(sfx)
 		nl_modal = ForgeModal.new(self)
 		if DisplayServer.get_name() != "headless":
+			grant_lab_stock()
 			var pdata := Profile.load_profile()
 			var unl: Array = pdata.get("unlocked_modules", Circuit.all_modules())
 			board.set_unlocked_list(unl)
@@ -253,6 +265,24 @@ func modify(action: String) -> void:
 			return
 		else:
 			selected = i
+	elif action.begins_with("gpart:"):
+		var gpart := action.get_slice(":",1)
+		var prev_rn: int = plan.get("resonances", []).size()
+		var gres: Dictionary = board.smart_toggle_gun_part(gpart)
+		if bool(gres.ok):
+			if int(gres.slot) >= 0:
+				selected_gun = int(gres.slot)
+			var np: Dictionary = board.compile_plan()
+			if String(gres.action) == "removed":
+				tip = "已一键卸下枪械配件「%s」。" % gpart
+			elif np.get("resonances", []).size() > prev_rn:
+				var rn_d: Dictionary = np.resonances[-1]
+				tip = "✦ 回路共振激活：【%s】（%s）！" % [String(rn_d.name), String(rn_d.short)]
+				play_sfx("combo", 1.12, 60)
+			elif String(gres.action) == "swapped":
+				tip = "已自动替换为「%s」：%s" % [gpart, board.HELP[gpart]]
+			else:
+				tip = "已自动装入%s「%s」：%s" % [board.SECTIONS[selected_gun / 3], gpart, board.HELP[gpart]]
 	elif action.begins_with("part:"):
 		var part := action.get_slice(":",1)
 		var prev_res_n: int = plan.get("resonances", []).size()
@@ -288,9 +318,11 @@ func modify(action: String) -> void:
 				var bp_specs := []
 				for bp in Roster.CUSTOM_BLUEPRINTS:
 					bp_specs.append(bp.spec)
-				var res: Dictionary = board.predict_best(bp_specs)
+				var goal_id := current_predict_goal()
+				var res: Dictionary = board.predict_best(bp_specs, goal_id)
+				predict_goal_idx = (predict_goal_idx + 1) % Circuit.PREDICT_GOALS.size()
 				var extra_c := (" · 含试制「%s」" % res.custom) if res.custom != "" else ""
-				tip = "AI 智能预测最优组合%s：理论出力 %.1f，功耗 %d / %d W（Ctrl+Z 撤销）。" % [extra_c, res.score, res.power, res.limit]
+				tip = "AI 智能预测【%s】%s：评分 %.1f，功耗 %d/%dW（再按 G 切换下一目标 / Ctrl+Z 撤销）" % [res.goal_label, extra_c, res.score, res.power, res.limit]
 			"core":
 				board.core = (board.core+1)%board.CORE_NAMES.size()
 				tip = "%s核心  %d W   基础换弹 %.1f 秒" % [board.CORE_NAMES[board.core],board.limit(),board.RELOAD[board.core]]

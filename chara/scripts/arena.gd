@@ -20,6 +20,7 @@ const TutorialStage = preload("res://scripts/tutorial_stage.gd")
 const PanelScript = preload("res://scripts/panel.gd")
 
 const FIELD := Rect2(26, 66, 1228, 628)
+const TEST_BAY := Rect2(46, 62, 716, 256)
 const CORE_HIT_RADIUS := 7.5
 const CAP := 84
 const MAX_SPLIT_DEPTH := 2
@@ -83,6 +84,11 @@ var shop_dummy_flash := 0.0
 var shop_dummy_dps := 0.0
 var shop_dummy_total := 0.0
 var shop_dummy_hits: Array = []
+var bench_dps := 0.0
+var bench_hits: Array = []
+var predict_goal_idx := 0
+var saved_tut_obs: Array = []
+var saved_tut_pilot := Vector2(220, 380)
 var return_to_shop := false
 var tutorial_mode := false
 var return_to_tutorial := false
@@ -182,7 +188,65 @@ var guide_done := {"combat": false, "intermission": false, "gun": false}
 var combat_guide_t := 0.0
 
 func weapon_button(index: int) -> Rect2:
-	return Rect2(36 + 166 * index, 54, 156, 32)
+	return Rect2(46 + 168 * index, 14, 158, 34)
+
+func active_field() -> Rect2:
+	return TEST_BAY if phase == "intermission" else FIELD
+
+func current_predict_goal() -> String:
+	return String(Circuit.PREDICT_GOALS[predict_goal_idx % Circuit.PREDICT_GOALS.size()].id)
+
+func setup_intermission_test_bay() -> void:
+	stop_beam()
+	beam.reset()
+	fade_paths.clear()
+	fade_t = 0.0
+	shots.clear()
+	bursts.clear()
+	ripples.clear()
+	popups.clear()
+	pylon_beams.clear()
+	sparks.clear()
+	bench_hits.clear()
+	bench_dps = 0.0
+	if return_to_tutorial:
+		saved_tut_obs = obstacles.duplicate()
+		saved_tut_pilot = pilot
+	pilot = Vector2(118, 186)
+	aim = Vector2.RIGHT
+	obstacles = [Rect2(456, 228, 22, 48)]
+	mirrors.clear()
+	enemies.clear()
+	var d_pts := [Vector2(478, 174), Vector2(624, 122), Vector2(624, 252)]
+	for di in d_pts.size():
+		enemies.append({
+			"id": 9000 + di,
+			"kind": "dummy",
+			"elite": "",
+			"p": d_pts[di],
+			"v": Vector2.ZERO,
+			"hp": 99999.0,
+			"max_hp": 99999.0,
+			"shield_hp": 0.0,
+			"shield_max": 0.0,
+			"shield_angle": PI,
+			"radius": 19.0,
+			"speed": 0.0,
+			"flash": 0.0,
+			"fire_cd": 99.0,
+			"ai_t": 0.0,
+			"telegraph": 0.0,
+			"aim_dir": Vector2.LEFT,
+			"pattern": 0,
+			"phase2": false,
+			"sweep_t": 0.0,
+			"sweep_angle": PI,
+			"sweep_dir": 1.0
+		})
+	ammo = plan.capacity
+	fuel_used = 0.0
+	reload_left = 0.0
+	cooldown = 0.0
 
 func apply_profile_progression(pdata: Dictionary) -> void:
 	unlocked_modules_cache = pdata.get("unlocked_modules", Circuit.all_modules()).duplicate()
@@ -923,6 +987,24 @@ func modify(action: String) -> void:
 			return
 		else:
 			selected = i
+	elif action.begins_with("gpart:"):
+		var gpart := action.get_slice(":", 1)
+		var prev_rn: int = plan.get("resonances", []).size()
+		var gres: Dictionary = board.smart_toggle_gun_part(gpart)
+		if bool(gres.ok):
+			if int(gres.slot) >= 0:
+				selected_gun = int(gres.slot)
+			var np: Dictionary = board.compile_plan()
+			if String(gres.action) == "removed":
+				tip = "已一键卸下枪械配件「%s」。" % gpart
+			elif np.get("resonances", []).size() > prev_rn:
+				var rn_d: Dictionary = np.resonances[-1]
+				tip = "✦ 触发回路共振：【%s】（%s）！" % [String(rn_d.name), String(rn_d.short)]
+				play_sfx("combo", 1.15, 60)
+			elif String(gres.action) == "swapped":
+				tip = "已自动替换为「%s」：%s" % [gpart, board.HELP[gpart]]
+			else:
+				tip = "已自动装入%s「%s」：%s" % [board.SECTIONS[selected_gun / 3], gpart, board.HELP[gpart]]
 	elif action.begins_with("part:"):
 		var part := action.get_slice(":", 1)
 		var prev_res_n: int = plan.get("resonances", []).size()
@@ -950,6 +1032,14 @@ func modify(action: String) -> void:
 						phase = "shop"
 						inside = false
 						editing = false
+						stop_beam()
+						beam.reset()
+						shots.clear()
+						enemies.clear()
+						obstacles.clear()
+						popups.clear()
+						pylon_beams.clear()
+						pilot = Vector2(342, 420)
 						if is_instance_valid(panel_node):
 							panel_node.visible = false
 						refresh_shop_advisor()
@@ -962,6 +1052,14 @@ func modify(action: String) -> void:
 						phase = "combat"
 						inside = false
 						editing = false
+						stop_beam()
+						beam.reset()
+						shots.clear()
+						enemies.clear()
+						popups.clear()
+						pylon_beams.clear()
+						obstacles = saved_tut_obs.duplicate()
+						pilot = saved_tut_pilot
 						if is_instance_valid(panel_node):
 							panel_node.visible = false
 						if is_instance_valid(sfx):
@@ -974,15 +1072,10 @@ func modify(action: String) -> void:
 				undo_snapshot = board.snapshot()
 				board.random_build(inside)
 			"predict":
-				if not is_predict_unlocked():
-					var need_p := maxi(1, Profile.PREDICT_UNLOCK_COUNT - unlocked_module_count())
-					tip = "再解锁 %d 枚模块后开启 AI 智能预测（先体验亲手组装乐趣，或主界面输入作弊码 chara 全开）！" % need_p
-					play_sfx("deny", 1.0, 90)
-					return
-				undo_snapshot = board.snapshot()
-				var res: Dictionary = board.predict_best(blueprints)
-				var extra_c := (" · 含试制「%s」" % res.custom) if res.custom != "" else ""
-				tip = "AI 智能预测最优组合%s：理论出力 %.1f，功耗 %d / %d W（Ctrl+Z 撤销）。" % [extra_c, res.score, res.power, res.limit]
+				var goal_id := current_predict_goal()
+				if apply_predict_goal(goal_id):
+					predict_goal_idx = (predict_goal_idx + 1) % Circuit.PREDICT_GOALS.size()
+				return
 			"core":
 				board.core = (board.core + 1) % board.CORE_NAMES.size()
 				tip = "%s核心  %d W  基础换弹 %.1f 秒" % [board.CORE_NAMES[board.core], board.limit(), board.RELOAD[board.core]]
@@ -997,36 +1090,65 @@ func modify(action: String) -> void:
 			"remove": board.equip(inside, slot, "")
 	plan = board.compile_plan()
 	ammo = mini(ammo, plan.capacity)
-	if tutorial_mode and (action.begins_with("part:") or action in ["predict", "roll", "upgrade", "core"]):
+	if tutorial_mode and (action.begins_with("part:") or action.begins_with("gpart:") or action in ["predict", "roll", "upgrade", "core"]):
 		tutorial.modified_weapon = true
 	refresh_advisor()
 	if board.reason != "":
 		tip = board.reason
 
+func apply_predict_goal(goal_id: String) -> bool:
+	if phase != "intermission":
+		return false
+	if not is_predict_unlocked():
+		var need_p := maxi(1, Profile.PREDICT_UNLOCK_COUNT - unlocked_module_count())
+		tip = "再解锁 %d 枚模块后开启多目标 AI 智能预测（先体验亲手组装乐趣，或主界面输入作弊码 chara 全开）！" % need_p
+		play_sfx("deny", 1.0, 90)
+		return false
+	for gi in Circuit.PREDICT_GOALS.size():
+		if String(Circuit.PREDICT_GOALS[gi].id) == goal_id:
+			predict_goal_idx = gi
+			break
+	undo_snapshot = board.snapshot()
+	var res: Dictionary = board.predict_best(blueprints, goal_id)
+	plan = board.compile_plan()
+	ammo = plan.capacity
+	fuel_used = 0.0
+	reload_left = 0.0
+	if tutorial_mode:
+		tutorial.modified_weapon = true
+	refresh_advisor()
+	var extra_c := (" · 含「%s」" % res.custom) if res.custom != "" else ""
+	tip = "AI 预测【%s】%s：评分 %.0f（%d/%dW）· Ctrl+Z 撤销" % [res.goal_label, extra_c, res.score, res.power, res.limit]
+	play_sfx("combo", 1.06, 60)
+	return true
+
 func reward_card_rect(i: int) -> Rect2:
 	return Rect2(142 + i * 342, 206, 312, 318)
 
 func advisor_apply_btn() -> Rect2:
-	return Rect2(506, 322, 122, 28)
+	return Rect2(548, 338, 108, 28)
 
 func undo_btn() -> Rect2:
-	return Rect2(636, 322, 88, 28)
+	return Rect2(664, 338, 84, 28)
+
+func predict_goal_btn(i: int) -> Rect2:
+	return Rect2(60 + i * 174, 376, 166, 48)
 
 func next_wave_button() -> Rect2:
-	return Rect2(260, 604, 286, 50)
+	return Rect2(256, 624, 296, 50)
 
 func style_button(i: int) -> Rect2:
-	return Rect2(72 + i * 226, 444, 212, 34)
+	return predict_goal_btn(i)
 
 func blueprint_button(i: int) -> Rect2:
-	return Rect2(72 + (i % 3) * 226, 510 + (i / 3) * 40, 212, 34)
+	return Rect2(60 + (i % 3) * 230, 536 + (i / 3) * 36, 220, 30)
 
 func intermission_forge_btn() -> Rect2:
-	return Rect2(578, 482, 158, 24)
+	return Rect2(588, 502, 160, 26)
 
 func guide_bar_rect() -> Rect2:
 	if phase == "intermission":
-		return Rect2(36, 8, 736, 40)
+		return Rect2(46, 680, 716, 34)
 	return Rect2(226, 636, 828, 48)
 
 func guide_dismiss_btn() -> Rect2:
@@ -1247,8 +1369,9 @@ func enter_intermission() -> void:
 		sfx.set_bgm("")
 	if is_instance_valid(panel_node):
 		panel_node.visible = true
-	tip = "第 %d 回合整备：可自由改装两把武器，完成后进入第 %d 回合。" % [wave, wave + 1]
+	tip = "改装调试模式：右侧改芯片/整枪，左上试射舱按住左键当场开火验证手感！"
 	plan = board.compile_plan()
+	setup_intermission_test_bay()
 	refresh_advisor()
 
 func install_blueprint(bp_index: int) -> void:
@@ -1427,8 +1550,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					if Input.is_key_pressed(KEY_CTRL):
 						undo_last_build()
 				KEY_DELETE, KEY_BACKSPACE: modify("remove")
-				KEY_ENTER, KEY_SPACE:
-					if not inside:
+				KEY_ENTER, KEY_SPACE, KEY_TAB:
+					if inside:
+						modify("back")
+					else:
 						modify("play")
 		elif phase in ["victory", "defeat"]:
 			if event.keycode == KEY_ESCAPE:
@@ -1492,17 +1617,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				if next_wave_button().has_point(mp):
 					modify("play")
 					return
-				var styles := [["burst", "裂变爆发"], ["prism", "光路追踪"], ["barrage", "高频弹幕"]]
-				for i in 3:
-					if style_button(i).has_point(mp):
-						undo_snapshot = board.snapshot()
-						var res: Dictionary = board.apply_style(styles[i][0])
-						plan = board.compile_plan()
-						ammo = mini(ammo, plan.capacity)
-						if tutorial_mode:
-							tutorial.modified_weapon = true
-						refresh_advisor()
-						tip = "已套用「%s」流派（激活 %d 项回路共振，功耗 %d/%d W，Ctrl+Z 撤销）" % [styles[i][1], res.resonances.size(), res.power, res.limit]
+				for i in Circuit.PREDICT_GOALS.size():
+					if predict_goal_btn(i).has_point(mp):
+						predict_goal_idx = i
+						apply_predict_goal(String(Circuit.PREDICT_GOALS[i].id))
 						return
 				for i in mini(blueprints.size(), 6):
 					if blueprint_button(i).has_point(mp):
@@ -1613,6 +1731,51 @@ func _physics_process(dt: float) -> void:
 			else:
 				win_sum += float(shop_dummy_hits[hi].d)
 		shop_dummy_dps = win_sum / 2.5 if win_sum > 0.0 else 0.0
+		for i in range(sparks.size() - 1, -1, -1):
+			sparks[i].p += sparks[i].v * dt
+			sparks[i].life -= dt
+			if sparks[i].life <= 0:
+				sparks.remove_at(i)
+		for i in range(ripples.size() - 1, -1, -1):
+			ripples[i].life -= dt
+			if ripples[i].life <= 0:
+				ripples.remove_at(i)
+		for i in range(popups.size() - 1, -1, -1):
+			popups[i].p.y -= 32.0 * dt
+			popups[i].life = float(popups[i].life) - dt
+			if float(popups[i].life) <= 0.0:
+				popups.remove_at(i)
+		return
+	if phase == "intermission":
+		if inside or (is_instance_valid(nl_modal) and nl_modal.is_open):
+			stop_beam()
+			return
+		advance_weapon(dt)
+		var bmouse := get_global_mouse_position()
+		if TEST_BAY.has_point(bmouse) and pilot.distance_to(bmouse) > 4.0:
+			aim = pilot.direction_to(bmouse)
+		var b_trig := TEST_BAY.has_point(bmouse) and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		if plan.laser:
+			if b_trig and cooldown <= 0 and reload_left <= 0:
+				sustain_beam(dt)
+			else:
+				stop_beam()
+		elif b_trig:
+			fire()
+		for e in enemies:
+			e.flash = maxf(0.0, float(e.flash) - dt)
+		advance_shots(dt)
+		var b_sum := 0.0
+		for hi in range(bench_hits.size() - 1, -1, -1):
+			if elapsed - float(bench_hits[hi].t) > 2.5:
+				bench_hits.remove_at(hi)
+			else:
+				b_sum += float(bench_hits[hi].d)
+		bench_dps = b_sum / 2.5 if b_sum > 0.0 else 0.0
+		for i in range(pylon_beams.size() - 1, -1, -1):
+			pylon_beams[i].life = float(pylon_beams[i].life) - dt
+			if float(pylon_beams[i].life) <= 0.0:
+				pylon_beams.remove_at(i)
 		for i in range(sparks.size() - 1, -1, -1):
 			sparks[i].p += sparks[i].v * dt
 			sparks[i].life -= dt
@@ -1888,6 +2051,7 @@ func fire() -> void:
 		start_reload()
 	cooldown = float(plan.interval) / maxf(0.5, fire_rate_bonus * zone_mult)
 	shot_clock = 0.0
+	var cur_f := active_field()
 	for ray in plan.rays:
 		var origin: Vector2 = pilot + aim * 24.0 + aim.orthogonal() * ray.y
 		var direction := aim.rotated(ray.x)
@@ -1899,10 +2063,10 @@ func fire() -> void:
 				spec.tone = "red" if side < 0 else "blue"
 				spec.pair = pair_id
 				var muzzle: Vector2 = origin + direction.orthogonal() * side * spread
-				if FIELD.has_point(muzzle):
+				if cur_f.has_point(muzzle):
 					var v: Vector2 = (direction * 104.0 - direction.orthogonal() * side * 26.0).normalized()
 					launch(muzzle, v * plan.speed, spec, damage)
-		elif FIELD.has_point(origin):
+		elif cur_f.has_point(origin):
 			launch(origin, direction * plan.speed, plan, damage)
 	play_sfx("shoot_heavy" if board.model == 0 else "shoot", rng.randf_range(0.95, 1.08), 45)
 
@@ -1944,7 +2108,7 @@ func sustain_beam(dt: float) -> void:
 		for e in enemies:
 			positions.append(e.p)
 			health.append(e.hp)
-	beam.trace(plan, pilot, aim, beam_time, positions, health, FIELD, false, used, obstacles, mirrors)
+	beam.trace(plan, pilot, aim, beam_time, positions, health, active_field(), false, used, obstacles, mirrors)
 	play_sfx("laser_tick", lerpf(0.85, 1.25, beam_ratio), 125)
 	if not beam.fused_events.is_empty() and not beam_fused_logged:
 		beam_fused_logged = true
@@ -2186,6 +2350,14 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 	if crit_chance > 0.0 and src != "laser" and rng.randf() < crit_chance:
 		eff_amt *= 1.75
 		is_crit = true
+	if String(e.kind) == "dummy":
+		e.flash = 0.08
+		bench_hits.append({"t": elapsed, "d": eff_amt})
+		if eff_amt >= (4.0 if src == "laser" else 2.0):
+			var dcol := Display.GOLD if is_crit else (Display.GOLD if eff_amt >= 22.0 else Display.TEXT)
+			spawn_popup(hit_pt, ("⚡暴击−%.0f" if is_crit else "−%.0f") % eff_amt, dcol, 13 if is_crit else 11)
+		play_sfx("hit", rng.randf_range(0.95, 1.15), 55)
+		return
 	var shielded_hit := false
 	# 棱镜护卫（warden）正面旋转光盾减伤 60%，装配「穿甲」无视 50% 光盾减伤！
 	if e.kind == "warden" and hit_pt.distance_squared_to(Vector2(e.p)) > 4.0:
@@ -2378,11 +2550,12 @@ func advance_shots(dt: float) -> void:
 		b.trail.append(b.p)
 		if b.trail.size() > (18 if b.tone != "" else 8):
 			b.trail.pop_front()
+		var cur_f := active_field()
 		if b.has("center"):
 			b.phase += b.omega * minf(b.life, dt)
 			b.p = b.center + Vector2.from_angle(b.phase) * b.radius
 			b.life -= dt
-			if FIELD.has_point(b.p):
+			if cur_f.has_point(b.p):
 				for j in enemies.size():
 					var e: Dictionary = enemies[j]
 					if e.hp > 0 and e.id not in b.seen and b.p.distance_to(e.p) <= float(e.radius) + 6.0:
@@ -2444,21 +2617,21 @@ func advance_shots(dt: float) -> void:
 			end_shot(i)
 			continue
 		if b.tone != "":
-			Fusion.reflect(b, FIELD)
+			Fusion.reflect(b, cur_f)
 			for eid in b.hit_wait.keys():
 				b.hit_wait[eid] = float(b.hit_wait[eid]) - dt
-		elif not FIELD.has_point(b.p) and int(b.get("ricochet", 0)) > 0:
-			if b.p.x < FIELD.position.x or b.p.x > FIELD.end.x:
+		elif not cur_f.has_point(b.p) and int(b.get("ricochet", 0)) > 0:
+			if b.p.x < cur_f.position.x or b.p.x > cur_f.end.x:
 				b.v.x *= -1.0
-			if b.p.y < FIELD.position.y or b.p.y > FIELD.end.y:
+			if b.p.y < cur_f.position.y or b.p.y > cur_f.end.y:
 				b.v.y *= -1.0
-			b.p = b.p.clamp(FIELD.position + Vector2.ONE * 2.0, FIELD.end - Vector2.ONE * 2.0)
+			b.p = b.p.clamp(cur_f.position + Vector2.ONE * 2.0, cur_f.end - Vector2.ONE * 2.0)
 			b["ricochet"] = int(b.get("ricochet", 0)) - 1
 			b.damage = float(b.damage) * 1.15
 			b.effect = 0.18
 			spawn_popup(b.p, "✦ 弹射 +15%", Display.CYAN, 11)
 			play_sfx("split", 1.22, 65)
-		if not FIELD.has_point(b.p):
+		if not cur_f.has_point(b.p):
 			shots.remove_at(i)
 			continue
 		b.delay -= step
@@ -3166,103 +3339,152 @@ func draw_reward_overlay() -> void:
 
 func draw_intermission_left() -> void:
 	draw_rect(Rect2(0, 0, 808, 720), Display.BASE)
-	# 顶部两把武器切换按钮
+	# 顶栏：双枪切换 + 电力/护甲/弹匣一目了然，全部空间服务于「核心改装与即时试射」
 	for index in 2:
 		var box := weapon_button(index)
 		var active: bool = (index == board.model)
 		Display.rounded_box(self, box, Color("133436") if active else Display.PANEL, Display.MINT if active else Display.BORDER, 7, 1.4 if active else 1.0, active)
-		label(box.position + Vector2(14, 21), "%d  %s · %s" % [index + 1, Circuit.GUN_NAMES[index], "专属激光" if board.innate_laser else ("重击实弹" if index == 0 else "高速实弹")], 14, Display.MINT if active else Display.DIM)
-	label(Vector2(380, 76), "电力  %d / %d W   ·   护甲  %d / %d" % [board.power(), board.limit(), ceili(player_hp), roundi(player_max_hp)], 15, Display.MINT if board.can_fire() else Display.RED)
+		label(box.position + Vector2(12, 22), "%d  %s · %s" % [index + 1, Circuit.GUN_NAMES[index], "专属激光" if board.innate_laser else ("重击实弹" if index == 0 else "高速实弹")], 13, Display.MINT if active else Display.DIM)
+	var pwr_col := Display.MINT if board.can_fire() else Display.RED
+	label(Vector2(386, 36), "电力 %d/%dW  ·  护甲 %d/%d  ·  弹匣 %02d/%02d" % [board.power(), board.limit(), ceili(player_hp), roundi(player_max_hp), ammo, plan.capacity], 13, pwr_col)
 	if inside:
 		return
-	var card := Rect2(46, 114, 716, 558)
-	Display.rounded_box(self, card, Display.PANEL, Display.BORDER, 12, 1.4, true)
-	Display.brackets(self, card, Color(Display.MINT, 0.55), 14.0, 1.8)
-	var next_w_lbl := ("无尽第 %d 回合" % (wave + 1)) if endless_mode else ("第 %d / %d 回合" % [wave + 1, MAX_WAVES])
-	label(Vector2(72, 148), "回合整备 · 准备迎接" + next_w_lbl, 22, Display.TEXT)
-	var next_theme := Roster.theme_for_wave(wave + 1)
-	Display.pill(self, Rect2(72, 162, 340, 26), Color("0D1926"), Color(next_theme.wall_edge, 0.45))
-	label(Vector2(86, 180), "下一战区：" + next_theme.name, 12, next_theme.wall_edge)
-	if is_boss_wave(wave + 1):
-		Display.pill(self, Rect2(424, 162, 204, 26), Color("281124"), Color(Display.RED, 0.7))
-		label(Vector2(424, 180), "⚠ BOSS 战 · 主脑核心", 12, Display.RED, 204)
-	# 角色预览、已激活回路共振 + 实时动态弹道预览示波器（改芯即变，零成本直观展示核心亮点！）
-	var pcard := Rect2(72, 196, 664, 108)
-	Display.rounded_box(self, pcard, Display.FIELD, Display.GRID, 8, 1.0)
-	Roster.draw_character(self, char_data, Vector2(124, 254), 0.0, plan.laser, elapsed, 1.28, 0.0, false, Color.WHITE, false)
-	var rmod: Dictionary = resonance_mods()
-	label(Vector2(182, 221), "%s  ·  %s" % [char_data.name, diff_data.name], 15, char_data.accent)
-	label(Vector2(182, 243), "伤×%.2f · 换弹×%.2f · 击破%d" % [damage_mult * float(rmod.dmg), float(char_data.reload_mult) * float(rmod.reload), kills], 12, Display.TEXT)
+	var mp := get_global_mouse_position()
+	# 核心区 1：超大「即时试射调试舱」——右侧刚改完芯片/枪械，左侧按住左键当场开火试手感、看反弹/分裂/链雷/DPS！
+	Display.rounded_box(self, TEST_BAY, Color("08111D"), Display.MINT if TEST_BAY.has_point(mp) else Display.BORDER, 10, 1.5, true)
+	Display.grid(self, TEST_BAY.grow(-2), 32)
+	Display.brackets(self, TEST_BAY, Color(Display.MINT, 0.70), 12.0, 1.8)
+	# 试射舱顶部状态胶囊
+	Display.pill(self, Rect2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 10, 316, 24), Color("0D1E2E", 0.92), Color(Display.CYAN, 0.60))
+	label(Vector2(TEST_BAY.position.x + 22, TEST_BAY.position.y + 26), "🎯 即时试射调试舱 · 按住左键当场开火验证改装", 11, Display.CYAN)
+	var dps_col := Display.GOLD if bench_dps > 1.0 else Display.DIM
+	Display.pill(self, Rect2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 10, 154, 24), Color("16151C", 0.92), Color(dps_col, 0.65))
+	label(Vector2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 26), "实时 DPS: %.1f" % bench_dps, 12, dps_col, 154)
+	# 试射舱内迷你战术掩体柱（方便立刻测试反弹/偏折/索敌绕柱！）
+	for ob in obstacles:
+		var obr: Rect2 = ob
+		Display.rounded_box(self, obr, Color("1A2C3E"), Color(Display.CYAN, 0.65), 4, 1.2)
+		label(Vector2(obr.position.x - 14, obr.end.y + 13), "掩体", 10, Display.DIM, obr.size.x + 28)
+	# 空闲时叠加轻柔实时弹道预览（改芯瞬间即刻看见轨迹变化）
+	if shots.is_empty() and beam_time <= 0.0 and is_instance_valid(panel_node):
+		panel_node.sketch_gun(plan)
+		var sk_shift := pilot - Vector2(199, 361)
+		if plan.laser:
+			Display.beam(self, panel_node.paths, [], 6.5, elapsed, sk_shift, 1.0, 0.42)
+		else:
+			for pair in panel_node.sketch:
+				var p_a: Vector2 = pair[0] + sk_shift
+				var p_b: Vector2 = pair[1] + sk_shift
+				if TEST_BAY.has_point(p_a) and TEST_BAY.has_point(p_b):
+					var scol: Color = Fusion.COLORS.get(pair[2], Display.GOLD if plan.star else Display.MINT)
+					draw_line(p_a, p_b, Color(scol, 0.36), 2.0, true)
+	# 3 台全息测试靶机
+	for e in enemies:
+		var ep: Vector2 = e.p
+		var fl: bool = float(e.flash) > 0.0
+		Display.target(self, ep, float(e.radius), 75.0, fl, elapsed)
+	# 试射舱内的实时激光/实弹/爆炸/链雷/飘字特效
+	for burst in bursts:
+		var bt: float = float(burst.time) / 0.25
+		draw_circle(burst.p, BLAST_RADIUS, Color(Display.GOLD, bt * 0.14))
+		draw_arc(burst.p, BLAST_RADIUS * (1.0 - bt * bt), 0, TAU, 36, Color(Display.GOLD, bt * 0.85), 2.2, true)
+	if fade_t > 0.0 and not fade_paths.is_empty():
+		Display.beam(self, fade_paths, [], fade_width, elapsed, Vector2.ZERO, 1.0, fade_t / 0.16)
+	Display.beam(self, beam.paths, beam.contacts, beam_width, beam_time, Vector2.ZERO, 1.0, 1.0, beam.reflections)
+	for pb in pylon_beams:
+		var ba: float = clampf(float(pb.life) / maxf(0.01, float(pb.max_life)), 0.0, 1.0)
+		draw_line(pb.a, pb.b, Color(Display.CYAN, ba * 0.90), 3.0, true)
+		draw_line(pb.a, pb.b, Color(1, 1, 1, ba), 1.2, true)
+	for b in shots:
+		var bcol := Display.GOLD if (b.star or b.source >= 0 or b.armed) else Display.MINT
+		if b.get("shard", false): bcol = Display.CYAN
+		elif b.v.length() > Circuit.SPEED + 1: bcol = Display.BLUE
+		if b.tone != "": bcol = Fusion.COLORS[b.tone]
+		if b.trail.size() >= 2:
+			var pts_b := PackedVector2Array(b.trail)
+			pts_b.append(b.p)
+			draw_polyline(pts_b, Color(bcol, 0.55), 2.4, true)
+		Display.glow(self, b.p, 5.5, bcol)
+		draw_circle(b.p, 4.6, bcol)
+		draw_circle(b.p, 2.0, Color.WHITE)
+	for rip in ripples:
+		var rf: float = 1.0 - float(rip.life) / float(rip.max_life)
+		draw_arc(rip.p, lerpf(6.0, float(rip.radius), rf), 0, TAU, 20, Color(rip.color, (1.0 - rf) * 0.85), 1.8, true)
+	Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 0.96, cooldown, false, Color.WHITE, true)
+	for pop in popups:
+		var pa := clampf(float(pop.life) / maxf(0.01, float(pop.max_life)), 0.0, 1.0)
+		draw_string(font, pop.p, String(pop.text), HORIZONTAL_ALIGNMENT_LEFT, -1, int(pop.get("size", 11)), Color(pop.color, pa))
+	if TEST_BAY.has_point(mp):
+		draw_arc(mp, 8.0, 0, TAU, 18, Color(char_data.accent, 0.72), 1.2, true)
+		draw_circle(mp, 1.8, Color.WHITE)
+	if return_to_tutorial:
+		var tip_r := Rect2(TEST_BAY.position.x + 14, TEST_BAY.end.y - 30, TEST_BAY.size.x - 28, 22)
+		Display.pill(self, tip_r, Color("20180C", 0.92), Color(Display.GOLD, 0.75))
+		label(Vector2(tip_r.position.x, tip_r.position.y + 15), "① 点右侧闪金芯片装入电路 → ② 按住左键在这里当场试射！ → ③ 点底部绿色按钮返回清场！", 11, Display.GOLD, tip_r.size.x)
+	else:
+		label(Vector2(TEST_BAY.position.x + 14, TEST_BAY.end.y - 10), "已装 %s · %s · 点右上方「整枪改装 Q」可一键配置弹型/暴击/核心" % [char_data.name, ("专属光束" if plan.laser else "实弹构型")], 11, Display.DIM)
+
+	# 核心区 2：多目标智能预测（4 种策略可选，不再固定一种！）+ 当前回路共振 + 撤销
+	if advisor_brief.is_empty():
+		refresh_advisor()
+	var acard := Rect2(46, 330, 716, 154)
+	Display.rounded_box(self, acard, Display.PANEL, Color(Display.IRIS, 0.55), 10, 1.3, true)
 	var res_list: Array = plan.get("resonances", [])
 	if res_list.is_empty():
-		label(Vector2(182, 271), "无共振 · 点击右栏闪青「✦触发共振」芯片！", 11, Display.CYAN)
+		label(Vector2(60, 357), "当前共振：无（点击右栏闪青「✦触发共振」芯片或选下方目标方案）", 12, Display.CYAN)
 	else:
-		var rx := 182.0
-		for r in res_list.slice(0, 2):
+		var rx := 60.0
+		for r in res_list.slice(0, 3):
 			var bonus_pct := roundi(float(r.get("dmg_bonus", 0.0)) * 100.0)
 			var txt_r := "✦ %s +%d%%" % [r.name, bonus_pct]
 			var rw := float(font.get_string_size(txt_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 14.0
-			if rx + rw > 478.0:
+			if rx + rw > 538.0:
 				break
-			Display.pill(self, Rect2(rx, 256, rw, 21), Color(r.color, 0.16), r.color)
-			label(Vector2(rx, 271), txt_r, 11, r.color, rw)
+			Display.pill(self, Rect2(rx, 342, rw, 21), Color(r.color, 0.16), r.color)
+			label(Vector2(rx, 357), txt_r, 11, r.color, rw)
 			rx += rw + 6.0
-	if return_to_tutorial:
-		label(Vector2(182, 295), "① 点右侧闪金芯片 → ② 看右侧实时预览 → ③ 返回清场！", 11, Display.GOLD)
-	else:
-		label(Vector2(182, 295), "空槽紧邻线路末端点芯片自动连线 · 同款限 3 枚", 11, Color("728BA3"))
-	if is_instance_valid(panel_node) and panel_node.has_method("draw_mini_preview"):
-		panel_node.draw_mini_preview(self, Rect2(486, 202, 242, 96), plan, elapsed)
-	# AI 战术参谋诊断卡片（波次针对性出装推荐 + 一键事务应用与撤销）
-	if advisor_brief.is_empty():
-		refresh_advisor()
-	var mp := get_global_mouse_position()
-	var acard := Rect2(72, 314, 664, 102)
-	Display.rounded_box(self, acard, Color("0D1928"), Color(Display.IRIS, 0.58), 9, 1.3, true)
-	draw_circle(Vector2(88, 336), 4.0, Display.IRIS)
-	label(Vector2(98, 341), "ECHO AI 战术参谋 · " + String(advisor_brief.get("wave_title", "")), 13, Display.IRIS)
-	var lift: int = int(advisor_brief.get("lift_pct", 0))
-	if lift > 0:
-		Display.pill(self, Rect2(388, 324, 108, 22), Color(Display.MINT, 0.16), Color(Display.MINT, 0.72))
-		label(Vector2(388, 339), "预估提升 +%d%%" % lift, 11, Display.MINT, 108)
-	else:
-		Display.pill(self, Rect2(388, 324, 108, 22), Color(Display.GOLD, 0.14), Color(Display.GOLD, 0.55))
-		label(Vector2(388, 339), "当前已近最优", 11, Display.GOLD, 108)
 	var abtn := advisor_apply_btn()
 	var ahov := abtn.has_point(mp)
 	var adv_open := is_predict_unlocked()
-	Display.rounded_box(self, abtn, (Display.MINT if ahov else Color(Display.MINT, 0.18)) if adv_open else Color("172330"), Display.MINT if adv_open else Display.BORDER, 6, 1.2)
-	label(Vector2(abtn.position.x, abtn.position.y + 19), "一键应用参谋" if adv_open else "🔒 14模块解锁", 12, (Display.BASE if ahov else Display.MINT) if adv_open else Display.DIM, abtn.size.x)
+	Display.rounded_box(self, abtn, (Display.MINT if ahov else Color(Display.MINT, 0.16)) if adv_open else Color("172330"), Display.MINT if adv_open else Display.BORDER, 6, 1.2)
+	label(Vector2(abtn.position.x, abtn.position.y + 19), "ECHO 波次推荐" if adv_open else "🔒 14模块开", 11, (Display.BASE if ahov else Display.MINT) if adv_open else Display.DIM, abtn.size.x)
 	var ubtn := undo_btn()
 	var has_undo := not undo_snapshot.is_empty()
 	var uhov := has_undo and ubtn.has_point(mp)
 	Display.rounded_box(self, ubtn, Color(Display.GOLD, 0.24 if uhov else (0.12 if has_undo else 0.04)), Display.GOLD if has_undo else Display.BORDER, 6, 1.1)
 	label(Vector2(ubtn.position.x, ubtn.position.y + 19), "撤销改装", 12, Display.GOLD if has_undo else Display.DIM, ubtn.size.x)
-	label(Vector2(86, 366), "战情：" + String(advisor_brief.get("threat", "")), 12, Display.GOLD)
-	label(Vector2(86, 386), "推荐：" + String(advisor_brief.get("summary", "")), 12, Display.CYAN)
-	label(Vector2(86, 405), String(advisor_brief.get("rationale", advisor_brief.get("strategy", ""))), 11, Display.TEXT)
-	# 3 个一键流派快捷构筑（简而不浅）
-	label(Vector2(72, 435), "一键流派构筑（自动用已解锁库存配齐整枪 + 弹道，支持一键撤销）", 13, Display.MINT)
-	var s_meta := [["裂变爆发", "分裂+爆炸", Display.GOLD], ["精准追猎", "光束+索敌" if board.innate_laser else "反弹+索敌", Display.CYAN], ["高频弹幕", "速射+命散", Display.IRIS]]
-	for i in 3:
-		var sr := style_button(i)
-		var sh := sr.has_point(mp)
-		var scol: Color = s_meta[i][2]
-		Display.rounded_box(self, sr, Color(scol, 0.22 if sh else 0.09), scol if sh else Color(scol, 0.45), 7, 1.2)
-		label(sr.position + Vector2(12, 22), "%s · %s" % [s_meta[i][0], s_meta[i][1]], 13, Display.TEXT if sh else scol)
-	# 已获得的试制蓝图一键安装区（3×2 网格最多显示 6 枚）+ 战役整备内直开离线试制工坊
-	label(Vector2(72, 499), "已解锁试制芯片蓝图" + ("（点击一键装入选中槽位）" if not blueprints.is_empty() else "（过关掉落或点右侧自造）"), 13, Display.IRIS)
+	# 4 种策略目标智能预测按钮
+	var g_cols := [Display.GOLD, Display.CYAN, Display.IRIS, Display.MINT]
+	var g_subs := ["高伤暴击·分裂", "索敌反弹·穿甲", "链雷爆炸·命散", "快换扩容·速射"]
+	for gi in Circuit.PREDICT_GOALS.size():
+		var gd: Dictionary = Circuit.PREDICT_GOALS[gi]
+		var gr := predict_goal_btn(gi)
+		var gh := gr.has_point(mp) and adv_open
+		var gcol: Color = g_cols[gi] if adv_open else Display.BORDER
+		var gsel := adv_open and (gi == predict_goal_idx)
+		Display.rounded_box(self, gr, Color(gcol, 0.24 if gh else (0.14 if gsel else 0.07)) if adv_open else Color("111A26"), gcol if (gh or gsel) else Color(gcol, 0.45), 7, 1.5 if (gh or gsel) else 1.0)
+		label(Vector2(gr.position.x, gr.position.y + 20), String(gd.label), 13, (Display.TEXT if gh else gcol) if adv_open else Display.DIM, gr.size.x)
+		label(Vector2(gr.position.x, gr.position.y + 39), g_subs[gi] if adv_open else "解锁14模块开启", 10, Display.TEXT if gh else Display.DIM, gr.size.x)
+	# ECHO 透明推荐依据与下波战情
+	var next_w_lbl := ("无尽第 %d 回合" % (wave + 1)) if endless_mode else ("第 %d/%d 回合" % [wave + 1, MAX_WAVES])
+	label(Vector2(60, 446), "下波（%s）：%s" % [next_w_lbl, String(advisor_brief.get("threat", ""))], 11, Display.GOLD)
+	label(Vector2(60, 468), String(advisor_brief.get("rationale", advisor_brief.get("strategy", ""))), 11, Display.TEXT)
+
+	# 核心区 3：试制蓝图与离线自然语言工坊
+	var bcard := Rect2(46, 496, 716, 114)
+	Display.rounded_box(self, bcard, Display.PANEL, Display.BORDER, 10, 1.1)
+	label(Vector2(60, 520), "已解锁试制芯片蓝图" + ("（点击一键装入选中槽位）" if not blueprints.is_empty() else "（过关掉落或点右侧「离线试制工坊」中文直造）"), 12, Display.IRIS)
 	var fb := intermission_forge_btn()
 	var fhov := fb.has_point(mp)
 	Display.rounded_box(self, fb, Color(Display.IRIS, 0.28 if fhov else 0.14), Display.IRIS if fhov else Color(Display.IRIS, 0.72), 6, 1.2)
-	label(Vector2(fb.position.x, fb.position.y + 17), "✨ 离线试制工坊 N", 12, Display.TEXT if fhov else Display.IRIS, fb.size.x)
+	label(Vector2(fb.position.x, fb.position.y + 18), "✨ 离线试制工坊 N", 12, Display.TEXT if fhov else Display.IRIS, fb.size.x)
 	for i in mini(blueprints.size(), 6):
 		var bp: Dictionary = blueprints[i]
 		var br := blueprint_button(i)
 		var hov := br.has_point(mp)
-		Display.rounded_box(self, br, Color("1D1533") if hov else Color("121024"), Display.IRIS if hov else Color(Display.IRIS, 0.45), 7, 1.2)
-		label(br.position + Vector2(10, 22), "「%s」 · %dW · %d步" % [bp.name, int(bp.watts), bp.steps.size()], 13, Display.TEXT)
-	# 进入下一回合主按钮
+		Display.rounded_box(self, br, Color("1D1533") if hov else Color("121024"), Display.IRIS if hov else Color(Display.IRIS, 0.45), 6, 1.1)
+		label(br.position + Vector2(10, 20), "「%s」 · %dW · %d步" % [bp.name, int(bp.watts), bp.steps.size()], 12, Display.TEXT)
+	# 底部主出击按钮
 	var nb := next_wave_button()
 	var can_go: bool = board.can_fire()
 	var nhov := nb.has_point(mp) and can_go
@@ -3338,10 +3560,10 @@ func draw_guide_bar(c: CanvasItem) -> void:
 		msg = "WASD 移动走位 · 左键射击 · R 换弹 · 善用障碍掩体挡住敌人狙击线与弹幕"
 	elif phase == "intermission" and not inside and not guide_done.intermission:
 		step_tag = "引导 2/3"
-		msg = "芯片按 0.2s 顺序触发，「先分裂再索敌」激活共振！可点一键流派或按 G 智能预测，Q 改整枪"
+		msg = "右侧改完芯片直接在左上试射舱按住左键试枪！下方 4 种智能预测一键换构筑，Q 改整枪"
 	elif phase == "intermission" and inside and not guide_done.gun:
 		step_tag = "引导 3/3"
-		msg = "整枪内层决定弹型/射速/暴击（光学激光为「星织·棱镜」角色专属），按 Q 返回弹道板"
+		msg = "右侧 12 枚枪械件直接单点一键自动归位（再点卸下，速射/慢射互换），Q 返回弹道板"
 	if msg == "":
 		return
 	var bar := guide_bar_rect()

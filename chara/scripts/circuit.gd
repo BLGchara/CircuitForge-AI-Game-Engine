@@ -629,8 +629,50 @@ func random_build(inside: bool) -> void:
 		dirs = old_dirs
 		reason = "没有可用电力，保留原配置。"
 
-# 估算当前完整装配（整枪 + 弹道 + 升级）的理论综合输出分，用于 AI 智能预测最大伤害装配。
-func evaluate_build_score() -> float:
+const PREDICT_GOALS := [
+	{"id": "burst", "label": "⚡ 极限爆发", "desc": "追求最高理论 DPS、暴击、分裂与单点重击"},
+	{"id": "seek", "label": "🎯 绕柱追猎", "desc": "优先索敌、反弹、穿甲与穿透，专克掩体与光盾"},
+	{"id": "aoe", "label": "⛈ 群怪清场", "desc": "优先链雷、爆炸、命散与多发齐射，清屏效率拉满"},
+	{"id": "sustain", "label": "🔋 轻快续航", "desc": "优先快换、扩容、速射与低负荷稳定手感"}
+]
+
+static func goal_label(goal_id: String) -> String:
+	for g in PREDICT_GOALS:
+		if String(g.id) == goal_id:
+			return String(g.label)
+	return "⚡ 极限爆发"
+
+# 一键无门槛枪械改装：点击任意枪械组件自动归位到对应部位空槽；已装则一键卸下；速射/慢射自动互换，绝不报错劝退！
+func smart_toggle_gun_part(part: String) -> Dictionary:
+	reason = ""
+	var p_idx := GUN_PARTS.find(part)
+	if p_idx < 0:
+		return {"ok": false, "action": "invalid", "slot": -1}
+	var existing := gun.find(part)
+	if existing >= 0:
+		equip(true, existing, "")
+		return {"ok": true, "action": "removed", "slot": existing}
+	if not is_unlocked(part):
+		reason = "枪械组件「%s」(T%d) 尚未解锁！推进波次、黑市探索或主界面输入 chara 解锁。" % [part, int(MODULE_TIER.get(part, 2))]
+		return {"ok": false, "action": "locked", "slot": -1}
+	var base_s := (p_idx / 3) * 3
+	# 速射与慢射互斥时自动原地替换，无需先手动拆旧件
+	if part in ["速射", "慢射"]:
+		var opp := "慢射" if part == "速射" else "速射"
+		var opp_slot := gun.find(opp)
+		if opp_slot >= 0:
+			if equip(true, opp_slot, part):
+				return {"ok": true, "action": "swapped", "slot": opp_slot}
+			return {"ok": false, "action": "failed", "slot": opp_slot}
+	var target_s := gun.find("", base_s)
+	if target_s < base_s or target_s >= base_s + 3:
+		target_s = base_s + 2
+	if equip(true, target_s, part):
+		return {"ok": true, "action": "equipped", "slot": target_s}
+	return {"ok": false, "action": "failed", "slot": target_s}
+
+# 估算当前完整装配（整枪 + 弹道 + 升级）的理论综合输出分，支持 4 种不同策略目标（burst / seek / aoe / sustain）。
+func evaluate_build_score(goal := "burst") -> float:
 	if not can_fire() or not valid_links():
 		return -1.0
 	var p := compile_plan()
@@ -639,19 +681,26 @@ func evaluate_build_score() -> float:
 	var heavy_bonus := 0.0
 	var seek_bonus := 1.0
 	var speed_bonus := 1.0
+	var has_seek := false
 	for step in p.steps:
 		if step is Dictionary:
 			if step.op == "split":
 				split_mult *= float(step.count) * float(step.ratio)
 			elif step.op == "speed" and float(step.factor) > 1.0:
 				speed_bonus += 0.08
+			elif step.op == "seek":
+				has_seek = true
 		else:
 			match step:
 				"分裂": split_mult *= 3.0 * (6.0 / 15.0)
 				"分裂Ⅱ": split_mult *= 3.0 * (7.0 / 15.0)
 				"重弹": heavy_bonus += 3.0
-				"索敌": seek_bonus = maxf(seek_bonus, 1.14)
-				"索敌Ⅱ": seek_bonus = maxf(seek_bonus, 1.24)
+				"索敌":
+					seek_bonus = maxf(seek_bonus, 1.14)
+					has_seek = true
+				"索敌Ⅱ":
+					seek_bonus = maxf(seek_bonus, 1.24)
+					has_seek = true
 				"加速": speed_bonus += 0.06
 				"加速Ⅱ": speed_bonus += 0.11
 	var blast_mult: float = 1.0 + 0.24 * float(p.blast)
@@ -665,14 +714,13 @@ func evaluate_build_score() -> float:
 	var res_mult := 1.0
 	for r in p.get("resonances", []):
 		res_mult += float(r.get("dmg_bonus", 0.0))
-	var base_dps: float
+	var raw_score: float
 	if p.laser:
 		var reach_factor: float = clampf(float(p.reach) / 300.0, 0.65, 1.45)
-		base_dps = float(p.dps) * rays * split_mult * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * reach_factor * orbit_mult * fusion_mult * res_mult
-		# 考虑满匣续航与换弹周期
+		var base_dps: float = float(p.dps) * rays * split_mult * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * reach_factor * orbit_mult * fusion_mult * res_mult
 		var sustain: float = float(p.capacity) * SECONDS_PER_ROUND / maxf(1.0, float(p.cost))
 		var uptime: float = sustain / (sustain + float(p.reload))
-		return base_dps * uptime * (1.0 + 0.08 * (1 if p.first else 0) + 0.12 * (1 if p.last else 0))
+		raw_score = base_dps * uptime * (1.0 + 0.08 * (1 if p.first else 0) + 0.12 * (1 if p.last else 0))
 	else:
 		var shot_dmg: float = (float(p.damage) + heavy_bonus * float(p.get("ray_scale", 1.0))) * split_mult
 		var avg_bonus: float = ((float(p.damage) * 0.25 if p.first else 0.0) + (float(p.damage) * 0.30 if p.last else 0.0)) / maxf(1.0, float(p.capacity) / maxf(1.0, float(p.cost)))
@@ -680,10 +728,35 @@ func evaluate_build_score() -> float:
 		var mag_shots: float = maxf(1.0, floorf(float(p.capacity) / maxf(1.0, float(p.cost))))
 		var cycle_time: float = mag_shots * float(p.interval) + float(p.reload)
 		var sustained_dps: float = ((shot_dmg + avg_bonus) * rays * mag_shots) / maxf(0.2, cycle_time)
-		return (burst_dps * 0.45 + sustained_dps * 0.55) * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * speed_bonus * orbit_mult * fusion_mult * res_mult
+		raw_score = (burst_dps * 0.45 + sustained_dps * 0.55) * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * speed_bonus * orbit_mult * fusion_mult * res_mult
+	# 按选定策略目标施加差异化评分权重，确保 4 个目标产出截然不同且各具特色的配装
+	var goal_mult := 1.0
+	match goal:
+		"seek":
+			if has_seek: goal_mult += 0.45
+			if int(p.get("ricochet", 0)) > 0: goal_mult += 0.40
+			if int(p.get("armor_pierce", 0)) > 0 or p.pierce > 0: goal_mult += 0.32
+			if p.get("focused", false): goal_mult += 0.14
+		"aoe":
+			if int(p.get("chain_lightning", 0)) > 0: goal_mult += 0.55
+			if int(p.blast) > 0: goal_mult += 0.42
+			if p.armed: goal_mult += 0.38
+			if rays >= 3.0: goal_mult += 0.22
+		"sustain":
+			if gun.has("快换"): goal_mult += 0.36
+			if gun.has("扩容"): goal_mult += 0.34
+			if gun.has("速射"): goal_mult += 0.28
+			if gun.has("高速"): goal_mult += 0.18
+			if float(p.reload) <= 1.15: goal_mult += 0.24
+			if int(p.cost) <= 1 and not gun.has("慢射"): goal_mult += 0.18
+		_: # burst
+			if float(p.get("crit_chance", 0.0)) > 0.0: goal_mult += 0.24
+			if split_mult > 1.1: goal_mult += 0.22
+			if gun.has("首击") or gun.has("尾弹"): goal_mult += 0.14
+	return raw_score * goal_mult
 
-# AI 智能预测：同时优化整枪配件、弹道芯片、实验性试制模块（当前已装或传入的蓝图池）与 Ⅱ 级升级。
-func predict_best(extra_blueprints: Array = []) -> Dictionary:
+# AI 智能预测：支持 4 种策略目标（burst / seek / aoe / sustain），同时优化整枪配件、弹道芯片、实验性试制模块与 Ⅱ 级升级。
+func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
 	var candidate_specs: Array = [{}]
 	if not design.is_empty() and Pattern.validate(design) == "":
 		candidate_specs.append(design.duplicate(true))
@@ -697,24 +770,47 @@ func predict_best(extra_blueprints: Array = []) -> Dictionary:
 			if not dup:
 				candidate_specs.append(bp.duplicate(true))
 	var best_board = copy_board()
-	var best_score: float = best_board.evaluate_build_score()
+	var best_score: float = -1.0
 	var route := [1,2,3,7,6,5,4,8,9,10,11]
 	var gun_templates := [
 		["扇射","并排","收束","扩容","快换","尾弹","速射","首击","","穿透","高速","暴击"],
-		["扇射","并排","","扩容","快换","尾弹","速射","首击","","穿透","暴击","高速"],
+		["扇射","","收束","扩容","快换","","速射","首击","","穿透","高速","暴击"],
 		["扇射","","","扩容","快换","尾弹","慢射","首击","","穿透","高速","暴击"],
 		["扇射","并排","","扩容","尾弹","","速射","","","暴击","穿透",""],
-		["扇射","","","扩容","快换","","速射","","","穿透","高速",""],
-		["","","","扩容","快换","","速射","","","暴击","穿透",""],
-		["扇射","并排","","","","","速射","","","","",""],
-		["","","","","","","慢射","首击","","高速","",""]
+		["","","收束","扩容","快换","","速射","","","高速","穿透",""],
+		["扇射","并排","","","","","速射","","","","",""]
 	]
 	var flight_orders := [
-		["分裂","索敌","链雷","加速","爆炸","穿甲","反弹","命散","重弹","偏折","延时"],
-		["分裂","爆炸","链雷","命散","穿甲","加速","索敌","反弹","重弹","延时"],
-		["加速","爆炸","穿甲","分裂","索敌","反弹","重弹","命散"],
-		["链雷","爆炸","命散","反弹","穿甲","重弹","索敌","加速","分裂"]
+		["分裂","索敌","加速","爆炸","穿甲","重弹","反弹","链雷","命散","偏折","延时"],
+		["反弹","索敌","穿甲","分裂","加速","偏折","重弹","爆炸","延时"],
+		["链雷","爆炸","命散","分裂","加速","索敌","反弹","穿甲","重弹","延时"],
+		["加速","重弹","反弹","索敌","延时","穿甲","分裂","爆炸"]
 	]
+	if goal == "seek":
+		flight_orders = [
+			["反弹","索敌","穿甲","分裂","加速","偏折","延时","重弹","爆炸"],
+			["分裂","索敌","反弹","穿甲","加速","偏折","链雷","爆炸"]
+		]
+	elif goal == "aoe":
+		flight_orders = [
+			["链雷","爆炸","命散","分裂","加速","索敌","穿甲","反弹","重弹"],
+			["分裂","链雷","爆炸","命散","加速","索敌","重弹"]
+		]
+	elif goal == "sustain":
+		gun_templates = [
+			["","","收束","扩容","快换","","速射","","","高速","穿透","暴击"],
+			["扇射","","收束","扩容","快换","尾弹","速射","","","高速","穿透",""],
+			["","","","扩容","快换","尾弹","速射","首击","","高速","穿透","暴击"]
+		]
+		flight_orders = [
+			["加速","穿甲","反弹","索敌","重弹","延时","链雷","分裂"],
+			["加速","索敌","反弹","爆炸","命散","延时","穿甲","重弹"]
+		]
+	var fallback_gun := ["扇射","并排","暴击","穿透","速射","高速","尾弹","首击","扩容","快换","收束"]
+	if goal == "sustain":
+		fallback_gun = ["扩容","快换","速射","高速","收束","穿透","暴击","尾弹","首击","扇射"]
+	elif goal == "seek":
+		fallback_gun = ["穿透","高速","收束","快换","速射","暴击","扩容","扇射","尾弹","首击"]
 	for custom_spec in candidate_specs:
 		var use_custom: bool = not custom_spec.is_empty()
 		for g_tpl in gun_templates:
@@ -743,31 +839,40 @@ func predict_best(extra_blueprints: Array = []) -> Dictionary:
 						if not cand.equip(false, route[slot_i], fp):
 							break
 						slot_i += 1
-				for gp in ["扇射","并排","暴击","穿透","速射","高速","尾弹","首击","扩容","快换","收束"]:
+				for gp in fallback_gun:
 					if cand.is_unlocked(gp) and cand.available(gp) > 0 and not cand.gun.has(gp):
 						var base_s := (GUN_PARTS.find(gp) / 3) * 3
 						var empty_s: int = cand.gun.find("", base_s)
 						if empty_s >= base_s and empty_s < base_s + 3:
 							cand.equip(true, empty_s, gp)
-				for up_part in ["分裂","链雷","索敌","反弹","穿甲","加速"]:
+				for up_part in (["扩容"] if goal == "sustain" else []):
+					for s_idx in cand.gun.size():
+						if cand.gun[s_idx] == up_part:
+							cand.upgrade(true, s_idx)
+				var up_flight := ["分裂","链雷","索敌","反弹","穿甲","加速"]
+				if goal == "seek": up_flight = ["反弹","穿甲","索敌","分裂","加速"]
+				elif goal == "aoe": up_flight = ["链雷","分裂","加速","索敌"]
+				elif goal == "sustain": up_flight = ["加速","穿甲","反弹","索敌"]
+				for up_part in up_flight:
 					for s_idx in cand.grid.size():
 						if cand.grid[s_idx] == up_part:
 							cand.upgrade(false, s_idx)
 				for s_idx in cand.gun.size():
 					if cand.gun[s_idx] == "扩容":
 						cand.upgrade(true, s_idx)
-				var sc: float = cand.evaluate_build_score()
+				var sc: float = cand.evaluate_build_score(goal)
 				if sc > best_score:
 					best_score = sc
 					best_board = cand
-	gun = best_board.gun.duplicate()
-	grid = best_board.grid.duplicate()
-	dirs = best_board.dirs.duplicate()
-	boosted = best_board.boosted.duplicate(true)
-	design = best_board.design.duplicate(true)
+	if best_score > 0.0:
+		gun = best_board.gun.duplicate()
+		grid = best_board.grid.duplicate()
+		dirs = best_board.dirs.duplicate()
+		boosted = best_board.boosted.duplicate(true)
+		design = best_board.design.duplicate(true)
 	reason = ""
 	var chosen_custom: String = String(design.get("name", "")) if grid.has(CUSTOM) else ""
-	return {"score": best_score, "power": power(), "limit": limit(), "laser": innate_laser, "custom": chosen_custom}
+	return {"score": maxf(0.0, best_score), "power": power(), "limit": limit(), "laser": innate_laser, "custom": chosen_custom, "goal": goal, "goal_label": goal_label(goal)}
 
 # 一键流派快捷构筑（burst: 裂变爆发 / prism: 精准追猎 / barrage: 高频弹幕），降低上手门槛同时保留深度微调空间。
 func apply_style(style_id: String) -> Dictionary:

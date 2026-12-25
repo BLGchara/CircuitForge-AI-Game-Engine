@@ -1065,6 +1065,55 @@ func test_campaign() -> void:
 	dash_arena.skills_used = 1
 	dash_arena.tutorial.step(dash_arena, 0.016)
 	check(dash_arena.tutorial.stage == 2 and dash_arena.board.available("分裂") >= 1 and dash_arena.board.available("索敌") >= 1 and dash_arena.selected == 2, "引导 3/4 自动提供「分裂+索敌」高光试装并预选空槽")
+	# 第 22 波改装重心重构验证（v3.6）：整枪一键智能装卸、4 目标智能预测、靶场满配×3库存、整备实时试枪靶位
+	var g_board := Circuit.new(0, 0)
+	g_board.gun.fill("")
+	check(g_board.smart_toggle_gun_part("暴击") and g_board.gun[9] == "暴击", "整枪一键装卸自动将「暴击」归入枪管·特效槽")
+	check(g_board.smart_toggle_gun_part("速射") and g_board.gun[6] == "速射", "整枪一键装卸自动将「速射」归入顶针·节拍槽")
+	check(g_board.smart_toggle_gun_part("慢射") and g_board.gun[6] == "慢射" and not ("速射" in g_board.gun), "整枪互斥件「慢射」一键无缝替换「速射」不报错")
+	check(g_board.smart_toggle_gun_part("慢射") and g_board.gun[6] == "", "再次点击已装枪械件一键精准卸载")
+	check(Circuit.PREDICT_GOALS.size() == 4, "智能预测支持 4 种战术目标（爆发/追猎/清场/续航）")
+	var goal_ok := true
+	var seek_has_seek := false
+	var aoe_has_aoe := false
+	for g_info in Circuit.PREDICT_GOALS:
+		var gid: String = String(g_info.id)
+		var gb := Circuit.new(0, 0)
+		gb.bonus_watts = 6
+		for fp in Circuit.FLIGHT_PARTS:
+			gb.owned[fp] = 3
+		for gp in Circuit.GUN_PARTS:
+			gb.owned[gp] = 2
+		gb.predict_best([], gid)
+		if gb.verify_invariants() != "":
+			goal_ok = false
+		if gid == "seek" and ("索敌" in gb.grid or "反弹" in gb.grid):
+			seek_has_seek = true
+		if gid == "aoe" and ("爆炸" in gb.grid or "链雷" in gb.grid or "分裂" in gb.grid):
+			aoe_has_aoe = true
+	check(goal_ok and seek_has_seek and aoe_has_aoe, "4 目标智能预测均满足沙盒不变量且按目标差异化配装")
+	p_lab.grant_lab_stock()
+	var stock3_ok := true
+	for fp in Circuit.FLIGHT_PARTS:
+		if int(p_lab.board.owned.get(fp, 0)) != 3:
+			stock3_ok = false
+	for gp in Circuit.GUN_PARTS:
+		if int(p_lab.board.owned.get(gp, 0)) != 2:
+			stock3_ok = false
+	check(stock3_ok, "训练靶场向玩家提供每个弹道模块 3 枚与每个枪械配件 2 枚")
+	dash_arena.tutorial_mode = false
+	dash_arena.return_to_tutorial = false
+	dash_arena.return_to_shop = false
+	dash_arena.predict_unlocked = true
+	dash_arena.board.set_unlocked_list(Circuit.all_modules())
+	var prev_total_dmg: float = dash_arena.total_damage
+	var prev_kills: int = dash_arena.kills
+	dash_arena.enter_intermission()
+	check(dash_arena.enemies.size() == 3 and String(dash_arena.enemies[0].kind) == "dummy" and dash_arena.obstacles.size() == 1, "整备改装页自动部署 3 台全息标靶与掩体立柱供实时试枪")
+	dash_arena.damage_enemy(0, 32.0, Vector2(492, 190))
+	check(dash_arena.bench_hits.size() == 1 and dash_arena.enemies.size() == 3 and is_equal_approx(dash_arena.total_damage, prev_total_dmg) and dash_arena.kills == prev_kills, "整备靶位打靶实时记录 DPS 且不销毁标靶、不污染战役统计")
+	dash_arena.apply_predict_goal("seek")
+	check(dash_arena.current_predict_goal() == "seek" and not dash_arena.undo_snapshot.is_empty(), "整备页多目标智能预测一键切换「绕柱追猎」并保留事务撤销快照")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()
