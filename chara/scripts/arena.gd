@@ -2637,7 +2637,7 @@ func sustain_beam(dt: float) -> void:
 			if tip_data.complete:
 				ready_tips.append(tip_data)
 		if not ready_tips.is_empty():
-			beam_orbit_wait = maxf(float(op.seconds), 0.5)
+			beam_orbit_wait = maxf(float(op.seconds) * 1.4, 1.2)
 			for t_idx in mini(ready_tips.size(), 3):
 				var td: Dictionary = ready_tips[t_idx]
 				spawn_orbit_ring(td.p, dps * 0.45 * td.scale * beam_power * op.ratio, op)
@@ -2670,16 +2670,36 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 	shots.append(shot_d)
 
 func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
-	var count := mini(int(op.count), CAP - shots.size())
-	for k in count:
-		var phase_a := TAU * k / count - PI / 2.0
-		var p: Vector2 = center_p + Vector2.from_angle(phase_a) * op.radius
-		launch(p, Vector2.RIGHT, {"star": true, "life": op.seconds}, star_damage)
-		var child: Dictionary = shots.back()
-		child.center = center_p
-		child.phase = phase_a
-		child.radius = op.radius
-		child.omega = TAU * op.rpm / 60.0
+	# 星环重塑为「星焰燃烧区」：在原星环落点生成更持久的区域灼烧火海，单区总伤与原小星星平衡且覆盖整个圆域！
+	var burn_zones_n := 0
+	var oldest_idx := -1
+	for idx in shots.size():
+		if shots[idx].get("burn_zone", false):
+			burn_zones_n += 1
+			if oldest_idx < 0:
+				oldest_idx = idx
+	if burn_zones_n >= 10 and oldest_idx >= 0:
+		shots.remove_at(oldest_idx)
+	if shots.size() >= budget.effective_max_shots():
+		return
+	var dur: float = maxf(float(op.seconds) * 2.2, 2.4)
+	var tick_iv := 0.30
+	var ticks: float = maxf(1.0, dur / tick_iv)
+	var tick_dmg: float = (star_damage * float(int(op.count)) * 0.68) / ticks
+	shots.append({
+		"p": center_p, "v": Vector2.ZERO, "steps": [], "index": 0,
+		"tone": "", "pair": 0, "rule": {}, "gun_id": -1, "module_id": "", "bounces": 0,
+		"base_range": float(op.radius), "hit_wait": {},
+		"star": true, "orbit": {}, "shard": false,
+		"delay": 99.0, "damage": tick_dmg, "source": -1,
+		"armed": false, "blast": 0, "seek": 0,
+		"ricochet": 0, "armor_pierce": 0, "chain_lightning": 0, "crit_chance": 0.0,
+		"burn_zone": true, "center": center_p, "radius": float(op.radius),
+		"phase": 0.0, "omega": TAU * float(op.rpm) / 60.0, "count": int(op.count),
+		"tick_cd": 0.0, "tick_interval": tick_iv,
+		"life": dur, "max_life": dur, "remaining": 9999.0,
+		"trail": [], "effect": 0.0, "pierce": 0, "seen": [], "tracking": false, "split_depth": 0
+	})
 
 func split_shot(b: Dictionary, angles: Array = [0.0, -0.25, 0.25]) -> void:
 	var ordered := angles.duplicate()
@@ -3089,6 +3109,31 @@ func advance_shots(dt: float) -> void:
 		if b.trail.size() > (18 if b.tone != "" else 8):
 			b.trail.pop_front()
 		var cur_f := active_field()
+		if b.get("burn_zone", false):
+			b.phase += b.omega * minf(b.life, dt)
+			b.life -= dt
+			b.tick_cd = float(b.tick_cd) - dt
+			if float(b.tick_cd) <= 0.00001:
+				b.tick_cd = float(b.tick_cd) + float(b.tick_interval)
+				var zc: Vector2 = b.center
+				var zr: float = float(b.radius)
+				if phase in ["hub", "shop"]:
+					if ShopRoom.DUMMY_POS.distance_to(zc) <= zr + ShopRoom.DUMMY_RADIUS:
+						record_shop_dummy_hit(float(b.damage), ShopRoom.DUMMY_POS)
+				else:
+					for pi in range(props.size() - 1, -1, -1):
+						if Vector2(props[pi].p).distance_to(zc) <= zr + float(props[pi].radius):
+							damage_prop(pi, float(b.damage), Vector2(props[pi].p))
+					for j in enemies.size():
+						var e: Dictionary = enemies[j]
+						if e.hp > 0 and Vector2(e.p).distance_to(zc) <= zr + float(e.radius):
+							damage_enemy(j, float(b.damage), e.p, "proj")
+				if sparks.size() < budget.effective_max_sparks():
+					var sa_f := rng.randf() * TAU
+					sparks.append({"p": zc + Vector2.from_angle(sa_f) * rng.randf_range(0.0, zr * 0.8), "v": Vector2(rng.randf_range(-18, 18), rng.randf_range(-95, -45)), "life": 0.24})
+			if b.life <= 0.000001:
+				shots.remove_at(i)
+			continue
 		if b.has("center"):
 			b.phase += b.omega * minf(b.life, dt)
 			b.p = b.center + Vector2.from_angle(b.phase) * b.radius
@@ -3971,6 +4016,9 @@ func draw_intermission_left() -> void:
 		draw_line(pb.a, pb.b, Color(Display.CYAN, ba * 0.90), 3.0, true)
 		draw_line(pb.a, pb.b, Color(1, 1, 1, ba), 1.2, true)
 	for b in shots:
+		if b.get("burn_zone", false):
+			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)))
+			continue
 		var bcol := Display.GOLD if (b.star or b.source >= 0 or b.armed) else Display.MINT
 		if b.get("shard", false): bcol = Display.CYAN
 		elif b.v.length() > Circuit.SPEED + 1: bcol = Display.BLUE
@@ -4295,6 +4343,9 @@ func _draw() -> void:
 			draw_circle(burst.p, BLAST_RADIUS, Color(Display.GOLD, bt * 0.14))
 			draw_arc(burst.p, BLAST_RADIUS * (1.0 - bt * bt), 0, TAU, 36, Color(Display.GOLD, bt * 0.85), 2.4, true)
 		for b in shots:
+			if b.get("burn_zone", false):
+				Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)))
+				continue
 			var bcol := Display.GOLD if b.star else Display.MINT
 			if b.tone != "": bcol = Fusion.COLORS[b.tone]
 			if b.trail.size() >= 2:
@@ -4414,6 +4465,9 @@ func _draw() -> void:
 	var dense_shots := shots.size() > lod_cut
 	var very_dense_shots := shots.size() > lod_cut + 20
 	for b in shots:
+		if b.get("burn_zone", false):
+			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)))
+			continue
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue
 		var color := Display.GOLD if b.source >= 0 or b.armed else Display.MINT

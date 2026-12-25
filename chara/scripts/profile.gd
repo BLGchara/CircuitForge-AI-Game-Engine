@@ -5,6 +5,7 @@ extends RefCounted
 const Circuit = preload("res://scripts/circuit.gd")
 
 const DEFAULT_PATH := "user://overload_profile.json"
+const BACKUP_PATH := "user://overload_profile_backup.json"
 const GRADE_ORDER := {"B": 1, "A": 2, "S": 3, "S+": 4}
 const PREDICT_UNLOCK_COUNT := 14
 const CHEAT_CODE := "chara"
@@ -149,6 +150,41 @@ static func set_shake_prefs(shake_on: bool, blast_on: bool, path := DEFAULT_PATH
 	data.shake_enabled = shake_on
 	data.blast_shake_enabled = blast_on
 	save_profile(data, path)
+
+static func is_newcomer_state(data: Dictionary) -> bool:
+	return (
+		not bool(data.get("tutorial_done", false))
+		and not bool(data.get("cheat_unlocked", false))
+		and int(data.get("runs", 0)) == 0
+		and data.get("unlocked_modules", []).size() <= Circuit.STARTER_UNLOCKED.size()
+		and data.get("achievements", []).is_empty()
+	)
+
+static func has_veteran_backup(backup_path := BACKUP_PATH) -> bool:
+	return FileAccess.file_exists(backup_path)
+
+static func switch_to_newcomer(path := DEFAULT_PATH, backup_path := BACKUP_PATH) -> Dictionary:
+	var cur := load_profile(path)
+	if not is_newcomer_state(cur):
+		save_profile(cur, backup_path)
+	var fresh := empty_data()
+	fresh.bgm_track = String(cur.get("bgm_track", "starlight"))
+	fresh.shake_enabled = bool(cur.get("shake_enabled", true))
+	fresh.blast_shake_enabled = bool(cur.get("blast_shake_enabled", true))
+	save_profile(fresh, path)
+	return fresh
+
+static func restore_veteran_backup(path := DEFAULT_PATH, backup_path := BACKUP_PATH) -> Dictionary:
+	if not FileAccess.file_exists(backup_path):
+		return {"restored": false, "profile": load_profile(path)}
+	var cur := load_profile(path)
+	var restored := load_profile(backup_path)
+	restored.bgm_track = String(cur.get("bgm_track", restored.get("bgm_track", "starlight")))
+	restored.shake_enabled = bool(cur.get("shake_enabled", restored.get("shake_enabled", true)))
+	restored.blast_shake_enabled = bool(cur.get("blast_shake_enabled", restored.get("blast_shake_enabled", true)))
+	save_profile(restored, path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(backup_path))
+	return {"restored": true, "profile": restored}
 
 static func save_profile(data: Dictionary, path := DEFAULT_PATH) -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)

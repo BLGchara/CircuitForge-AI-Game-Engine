@@ -111,7 +111,7 @@ static func parse(prompt: String) -> Dictionary:
 	if cost_m != null:
 		steps.append({"op": "ammo", "cost": clampi(int(cost_m.get_string(1)), 1, 8)})
 
-	if _regex_first("环绕|星环|圆环|公转|小星星", words) != null:
+	if _regex_first("环绕|星环|圆环|公转|小星星|燃烧|灼烧|火焰区", words) != null:
 		var cnt_m := _regex_first("(\\d+)\\s*[枚个颗发]\\s*(?:小?星|环绕|子弹)", words)
 		var rad_m := _regex_first("半径\\s*(?:为|是|设为)?\\s*(\\d+)", words)
 		var rpm_m := _regex_first("(?:转速(?:为)?|每分钟)\\s*(\\d+)", words)

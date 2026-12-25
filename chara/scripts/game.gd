@@ -87,6 +87,41 @@ func bgm_badge_btn() -> Rect2:
 func cheat_badge_btn() -> Rect2:
 	return Rect2(526, 38, 104, 38)
 
+func newcomer_badge_btn() -> Rect2:
+	return Rect2(390, 38, 126, 38)
+
+func setup_newcomer_btn() -> Rect2:
+	return Rect2(674, 44, 126, 36)
+
+func toggle_newcomer_mode() -> void:
+	profile_data = Profile.load_profile()
+	if Profile.is_newcomer_state(profile_data):
+		if Profile.has_veteran_backup():
+			var res := Profile.restore_veteran_backup()
+			profile_data = res.profile
+			if is_instance_valid(title_sfx):
+				title_sfx.play("victory")
+			show_toast("↩ 已恢复原档（%d/%d 模块 · %d 项成就）！" % [profile_data.get("unlocked_modules", []).size(), Circuit.all_modules().size(), profile_data.get("achievements", []).size()], 3.6)
+		else:
+			if is_instance_valid(title_sfx):
+				title_sfx.play("ui")
+			show_toast("✦ 当前已是全新新人档（9 枚入门芯片），点「开始行动」将直接体验新兵实战引导！", 3.4)
+	else:
+		profile_data = Profile.switch_to_newcomer()
+		if is_instance_valid(title_sfx):
+			title_sfx.play("ui")
+		show_toast("✦ 已切换至新人体验档（原档已自动备份）！现仅 9 枚入门芯片，随时可再点「↩ 恢复原档」还原。", 4.2)
+	queue_redraw()
+
+func draw_newcomer_button(r: Rect2, mp: Vector2) -> void:
+	var hov := r.has_point(mp)
+	var is_new := Profile.is_newcomer_state(profile_data)
+	var has_bak := Profile.has_veteran_backup()
+	var col: Color = Display.GOLD if (is_new and has_bak) else (Display.MINT if is_new else Color("7BE89A"))
+	var label := "↩ 恢复原档" if (is_new and has_bak) else ("✦ 已是新人" if is_new else "✦ 切到新人")
+	Display.rounded_box(self, r, Color(col, 0.24 if hov else 0.12), Color(col, 0.86 if hov else 0.52), 9, 1.35)
+	txt(Vector2(r.position.x, r.position.y + r.size.y * 0.66), label, 12, col, r.size.x)
+
 func cheat_dialog_btn(i: int) -> Rect2:
 	return Rect2(452 + i * 198, 416, 178, 42)
 
@@ -267,7 +302,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				quit_prompt = true
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var mp := get_global_mouse_position()
-			if cheat_badge_btn().has_point(mp):
+			if newcomer_badge_btn().has_point(mp):
+				toggle_newcomer_mode()
+			elif cheat_badge_btn().has_point(mp):
 				cheat_open = true
 				cheat_input = ""
 			elif bgm_badge_btn().has_point(mp):
@@ -318,6 +355,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				show_title()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var mp := get_global_mouse_position()
+		if setup_newcomer_btn().has_point(mp):
+			toggle_newcomer_mode()
+			return
 		if back_title_btn().has_point(mp):
 			show_title()
 			return
@@ -453,8 +493,9 @@ func draw_title_screen() -> void:
 		txt(Vector2(r.position.x + 22, r.position.y + 24), labels[i][0], 19, Display.TEXT if (hov or primary) else Color("C8D8E8"))
 		txt(Vector2(r.position.x + 22, r.position.y + 43), labels[i][1], 12, accent if hov else Display.DIM)
 
-	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 退出   ·   右上角可选轻柔配乐   ·   直接键入或点「🔑 作弊码」输入 chara 解锁全部", 13, Color("667B91"))
-	# 顶部功能胶囊：作弊码入口 + 轻柔背景音乐选择器 + 新手引导关 + 战绩与成就
+	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 退出   ·   右上角可一键切新人档 / 输作弊码 chara / 换轻柔配乐", 13, Color("667B91"))
+	# 顶部功能胶囊：一键切新人档 + 作弊码入口 + 轻柔背景音乐选择器 + 新手引导关 + 战绩与成就
+	draw_newcomer_button(newcomer_badge_btn(), mp)
 	var cb_top := cheat_badge_btn()
 	var cthov := cb_top.has_point(mp)
 	var cheat_on := bool(profile_data.get("cheat_unlocked", false))
@@ -578,6 +619,7 @@ func draw_setup_screen() -> void:
 	Display.pill(self, mpill, Color("0F1D2C"), Color(Display.GOLD if unl_cnt >= 24 else Display.CYAN, 0.65))
 	txt(Vector2(mpill.position.x, mpill.position.y + 23), "模块图鉴 %d / %d%s" % [unl_cnt, Circuit.all_modules().size(), " · 智能预测已开" if Profile.is_predict_unlocked(profile_data) else " · 14解锁预测"], 12, Display.GOLD if unl_cnt >= 24 else Display.CYAN, mpill.size.x)
 	var mp := get_global_mouse_position()
+	draw_newcomer_button(setup_newcomer_btn(), mp)
 	var bt := back_title_btn()
 	var bh := bt.has_point(mp)
 	Display.rounded_box(self, bt, Color("1A2A3B") if bh else Display.PANEL, Display.MINT if bh else Display.BORDER, 8, 1.2)
@@ -614,7 +656,7 @@ func draw_setup_screen() -> void:
 	Display.rounded_box(self, bio, Display.PANEL, Display.BORDER, 10, 1.2, true)
 	txt(Vector2(76, 542), "%s   /   %s" % [cdata.name, cdata.codename], 18, cdata.accent)
 	txt(Vector2(76, 568), cdata.desc, 13, Display.TEXT)
-	txt(Vector2(76, 594), "[E / 右键] 专属主动技「%s」（冷却 %.1fs）：%s" % [String(cdata.skill_name), float(cdata.skill_cd), String(cdata.skill_desc)], 12, Display.CYAN)
+	draw_string(font, Vector2(76, 594), "[E / 右键] 专属主动技「%s」（冷却 %.1fs）：%s" % [String(cdata.skill_name), float(cdata.skill_cd), String(cdata.skill_desc)], HORIZONTAL_ALIGNMENT_LEFT, bio.size.x - 36.0, 12, Display.CYAN)
 	txt(Vector2(76, 618), "规则：当前难度共 %d 回合（终波主脑 Boss），每 3 波后进黑市安全屋，游戏中按 I 随时查看机师属性。" % int(ddata.get("max_waves", 5)), 12, Display.DIM)
 
 	# 右侧：难度选择 1–5
@@ -656,6 +698,11 @@ func draw_setup_screen() -> void:
 	Display.rounded_box(self, lb, Color("1A2D40") if lh else Display.PANEL, Display.BLUE if lh else Display.BORDER, 10, 1.2)
 	txt(Vector2(lb.position.x, lb.position.y + 35), "自由训练靶场", 15, Display.BLUE if lh else Display.TEXT, lb.size.x)
 	txt(Vector2(56, 684), "快捷键：A / D 切角色   ·   1–5 切难度   ·   Enter 立即出击   ·   Esc 返回标题", 13, Display.DIM)
+	if toast_timer > 0.0:
+		var tw := clampf(font.get_string_size(toast_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 44.0, 300.0, 780.0)
+		var tr := Rect2(640.0 - tw * 0.5, 128.0, tw, 34.0)
+		Display.pill(self, tr, Color("0A1B2A", 0.96), Color(Display.GOLD, 0.85))
+		txt(Vector2(tr.position.x, tr.position.y + 22), toast_text, 13, Display.GOLD, tr.size.x)
 
 func draw_lab_overlay() -> void:
 	if mode_name != "lab" or not lab_menu:

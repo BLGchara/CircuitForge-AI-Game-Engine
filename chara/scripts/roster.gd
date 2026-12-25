@@ -223,11 +223,11 @@ const MAP_THEMES := [
 
 const CUSTOM_BLUEPRINTS := [
 	{"name":"棱镜","watts":4,"desc":"三分叉 42° 棱镜，激光支路 1.3× 速射。","spec":{"name":"棱镜","watts":4,"steps":[{"op":"split","count":3,"angle":42,"ratio":0.45}]}},
-	{"name":"星环","watts":4,"desc":"星形主弹/光束 + 终结 5 颗环绕小星星。","spec":{"name":"星环","watts":4,"steps":[{"op":"star"},{"op":"ammo","cost":2},{"op":"orbit","count":5,"radius":60,"rpm":100,"seconds":1.2,"ratio":0.35}]}},
+	{"name":"星环","watts":4,"desc":"星形主弹/光束 + 命中/终结生成持久灼烧的「星焰燃烧区」（持续 2.6s）。","spec":{"name":"星环","watts":4,"steps":[{"op":"star"},{"op":"ammo","cost":2},{"op":"orbit","count":5,"radius":60,"rpm":100,"seconds":1.2,"ratio":0.35}]}},
 	{"name":"折光追击","watts":6,"desc":"棱镜三分叉后各自高速扫射索敌。","spec":{"name":"折光追击","watts":6,"steps":[{"op":"split","count":3,"angle":48,"ratio":0.45},{"op":"seek"}]}},
 	{"name":"紫晶裂变","watts":8,"desc":"射出平行红蓝双光，借墙/镜反弹交叉合成超强高爆紫光（+35%伤）；装「收束」可直接出膛融合。","spec":{"name":"紫晶裂变","watts":8,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.6,"range_scale":3.5},{"op":"blast"}]}},
 	{"name":"极光折跃","watts":5,"desc":"1.6× 提速斜切绕柱后持续索敌并在掩体后爆裂。","spec":{"name":"极光折跃","watts":5,"steps":[{"op":"speed","factor":1.6},{"op":"turn","degrees":-18},{"op":"seek"},{"op":"blast"}]}},
-	{"name":"双星超新星","watts":8,"desc":"双星平行红蓝光，反弹交叉合成超强紫星（或装「收束」直融），末端绽放 4 颗环绕星芒。","spec":{"name":"双星超新星","watts":8,"steps":[{"op":"star"},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"touch","scope":"pair","gain":1.8,"range_scale":3.5},{"op":"orbit","count":4,"radius":56,"rpm":120,"seconds":1.1,"ratio":0.35}]}}
+	{"name":"双星超新星","watts":8,"desc":"双星平行红蓝光，反弹交叉合成超强紫星（或装「收束」直融），末端留下高能星焰燃烧区。","spec":{"name":"双星超新星","watts":8,"steps":[{"op":"star"},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"touch","scope":"pair","gain":1.8,"range_scale":3.5},{"op":"orbit","count":4,"radius":56,"rpm":120,"seconds":1.1,"ratio":0.35}]}}
 ]
 
 # 通关「初破主脑」成就后解锁的 2 枚隐藏传说试制蓝图

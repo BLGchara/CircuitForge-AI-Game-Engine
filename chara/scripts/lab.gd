@@ -647,7 +647,7 @@ func sustain_beam(dt: float) -> void:
 			if tip_data.complete:
 				ready_tips.append(tip_data)
 		if not ready_tips.is_empty():
-			beam_orbit_wait = maxf(float(op.seconds),0.5)
+			beam_orbit_wait = maxf(float(op.seconds) * 1.4, 1.2)
 			for t_idx in mini(ready_tips.size(),3):
 				var tip_data: Dictionary = ready_tips[t_idx]
 				spawn_orbit_ring(tip_data.p,dps*0.45*tip_data.scale*beam_power*op.ratio,op)
@@ -840,18 +840,33 @@ func collect_drops(dt: float) -> void:
 			drop_timer = 2.4
 			pickups.remove_at(i)
 
-# 实体弹终结与激光末端共用环绕小星生成逻辑。环绕弹不再递归触发。
+# 实体弹终结与激光末端共用「星焰燃烧区」生成逻辑：原星环位置化为持久灼烧火海，总伤平衡且持续更久！
 func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
-	var count := mini(int(op.count),CAP-shots.size())
-	for k in count:
-		var phase := TAU*k/count-PI/2.0
-		var p: Vector2 = center_p+Vector2.from_angle(phase)*op.radius
-		launch(p,Vector2.RIGHT,{"star":true,"life":op.seconds},star_damage)
-		var child: Dictionary = shots.back()
-		child.center = center_p
-		child.phase = phase
-		child.radius = op.radius
-		child.omega = TAU*op.rpm/60.0
+	var burn_n := 0
+	var oldest_idx := -1
+	for idx in shots.size():
+		if shots[idx].get("burn_zone", false):
+			burn_n += 1
+			if oldest_idx < 0:
+				oldest_idx = idx
+	if burn_n >= 10 and oldest_idx >= 0:
+		shots.remove_at(oldest_idx)
+	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
+	if shots.size() >= shot_cap:
+		return
+	var dur: float = maxf(float(op.seconds) * 2.2, 2.4)
+	var tick_iv := 0.30
+	var ticks: float = maxf(1.0, dur / tick_iv)
+	var tick_dmg: float = (star_damage * float(int(op.count)) * 0.68) / ticks
+	shots.append({"p":center_p,"v":Vector2.ZERO,"steps":[],"index":0,
+		"tone":"","pair":0,"rule":{},"gun_id":-1,"module_id":"","bounces":0,
+		"base_range":float(op.radius),"hit_wait":{},"star":true,"orbit":{},"shard":false,
+		"delay":99.0,"damage":tick_dmg,"source":-1,"armed":false,"blast":0,"seek":0,
+		"burn_zone":true,"center":center_p,"radius":float(op.radius),
+		"phase":0.0,"omega":TAU*float(op.rpm)/60.0,"count":int(op.count),
+		"tick_cd":0.0,"tick_interval":tick_iv,
+		"life":dur,"max_life":dur,"remaining":9999.0,
+		"trail":[],"effect":0.0,"pierce":0,"seen":[],"tracking":false,"split_depth":0})
 
 func end_shot(index: int) -> void:
 	var b := shots[index]
@@ -863,8 +878,23 @@ func end_shot(index: int) -> void:
 
 func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
 	b.phase += b.omega*minf(b.life,dt)
-	b.p = b.center+Vector2.from_angle(b.phase)*b.radius
 	b.life -= dt
+	if b.get("burn_zone", false):
+		b.tick_cd = float(b.tick_cd) - dt
+		if float(b.tick_cd) <= 0.00001:
+			b.tick_cd = float(b.tick_cd) + float(b.tick_interval)
+			var zc: Vector2 = b.center
+			var zr: float = float(b.radius)
+			for j in targets.size():
+				if hp[j]>0 and zc.distance_to(targets[j])<=zr+26.0:
+					strike(j,targets[j],Vector2.UP,float(b.damage),false,0)
+			if not simulation and sparks.size() < budget.effective_max_sparks():
+				var sa_f := randf() * TAU
+				sparks.append({"p": zc + Vector2.from_angle(sa_f) * randf_range(0.0, zr * 0.8), "v": Vector2(randf_range(-18, 18), randf_range(-95, -45)), "life": 0.24})
+		if b.life<=0.000001:
+			shots.remove_at(i)
+		return
+	b.p = b.center+Vector2.from_angle(b.phase)*b.radius
 	if FIELD.has_point(b.p):
 		for j in targets.size():
 			if hp[j]>0 and j not in b.seen and b.p.distance_to(targets[j])<=26:
@@ -1050,6 +1080,9 @@ func _draw() -> void:
 	var dense_shots := shots.size() > lod_cut
 	var very_dense_shots := shots.size() > lod_cut + 20
 	for b in shots:
+		if b.get("burn_zone", false):
+			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)))
+			continue
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue
 		var color := GOLD if b.source>=0 or b.armed else MINT

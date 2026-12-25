@@ -75,7 +75,7 @@ static func run(board, record: bool, patrol:=false, aim:=Vector2.RIGHT) -> Dicti
 		sim.fire()
 	if record:
 		record_frame(sim,sample)
-	var frames := 120 if laser else ceili(sim.plan.life*60)+122
+	var frames := 120 if laser else ceili((sim.plan.life + (maxf(float(sim.plan.orbit.seconds) * 2.2, 2.4) if not sim.plan.orbit.is_empty() else 0.0)) * 60) + 60
 	if not laser and not sim.plan.rule.is_empty():
 		frames = 1800
 	for frame in range(1,frames+1):
@@ -98,7 +98,7 @@ static func run(board, record: bool, patrol:=false, aim:=Vector2.RIGHT) -> Dicti
 				if b.has("center") and b.center not in sample.rings:
 					sample.rings.append(b.center)
 					if sample.rings.size()==1:
-						sample.log.append("%.2f s  末端星环  × %d" % [frame*DT,sim.plan.orbit.count])
+						sample.log.append("%.2f s  末端星焰燃烧  r=%dpx" % [frame*DT,roundi(float(sim.plan.orbit.radius))])
 		if record and not laser:
 			for b in sim.shots:
 				if b.tone=="purple" and not noted.has("fusion") and sim.fusions>0:
@@ -109,7 +109,7 @@ static func run(board, record: bool, patrol:=false, aim:=Vector2.RIGHT) -> Dicti
 					if b.center not in sample.rings:
 						sample.rings.append(b.center)
 						if sample.rings.size()==1:
-							sample.log.append("%.2f s  终结环绕  × %d" % [frame*DT,sim.plan.orbit.count])
+							sample.log.append("%.2f s  星焰燃烧区  r=%dpx" % [frame*DT,roundi(float(sim.plan.orbit.radius))])
 					continue
 				if b.source>=0:
 					continue

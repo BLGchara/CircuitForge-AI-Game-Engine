@@ -237,6 +237,11 @@ func draw_live_sandbox(c: Control) -> void:
 	# 实体弹与星环（高密弹幕自动切换单折线 LOD）
 	var dense_shots: bool = sim.shots.size() > 24
 	for b in sim.shots:
+		if b.get("burn_zone", false):
+			var zp := pt(b.center)
+			if AREA.has_point(zp):
+				I.burn_zone(c, zp, float(b.radius) * zoom, float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), sim_elapsed, int(b.get("count", 5)))
+			continue
 		if not sim.FIELD.has_point(b.p):
 			continue
 		var p := pt(b.p)

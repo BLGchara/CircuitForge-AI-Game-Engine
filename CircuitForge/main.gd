@@ -339,7 +339,7 @@ func show_form(data: Dictionary) -> void:
 	if form.steps.size()<=3 and not form.steps.any(func(x): return x.op=="fusion"):
 		for action in form.steps:
 			if action.op=="orbit":
-				form_title("命中或到期触发  ·  %.1f s  ·  每颗 %.0f%% 伤害" % [action.seconds,action.ratio*100],0,142,415)
+				form_title("命中或到期生成燃烧区  ·  持续 %.1f s  ·  按 %d 簇折算灼烧" % [maxf(float(action.seconds)*2.2,2.4),int(action.count)],0,142,415)
 
 func option(i:int,key:String,options:Dictionary,x:int,y:int) -> void:
 	var picker := OptionButton.new()

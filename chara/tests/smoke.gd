@@ -1575,7 +1575,53 @@ func test_campaign() -> void:
 		if pth.tone == "red": nova_r += 1
 		elif pth.tone == "blue": nova_b += 1
 		elif pth.tone == "purple" and pth.split: nova_psplit += 1
-	check(not dash_arena.beam.fused_events.is_empty() and nova_r == 1 and nova_b == 1 and nova_psplit >= 4 and dash_arena.shots.size() >= 4, "收束+双星超新星+双分裂绝不泄漏红蓝散射残支，由紫光束完整继承全部分裂并绽放环绕星")
+	var has_burn_zone := false
+	for s_z in dash_arena.shots:
+		if bool(s_z.get("burn_zone", false)):
+			has_burn_zone = true
+			break
+	check(not dash_arena.beam.fused_events.is_empty() and nova_r == 1 and nova_b == 1 and nova_psplit >= 4 and has_burn_zone, "收束+双星超新星+双分裂绝不泄漏红蓝散射残支，由紫光束完整继承全部分裂并点燃星焰燃烧区")
+
+	# v4.4 专项回归：星环改版为持久星焰燃烧区（伤害平衡、持续时间延长至 2.2x+） + 一键切到新人 / 恢复原档
+	var bp_star_ring: Dictionary = Roster.CUSTOM_BLUEPRINTS[1].spec # 星环
+	dash_arena.board = Circuit.new(0, 0)
+	dash_arena.board.gun.fill("")
+	dash_arena.board.grid.fill("")
+	dash_arena.board.grid[0] = "枪械"
+	dash_arena.board.install(1, bp_star_ring)
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.phase = "combat"
+	dash_arena.enemies.clear()
+	dash_arena.shots.clear()
+	dash_arena.props.clear()
+	dash_arena.enemies.append({"id": 9901, "kind": "heavy", "elite": "", "p": Vector2(400, 360), "v": Vector2.ZERO, "hp": 120.0, "max_hp": 120.0, "shield_hp": 0.0, "shield_max": 0.0, "shield_angle": PI, "radius": 20.0, "speed": 0.0, "flash": 0.0, "fire_cd": 99.0, "ai_t": 0.0, "telegraph": 0.0, "aim_dir": Vector2.LEFT, "boss_phase": 1})
+	dash_arena.enemies.append({"id": 9902, "kind": "scout", "elite": "", "p": Vector2(438, 360), "v": Vector2.ZERO, "hp": 120.0, "max_hp": 120.0, "shield_hp": 0.0, "shield_max": 0.0, "shield_angle": PI, "radius": 16.0, "speed": 0.0, "flash": 0.0, "fire_cd": 99.0, "ai_t": 0.0, "telegraph": 0.0, "aim_dir": Vector2.LEFT, "boss_phase": 1})
+	dash_arena.spawn_orbit_ring(Vector2(400, 360), 15.0 * 0.30, bp_star_ring.steps[2])
+	check(dash_arena.shots.size() == 1 and bool(dash_arena.shots[0].get("burn_zone", false)) and float(dash_arena.shots[0].max_life) >= 2.6, "星环在原位置生成星焰燃烧区且持续时间 >= 2.6s（显著久于原 1.2s）")
+	for _bf in 120:
+		dash_arena.advance_shots(1.0 / 60.0)
+	check(dash_arena.shots.size() == 1 and bool(dash_arena.shots[0].get("burn_zone", false)), "星焰燃烧区在 2.0s 时依然持续灼烧")
+	for _bf2 in 50:
+		dash_arena.advance_shots(1.0 / 60.0)
+	var burn_dmg_center: float = 120.0 - float(dash_arena.enemies[0].hp)
+	var burn_dmg_edge: float = 120.0 - float(dash_arena.enemies[1].hp)
+	check(dash_arena.shots.is_empty() and burn_dmg_center >= 12.0 and burn_dmg_center <= 22.0 and absf(burn_dmg_center - burn_dmg_edge) < 0.01, "星焰燃烧区总伤与原小星星平衡(12~22)、覆盖区域中心与边缘并正常消散")
+
+	# 一键切到新人 & 自动备份恢复原档（独立临时存档，绝不覆盖用户真实进度）
+	var tmp_p := "user://test_v44_profile_%d.json" % OS.get_process_id()
+	var tmp_b := "user://test_v44_backup_%d.json" % OS.get_process_id()
+	var vet_p := Profile.activate_cheat_chara(tmp_p)
+	Profile.set_bgm_track("rain", tmp_p)
+	Profile.set_shake_prefs(true, false, tmp_p)
+	check(not Profile.is_newcomer_state(vet_p) and vet_p.unlocked_modules.size() == Circuit.all_modules().size(), "测试老档已全解锁")
+	var new_p := Profile.switch_to_newcomer(tmp_p, tmp_b)
+	check(Profile.is_newcomer_state(new_p) and Profile.has_veteran_backup(tmp_b) and not bool(new_p.tutorial_done) and not bool(new_p.cheat_unlocked) and new_p.unlocked_modules.size() == Circuit.STARTER_UNLOCKED.size() and String(new_p.bgm_track) == "rain" and not bool(new_p.blast_shake_enabled), "一键切到新人重置为 9 枚入门芯片与未过引导状态、保留音乐/震动偏好并自动备份原档")
+	var rest := Profile.restore_veteran_backup(tmp_p, tmp_b)
+	check(bool(rest.restored) and not Profile.has_veteran_backup(tmp_b) and not Profile.is_newcomer_state(rest.profile) and rest.profile.unlocked_modules.size() == Circuit.all_modules().size() and bool(rest.profile.tutorial_done), "一键恢复原档完整还原全部模块与成就并清理临时备份")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_p))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_b))
+	check(not game.newcomer_badge_btn().intersects(game.cheat_badge_btn()) and not game.setup_newcomer_btn().intersects(Rect2(812, 44, 248, 36)), "标题页与出击整备页的「切到新人」按钮均与邻近控件零重叠")
+
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

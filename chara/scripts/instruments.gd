@@ -278,3 +278,52 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 				var dir: Vector2 = -hit.dir.rotated((i - float(spark_n - 1) * 0.5) * 0.52)
 				c.draw_line(p + dir * f * 10.0, p + dir * f * 23.0, Color(HOT, 1.0 - f), 1.8, not dense)
 			c.draw_circle(p, 3.8, Color.WHITE)
+
+static func burn_zone(c: CanvasItem, center: Vector2, radius: float, life_ratio: float, phase: float, t: float, ember_count := 5) -> void:
+	var fade: float = clampf(life_ratio * 3.2, 0.0, 1.0)
+	if fade <= 0.01 or radius <= 1.0:
+		return
+	var Pattern = preload("res://scripts/pattern.gd")
+	var pulse := 1.0 + 0.04 * sin(t * 11.0 + center.x * 0.05)
+	var r_draw := radius * pulse
+	# 1) 灼烧热浪分层底盘：深红炽烤外圈 + 橙红火床 + 金白灼热中心
+	c.draw_circle(center, r_draw * 1.04, Color("FF3314", 0.14 * fade))
+	c.draw_circle(center, r_draw * 0.88, Color("FF5C1A", 0.18 * fade))
+	c.draw_circle(center, r_draw * 0.56, Color("FF9A2E", 0.19 * fade))
+	c.draw_circle(center, r_draw * 0.28, Color("FFE07A", 0.22 * fade))
+	# 2) 外环跃动火舌群（12 簇摇曳火焰尖，一眼识别持续燃烧区域）
+	var flame_n := 12
+	for fi in flame_n:
+		var ang := phase * 0.35 + TAU * float(fi) / float(flame_n)
+		var flick := 0.65 + 0.35 * sin(t * 13.0 + float(fi) * 2.13)
+		var base_p := center + Vector2.from_angle(ang) * (r_draw * 0.86)
+		var out_dir := (Vector2.from_angle(ang) * 0.55 + Vector2(0.0, -0.85)).normalized()
+		var side := Vector2(-out_dir.y, out_dir.x)
+		var flen := clampf(r_draw * 0.28, 10.0, 20.0) * flick
+		var fw := clampf(r_draw * 0.12, 4.5, 8.5)
+		var sway := sin(t * 15.0 + float(fi) * 1.7) * 3.2
+		var tip := base_p + out_dir * flen + side * sway
+		var poly := PackedVector2Array([base_p - side * fw, base_p + out_dir * (flen * 0.35) - side * (fw * 0.55), tip, base_p + out_dir * (flen * 0.35) + side * (fw * 0.55), base_p + side * fw])
+		c.draw_colored_polygon(poly, Color("FF521B", 0.48 * fade))
+		var inner_tip := base_p + out_dir * (flen * 0.65) + side * (sway * 0.6)
+		var inner_poly := PackedVector2Array([base_p - side * (fw * 0.48), inner_tip, base_p + side * (fw * 0.48)])
+		c.draw_colored_polygon(inner_poly, Color("FFD15C", 0.66 * fade))
+	# 3) 灼烧区边界与剩余时长高亮火环
+	c.draw_arc(center, r_draw, 0.0, TAU, 36, Color("FF5A24", 0.72 * fade), 2.2, true)
+	c.draw_arc(center, r_draw * 0.91, phase, phase + TAU * clampf(life_ratio, 0.0, 1.0), 32, Color(GOLD, 0.90 * fade), 2.4, true)
+	# 4) 区域内升腾的星焰火舌与火星（保留「星环」基因同时凸显火海灼烧）
+	var n_em := clampi(ember_count, 3, 7)
+	for k in n_em:
+		var ang := phase * 0.60 + TAU * float(k) / float(n_em)
+		var ring_r := r_draw * (0.28 + 0.42 * absf(sin(t * 3.2 + float(k) * 1.37)))
+		var lift := -fposmod(t * 34.0 + float(k) * 13.0, 18.0)
+		var ep := center + Vector2.from_angle(ang) * ring_r + Vector2(sin(t * 8.0 + float(k)) * 3.0, lift)
+		var esz := 4.8 + 1.8 * sin(t * 9.0 + float(k))
+		# 小火苗尾焰
+		var wisp := PackedVector2Array([ep + Vector2(-esz * 0.65, 3.0), ep + Vector2(0.0, -esz * 1.9), ep + Vector2(esz * 0.65, 3.0)])
+		c.draw_colored_polygon(wisp, Color("FF6B24", 0.52 * fade))
+		c.draw_colored_polygon(Pattern.star_points(ep, esz, t * 4.5 + float(k)), Color("FFC95C", 0.92 * fade))
+		c.draw_circle(ep, esz * 0.34, Color("FFF8E3", 0.95 * fade))
+	# 5) 中心炽烈星焰核心
+	c.draw_colored_polygon(Pattern.star_points(center, 8.0 * pulse, -t * 2.8), Color("FF7A2E", 0.85 * fade))
+	c.draw_circle(center, 3.4, Color("FFF8DF", 0.95 * fade))

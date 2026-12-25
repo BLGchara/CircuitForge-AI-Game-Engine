@@ -11,7 +11,7 @@ const RULES := {
 	"speed":{"factor":[0.25,3.0]},
 	"seek":{}, "blast":{}, "wait":{}, "heavy":{}
 }
-const TITLES := {"trail":"光幕","fusion":"红蓝融合","star":"星形","ammo":"耗弹","orbit":"终结环绕","split":"分裂","turn":"偏折","speed":"变速","seek":"索敌Ⅱ","blast":"爆炸","wait":"等待","heavy":"重弹"}
+const TITLES := {"trail":"光幕","fusion":"红蓝融合","star":"星形","ammo":"耗弹","orbit":"星焰燃烧","split":"分裂","turn":"偏折","speed":"变速","seek":"索敌Ⅱ","blast":"爆炸","wait":"等待","heavy":"重弹"}
 
 static func number(v: Variant, low: float, high: float, whole:=false) -> bool:
 	return (v is float or v is int) and is_finite(v) and v>=low and v<=high and (not whole or floorf(v)==v)

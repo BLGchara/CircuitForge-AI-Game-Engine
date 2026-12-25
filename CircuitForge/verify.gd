@@ -65,7 +65,7 @@ func _initialize() -> void:
 	board.install(1,stars)
 	var wide: Dictionary = bench.run(board,true)
 	print("Radii 52 / 68: ",short.damage," / ",wide.damage)
-	check(wide.damage>short.damage and wide.peak==5,"ring hits neighboring targets")
+	check(wide.damage>short.damage and wide.rings.size()>=1,"burn zone hits neighboring targets")
 	var sim = load("res://scenes/lab.tscn").instantiate()
 	sim.simulation = true
 	sim.board = board
@@ -75,19 +75,21 @@ func _initialize() -> void:
 	check(sim.ammo==6 and sim.shots.size()==1 and sim.shots[0].star,"star costs two")
 	for frame in 100:
 		sim.advance_shots(1.0/60)
-		if sim.shots.size()==5:
+		if sim.shots.size()==1 and sim.shots[0].get("burn_zone",false):
 			break
-	check(sim.shots.size()==5 and sim.hits==1,"hit creates five orbit children")
-	var center: Vector2 = sim.shots[0].center
-	var v: Vector2 = sim.shots[0].p-center
-	for b in sim.shots:
-		check(absf(b.p.distance_to(center)-68)<0.01 and b.star and b.orbit.is_empty(),"radius and no recursion")
+	check(sim.shots.size()==1 and sim.shots[0].get("burn_zone",false) and sim.hits>=1,"hit creates burning star-flame zone")
+	var zone: Dictionary = sim.shots[0]
+	check(absf(float(zone.radius)-68.0)<0.01 and zone.star and zone.orbit.is_empty() and float(zone.max_life)>=2.4,"burn zone radius, extended duration, and no recursion")
+	var phase0: float = float(zone.phase)
 	for frame in 10:
 		sim.advance_shots(1.0/60)
-	check(absf(v.angle_to(sim.shots[0].p-center)-PI/2)<0.001,"90 rpm")
-	for frame in 62:
+	check(absf((float(sim.shots[0].phase)-phase0)-PI/2)<0.001,"90 rpm flame vortex rotation")
+	for frame in 140:
 		sim.advance_shots(1.0/60)
-	check(sim.shots.is_empty(),"orbit expiration")
+	check(sim.shots.size()==1 and sim.shots[0].get("burn_zone",false),"burn zone persists beyond 2.4s")
+	for frame in 14:
+		sim.advance_shots(1.0/60)
+	check(sim.shots.is_empty(),"burn zone expiration")
 	sim.reset_lab()
 	sim.ammo = 1
 	sim.fire()
@@ -96,7 +98,7 @@ func _initialize() -> void:
 	sim.launch(Vector2(90,220),Vector2.RIGHT*200,{"star":true,"orbit":stars.steps[2]})
 	for frame in 120:
 		sim.advance_shots(1.0/60)
-	check(sim.shots.size()==5 and sim.hits==0,"timeout without collision")
+	check(sim.shots.size()==1 and sim.shots[0].get("burn_zone",false) and sim.hits==0,"timeout without collision creates burn zone")
 	sim.free()
 	var Fusion = preload("res://scripts/fusion.gd")
 	for mode in Fusion.MODES:
@@ -194,5 +196,5 @@ func check_replays(bench,stars:Dictionary) -> void:
 	var star_gun = bench.baseline(0,false)
 	check(star_gun.install(1,stars)=="","star setup")
 	var ring:Dictionary = bench.run(star_gun,true)
-	check(ring.frames[45].dots.size()==1 and ring.frames[61].dots.size()==5 and ring.frames[-1].dots.is_empty(),"timed ring")
-	check(ring.frames[61].dots[0][0]!=ring.frames[62].dots[0][0],"orbit movement")
+	check(ring.frames[45].dots.size()==1 and not ring.frames[45].dots[0][5] and ring.frames[61].dots.size()==1 and ring.frames[61].dots[0][5] and ring.frames[150].dots.size()==1 and ring.frames[-1].dots.is_empty(),"timed extended burn zone")
+	check(ring.frames[61].dots[0][0]==ring.frames[62].dots[0][0] and ring.frames[61].dots[0][4]!=ring.frames[62].dots[0][4],"stationary burn zone rotates flame phase")
