@@ -68,28 +68,44 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	var items: Array = []
 	var scale := 1.0 + maxf(0.0, float(wave - 2) * 0.12)
 
-	# 1. 稀缺弹道芯片（购入即永久解锁）
+	# 1. 稀缺弹道芯片（严格过滤已满上限的模块，包括上限 1 的索敌/命散与上限 3 的叠加件；若全满转为强化核）
 	var max_t: int = 2 if wave <= 2 else 3
 	var fpool: Array = []
 	for p in Circuit.FLIGHT_PARTS:
-		if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < Circuit.MAX_SAME_MODULE:
+		if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < Circuit.module_collect_cap(p):
 			fpool.append(p)
 	if fpool.is_empty():
-		fpool = Circuit.FLIGHT_PARTS.duplicate()
-	var fp: String = fpool[rng.randi() % fpool.size()]
-	var fp_new: String = "【新解锁】" if not board.is_unlocked(fp) else ""
-	items.append({
-		"id": "flight",
-		"kind": "flight_part",
-		"part": fp,
-		"name": "芯片 · " + fp,
-		"tag": "弹道模块 T%d" % int(Circuit.MODULE_TIER.get(fp, 1)),
-		"desc": "%s「%s」×1 入库（%s）" % [fp_new, fp, String(Circuit.HELP.get(fp, "强化弹道回路"))],
-		"price": roundi(rng.randi_range(22, 32) * scale),
-		"color": Display.MINT,
-		"pos": ITEM_SPOTS[0],
-		"sold": false
-	})
+		for p in Circuit.FLIGHT_PARTS:
+			if int(board.owned.get(p, 0)) < Circuit.module_collect_cap(p):
+				fpool.append(p)
+	if not fpool.is_empty():
+		var fp: String = fpool[rng.randi() % fpool.size()]
+		var fp_new: String = "【新解锁】" if not board.is_unlocked(fp) else ""
+		items.append({
+			"id": "flight",
+			"kind": "flight_part",
+			"part": fp,
+			"name": "芯片 · " + fp,
+			"tag": "弹道模块 T%d" % int(Circuit.MODULE_TIER.get(fp, 1)),
+			"desc": "%s「%s」×1 入库（%s）" % [fp_new, fp, String(Circuit.HELP.get(fp, "强化弹道回路"))],
+			"price": roundi(rng.randi_range(22, 32) * scale),
+			"color": Display.MINT,
+			"pos": ITEM_SPOTS[0],
+			"sold": false
+		})
+	else:
+		items.append({
+			"id": "flight_alt",
+			"kind": "rate",
+			"rate_mult": 1.12,
+			"name": "超频谐振晶元",
+			"tag": "全满配替代",
+			"desc": "全武器射速与激光蓄能速度永久 +12%（你已集齐全部弹道模块上限）。",
+			"price": roundi(rng.randi_range(28, 38) * scale),
+			"color": Display.MINT,
+			"pos": ITEM_SPOTS[0],
+			"sold": false
+		})
 
 	# 2. 枪械核心配件（不含激光；仅刷尚未拥有的配件，若全齐则自动转为过载强化件，绝不浪费货位）
 	var gpool: Array = []

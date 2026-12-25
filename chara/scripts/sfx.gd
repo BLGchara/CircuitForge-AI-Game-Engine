@@ -46,10 +46,12 @@ func _ready() -> void:
 static func ensure_samples() -> void:
 	if not _cache.is_empty():
 		return
-	# 元气骑士风：脆响瞬态 + 扎实弹体
+	# 元气骑士风：脆响瞬态 + 扎实弹体 + 高能棱镜激光灼烧命中音
 	_cache["shoot"] = _synth_blaster(760.0, 185.0, 0.072, 0.48, 0.24)
 	_cache["shoot_heavy"] = _synth_blaster(360.0, 74.0, 0.115, 0.58, 0.38)
-	_cache["laser_tick"] = _synth_hum(330.0, 660.0, 0.105, 0.20)
+	_cache["laser_tick"] = _synth_laser_hum(260.0, 520.0, 0.125, 0.15)
+	_cache["laser_hit"] = _synth_laser_hit(820.0, 1640.0, 0.084, 0.34)
+	_cache["laser_hit_full"] = _synth_laser_hit(1120.0, 2240.0, 0.094, 0.38)
 	_cache["split"] = _synth_arpeggio([1046.5, 1396.9, 1760.0], 0.026, 0.30)
 	_cache["fusion"] = _synth_fusion(290.0, 920.0, 0.20, 0.48)
 	_cache["hit"] = _synth_hit_pop(680.0, 240.0, 0.040, 0.38)
@@ -233,6 +235,46 @@ static func _synth_arpeggio(notes: Array, step_dur: float, gain: float) -> Audio
 			# 钟琴式温润泛音（基频 + 2倍泛音 + 极轻 3倍亮音）
 			var bell := 0.68 * sin(TAU * f * t) + 0.24 * sin(TAU * f * 2.0 * t) + 0.08 * sin(TAU * f * 3.0 * t)
 			out[idx] = clampf(out[idx] + bell * env * gain, -1.0, 1.0)
+	return _pack_pcm(out)
+
+static func _synth_laser_hum(f0: float, f1: float, dur: float, gain: float) -> AudioStreamWAV:
+	# 温润顺滑的光学棱镜载波底鸣（无刺耳锯齿，与 laser_hit 和谐叠层）
+	var n := maxi(64, int(dur * MIX_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		var u := float(i) / float(n)
+		var env := sin(u * PI)
+		env = env * env
+		var t := float(i) / float(MIX_RATE)
+		var wave := 0.58 * sin(TAU * f0 * t) + 0.28 * sin(TAU * f1 * t) + 0.14 * sin(TAU * (f0 * 3.0) * t)
+		out[i] = wave * env * gain
+	return _pack_pcm(out)
+
+static func _synth_laser_hit(f0: float, f1: float, dur: float, gain: float) -> AudioStreamWAV:
+	# 专属高能激光灼烧命中音：晶透光棱泛音 + 高通等离子滋滋灼烧感 + 丝滑包络（彻底替代实弹闷响）
+	var n := maxi(64, int(dur * MIX_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(f0 * 13.0 + f1 * 7.0)
+	var prev_n := 0.0
+	var phase := 0.0
+	for i in n:
+		var u := float(i) / float(n)
+		var t := float(i) / float(MIX_RATE)
+		# 5ms 柔顺起音 + 丝滑余韵，连续灼烧连贯不咔哒
+		var attack := minf(1.0, u * 18.0)
+		var env := attack * pow(1.0 - u, 1.45)
+		var f_cur := lerpf(f0 * 1.12, f0 * 0.94, u)
+		phase += TAU * f_cur / float(MIX_RATE)
+		# 轻度 FM 光晶泛音 + 2倍/3倍高亮谐波
+		var crystal := 0.48 * sin(phase + 0.42 * sin(TAU * f1 * t)) + 0.30 * sin(TAU * f1 * t) + 0.16 * sin(TAU * (f0 * 3.0) * t)
+		# 差分高通等离子滋滋声（细腻高频灼烧质感，绝不混浊）
+		var raw_n := rng.randf_range(-1.0, 1.0)
+		var sizzle := (raw_n - prev_n) * 0.42 * (0.45 + 0.55 * pow(1.0 - u, 1.2))
+		prev_n = raw_n
+		out[i] = clampf((crystal * 0.72 + sizzle * 0.48) * env * gain, -1.0, 1.0)
 	return _pack_pcm(out)
 
 static func _synth_hum(f0: float, f1: float, dur: float, gain: float) -> AudioStreamWAV:

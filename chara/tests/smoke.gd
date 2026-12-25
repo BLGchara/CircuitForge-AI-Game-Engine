@@ -947,8 +947,9 @@ func test_campaign() -> void:
 	check(dash_arena.phase == "shop" and dash_arena.shop_stock.size() == 5, "第 3 回合后正确进入实体黑市安全屋并铺陈 5 件地面商品")
 	dash_arena.record_shop_dummy_hit(25.0, Vector2(181, 154))
 	check(dash_arena.shop_dummy_total >= 25.0 and dash_arena.shop_dummy_flash > 0.0, "黑市商店内左上角全息试枪沙袋可受击并累计伤害")
+	var c_before_buy: int = dash_arena.credits
 	var p_cost0: int = int(dash_arena.shop_stock[0].price)
-	check(dash_arena.buy_shop_item(0) and bool(dash_arena.shop_stock[0].sold) and dash_arena.credits == 150 - p_cost0, "实体商店可成功扣费购买地面商品并标记售罄")
+	check(dash_arena.buy_shop_item(0) and bool(dash_arena.shop_stock[0].sold) and dash_arena.credits == c_before_buy - p_cost0, "实体商店可成功扣费购买地面商品并标记售罄")
 	var c_before_ref: int = dash_arena.credits
 	check(dash_arena.refresh_shop_stock() and dash_arena.credits == c_before_ref - 15 and not bool(dash_arena.shop_stock[0].sold), "商店支持花费信用点刷新货架")
 	dash_arena.return_to_shop = true
@@ -1286,6 +1287,114 @@ func test_campaign() -> void:
 	for _chf in 45:
 		beam_chain.trace(lb_plan, Vector2(180, 360), Vector2.RIGHT, 1.5, [Vector2(420, 330), Vector2(540, 415)], [100.0, 100.0], Rect2(26, 66, 1228, 628), false, 1.0 / 60.0)
 	check(beam_chain.contacts.size() == 2, "穿透索敌激光命中首个目标后立即清锁，连续弧线链锁第 2 台敌机")
+	# 第 27 波全模块满配自动转金币、激光专属灼烧命中音效与武器赋能主动技验证（v4.1）
+	check(Circuit.module_collect_cap("加速") == 3 and Circuit.module_collect_cap("分裂") == 3 and Circuit.module_collect_cap("索敌") == 1 and Circuit.module_collect_cap("命散") == 1 and Circuit.module_collect_cap("速射") == 1, "模块收集上限规则准确：叠加弹道 3 枚，索敌/命散与全部 12 枪械件 1 枚")
+	check(Circuit.module_gold_value("加速") == 14 and Circuit.module_gold_value("索敌") == 20 and Circuit.module_gold_value("分裂") == 28, "满配溢出折现按 T1/T2/T3 三档发放 14G/20G/28G")
+	dash_arena.setup_run(0, 1, 2041)
+	dash_arena.credits = 100
+	dash_arena.board.owned["加速"] = 3
+	dash_arena.board.owned["分裂"] = 3
+	dash_arena.board.owned["索敌"] = 1
+	dash_arena.board.owned["速射"] = 1
+	var c_acc: Dictionary = dash_arena.grant_module_or_gold("加速")
+	var c_spl: Dictionary = dash_arena.grant_module_or_gold("分裂")
+	var c_sek: Dictionary = dash_arena.grant_module_or_gold("索敌")
+	var c_gun: Dictionary = dash_arena.grant_module_or_gold("速射")
+	check(bool(c_acc.converted) and int(c_acc.gold) == 14 and int(dash_arena.board.owned["加速"]) == 3 and bool(c_spl.converted) and int(c_spl.gold) == 28 and bool(c_sek.converted) and int(c_sek.gold) == 20 and bool(c_gun.converted) and int(c_gun.gold) == 14 and dash_arena.credits == 176, "满配叠加模块(3枚)、索敌/命散(1枚)与枪械配件(1枚)再次获取均自动转化为金币且库存不溢出")
+	# 实战掉落物拾取与波次奖励 3 选 1 均触发满配自动转金币
+	dash_arena.pickups = [{"p": dash_arena.pilot, "life": 0.0, "type": "part", "kind": "分裂", "label": "分裂", "color": Color.GOLD}]
+	var cr_before_drop: int = dash_arena.credits
+	dash_arena.collect_drops(0.016)
+	check(dash_arena.credits == cr_before_drop + 28 and int(dash_arena.board.owned["分裂"]) == 3, "实战拾取已满 3 枚的「分裂」掉落物自动转为 +28G")
+	dash_arena.phase = "hub"
+	dash_arena.reward_claimed = false
+	dash_arena.reward_choices = [{"kind": "flight_pack", "title": "弹道芯片补给", "color": Color.CYAN, "parts": ["加速", "索敌"]}]
+	var cr_before_rew: int = dash_arena.credits
+	dash_arena.claim_reward(0)
+	check(dash_arena.credits == cr_before_rew + 34 and int(dash_arena.board.owned["加速"]) == 3 and int(dash_arena.board.owned["索敌"]) == 1, "拾取波次 3 选 1 已满配芯片包自动折算为 14G+20G=+34G")
+	# 重复常驻蓝图自动转 +36G，单次紫晶芯片仍允许携带多枚备用
+	var reuse_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[0].spec
+	var once_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[3].spec
+	dash_arena.blueprints.clear()
+	var bp1: Dictionary = dash_arena.grant_blueprint_or_gold(reuse_bp)
+	var cr_bp0: int = dash_arena.credits
+	var bp2: Dictionary = dash_arena.grant_blueprint_or_gold(reuse_bp)
+	dash_arena.grant_blueprint_or_gold(once_bp)
+	var bp_once2: Dictionary = dash_arena.grant_blueprint_or_gold(once_bp)
+	check(not bool(bp1.converted) and bool(bp2.converted) and dash_arena.credits == cr_bp0 + 36 and not bool(bp_once2.converted) and dash_arena.blueprints.size() == 3, "重复常驻蓝图自动折现 +36G，单次消耗型紫晶芯片支持多枚囤积")
+	# 全弹道模块全满时黑市 Slot 1 自动转为射速强化件
+	for fp in Circuit.FLIGHT_PARTS:
+		dash_arena.board.owned[fp] = Circuit.module_collect_cap(fp)
+	var max_fl_stock: Array = ShopRoomRef.generate_stock(dash_arena.board, dash_arena.rng, 3, false)
+	check(String(max_fl_stock[0].kind) == "rate", "全部弹道模块达收集上限后黑市 1 号货位自动转为超频射速件")
+	# 激光专属灼烧命中音效波形校验
+	check("laser_hit" in Sfx.sample_names() and "laser_hit_full" in Sfx.sample_names() and Sfx.sample_bytes("laser_hit") > 500 and Sfx.sample_bytes("laser_hit_full") > 500, "程序化音效引擎新增专属高能激光灼烧命中音效 laser_hit / laser_hit_full")
+	# 武器赋能主动技验证：改装后武器倍率与词条同步显著提升绯刃斩击与星织折光塔实战伤害
+	dash_arena.setup_run(2, 1, 2042) # 绯刃 · 过载
+	dash_arena.board.clear_layer(false)
+	dash_arena.board.gun.fill("")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	var sp_bare: Dictionary = dash_arena.weapon_skill_profile()
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear()
+	dash_arena.enemies = [dash_arena.make_enemy("boss", dash_arena.pilot + Vector2(120, 0))]
+	var hp_bare0: float = float(dash_arena.enemies[0].hp)
+	dash_arena.skill_cd = 0.0
+	dash_arena.trigger_skill()
+	var dealt_bare: float = hp_bare0 - float(dash_arena.enemies[0].hp)
+	# 深度改装同一把武器（分裂+索敌+链雷+扇射+速射+暴击）
+	dash_arena.setup_run(2, 1, 2042)
+	for fp in Circuit.FLIGHT_PARTS:
+		dash_arena.board.owned[fp] = 3
+	for gp in Circuit.GUN_PARTS:
+		dash_arena.board.owned[gp] = 1
+	dash_arena.board.bonus_watts = 10
+	dash_arena.board.clear_layer(false)
+	dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "分裂")
+	dash_arena.board.equip(false, 2, "索敌")
+	dash_arena.board.equip(false, 3, "链雷")
+	dash_arena.board.equip(false, 4, "穿甲")
+	dash_arena.board.smart_toggle_gun_part("扇射")
+	dash_arena.board.smart_toggle_gun_part("速射")
+	dash_arena.board.smart_toggle_gun_part("暴击")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	var sp_mod: Dictionary = dash_arena.weapon_skill_profile()
+	var snap_mod: Dictionary = dash_arena.get_player_stats_snapshot()
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear()
+	dash_arena.enemies = [dash_arena.make_enemy("boss", dash_arena.pilot + Vector2(120, 0)), dash_arena.make_enemy("scout", dash_arena.pilot + Vector2(170, 40))]
+	var hp_mod0: float = float(dash_arena.enemies[0].hp)
+	var sc_chain0: float = float(dash_arena.enemies[1].hp)
+	dash_arena.skill_cd = 0.0
+	dash_arena.trigger_skill()
+	var dealt_mod: float = hp_mod0 - float(dash_arena.enemies[0].hp)
+	check(float(sp_bare.dmg_scale) <= 1.02 and float(sp_mod.dmg_scale) >= 1.75 and float(snap_mod.skill_dmg_scale) == float(sp_mod.dmg_scale) and dealt_mod > dealt_bare * 1.65 and float(dash_arena.enemies[1].hp) < sc_chain0, "改装武器同步大幅强化主动技倍率并使技能继承链雷/穿甲/暴击词条")
+	# 星织·棱镜激光改装同样同步强化「全息折光塔」的伤害、攻速与链雷词条
+	dash_arena.setup_run(1, 1, 2043)
+	for fp in Circuit.FLIGHT_PARTS:
+		dash_arena.board.owned[fp] = 3
+	for gp in Circuit.GUN_PARTS:
+		dash_arena.board.owned[gp] = 1
+	dash_arena.board.bonus_watts = 10
+	dash_arena.board.clear_layer(false)
+	dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "分裂")
+	dash_arena.board.equip(false, 2, "索敌")
+	dash_arena.board.equip(false, 3, "链雷")
+	dash_arena.board.smart_toggle_gun_part("扇射")
+	dash_arena.board.smart_toggle_gun_part("速射")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	var sp_prism: Dictionary = dash_arena.weapon_skill_profile()
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear()
+	dash_arena.enemies = [dash_arena.make_enemy("boss", dash_arena.pilot + Vector2(180, 0)), dash_arena.make_enemy("scout", dash_arena.pilot + Vector2(230, 35))]
+	var p_hp0: float = float(dash_arena.enemies[0].hp)
+	var p_sc0: float = float(dash_arena.enemies[1].hp)
+	dash_arena.skill_cd = 0.0
+	dash_arena.trigger_skill()
+	dash_arena.advance_pylons(0.20)
+	check(float(sp_prism.dmg_scale) >= 1.70 and float(sp_prism.rate_scale) >= 1.20 and (p_hp0 - float(dash_arena.enemies[0].hp)) > 20.0 and float(dash_arena.enemies[1].hp) < p_sc0, "星织·棱镜专属激光改装同步强化全息折光塔伤害、射击频率与链雷传导")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

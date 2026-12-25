@@ -24,7 +24,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["速射"],
 		"skill_name": "相位过载",
 		"skill_cd": 9.0,
-		"skill_desc": "瞬间满弹并齐射相位寻的针，4s 内伤害+25%、射速+35%、移速+25%",
+		"skill_desc": "瞬间满弹并齐射寻的针（随武器改装增伤并继承暴击/穿甲/链雷/爆炸），4s+ 爆发",
 		"sprite_path": "res://assets/chars/vanguard.png",
 		"portrait_path": "res://assets/chars/vanguard.png"
 	},
@@ -48,7 +48,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["高速"],
 		"skill_name": "全息折光塔",
 		"skill_cd": 10.0,
-		"skill_desc": "部署 6.5s 折光棱镜塔，自动锁敌射束并强化穿过弹丸",
+		"skill_desc": "部署折光棱镜塔自动锁敌并增幅友弹（威力/攻速/词条随当前改装武器同步强化）",
 		"sprite_path": "res://assets/chars/prism.png",
 		"portrait_path": "res://assets/chars/prism.png"
 	},
@@ -72,7 +72,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["速射"],
 		"skill_name": "绯红闪刃",
 		"skill_cd": 7.0,
-		"skill_desc": "无敌长距穿透斩击重创路径敌机，落点爆散绯红火花",
+		"skill_desc": "无敌长距穿透斩击+落点火花（伤害与暴击/穿甲/链雷/爆炸词条同步受武器强化）",
 		"sprite_path": "res://assets/chars/striker.png",
 		"portrait_path": "res://assets/chars/striker.png"
 	}
@@ -271,10 +271,10 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 	var CircuitRef = preload("res://scripts/circuit.gd")
 	var max_tier: int = 2 if wave <= 2 else 3
 	var pool := []
-	# 1. 弹道芯片组合包（按波次渐进开放 T1→T2→T3，优先发已解锁且未囤满 3 枚的模块）
+	# 1. 弹道芯片组合包（按波次渐进，优先发尚未达上限的模块；若已有满配则拾取时自动转化为金币！）
 	var flight_picks := []
 	for p in CircuitRef.FLIGHT_PARTS:
-		if int(CircuitRef.MODULE_TIER.get(p, 1)) <= max_tier and board.is_unlocked(p) and int(board.owned.get(p, 0)) < 3:
+		if int(CircuitRef.MODULE_TIER.get(p, 1)) <= max_tier and board.is_unlocked(p) and int(board.owned.get(p, 0)) < CircuitRef.module_collect_cap(p):
 			flight_picks.append(p)
 	if flight_picks.is_empty():
 		for p in CircuitRef.FLIGHT_PARTS:

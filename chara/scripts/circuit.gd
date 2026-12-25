@@ -816,6 +816,19 @@ const PREDICT_MAX_COPY := {
 static func is_non_stackable_flight(part: String) -> bool:
 	return part in ["索敌", "命散"]
 
+static func module_collect_cap(part: String) -> int:
+	if part in GUN_PARTS or is_non_stackable_flight(part):
+		return 1
+	return MAX_SAME_MODULE
+
+static func module_gold_value(part: String) -> int:
+	var tier: int = int(MODULE_TIER.get(part, 1))
+	if tier >= 3:
+		return 28
+	if tier == 2:
+		return 20
+	return 14
+
 static func goal_label(goal_id: String) -> String:
 	for g in PREDICT_GOALS:
 		if String(g.id) == goal_id:

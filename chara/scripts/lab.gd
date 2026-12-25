@@ -629,6 +629,8 @@ func sustain_beam(dt: float) -> void:
 			continue
 		var amount: float = dps*contact.scale*beam_power*used
 		apply_damage(j,amount)
+		if not simulation:
+			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.92, 1.24, beam_ratio), 95)
 		if beam_ratio>=1.0 and proc_wait[j]<=0.000001:
 			proc_wait[j] = 0.45
 			hits += 1
