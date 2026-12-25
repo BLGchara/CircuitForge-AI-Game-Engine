@@ -1470,6 +1470,57 @@ func test_campaign() -> void:
 	for _lf2 in 50:
 		dash_arena.sustain_beam(1.0 / 60.0)
 	check(int(dash_arena.plan.seek) == 2 and dash_arena.plan.timing[2] == 0 and float(dash_arena.enemies[0].hp) < lb_hp0, "激光同装偏折与索敌时，索敌作为常驻属性压过偏折，精准锁定并命中上方敌机")
+	# 第 30 波验证（v4.2.1）：红蓝激光合成紫色激光全场景防呆修复
+	# 1) 紫晶裂变 + 常驻索敌：红蓝双束先自然收敛融合为紫光束，再由紫光束平滑曲线索敌击中双侧目标（不再被索敌拆散！）
+	var bp_purple: Dictionary = Roster.CUSTOM_BLUEPRINTS[3].spec # 紫晶裂变
+	dash_arena.setup_run(1, 1, 2047)
+	dash_arena.board.bonus_watts = 20
+	for fp in Circuit.FLIGHT_PARTS: dash_arena.board.owned[fp] = 3
+	for gp in Circuit.GUN_PARTS: dash_arena.board.owned[gp] = 1
+	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "索敌")
+	check(dash_arena.board.install(2, bp_purple) == "", "星织成功装入「索敌 + 紫晶裂变」")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear(); dash_arena.props.clear()
+	dash_arena.pilot = Vector2(200, 360); dash_arena.aim = Vector2.RIGHT
+	dash_arena.enemies = [dash_arena.make_enemy("boss", Vector2(520, 230)), dash_arena.make_enemy("boss", Vector2(520, 490))]
+	var pf_hp0: float = float(dash_arena.enemies[0].hp)
+	var pf_hp1: float = float(dash_arena.enemies[1].hp)
+	for _pf_f in 60:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	var has_purp_seek := false
+	for pth in dash_arena.beam.paths:
+		if pth.tone == "purple":
+			has_purp_seek = true
+	check(not dash_arena.beam.fused_events.is_empty() and has_purp_seek and float(dash_arena.enemies[0].hp) < pf_hp0 and float(dash_arena.enemies[1].hp) < pf_hp1, "红蓝激光+索敌不再被拆散：先融合生成高能紫光束，再曲线连锁双目标")
+	# 2) 高分支满载（扇射+并排+分裂+紫晶裂变）：branches 不再吞掉紫光束，每次融合均真实生成紫光束！
+	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "分裂")
+	dash_arena.board.install(2, bp_purple)
+	dash_arena.board.smart_toggle_gun_part("扇射")
+	dash_arena.board.smart_toggle_gun_part("并排")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.stop_beam()
+	dash_arena.ammo = dash_arena.plan.capacity
+	for _hf in 60:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	var p_cnt_high := 0
+	for pth in dash_arena.beam.paths:
+		if pth.tone == "purple":
+			p_cnt_high += 1
+	check(dash_arena.beam.fused_events.size() >= 4 and p_cnt_high >= 4, "高分支扇射+并排+分裂下融合不再因 branches 触顶丢失紫光束")
+	# 3) 双星超新星满蓄后紫光束延伸到位并只在紫光末端生成环绕星（不残留被裁剪红蓝假 tip）
+	var bp_nova: Dictionary = Roster.CUSTOM_BLUEPRINTS[5].spec # 双星超新星
+	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
+	dash_arena.board.install(1, bp_nova)
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.stop_beam()
+	dash_arena.ammo = dash_arena.plan.capacity
+	dash_arena.shots.clear()
+	for _nf in 80:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	check(not dash_arena.beam.fused_events.is_empty() and dash_arena.beam.tips.size() == 1 and dash_arena.shots.size() >= 4, "双星超新星紫光束高速延展并清理红蓝残留端点，在紫光末端稳定绽放环绕星")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

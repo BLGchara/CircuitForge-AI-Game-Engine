@@ -123,27 +123,42 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 	var pair_seq := 0
 	var root_idx := 0
 	var innate_seek: bool = int(plan.get("seek", 0)) > 0
+	var has_fusion_rule: bool = not plan.get("rule", {}).is_empty()
+	var meet_dist := 48.0 if dual_spread <= 14.0 else 96.0
 	for ray in plan.rays:
 		root_idx += 1
 		var base_origin: Vector2 = origin + aim.orthogonal() * ray.y
 		var base_dir: Vector2 = aim.rotated(ray.x)
 		if is_dual:
 			pair_seq += 1
+			var meet_p: Vector2 = base_origin + base_dir * meet_dist
 			for side in [-1, 1]:
 				if branches >= max_paths:
 					break
 				var start_p: Vector2 = base_origin + base_dir.orthogonal() * (side * dual_spread)
-				if not field.has_point(start_p):
-					start_p = start_p.clamp(field.position + Vector2.ONE, field.end - Vector2.ONE)
-				var dir: Vector2 = (base_dir * 104.0 - base_dir.orthogonal() * (side * 26.0)).normalized()
+				start_p = start_p.clamp(field.position + Vector2.ONE * 2.0, field.end - Vector2.ONE * 2.0)
+				if not obstacles.is_empty():
+					for _pull in 4:
+						var in_ob := false
+						for ob in obstacles:
+							if Rect2(ob).has_point(start_p):
+								in_ob = true
+								break
+						if not in_ob:
+							break
+						start_p = start_p.lerp(base_origin, 0.5)
+				var dir: Vector2 = (meet_p - start_p).normalized()
+				if dir.is_zero_approx():
+					dir = (base_dir * 104.0 - base_dir.orthogonal() * (side * 26.0)).normalized()
 				branches += 1
 				next_branch_id += 1
 				var state := {
 					"p": start_p, "dir": dir, "seen": [], "left": 999, "bounces": 4,
-					"seek": innate_seek, "scale": 1.0, "depth": 0, "hue": float(side),
+					# 融合前的红蓝双光束先沿收敛角自然交汇融合，融合为紫光束后再激活索敌，避免索敌把红蓝拆散导致无法合成！
+					"seek": innate_seek and not has_fusion_rule, "scale": 1.0, "depth": 0, "hue": float(side),
 					"tone": "red" if side < 0 else "blue", "star": plan.get("star", false),
 					"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
-					"branch_id": next_branch_id, "pair": pair_seq,
+					"branch_id": next_branch_id, "parent_branch": 0, "pair": pair_seq,
 					"root_key": "r%d:%d" % [root_idx, side], "seek_dir": Vector2.ZERO, "bounce_grace": 0.0,
 					"lock_idx": -1, "lock_seen": -1,
 					"gun_id": plan.get("model", -1), "module_id": plan.get("module_id", "")
@@ -162,7 +177,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 				"seek": innate_seek, "scale": 1.0, "depth": 0, "hue": 0.0,
 				"tone": base_tone, "star": plan.get("star", false),
 				"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
-				"branch_id": next_branch_id, "pair": 0,
+				"branch_id": next_branch_id, "parent_branch": 0, "pair": 0,
 				"root_key": "r%d" % root_idx, "seek_dir": Vector2.ZERO, "bounce_grace": 0.0,
 				"lock_idx": -1, "lock_seen": -1,
 				"gun_id": plan.get("model", -1), "module_id": plan.get("module_id", "")
@@ -190,7 +205,8 @@ func push_path(line: PackedVector2Array, times: PackedFloat32Array, state: Dicti
 		"points": line, "times": times, "bbox": bbox, "scale": scale, "joint": joint,
 		"split": split, "fused": false, "node_kind": node_kind, "node_dir": state.dir,
 		"depth": state.depth, "hue": state.hue, "tone": state.tone, "star": state.star,
-		"growing": growing, "branch_id": state.branch_id, "pair": state.pair,
+		"growing": growing, "branch_id": state.branch_id, "parent_branch": int(state.get("parent_branch", 0)),
+		"pair": state.pair,
 		"gun_id": state.gun_id, "module_id": state.module_id, "stage_idx": stage_idx, "dropped": false
 	})
 
@@ -206,7 +222,8 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 		var distance: float = stage.length
 		var seg_speed: float = float(stage.get("speed", cur_plan.get("speed", 200.0)))
 		var seek_boost: float = SEEK_SPEED_MULT if state.seek else 1.0
-		var head_speed: float = maxf(20.0, seg_speed * HEAD_SCALE * minf(state.speed_mult * seek_boost, MAX_SPEED_MULT))
+		var max_sm: float = 5.2 if state.tone == "purple" else MAX_SPEED_MULT
+		var head_speed: float = maxf(20.0, seg_speed * HEAD_SCALE * minf(state.speed_mult * seek_boost, max_sm))
 		var reached_end := true
 		while distance > 0.0001:
 			if segments_used >= MAX_SEGMENTS:
@@ -261,7 +278,9 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				state.dir[axis] *= -1.0
 				state.seek_dir = state.dir
 				state.bounce_grace = 28.0
-				state.p[axis] = clampf(state.p[axis] + signf(state.dir[axis]) * 1.5, field.position[axis] + 0.5, field.end[axis] - 0.5)
+				state.p = state.p + state.dir * 1.4
+				state.p[axis] += signf(state.dir[axis]) * 1.0
+				state.p = state.p.clamp(field.position + Vector2.ONE * 0.5, field.end - Vector2.ONE * 0.5)
 				continue
 			if seg_stopped:
 				reached_end = false
@@ -301,8 +320,8 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				state.seek = true
 				state.seek_dir = Vector2.ZERO
 			"偏折":
-				# 索敌逻辑优先级高于偏折：当光束具备索敌且场上有有效目标时，不被偏折打偏
-				if not (state.seek and _has_valid_target(state)):
+				# 索敌逻辑优先级高于偏折：当光束（含融合前红蓝束）具备索敌且场上有有效目标时，不被偏折打偏
+				if not ((state.seek or int(cur_plan.get("seek", 0)) > 0) and _has_valid_target(state)):
 					state.dir = state.dir.rotated(deg_to_rad(20))
 			"重弹": state.scale *= 1.20
 			"分裂", "分裂Ⅱ":
@@ -318,7 +337,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 	if line.size() > 1:
 		push_path(line, times, state, scale, false, false, growing, "", cur_stage_idx)
 	if not growing or state.left <= 0:
-		tips.append({"p": state.p, "scale": scale, "complete": not growing})
+		tips.append({"p": state.p, "scale": scale, "complete": not growing, "branch_id": state.branch_id})
 
 func fork(state: Dictionary, stages: Array, i: int, angles: Array) -> void:
 	# 性能与玩法双控：超过分叉深度上限或场地分支预算时，触发「过载合束」——
@@ -355,6 +374,7 @@ func fork(state: Dictionary, stages: Array, i: int, angles: Array) -> void:
 			child.speed_mult = minf(base_mult * SPLIT_SPEED_MULT, MAX_SPEED_MULT)
 		if k > 0:
 			next_branch_id += 1
+			child.parent_branch = state.branch_id
 			child.branch_id = next_branch_id
 		follow(child, stages, i + 1)
 
@@ -724,7 +744,7 @@ static func interp_time(p0: Vector2, p1: Vector2, t0: float, t1: float, hit: Vec
 		return t0
 	return lerpf(t0, t1, clampf(p0.distance_to(hit) / total, 0.0, 1.0))
 
-func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2, t_fuse: float) -> void:
+func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2, t_fuse: float) -> int:
 	var rp: Dictionary = raw_paths[path_idx]
 	var pts := PackedVector2Array()
 	var tms := PackedFloat32Array()
@@ -739,12 +759,31 @@ func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2
 	rp.fused = true
 	rp.node_kind = "fused"
 	rp.growing = false
+	# 同时级联裁剪在融合时刻之后分叉出的全部子分支，彻底杜绝悬浮红蓝残影与过期 tips/contacts！
+	var dead_ids := {branch_id: true}
+	var dropped_child_branches := 0
 	for k in range(path_idx + 1, raw_paths.size()):
-		if raw_paths[k].branch_id == branch_id:
-			raw_paths[k].dropped = true
+		var rk: Dictionary = raw_paths[k]
+		if rk.dropped:
+			continue
+		var rbid: int = int(rk.branch_id)
+		var rpid: int = int(rk.get("parent_branch", 0))
+		var t_start: float = float(rk.times[0]) if rk.times.size() > 0 else 0.0
+		if dead_ids.has(rbid):
+			rk.dropped = true
+		elif rpid > 0 and dead_ids.has(rpid) and t_start >= t_fuse - 0.0005:
+			rk.dropped = true
+			if not dead_ids.has(rbid):
+				dead_ids[rbid] = true
+				dropped_child_branches += 1
 	for k in range(contacts.size() - 1, -1, -1):
-		if contacts[k].branch_id == branch_id and contacts[k].time > t_fuse + 0.0001:
+		var cbid: int = int(contacts[k].branch_id)
+		if dead_ids.has(cbid) and (cbid != branch_id or contacts[k].time > t_fuse + 0.0001):
 			contacts.remove_at(k)
+	for k in range(tips.size() - 1, -1, -1):
+		if dead_ids.has(int(tips[k].get("branch_id", -1))):
+			tips.remove_at(k)
+	return dropped_child_branches
 
 func resolve_fusion(budget: float, stages: Array) -> void:
 	var rule: Dictionary = cur_plan.get("rule", {})
@@ -766,8 +805,9 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 	var used_branches := {}
 	var spawned := []
 	var pair_checks := 0
+	var pad_seg := 14.0 if rule.contact in ["body", "touch"] else 2.0
 	for i in red_idx:
-		if pair_checks >= 600:
+		if pair_checks >= 2400:
 			break
 		var ra: Dictionary = raw_paths[i]
 		if ra.dropped or used_branches.has(ra.branch_id):
@@ -779,19 +819,25 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 			var rb: Dictionary = raw_paths[j]
 			if rb.dropped or used_branches.has(rb.branch_id):
 				continue
-			if not ra_box.intersects(rb.bbox):
-				continue
 			if not Fusion.compatible(ra, rb, rule.scope):
+				continue
+			if not ra_box.intersects(rb.bbox):
 				continue
 			for sa in range(ra.points.size() - 1):
 				var a0: Vector2 = ra.points[sa]
 				var a1: Vector2 = ra.points[sa + 1]
+				var ax0 := minf(a0.x, a1.x) - pad_seg
+				var ax1 := maxf(a0.x, a1.x) + pad_seg
+				var ay0 := minf(a0.y, a1.y) - pad_seg
+				var ay1 := maxf(a0.y, a1.y) + pad_seg
 				for sb in range(rb.points.size() - 1):
-					pair_checks += 1
-					if pair_checks >= 600:
-						break
 					var b0: Vector2 = rb.points[sb]
 					var b1: Vector2 = rb.points[sb + 1]
+					if maxf(b0.x, b1.x) < ax0 or minf(b0.x, b1.x) > ax1 or maxf(b0.y, b1.y) < ay0 or minf(b0.y, b1.y) > ay1:
+						continue
+					pair_checks += 1
+					if pair_checks >= 2400:
+						break
 					var hit = seg_contact(a0, a1, b0, b1, rule.contact)
 					if hit == null:
 						continue
@@ -810,25 +856,30 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 		var rb_win: Dictionary = raw_paths[best.bi]
 		used_branches[ra_win.branch_id] = true
 		used_branches[rb_win.branch_id] = true
-		truncate_branch(ra_win.branch_id, best.ri, best.sa, best.p, best.t)
-		truncate_branch(rb_win.branch_id, best.bi, best.sb, best.p, best.t)
+		var freed_children := truncate_branch(ra_win.branch_id, best.ri, best.sa, best.p, best.t) + truncate_branch(rb_win.branch_id, best.bi, best.sb, best.p, best.t)
+		branches = maxi(0, branches - freed_children - 1)
 		var heading: Vector2 = (best.da + best.db).normalized()
 		if heading.is_zero_approx():
 			heading = best.da
 		var fused_scale: float = (ra_win.scale + rb_win.scale) * float(rule.gain)
 		var fused_reach: float = float(cur_plan.get("base_reach", 300.0)) * float(rule.range_scale)
 		var fused_speed: float = clampf(float(cur_plan.get("speed", 200.0)) * 1.2, 80.0, 600.0)
+		var purple_sm: float = clampf(maxf(2.6, float(rule.range_scale) * 1.15), 2.6, 5.0)
 		var resume_idx: int = maxi(int(ra_win.stage_idx), int(rb_win.stage_idx))
 		spawned.append({
 			"p": best.p, "dir": heading, "scale": fused_scale, "reach": fused_reach,
-			"speed": fused_speed, "t": best.t, "depth": maxi(ra_win.depth, rb_win.depth) + 1,
+			"speed": fused_speed, "speed_mult": purple_sm, "t": best.t,
+			"depth": maxi(ra_win.depth, rb_win.depth), "pair": int(ra_win.pair),
 			"resume_idx": resume_idx
 		})
+	var purple_spawned := 0
 	for sp in spawned:
 		fused_events.append({"p": sp.p, "scale": sp.scale, "reach": sp.reach, "time": sp.t})
-		if branches >= max_paths:
+		# 每次融合都用 1 条紫光束替换了 2 条红蓝前束，绝不因上游 branches 触顶而把紫光束吞掉！
+		if purple_spawned >= max_paths:
 			continue
-		branches += 1
+		purple_spawned += 1
+		branches = mini(max_paths, branches + 1)
 		next_branch_id += 1
 		var rem_time: float = INF if is_inf(budget) else maxf(0.0, budget - float(sp.t))
 		# 融合紫光束完整继承电路板上剩余的下游形变芯片（分裂/索敌/偏折/变速等）！
@@ -846,9 +897,9 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 			"p": sp.p, "dir": sp.dir, "seen": [], "left": 999, "bounces": 6,
 			"seek": int(cur_plan.get("seek", 0)) > 0, "scale": sp.scale, "depth": sp.depth, "hue": 0.0,
 			"tone": "purple", "star": cur_plan.get("star", false),
-			"speed_mult": 1.0, "time_left": rem_time, "elapsed": sp.t,
-			"branch_id": next_branch_id, "pair": 0,
-			"root_key": "fused:%d" % next_branch_id, "seek_dir": Vector2.ZERO, "bounce_grace": 0.0,
+			"speed_mult": float(sp.speed_mult), "time_left": rem_time, "elapsed": sp.t,
+			"branch_id": next_branch_id, "parent_branch": 0, "pair": 0,
+			"root_key": "fused:p%d:%d" % [int(sp.pair), purple_spawned], "seek_dir": Vector2.ZERO, "bounce_grace": 0.0,
 			"lock_idx": -1, "lock_seen": -1,
 			"gun_id": cur_plan.get("model", -1), "module_id": cur_plan.get("module_id", "")
 		}
