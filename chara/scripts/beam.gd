@@ -117,24 +117,30 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 	var base_tone: String = plan.get("tone", "")
 	var is_dual := (base_tone == "dual")
 	var is_focused := bool(plan.get("focused", false))
-	var dual_spread := 14.0 if (is_dual and is_focused) else 20.0
+	var dual_spread := 11.0 if (is_dual and is_focused) else 20.0
 	var pair_seq := 0
 	var root_idx := 0
 	var innate_seek: bool = int(plan.get("seek", 0)) > 0
 	var has_fusion_rule: bool = not plan.get("rule", {}).is_empty()
 	var rico_lv: int = int(plan.get("ricochet", 0))
-	var meet_dist := 54.0
-	# 未装「收束」时平行红蓝光束自动延长前段触壁射程，方便玩家从场地任意位置借墙/掩体/折射镜反弹合成超强紫光！
+	var meet_dist := 24.0
+	# 收束直融模式：红蓝前束只走极短的 24px 枪口汇聚 V 束，绝不在融合前提前触发分裂/偏折导致红蓝残支泄漏；
+	# 合成紫光束后再由紫光束完整执行全部弹道芯片（分裂/加速/重弹/索敌）！
+	# 未装收束模式：平行红蓝光自动延长触壁射程，借墙/掩体/折射镜反弹合成更强力的反弹超强紫光！
 	var dual_stages: Array = stages
-	if is_dual and has_fusion_rule and not is_focused:
-		dual_stages = []
-		var acc_l := 0.0
-		for st_i in stages.size():
-			var st_d: Dictionary = stages[st_i].duplicate()
-			if st_i == stages.size() - 1 and (st_d.chip is String and st_d.chip == ""):
-				st_d.length = maxf(float(st_d.length), 540.0 - acc_l)
-			acc_l += float(st_d.length)
-			dual_stages.append(st_d)
+	if is_dual and has_fusion_rule:
+		if is_focused:
+			var base_spd := float(plan.get("speed", 240.0))
+			dual_stages = [{"length": 44.0, "chip": "", "speed": base_spd}]
+		else:
+			dual_stages = []
+			var acc_l := 0.0
+			for st_i in stages.size():
+				var st_d: Dictionary = stages[st_i].duplicate()
+				if st_i == stages.size() - 1 and (st_d.chip is String and st_d.chip == ""):
+					st_d.length = maxf(float(st_d.length), 540.0 - acc_l)
+				acc_l += float(st_d.length)
+				dual_stages.append(st_d)
 	for ray in plan.rays:
 		root_idx += 1
 		var base_origin: Vector2 = origin + aim.orthogonal() * ray.y
@@ -785,7 +791,7 @@ func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2
 	rp.super_fused = is_super
 	rp.node_kind = "fused"
 	rp.growing = false
-	# 同时级联裁剪在融合时刻之后分叉出的全部子分支，彻底杜绝悬浮红蓝残影与过期 tips/contacts！
+	# follow() 为严格深度优先：path_idx 之后由 dead_ids 派生出的全部子分支必然发生在融合截断点之后，无条件精确级联裁剪！
 	var dead_ids := {branch_id: true}
 	var dropped_child_branches := 0
 	for k in range(path_idx + 1, raw_paths.size()):
@@ -794,10 +800,9 @@ func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2
 			continue
 		var rbid: int = int(rk.branch_id)
 		var rpid: int = int(rk.get("parent_branch", 0))
-		var t_start: float = float(rk.times[0]) if rk.times.size() > 0 else 0.0
 		if dead_ids.has(rbid):
 			rk.dropped = true
-		elif rpid > 0 and dead_ids.has(rpid) and t_start >= t_fuse - 0.0005:
+		elif rpid > 0 and dead_ids.has(rpid):
 			rk.dropped = true
 			if not dead_ids.has(rbid):
 				dead_ids[rbid] = true
@@ -907,7 +912,7 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 		var fused_reach: float = float(cur_plan.get("base_reach", 300.0)) * float(rule.range_scale) * (1.20 if is_super else 1.0)
 		var fused_speed: float = clampf(float(cur_plan.get("speed", 200.0)) * 1.2, 80.0, 600.0)
 		var purple_sm: float = clampf(maxf(2.6, float(rule.range_scale) * 1.15), 2.6, 5.0)
-		var resume_idx: int = maxi(int(ra_win.stage_idx), int(rb_win.stage_idx))
+		var resume_idx: int = 0 if (is_focused_plan and not is_super) else maxi(int(ra_win.stage_idx), int(rb_win.stage_idx))
 		spawned.append({
 			"p": best.p, "dir": heading, "scale": fused_scale, "reach": fused_reach,
 			"speed": fused_speed, "speed_mult": purple_sm, "t": best.t, "super_fused": is_super,

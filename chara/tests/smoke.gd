@@ -1555,10 +1555,14 @@ func test_campaign() -> void:
 			if not alive_rf:
 				ghost_ref = true
 	check(dash_arena.beam.fused_events.size() >= 4 and p_cnt_high >= 4 and not ghost_ref, "高分支扇射+并排+收束+分裂下融合不再因 branches 触顶丢失紫光束，且零残留红蓝假反射白圈")
-	# 3) 双星超新星（配收束）满蓄后紫光束延伸到位并只在紫光末端生成环绕星
+	# 3) 双星超新星（配收束 + 双分裂 + 索敌）：红蓝仅保留枪口 24px 汇聚短束（R=1, B=1），绝不泄漏残余红蓝分叉，且由紫光束完整继承双分裂并绽放环绕星！
 	var bp_nova: Dictionary = Roster.CUSTOM_BLUEPRINTS[5].spec # 双星超新星
 	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
-	dash_arena.board.install(1, bp_nova)
+	dash_arena.board.equip(false, 1, "索敌")
+	dash_arena.board.equip(false, 2, "分裂")
+	dash_arena.board.equip(false, 3, "重弹")
+	dash_arena.board.equip(false, 7, "分裂")
+	dash_arena.board.install(6, bp_nova)
 	dash_arena.board.smart_toggle_gun_part("收束")
 	dash_arena.plan = dash_arena.board.compile_plan()
 	dash_arena.stop_beam()
@@ -1566,7 +1570,12 @@ func test_campaign() -> void:
 	dash_arena.shots.clear()
 	for _nf in 80:
 		dash_arena.sustain_beam(1.0 / 60.0)
-	check(not dash_arena.beam.fused_events.is_empty() and dash_arena.beam.tips.size() == 1 and dash_arena.shots.size() >= 4, "双星超新星紫光束高速延展并清理红蓝残留端点，在紫光末端稳定绽放环绕星")
+	var nova_r := 0; var nova_b := 0; var nova_psplit := 0
+	for pth in dash_arena.beam.paths:
+		if pth.tone == "red": nova_r += 1
+		elif pth.tone == "blue": nova_b += 1
+		elif pth.tone == "purple" and pth.split: nova_psplit += 1
+	check(not dash_arena.beam.fused_events.is_empty() and nova_r == 1 and nova_b == 1 and nova_psplit >= 4 and dash_arena.shots.size() >= 4, "收束+双星超新星+双分裂绝不泄漏红蓝散射残支，由紫光束完整继承全部分裂并绽放环绕星")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()
