@@ -119,6 +119,11 @@ static func builtins() -> Array:
 	var rows := []
 	rows.append({"category":CATEGORIES[0],"path":"","spec":{"name":"紫晶裂变","watts":8,"steps":[
 		{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.6,"range_scale":3.5},{"op":"blast"}]}})
+	rows.append({"category":CATEGORIES[3],"path":"","spec":{"name":"双星超新星","watts":7,"steps":[
+		{"op":"star"},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"touch","scope":"pair","gain":1.8,"range_scale":3.5},
+		{"op":"orbit","count":4,"radius":56,"rpm":120,"seconds":1.1,"ratio":0.35}]}})
+	rows.append({"category":CATEGORIES[2],"path":"","spec":{"name":"极光折跃","watts":5,"steps":[
+		{"op":"speed","factor":1.6},{"op":"turn","degrees":-18},{"op":"seek"},{"op":"blast"}]}})
 	rows.append({"category":CATEGORIES[3],"path":"","spec":{"name":"星环棱镜","watts":7,"steps":[
 		{"op":"star"},{"op":"ammo","cost":2},{"op":"split","count":3,"angle":44,"ratio":0.45},
 		{"op":"orbit","count":4,"radius":62,"rpm":110,"seconds":1.2,"ratio":0.35}]}})

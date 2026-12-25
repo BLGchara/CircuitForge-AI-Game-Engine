@@ -709,5 +709,25 @@ func test_campaign() -> void:
 	for _k in 45:
 		sb.record_frame(2.0, 10, 4, 0)
 	check(not sb.throttled and sb.effective_max_paths() == 24, "负载回落后自动解除熔断恢复标准预算")
+	# 6 枚试制蓝图白名单校验 + 游戏内 AI 战术参谋推荐与事务应用/撤销验证
+	var Pattern = preload("res://scripts/pattern.gd")
+	var Advisor = preload("res://scripts/advisor.gd")
+	check(Roster.CUSTOM_BLUEPRINTS.size() >= 6, "试制蓝图库已扩展至 6 枚联动模块")
+	var all_bp_valid := true
+	var all_bp_specs := []
+	for bp in Roster.CUSTOM_BLUEPRINTS:
+		if Pattern.validate(bp.spec) != "":
+			all_bp_valid = false
+		all_bp_specs.append(bp.spec)
+	check(all_bp_valid, "全部 6 枚试制蓝图均通过 pattern.gd 白名单校验")
+	var adv_board = Circuit.new(0)
+	adv_board.bonus_watts = 4
+	adv_board.gun.fill(""); adv_board.grid.fill(""); adv_board.grid[0] = "枪械"
+	var boss_brief: Dictionary = Advisor.recommend(adv_board, 5, all_bp_specs, 0.35)
+	check(boss_brief.best_score > boss_brief.current_score and boss_brief.lift_pct > 0, "AI 战术参谋针对第 5 回合 Boss 战输出正提升方案")
+	var adv_tx: Dictionary = adv_board.apply_transaction(func(bd): bd.restore(boss_brief.snapshot))
+	check(adv_tx.ok and adv_board.verify_invariants() == "", "AI 战术参谋推荐方案满足全部沙盒不变量（含同款≤3与功耗）")
+	adv_board.restore(adv_tx.before)
+	check(adv_board.gun.count("") == 12, "AI 战术参谋应用后支持一键事务回滚")
 	p_lab.queue_free()
 	game.queue_free()

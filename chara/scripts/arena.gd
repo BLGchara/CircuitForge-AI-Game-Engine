@@ -10,6 +10,7 @@ const Pattern = preload("res://scripts/pattern.gd")
 const Display = preload("res://scripts/instruments.gd")
 const Roster = preload("res://scripts/roster.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
+const Advisor = preload("res://scripts/advisor.gd")
 const PanelScript = preload("res://scripts/panel.gd")
 
 const FIELD := Rect2(26, 66, 1228, 628)
@@ -100,6 +101,7 @@ var high_fx := true
 var budget := SandboxBudget.new()
 var show_telemetry := false
 var undo_snapshot := {}
+var advisor_brief := {}
 var guide_enabled := true
 var guide_done := {"combat": false, "intermission": false, "gun": false}
 var combat_guide_t := 0.0
@@ -366,6 +368,30 @@ func switch_weapon(index: int) -> void:
 	shot_clock = -1.0
 	undo_snapshot = {}
 	tip = "已切换至" + Circuit.GUN_NAMES[index]
+	if phase == "intermission":
+		refresh_advisor()
+
+func refresh_advisor() -> void:
+	advisor_brief = Advisor.recommend(board, wave + 1, blueprints, player_hp / maxf(1.0, player_max_hp))
+
+func apply_advisor_plan() -> void:
+	if phase != "intermission":
+		return
+	if advisor_brief.is_empty():
+		refresh_advisor()
+	var snap: Dictionary = advisor_brief.get("snapshot", {})
+	if snap.is_empty():
+		return
+	var tx: Dictionary = board.apply_transaction(func(bd): bd.restore(snap))
+	if tx.ok:
+		undo_snapshot = tx.before
+		plan = board.compile_plan()
+		ammo = mini(ammo, plan.capacity)
+		refresh_advisor()
+		tip = "已应用 AI 战术参谋方案（功耗 %d / %d W，可随时一键撤销）。" % [board.power(), board.limit()]
+	else:
+		budget.record_rollback(tx.error)
+		tip = "参谋方案未通过沙盒校验并已自动回滚：" + tx.error
 
 func undo_last_build() -> void:
 	if phase != "intermission":
@@ -378,6 +404,7 @@ func undo_last_build() -> void:
 	undo_snapshot = {}
 	plan = board.compile_plan()
 	ammo = mini(ammo, plan.capacity)
+	refresh_advisor()
 	tip = "已按事务快照回滚至上一次配装。"
 
 func modify(action: String) -> void:
@@ -436,20 +463,27 @@ func modify(action: String) -> void:
 			"remove": board.equip(inside, slot, "")
 	plan = board.compile_plan()
 	ammo = mini(ammo, plan.capacity)
+	refresh_advisor()
 	if board.reason != "":
 		tip = board.reason
 
 func reward_card_rect(i: int) -> Rect2:
 	return Rect2(142 + i * 342, 206, 312, 318)
 
+func advisor_apply_btn() -> Rect2:
+	return Rect2(506, 322, 122, 28)
+
+func undo_btn() -> Rect2:
+	return Rect2(636, 322, 88, 28)
+
 func next_wave_button() -> Rect2:
-	return Rect2(260, 594, 286, 54)
+	return Rect2(260, 604, 286, 50)
 
 func style_button(i: int) -> Rect2:
-	return Rect2(76 + i * 224, 384, 208, 38)
+	return Rect2(72 + i * 226, 444, 212, 34)
 
 func blueprint_button(i: int) -> Rect2:
-	return Rect2(76 + (i % 2) * 336, 466 + (i / 2) * 52, 316, 42)
+	return Rect2(72 + (i % 3) * 226, 510 + (i / 3) * 40, 212, 34)
 
 func guide_bar_rect() -> Rect2:
 	if phase == "intermission":
@@ -514,6 +548,7 @@ func enter_intermission() -> void:
 		panel_node.visible = true
 	tip = "第 %d 回合整备：可自由改装两把武器，完成后进入第 %d 回合。" % [wave, wave + 1]
 	plan = board.compile_plan()
+	refresh_advisor()
 
 func install_blueprint(bp_index: int) -> void:
 	if bp_index < 0 or bp_index >= blueprints.size():
@@ -528,6 +563,7 @@ func install_blueprint(bp_index: int) -> void:
 		undo_snapshot = snap
 		plan = board.compile_plan()
 		ammo = mini(ammo, plan.capacity)
+		refresh_advisor()
 		tip = "已将试制芯片「%s」装入第 %d 格！（Ctrl+Z 撤销）" % [spec.name, target_slot]
 	else:
 		tip = "安装失败：" + err
@@ -637,6 +673,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 		elif phase == "intermission":
 			if event.button_index == MOUSE_BUTTON_LEFT and not inside:
+				if advisor_apply_btn().has_point(mp):
+					apply_advisor_plan()
+					return
+				if undo_btn().has_point(mp):
+					undo_last_build()
+					return
 				if next_wave_button().has_point(mp):
 					modify("play")
 					return
@@ -647,9 +689,10 @@ func _unhandled_input(event: InputEvent) -> void:
 						var res: Dictionary = board.apply_style(styles[i][0])
 						plan = board.compile_plan()
 						ammo = mini(ammo, plan.capacity)
+						refresh_advisor()
 						tip = "已套用「%s」流派（激活 %d 项回路共振，功耗 %d/%d W，Ctrl+Z 撤销）" % [styles[i][1], res.resonances.size(), res.power, res.limit]
 						return
-				for i in mini(blueprints.size(), 4):
+				for i in mini(blueprints.size(), 6):
 					if blueprint_button(i).has_point(mp):
 						install_blueprint(i)
 						return
@@ -1582,58 +1625,84 @@ func draw_intermission_left() -> void:
 	var card := Rect2(46, 114, 716, 558)
 	Display.rounded_box(self, card, Display.PANEL, Display.BORDER, 12, 1.4, true)
 	Display.brackets(self, card, Color(Display.MINT, 0.55), 14.0, 1.8)
-	label(Vector2(76, 158), "回合整备 · 准备迎接第 %d / %d 回合" % [wave + 1, MAX_WAVES], 23, Display.TEXT)
+	label(Vector2(72, 148), "回合整备 · 准备迎接第 %d / %d 回合" % [wave + 1, MAX_WAVES], 22, Display.TEXT)
 	var next_theme := Roster.theme_for_wave(wave + 1)
-	Display.pill(self, Rect2(76, 174, 340, 28), Color("0D1926"), Color(next_theme.wall_edge, 0.45))
-	label(Vector2(90, 193), "下一战区：" + next_theme.name, 13, next_theme.wall_edge)
+	Display.pill(self, Rect2(72, 162, 340, 26), Color("0D1926"), Color(next_theme.wall_edge, 0.45))
+	label(Vector2(86, 180), "下一战区：" + next_theme.name, 12, next_theme.wall_edge)
 	if wave + 1 == MAX_WAVES:
-		Display.pill(self, Rect2(430, 174, 210, 28), Color("281124"), Color(Display.RED, 0.7))
-		label(Vector2(430, 193), "⚠ 最终回合 · BOSS 战", 13, Display.RED, 210)
+		Display.pill(self, Rect2(424, 162, 204, 26), Color("281124"), Color(Display.RED, 0.7))
+		label(Vector2(424, 180), "⚠ 最终回合 · BOSS 战", 12, Display.RED, 204)
 	# 角色预览与当前属性 + 已激活回路共振
-	var pcard := Rect2(76, 214, 656, 134)
+	var pcard := Rect2(72, 196, 664, 108)
 	Display.rounded_box(self, pcard, Display.FIELD, Display.GRID, 8, 1.0)
-	Roster.draw_character(self, char_data, Vector2(138, 278), 0.0, plan.laser, elapsed, 1.3)
+	Roster.draw_character(self, char_data, Vector2(126, 250), 0.0, plan.laser, elapsed, 1.15)
 	var rmod: Dictionary = resonance_mods()
-	label(Vector2(204, 244), "%s   ·   %s" % [char_data.name, diff_data.name], 17, char_data.accent)
-	label(Vector2(204, 272), "总伤倍率 ×%.2f   ·   换弹 ×%.2f   ·   累计击破 %d" % [damage_mult * float(rmod.dmg), float(char_data.reload_mult) * float(rmod.reload), kills], 13, Display.TEXT)
+	label(Vector2(186, 222), "%s   ·   %s" % [char_data.name, diff_data.name], 16, char_data.accent)
+	label(Vector2(186, 245), "总伤倍率 ×%.2f   ·   换弹 ×%.2f   ·   累计击破 %d" % [damage_mult * float(rmod.dmg), float(char_data.reload_mult) * float(rmod.reload), kills], 12, Display.TEXT)
 	var res_list: Array = plan.get("resonances", [])
 	if res_list.is_empty():
-		label(Vector2(204, 304), "当前无共振 · 试试「先分裂再索敌」或下方一键流派激发强力共振！", 13, Display.DIM)
+		label(Vector2(186, 274), "当前无共振 · 试试「先分裂再索敌」或下方 AI 参谋激发强力共振！", 12, Display.DIM)
 	else:
-		var rx := 204.0
+		var rx := 186.0
 		for r in res_list.slice(0, 3):
 			var txt_r := "✦ %s（%s）" % [r.name, r.short]
-			var rw := minf(248.0, font.get_string_size(txt_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 18.0)
-			Display.pill(self, Rect2(rx, 288, rw, 22), Color(r.color, 0.16), r.color)
-			label(Vector2(rx + 9, 303), txt_r, 11, r.color)
+			var rw := minf(248.0, font.get_string_size(txt_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 16.0)
+			Display.pill(self, Rect2(rx, 258, rw, 21), Color(r.color, 0.16), r.color)
+			label(Vector2(rx + 8, 273), txt_r, 11, r.color)
 			rx += rw + 6.0
 			if rx > 710.0:
 				break
-	label(Vector2(204, 334), "小技巧：空槽紧邻活跃线路末端时，点芯片会自动连线，减少旋转操作。", 12, Color("728BA3"))
-	# 3 个一键流派快捷构筑（简而不浅）
-	label(Vector2(76, 372), "一键流派构筑（自动用库存配齐整枪 + 弹道，随后可微调顺序压榨上限）", 14, Display.MINT)
+	label(Vector2(186, 297), "技巧：空槽紧邻活跃线路末端点芯片自动连线；同款弹道模块每枪限 3 枚。", 11, Color("728BA3"))
+	# AI 战术参谋诊断卡片（波次针对性出装推荐 + 一键事务应用与撤销）
+	if advisor_brief.is_empty():
+		refresh_advisor()
 	var mp := get_global_mouse_position()
+	var acard := Rect2(72, 314, 664, 102)
+	Display.rounded_box(self, acard, Color("0D1928"), Color(Display.IRIS, 0.58), 9, 1.3, true)
+	draw_circle(Vector2(88, 336), 4.0, Display.IRIS)
+	label(Vector2(98, 341), "ECHO AI 战术参谋 · " + String(advisor_brief.get("wave_title", "")), 13, Display.IRIS)
+	var lift: int = int(advisor_brief.get("lift_pct", 0))
+	if lift > 0:
+		Display.pill(self, Rect2(388, 324, 108, 22), Color(Display.MINT, 0.16), Color(Display.MINT, 0.72))
+		label(Vector2(388, 339), "预估提升 +%d%%" % lift, 11, Display.MINT, 108)
+	else:
+		Display.pill(self, Rect2(388, 324, 108, 22), Color(Display.GOLD, 0.14), Color(Display.GOLD, 0.55))
+		label(Vector2(388, 339), "当前已近最优", 11, Display.GOLD, 108)
+	var abtn := advisor_apply_btn()
+	var ahov := abtn.has_point(mp)
+	Display.rounded_box(self, abtn, Display.MINT if ahov else Color(Display.MINT, 0.18), Display.MINT, 6, 1.2)
+	label(Vector2(abtn.position.x, abtn.position.y + 19), "一键应用参谋", 12, Display.BASE if ahov else Display.MINT, abtn.size.x)
+	var ubtn := undo_btn()
+	var has_undo := not undo_snapshot.is_empty()
+	var uhov := has_undo and ubtn.has_point(mp)
+	Display.rounded_box(self, ubtn, Color(Display.GOLD, 0.24 if uhov else (0.12 if has_undo else 0.04)), Display.GOLD if has_undo else Display.BORDER, 6, 1.1)
+	label(Vector2(ubtn.position.x, ubtn.position.y + 19), "撤销改装", 12, Display.GOLD if has_undo else Display.DIM, ubtn.size.x)
+	label(Vector2(86, 366), "战情：" + String(advisor_brief.get("threat", "")), 12, Display.GOLD)
+	label(Vector2(86, 387), "推荐：" + String(advisor_brief.get("summary", "")), 12, Display.CYAN)
+	label(Vector2(86, 406), String(advisor_brief.get("strategy", "")), 11, Display.TEXT)
+	# 3 个一键流派快捷构筑（简而不浅）
+	label(Vector2(72, 435), "一键流派构筑（自动用库存配齐整枪 + 弹道，支持一键撤销）", 13, Display.MINT)
 	var s_meta := [["裂变爆发", "分裂+爆炸", Display.GOLD], ["光路追踪", "激光+索敌", Display.CYAN], ["高频弹幕", "速射+命散", Display.IRIS]]
 	for i in 3:
 		var sr := style_button(i)
 		var sh := sr.has_point(mp)
 		var scol: Color = s_meta[i][2]
-		Display.rounded_box(self, sr, Color(scol, 0.22 if sh else 0.09), scol if sh else Color(scol, 0.45), 8, 1.3)
-		label(sr.position + Vector2(12, 24), "%s · %s" % [s_meta[i][0], s_meta[i][1]], 13, Display.TEXT if sh else scol)
-	# 已获得的试制蓝图一键安装区
-	label(Vector2(76, 452), "已解锁试制芯片蓝图" + ("（点击一键装入当前枪选中槽位）" if not blueprints.is_empty() else "（后续回合 3 选 1 有概率获得）"), 14, Display.IRIS)
-	for i in mini(blueprints.size(), 4):
+		Display.rounded_box(self, sr, Color(scol, 0.22 if sh else 0.09), scol if sh else Color(scol, 0.45), 7, 1.2)
+		label(sr.position + Vector2(12, 22), "%s · %s" % [s_meta[i][0], s_meta[i][1]], 13, Display.TEXT if sh else scol)
+	# 已获得的试制蓝图一键安装区（3×2 网格最多显示 6 枚）
+	label(Vector2(72, 499), "已解锁试制芯片蓝图" + ("（点击一键装入选中槽位）" if not blueprints.is_empty() else "（后续回合 3 选 1 有概率获得）"), 13, Display.IRIS)
+	for i in mini(blueprints.size(), 6):
 		var bp: Dictionary = blueprints[i]
 		var br := blueprint_button(i)
 		var hov := br.has_point(mp)
-		Display.rounded_box(self, br, Color("1D1533") if hov else Color("121024"), Display.IRIS if hov else Color(Display.IRIS, 0.45), 8, 1.2)
-		label(br.position + Vector2(14, 26), "装配「%s」 · %d W · %d 动作" % [bp.name, int(bp.watts), bp.steps.size()], 14, Display.TEXT)
+		Display.rounded_box(self, br, Color("1D1533") if hov else Color("121024"), Display.IRIS if hov else Color(Display.IRIS, 0.45), 7, 1.2)
+		label(br.position + Vector2(10, 22), "「%s」 · %dW · %d步" % [bp.name, int(bp.watts), bp.steps.size()], 13, Display.TEXT)
 	# 进入下一回合主按钮
 	var nb := next_wave_button()
 	var can_go: bool = board.can_fire()
 	var nhov := nb.has_point(mp) and can_go
 	Display.rounded_box(self, nb, Display.MINT if nhov else (Color("185A51") if can_go else Color("2A1B20")), Display.MINT if can_go else Display.RED, 10, 1.6, true)
-	label(Vector2(nb.position.x, nb.position.y + 35), ("进入第 %d 回合  →" % (wave + 1)) if can_go else "电力过载 · 请先减负", 18, Display.BASE if nhov else Display.TEXT, nb.size.x)
+	label(Vector2(nb.position.x, nb.position.y + 33), ("进入第 %d 回合  →" % (wave + 1)) if can_go else "电力过载 · 请先减负", 17, Display.BASE if nhov else Display.TEXT, nb.size.x)
 
 func draw_end_overlay() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("050911", 0.88))
