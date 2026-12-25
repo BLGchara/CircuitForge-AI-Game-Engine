@@ -763,6 +763,24 @@ func test_campaign() -> void:
 		if tex == null or tex.get_width() != 256 or tex.get_height() != 256:
 			all_sprites_ok = false
 	check(all_sprites_ok, "全部 3 位 2D 二次元角色精灵透明 PNG 加载正常 (256x256)")
+	# 第 2 波迭代验证：新敌人「棱镜护卫」定向光盾减伤 + 精英强盾词条 + 战区过载充能圈
+	dash_arena.start_wave(2)
+	check(not dash_arena.sector_event.is_empty(), "波次生成动态战区事件")
+	dash_arena.sector_event = {"kind": "overcharge", "name": "过载充能圈", "p": dash_arena.pilot, "radius": 82.0, "timer": 14.0}
+	dash_arena.advance_sector_event(0.016)
+	check(dash_arena.in_overcharge_zone, "角色进入过载充能圈激活 +25% 火力增益")
+	dash_arena.enemies.clear()
+	var warden: Dictionary = dash_arena.make_enemy("warden", Vector2(520, 360), "shielded")
+	warden.shield_angle = PI # 正面朝左
+	var sh0: float = float(warden.shield_hp)
+	dash_arena.enemies.append(warden)
+	check(sh0 > 0.0 and warden.elite == "shielded", "精英强盾棱镜护卫正确生成独立护盾层")
+	var hp_before: float = float(warden.hp)
+	dash_arena.damage_enemy(0, 20.0, Vector2(490, 360)) # 正面受击（减伤 60% = 8 点，先扣护盾）
+	check(is_equal_approx(sh0 - float(warden.shield_hp), 8.0) and is_equal_approx(float(warden.hp), hp_before), "棱镜护卫正面光盾减伤 60% 且精英护盾优先吸收")
+	warden.shield_hp = 0.0
+	dash_arena.damage_enemy(0, 20.0, Vector2(550, 360)) # 背后侧击全额 20 点
+	check(is_equal_approx(hp_before - float(warden.hp), 20.0), "绕后/侧击棱镜护卫不受光盾减伤触发全额伤害")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

@@ -68,7 +68,12 @@ var player_hp := 120.0
 var player_max_hp := 120.0
 var invuln := 0.0
 var damage_mult := 1.0
+var fire_rate_bonus := 1.0
+var dash_cd_mult := 1.0
+var lifesteal_on_kill := 0.0
 var bonus_watts := 0
+var sector_event := {}
+var in_overcharge_zone := false
 var pilot := Vector2(180, 380)
 var aim := Vector2.RIGHT
 var blocked_click := false
@@ -129,6 +134,9 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 		rng.randomize()
 	bonus_watts = int(char_data.bonus_watts) + int(diff_data.player_watts_bonus)
 	damage_mult = float(char_data.damage_mult) * float(diff_data.player_dmg_mult)
+	fire_rate_bonus = 1.0
+	dash_cd_mult = 1.0
+	lifesteal_on_kill = 0.0
 	player_max_hp = maxf(50.0, float(char_data.max_hp) + float(diff_data.player_hp_bonus))
 	player_hp = player_max_hp
 	stored.clear()
@@ -219,8 +227,19 @@ func start_wave(w: int) -> void:
 	reload_left = 0.0
 	cooldown = 0.0
 	build_obstacles(wave)
+	setup_sector_event(wave)
 	spawn_wave_enemies(wave)
-	announce(("第 5 回合 · BOSS 战" if wave == MAX_WAVES else "第 %d / %d 回合开始" % [wave, MAX_WAVES]) + "   ·   " + theme.name, 2.4)
+	var ev_tag := (" · " + String(sector_event.get("name", ""))) if not sector_event.is_empty() else ""
+	announce(("第 5 回合 · BOSS 战" if wave == MAX_WAVES else "第 %d / %d 回合开始" % [wave, MAX_WAVES]) + "   ·   " + theme.name + ev_tag, 2.6)
+
+func setup_sector_event(w: int) -> void:
+	in_overcharge_zone = false
+	var kind := "overcharge" if (w % 2 == 1 or w == MAX_WAVES) else "repair_beacon"
+	var pos := free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 62.0)
+	if kind == "overcharge":
+		sector_event = {"kind": "overcharge", "name": "过载充能圈 (+25% 伤/速)", "p": pos, "radius": 82.0, "timer": 14.0}
+	else:
+		sector_event = {"kind": "repair_beacon", "name": "纳米补给信标 (周期刷新护甲)", "p": pos, "radius": 44.0, "timer": 8.0}
 
 func build_obstacles(w: int) -> void:
 	obstacles.clear()
@@ -276,7 +295,7 @@ func free_spawn_pos(min_x: float, max_x: float, radius: float) -> Vector2:
 			return cand
 	return Vector2(max_x - 40.0, FIELD.get_center().y)
 
-func make_enemy(kind: String, pos: Vector2) -> Dictionary:
+func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 	var hp_mult: float = float(diff_data.enemy_hp_mult) * (1.0 + (wave - 1) * 0.14)
 	var base_hp := 52.0
 	var radius := 19.0
@@ -292,21 +311,37 @@ func make_enemy(kind: String, pos: Vector2) -> Dictionary:
 		radius = 21.0
 		speed = 82.0
 		fire_cd = 2.2
+	elif kind == "warden":
+		base_hp = 88.0
+		radius = 24.0
+		speed = 76.0
+		fire_cd = 1.75
 	elif kind == "boss":
 		base_hp = 620.0 * float(diff_data.enemy_hp_mult)
 		hp_mult = 1.0
 		radius = 46.0
 		speed = 68.0
 		fire_cd = 1.5
+		elite_mod = ""
+	if elite_mod != "":
+		hp_mult *= 1.45
+		if elite_mod == "swift":
+			speed *= 1.35
+			fire_cd *= 0.78
 	var max_h := roundf(base_hp * hp_mult)
+	var sh_max := roundf(max_h * 0.38) if elite_mod == "shielded" else 0.0
 	return {
 		"id": rng.randi(),
 		"kind": kind,
+		"elite": elite_mod,
 		"p": pos,
 		"v": Vector2.ZERO,
 		"hp": max_h,
 		"max_hp": max_h,
-		"radius": radius,
+		"shield_hp": sh_max,
+		"shield_max": sh_max,
+		"shield_angle": PI,
+		"radius": radius + (3.0 if elite_mod != "" else 0.0),
 		"speed": speed * float(diff_data.enemy_speed_mult),
 		"flash": 0.0,
 		"fire_cd": rng.randf_range(0.6, fire_cd),
@@ -317,15 +352,19 @@ func make_enemy(kind: String, pos: Vector2) -> Dictionary:
 		"phase2": false
 	}
 
-func queue_portal(kind: String, pos: Vector2, delay := 0.9) -> void:
+func queue_portal(kind: String, pos: Vector2, delay := 0.9, elite_mod := "") -> void:
 	var col := Display.RED
 	if kind == "bastion":
 		col = Color("FF984F")
 	elif kind == "sniper":
 		col = Display.IRIS
+	elif kind == "warden":
+		col = Display.CYAN
 	elif kind == "boss":
 		col = Color("C86BFF")
-	spawn_portals.append({"kind": kind, "p": pos, "t": delay, "max_t": delay, "color": col})
+	if elite_mod != "":
+		col = Display.GOLD
+	spawn_portals.append({"kind": kind, "elite": elite_mod, "p": pos, "t": delay, "max_t": delay, "color": col})
 
 func spawn_wave_enemies(w: int) -> void:
 	enemies.clear()
@@ -335,7 +374,8 @@ func spawn_wave_enemies(w: int) -> void:
 		queue_portal("boss", Vector2(FIELD.end.x - 210, FIELD.get_center().y), 1.0)
 		return
 	var total := 3 + w + int(diff_data.extra_enemies)
-	var kinds := ["scout", "bastion", "sniper"]
+	var kinds := ["scout", "bastion", "sniper", "warden"]
+	var elite_mods := ["swift", "shielded", "splitter"]
 	var list := []
 	for i in total:
 		if i == 0:
@@ -343,18 +383,24 @@ func spawn_wave_enemies(w: int) -> void:
 		elif i == 1:
 			list.append("bastion")
 		elif i == 2 and w >= 2:
-			list.append("sniper")
+			list.append("warden" if w == 2 else "sniper")
+		elif i == 3 and w >= 3:
+			list.append("warden")
 		else:
-			list.append(kinds[rng.randi() % (2 if w == 1 else 3)])
-	# 分批入场：先通过跃迁传送门投放前锋（2-3 台），其余分 1-2 波陆续增援，不再开场全员堆满。
+			list.append(kinds[rng.randi() % (2 if w == 1 else 4)])
+	# 从第 2 回合起生成 1–2 台黄金精英敌机（高难度更多），击破必定掉落补给！
+	var elite_slots: int = 0 if w == 1 else (1 if (w == 2 and int(diff_data.level) <= 2) else 2)
 	var vanguard := mini(list.size(), 2 if w == 1 else 3)
 	for i in list.size():
+		var emod := ""
+		if elite_slots > 0 and i >= list.size() - elite_slots:
+			emod = elite_mods[rng.randi() % elite_mods.size()]
 		if i < vanguard:
 			var pos := free_spawn_pos(FIELD.get_center().x - 40, FIELD.end.x - 64, 28.0)
-			queue_portal(list[i], pos, 0.55 + i * 0.18)
+			queue_portal(list[i], pos, 0.55 + i * 0.18, emod)
 		else:
 			var sub_wave := (i - vanguard) / 2
-			pending_spawns.append({"kind": list[i], "at": 3.4 + sub_wave * 3.8 + float(i % 2) * 0.45})
+			pending_spawns.append({"kind": list[i], "elite": emod, "at": 3.4 + sub_wave * 3.8 + float(i % 2) * 0.45})
 
 func remaining_enemy_count() -> int:
 	return enemies.size() + spawn_portals.size() + pending_spawns.size()
@@ -516,7 +562,8 @@ func end_button(i: int) -> Rect2:
 	return Rect2(416 + i * 236, 488, 212, 50)
 
 func dash_cooldown_max() -> float:
-	return 1.20 if String(char_data.get("id", "")) == "striker" else 1.55
+	var base := 1.20 if String(char_data.get("id", "")) == "striker" else 1.55
+	return maxf(0.65, base * dash_cd_mult)
 
 func add_shake(amount: float) -> void:
 	if shake_enabled:
@@ -586,6 +633,12 @@ func claim_reward(index: int) -> void:
 			player_hp = minf(player_max_hp, player_hp + float(choice.heal))
 		"blueprint":
 			blueprints.append(choice.spec.duplicate(true))
+		"vamp_relic":
+			lifesteal_on_kill += float(choice.heal_on_kill)
+			dash_cd_mult *= float(choice.dash_mult)
+		"capacitor":
+			fire_rate_bonus *= float(choice.rate_mult)
+			damage_mult += float(choice.dmg_add)
 	# 回合结束额外护甲恢复
 	player_hp = minf(player_max_hp, player_hp + float(diff_data.wave_heal))
 	enter_intermission()
@@ -868,6 +921,7 @@ func _physics_process(dt: float) -> void:
 	advance_shots(dt)
 	advance_enemies(dt)
 	advance_enemy_shots(dt)
+	advance_sector_event(dt)
 	collect_drops(dt)
 	for i in range(sparks.size() - 1, -1, -1):
 		sparks[i].p += sparks[i].v * dt
@@ -890,6 +944,27 @@ func _physics_process(dt: float) -> void:
 			reward_choices = Roster.build_rewards(board, rng, wave)
 			phase = "reward"
 
+func advance_sector_event(dt: float) -> void:
+	if sector_event.is_empty():
+		in_overcharge_zone = false
+		return
+	var kind: String = String(sector_event.kind)
+	sector_event.timer = float(sector_event.timer) - dt
+	if kind == "overcharge":
+		in_overcharge_zone = pilot.distance_to(sector_event.p) <= float(sector_event.radius) + 12.0
+		if float(sector_event.timer) <= 0.0:
+			sector_event.timer = 14.0
+			sector_event.p = free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 62.0)
+			if ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": sector_event.p, "life": 0.35, "max_life": 0.35, "radius": 84.0, "color": Display.GOLD})
+	elif kind == "repair_beacon":
+		in_overcharge_zone = false
+		if float(sector_event.timer) <= 0.0:
+			sector_event.timer = 10.0
+			if pickups.size() < 8:
+				pickups.append({"p": sector_event.p, "life": 0.25, "type": "heal", "label": "纳米 +14", "color": Display.MINT})
+			sector_event.p = free_spawn_pos(FIELD.position.x + 220.0, FIELD.end.x - 220.0, 48.0)
+
 func advance_spawns(dt: float) -> void:
 	# 场上敌人数降至 1 台以下时自动提前拉入下一批增援，避免空场等待
 	var force_next := (enemies.size() + spawn_portals.size() <= 1 and not pending_spawns.is_empty())
@@ -898,14 +973,14 @@ func advance_spawns(dt: float) -> void:
 		var item: Dictionary = pending_spawns[i]
 		if wave_timer >= float(item.at) or (force_next and pulled < 2):
 			var pos := free_spawn_pos(FIELD.get_center().x - 80, FIELD.end.x - 64, 28.0)
-			queue_portal(item.kind, pos, 0.95)
+			queue_portal(item.kind, pos, 0.95, String(item.get("elite", "")))
 			pending_spawns.remove_at(i)
 			pulled += 1
 	for i in range(spawn_portals.size() - 1, -1, -1):
 		var sp: Dictionary = spawn_portals[i]
 		sp.t = float(sp.t) - dt
 		if float(sp.t) <= 0.0:
-			enemies.append(make_enemy(sp.kind, sp.p))
+			enemies.append(make_enemy(sp.kind, sp.p, String(sp.get("elite", ""))))
 			ripples.append({"p": sp.p, "life": 0.28, "max_life": 0.28, "radius": 44.0, "color": sp.color})
 			spawn_portals.remove_at(i)
 
@@ -944,7 +1019,8 @@ func fire() -> void:
 		start_reload()
 		return
 	var rmod: Dictionary = resonance_mods()
-	var eff_mult: float = damage_mult * float(rmod.dmg)
+	var zone_mult := 1.25 if in_overcharge_zone else 1.0
+	var eff_mult: float = damage_mult * float(rmod.dmg) * zone_mult
 	var damage: float = float(plan.damage) * eff_mult
 	if plan.first and ammo == plan.capacity:
 		damage *= 1.25
@@ -954,7 +1030,7 @@ func fire() -> void:
 	fuel_used = 0.0
 	if ammo < plan.cost:
 		start_reload()
-	cooldown = plan.interval
+	cooldown = float(plan.interval) / maxf(0.5, fire_rate_bonus * zone_mult)
 	shot_clock = 0.0
 	for ray in plan.rays:
 		var origin: Vector2 = pilot + aim * 24.0 + aim.orthogonal() * ray.y
@@ -996,7 +1072,8 @@ func sustain_beam(dt: float) -> void:
 	var used := minf(dt, (ammo * Circuit.SECONDS_PER_ROUND - fuel_used) / rate)
 	beam_time += used
 	var rmod: Dictionary = resonance_mods()
-	var eff_charge: float = maxf(0.2, float(plan.charge) * float(rmod.charge))
+	var zone_mult := 1.25 if in_overcharge_zone else 1.0
+	var eff_charge: float = maxf(0.2, float(plan.charge) * float(rmod.charge) / maxf(0.5, fire_rate_bonus * zone_mult))
 	beam_ratio = minf(1.0, (beam_time + 0.0000001) / eff_charge)
 	beam_width = lerpf(1.5, 10.0, beam_ratio)
 	beam_power = lerpf(0.25, 1.0, beam_ratio)
@@ -1011,8 +1088,8 @@ func sustain_beam(dt: float) -> void:
 		beam_fused_logged = true
 		fusions += beam.fused_events.size()
 		play_sfx("fusion", 1.0, 120)
-	var eff_mult: float = damage_mult * float(rmod.dmg)
-	var dps: float = float(plan.dps) * eff_mult
+	var eff_mult: float = damage_mult * float(rmod.dmg) * zone_mult
+	var dps: float = float(plan.dps) * eff_mult * fire_rate_bonus
 	if plan.first and ammo == plan.capacity:
 		dps *= 1.25
 	if plan.last and ammo == 1:
@@ -1140,13 +1217,32 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2) -> void:
 	var e: Dictionary = enemies[index]
 	if e.hp <= 0:
 		return
-	var dealt := minf(e.hp, amount)
-	e.hp = maxf(0.0, e.hp - amount)
+	var eff_amt := amount
+	# 棱镜护卫（warden）正面旋转光盾减伤 60%，鼓励绕射 / 偏折 / 分裂索敌侧击！
+	if e.kind == "warden" and hit_pt.distance_squared_to(Vector2(e.p)) > 4.0:
+		var inc_ang: float = (hit_pt - Vector2(e.p)).angle()
+		if absf(angle_difference(float(e.shield_angle), inc_ang)) <= 1.05:
+			eff_amt *= 0.40
+			play_sfx("ui", 1.35, 90)
+	# 强盾精英吸收护盾层
+	if float(e.get("shield_hp", 0.0)) > 0.0:
+		var absorb := minf(float(e.shield_hp), eff_amt)
+		e.shield_hp = float(e.shield_hp) - absorb
+		eff_amt -= absorb
+		total_damage += absorb
+		e.flash = 0.06
+		if eff_amt <= 0.001:
+			play_sfx("ui", 1.2, 70)
+			return
+	var dealt := minf(e.hp, eff_amt)
+	e.hp = maxf(0.0, e.hp - eff_amt)
 	e.flash = 0.08
 	total_damage += dealt
 	if e.hp <= 0.0001:
 		e.hp = 0.0
 		kills += 1
+		if lifesteal_on_kill > 0.0:
+			player_hp = minf(player_max_hp, player_hp + lifesteal_on_kill)
 		add_shake(0.45 if e.kind == "boss" else 0.18)
 		hitstop_t = maxf(hitstop_t, 0.06 if e.kind == "boss" else 0.026)
 		play_sfx("kill", 0.78 if e.kind == "boss" else rng.randf_range(0.95, 1.15), 55)
@@ -1162,7 +1258,8 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2) -> void:
 func maybe_drop(e: Dictionary) -> void:
 	if e.kind == "boss":
 		return
-	if rng.randf() > float(diff_data.drop_chance):
+	var is_elite := String(e.get("elite", "")) != ""
+	if not is_elite and rng.randf() > float(diff_data.drop_chance):
 		return
 	var roll := rng.randf()
 	if roll < 0.18:
@@ -1335,9 +1432,28 @@ func advance_enemies(dt: float) -> void:
 			e.fire_cd -= dt * fire_rate
 			if e.fire_cd <= 0:
 				e.fire_cd = rng.randf_range(1.25, 1.75)
-				spawn_enemy_bullet(e.p + dir * 20, dir * 245.0 * float(diff_data.enemy_speed_mult), 10.0, Display.RED, 5.0)
-				if wave >= 3:
-					spawn_enemy_bullet(e.p + dir.rotated(0.14) * 18, dir.rotated(0.14) * 225.0 * float(diff_data.enemy_speed_mult), 8.0, Display.RED, 4.5)
+				var is_split_elite := String(e.get("elite", "")) == "splitter"
+				if is_split_elite:
+					for sa in [-0.22, 0.0, 0.22]:
+						spawn_enemy_bullet(e.p + dir.rotated(sa) * 20, dir.rotated(sa) * 245.0 * float(diff_data.enemy_speed_mult), 9.0, Display.GOLD, 5.0, {"style": "petal"})
+				else:
+					spawn_enemy_bullet(e.p + dir * 20, dir * 245.0 * float(diff_data.enemy_speed_mult), 10.0, Display.RED, 5.0)
+					if wave >= 3:
+						spawn_enemy_bullet(e.p + dir.rotated(0.14) * 18, dir.rotated(0.14) * 225.0 * float(diff_data.enemy_speed_mult), 8.0, Display.RED, 4.5)
+		elif e.kind == "warden":
+			# 棱镜护卫：缓慢旋转定向光盾朝向玩家，发射双联青色旋转弧弹
+			var target_ang := dir.angle()
+			e.shield_angle = float(e.shield_angle) + clampf(angle_difference(float(e.shield_angle), target_ang), -1.45 * dt, 1.45 * dt)
+			var keep_w := dir * (0.7 if dist > 290 else (-0.4 if dist < 190 else 0.0)) + dir.orthogonal() * sin(e.ai_t * 1.1) * 0.85
+			desired_v = keep_w.normalized() * e.speed
+			e.fire_cd -= dt * fire_rate
+			if e.fire_cd <= 0:
+				e.fire_cd = rng.randf_range(1.65, 2.15)
+				var arms := 3 if String(e.get("elite", "")) == "splitter" else 2
+				for k in arms:
+					var off := (float(k) - float(arms - 1) * 0.5) * 0.28
+					var d := dir.rotated(off)
+					spawn_enemy_bullet(e.p + d * 26, d * 220.0 * float(diff_data.enemy_speed_mult), 11.0, Display.CYAN, 5.8, {"turn_rate": 0.35 if k % 2 == 0 else -0.35, "style": "petal"})
 		elif e.kind == "bastion":
 			desired_v = dir * (e.speed if dist > 260 else e.speed * 0.25)
 			e.fire_cd -= dt * fire_rate
@@ -1588,10 +1704,15 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		col = Color("FF984F")
 	elif e.kind == "sniper":
 		col = Display.IRIS
+	elif e.kind == "warden":
+		col = Display.CYAN
 	elif e.kind == "boss":
 		col = Color("FF4D88") if e.phase2 else Color("C86BFF")
 	if flash:
 		col = Display.TEXT
+	var elite_tag := String(e.get("elite", ""))
+	if elite_tag != "":
+		draw_arc(p, r + 6.5, elapsed * 2.4, elapsed * 2.4 + TAU * 0.72, 24, Color(Display.GOLD, 0.75), 1.8, true)
 	Display.glow(self, p, r * 0.95, col)
 	if e.kind == "scout":
 		var dir: Vector2 = (pilot - p).normalized()
@@ -1616,6 +1737,19 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		dia.append(dia[0])
 		draw_polyline(dia, col, 2.2, true)
 		draw_circle(p, 5.5, Display.HOT if float(e.telegraph) > 0 else col)
+	elif e.kind == "warden":
+		var hex := PackedVector2Array()
+		for k in 6:
+			hex.append(p + Vector2.from_angle(k * TAU / 6.0 + elapsed * 0.5) * r)
+		draw_colored_polygon(hex, Color("0F2334"))
+		hex.append(hex[0])
+		draw_polyline(hex, col, 2.4, true)
+		draw_circle(p, r * 0.36, col)
+		draw_circle(p, r * 0.16, Color.WHITE)
+		# 定向减伤光盾弧（清晰指示受保护面）
+		var sa: float = float(e.shield_angle)
+		draw_arc(p, r + 9.0, sa - 1.05, sa + 1.05, 22, Color(Display.CYAN, 0.90), 4.2, true)
+		draw_arc(p, r + 12.5, sa - 0.95, sa + 0.95, 18, Color(Color.WHITE, 0.65), 1.4, true)
 	elif e.kind == "boss":
 		var spin := elapsed * (1.8 if e.phase2 else 0.95)
 		draw_circle(p, r, Color("220E2E"))
@@ -1633,6 +1767,12 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		var bar := Rect2(p.x - bw * 0.5, p.y - r - 10, bw, 4)
 		draw_rect(bar, Color("2A1B22"))
 		draw_rect(Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)), col)
+		if float(e.get("shield_max", 0.0)) > 0.0 and float(e.get("shield_hp", 0.0)) > 0.0:
+			var sr := clampf(float(e.shield_hp) / float(e.shield_max), 0.0, 1.0)
+			draw_rect(Rect2(bar.position.x, bar.position.y - 4.5, bw * sr, 3.0), Display.CYAN)
+		if elite_tag != "":
+			var etxt: String = String({"swift": "精英·急速", "shielded": "精英·强盾", "splitter": "精英·裂弹"}.get(elite_tag, "精英"))
+			label(Vector2(p.x - 36, bar.position.y - 7), etxt, 10, Display.GOLD, 72)
 
 func draw_combat_hud() -> void:
 	# 干净的极简战斗顶栏（无武器电路面板）
@@ -1906,6 +2046,20 @@ func _draw() -> void:
 	if not shake_off.is_zero_approx():
 		draw_set_transform(shake_off)
 	draw_scifi_map()
+	# 动态战区事件区域绘制（过载充能圈 / 纳米补给信标）
+	if not sector_event.is_empty():
+		var ep: Vector2 = sector_event.p
+		var er_z: float = float(sector_event.radius)
+		if sector_event.kind == "overcharge":
+			var zcol := Display.GOLD if in_overcharge_zone else Display.CYAN
+			draw_circle(ep, er_z, Color(zcol, 0.14 if in_overcharge_zone else 0.07))
+			draw_arc(ep, er_z, elapsed * 1.2, elapsed * 1.2 + TAU * 0.85, 36, Color(zcol, 0.72), 2.2, true)
+			draw_arc(ep, er_z * 0.65, -elapsed * 1.8, -elapsed * 1.8 + TAU * 0.65, 24, Color(zcol, 0.35), 1.4, true)
+			label(Vector2(ep.x - 54, ep.y + er_z + 15), "⚡ 过载充能 +25%" if in_overcharge_zone else "⚡ 过载区", 11, zcol, 108)
+		else:
+			draw_circle(ep, er_z, Color(Display.MINT, 0.08))
+			draw_arc(ep, er_z, -elapsed * 1.5, -elapsed * 1.5 + TAU * 0.7, 28, Color(Display.MINT, 0.65), 1.8, true)
+			label(Vector2(ep.x - 52, ep.y + er_z + 14), "纳米信标 %.0fs" % maxf(0.0, float(sector_event.timer)), 11, Display.MINT, 104)
 	# 掉落物
 	for loot in pickups:
 		var lc: Color = loot.color

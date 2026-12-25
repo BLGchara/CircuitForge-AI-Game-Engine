@@ -292,6 +292,28 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int) -> Array
 		"desc": bp.desc + "（选择后将在整备页提供一键试装按钮）",
 		"spec": bp.spec.duplicate(true)
 	})
+	# 6. 战术核心遗物：纳米汲取（击破回甲 + 冲刺冷却缩减）
+	pool.append({
+		"kind": "vamp_relic",
+		"rarity": "史诗",
+		"color": Color("FF7184"),
+		"title": "纳米汲取核心",
+		"subtitle": "击破回甲 +6  ·  冲刺冷却 -15%",
+		"desc": "每摧毁一台敌机即汲取纳米粒子回复护甲，并加快相位冲刺循环，续航拉满。",
+		"heal_on_kill": 6.0,
+		"dash_mult": 0.85
+	})
+	# 7. 战术核心遗物：超导电容阵列（全武器射速/充能 +15% + 伤害 +8%）
+	pool.append({
+		"kind": "capacitor",
+		"rarity": "稀有",
+		"color": Color("5DEAFF"),
+		"title": "超导电容阵列",
+		"subtitle": "全武器射速/充能 +15%  ·  伤害 +8%",
+		"desc": "直接强化整机供能频率，激光满蓄更快、实弹射速更高，与所有构筑完美叠加。",
+		"rate_mult": 1.15,
+		"dmg_add": 0.08
+	})
 	# 洗牌并选出 3 个不重复选项，第 2/4 回合保底包含 1 个传说或史诗选项
 	pool.shuffle()
 	var choices := pool.slice(0, 3)
