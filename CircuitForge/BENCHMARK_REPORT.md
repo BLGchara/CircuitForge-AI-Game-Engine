@@ -1,16 +1,16 @@
 # Overload Circuit & CircuitForge · 量化评测与压测报告
 
-> 生成时间：2026-12-25 10:58:47 ｜ 引擎：`Godot 4.8-stable (official)` ｜ 复现命令：`python CircuitForge/benchmark_suite.py`
+> 生成时间：2026-12-25 11:09:20 ｜ 引擎：`Godot 4.8-stable (official)` ｜ 复现命令：`python CircuitForge/benchmark_suite.py`
 
 ## 1. 实机 120 帧极限弹幕与激光光路压测（目标：60 FPS ≤ 16.67 ms/帧）
 
 | 场景 | 均值耗时 (ms/帧) | P95 耗时 (ms/帧) | 分支/弹丸峰值 | 过载合束次数 | 60 FPS 余量 |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `laser_single_seek` | 0.115 | 0.136 | 1/24 光束 | 0 | ✅ 余 16.56 ms |
-| `laser_fan_row_3xsplit` | 0.650 | 0.713 | 24/24 光束 | 51 | ✅ 余 16.02 ms |
-| `laser_fan_row_3xsplit_seek_obs` | 2.098 | 2.506 | 24/24 光束 | 51 | ✅ 余 14.57 ms |
-| `laser_extreme_with_fusion` | 2.590 | 3.047 | 24/24 光束 | 51 | ✅ 余 14.08 ms |
-| `projectile_extreme_storm` | 0.820 | 1.113 | 84/84 弹丸 | 360 | ✅ 余 15.85 ms |
+| `laser_single_seek` | 0.116 | 0.136 | 1/24 光束 | 0 | ✅ 余 16.55 ms |
+| `laser_fan_row_3xsplit` | 0.652 | 0.713 | 24/24 光束 | 51 | ✅ 余 16.02 ms |
+| `laser_fan_row_3xsplit_seek_obs` | 2.142 | 2.613 | 24/24 光束 | 51 | ✅ 余 14.53 ms |
+| `laser_extreme_with_fusion` | 2.660 | 3.187 | 24/24 光束 | 51 | ✅ 余 14.01 ms |
+| `projectile_extreme_storm` | 0.860 | 1.114 | 84/84 弹丸 | 360 | ✅ 余 15.81 ms |
 
 ## 2. 过载合束能量守恒校验（限流不亏伤害）
 
@@ -21,13 +21,13 @@
 
 | MCP 工具调用 | 端到端延迟 (ms) | 状态 |
 | --- | ---: | --- |
-| `list_adapters` | 0.48 | ✅ PASS |
-| `get_engine_schema (overload-circuit)` | 284.81 | ✅ PASS |
-| `get_engine_schema (tower-defense-demo)` | 0.38 | ✅ PASS |
-| `parse_module_prompt` | 274.31 | ✅ PASS |
-| `simulate_module (overload-circuit laser)` | 466.60 | ✅ PASS |
-| `simulate_module (tower-defense-demo)` | 0.52 | ✅ PASS |
-| `optimize_loadout (overload-circuit)` | 373.50 | ✅ PASS |
+| `list_adapters` | 0.52 | ✅ PASS |
+| `get_engine_schema (overload-circuit)` | 273.01 | ✅ PASS |
+| `get_engine_schema (tower-defense-demo)` | 0.29 | ✅ PASS |
+| `parse_module_prompt` | 274.20 | ✅ PASS |
+| `simulate_module (overload-circuit laser)` | 470.59 | ✅ PASS |
+| `simulate_module (tower-defense-demo)` | 0.50 | ✅ PASS |
+| `optimize_loadout (overload-circuit)` | 366.89 | ✅ PASS |
 
 ## 4. 动态资源隔离与沙盒安全攻防评测
 

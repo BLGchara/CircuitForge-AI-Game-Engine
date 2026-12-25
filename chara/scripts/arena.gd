@@ -113,6 +113,9 @@ var debrief_report := {}
 var endless_mode := false
 var newly_unlocked_achs: Array = []
 var skip_profile_save := false
+var bot_control := false
+var bot_move := Vector2.ZERO
+var bot_fire := false
 var run_time := 0.0
 var panel_node: Node2D
 var overlay_layer := CanvasLayer.new()
@@ -311,7 +314,7 @@ func spawn_tactical_props(w: int) -> void:
 func setup_sector_event(w: int) -> void:
 	in_overcharge_zone = false
 	var kind := "overcharge" if (w % 2 == 1 or w == MAX_WAVES) else "repair_beacon"
-	var pos := free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 62.0)
+	var pos := free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 86.0 if kind == "overcharge" else 56.0)
 	if kind == "overcharge":
 		sector_event = {"kind": "overcharge", "name": "过载充能圈 (+25% 伤/速)", "p": pos, "radius": 82.0, "timer": 14.0}
 	else:
@@ -356,8 +359,9 @@ func build_obstacles(w: int) -> void:
 		]
 
 func free_spawn_pos(min_x: float, max_x: float, radius: float) -> Vector2:
+	var pad_y: float = maxf(52.0, radius + 26.0)
 	for _attempt in 40:
-		var cand := Vector2(rng.randf_range(min_x, max_x), rng.randf_range(FIELD.position.y + 52, FIELD.end.y - 52))
+		var cand := Vector2(rng.randf_range(min_x, max_x), rng.randf_range(FIELD.position.y + pad_y, FIELD.end.y - pad_y))
 		var ok := cand.distance_to(pilot) > 220.0
 		for ob in obstacles:
 			if ob.grow(radius + 12.0).has_point(cand):
@@ -1114,8 +1118,8 @@ func _physics_process(dt: float) -> void:
 	advance_spawns(dt)
 	if shot_clock >= 0:
 		shot_clock += dt
-	# 玩家移动、相位冲刺与掩体碰撞
-	var move := Vector2(
+	# 玩家移动、相位冲刺与掩体碰撞（支持无头 AI Bot 输入注入）
+	var move := bot_move if bot_control else Vector2(
 		int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
 		int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))
 	)
@@ -1133,9 +1137,9 @@ func _physics_process(dt: float) -> void:
 		pilot = push_out_of_obstacles(pilot + move.normalized() * float(char_data.move_speed) * od_spd * dt, 18.0)
 	advance_weapon(dt)
 	var mouse := get_global_mouse_position()
-	if FIELD.has_point(mouse) and pilot.distance_to(mouse) > 2.0:
+	if not bot_control and FIELD.has_point(mouse) and pilot.distance_to(mouse) > 2.0:
 		aim = pilot.direction_to(mouse)
-	var trigger := FIELD.has_point(mouse) and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var trigger := (bot_fire and board.can_fire()) if bot_control else (FIELD.has_point(mouse) and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 	if guide_enabled and not guide_done.combat and (move.length_squared() > 0 or trigger):
 		combat_guide_t += dt
 		if combat_guide_t >= 4.5:
@@ -1228,7 +1232,7 @@ func advance_sector_event(dt: float) -> void:
 		in_overcharge_zone = pilot.distance_to(sector_event.p) <= float(sector_event.radius) + 12.0
 		if float(sector_event.timer) <= 0.0:
 			sector_event.timer = 14.0
-			sector_event.p = free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 62.0)
+			sector_event.p = free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 86.0)
 			if ripples.size() < budget.effective_max_ripples():
 				ripples.append({"p": sector_event.p, "life": 0.35, "max_life": 0.35, "radius": 84.0, "color": Display.GOLD})
 	elif kind == "repair_beacon":

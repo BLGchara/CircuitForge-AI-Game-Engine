@@ -155,6 +155,17 @@ class McpServerTest(unittest.TestCase):
         self.assertFalse(diff_td["isError"])
         self.assertEqual(diff_td["structuredContent"]["winner"], "B")
 
+    def test_ai_balance_playtest_tool(self):
+        res = mcp_server.call_tool("run_balance_playtest", {"char_index": 0, "difficulty": 1, "max_waves": 2, "seeds": 1})
+        self.assertFalse(res["isError"], res["structuredContent"])
+        sc = res["structuredContent"]
+        self.assertEqual(sc["runs"], 1)
+        self.assertGreater(sc["avg_dps"], 5.0)
+        r0 = sc["results"][0]
+        self.assertGreaterEqual(r0["kills"], 3)
+        self.assertGreaterEqual(r0["wave_reached"], 1)
+        self.assertGreater(len(sc["balance_findings"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,12 +21,23 @@
 
 - **更新日期**：2026-12-25
 - **当前更新者**：Antigravity
-- **当前版本**：`v2.4`（10 波连续全景迭代完成：3 位 2D 二次元女性 Q 版机师 + 5 款 2D 科幻机甲敌机/Boss + 战斗飘字 + 无尽过载模式 Wave 6+ + 局外持久战绩与 8 项成就 + 游戏内离线自然语言试制工坊 + 标准 MCP 9 工具/双适配器 + 量化压测与 `ARCHITECTURE.md`）
+- **当前版本**：`v2.8`（14 波连续全景迭代完成：3 位 2D 二次元女性 Q 版机师 + 6 款 2D 科幻机甲敌机/中 Boss 指挥官/主脑 Boss + 战区可破坏晶簇与电容柱 + 战斗飘字 + 无尽过载 Wave 6+ + 局外战绩/8 成就 + 跨局持久化自制芯片库与战役整备离线试制工坊 + 标准 MCP 10 工具/双适配器 + 全自动 AI 平衡试玩机器人 `BALANCE_REPORT.md` + 量化压测与 `ARCHITECTURE.md`）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
-- **第 10 波 · v2.4 全页面 GPU 视觉验收与最终抛光**：
+- **第 14 波 · v2.8 GPU 视觉巡检与全链路门禁验收**：
+  - 抓取并目视检查第 3 回合重装棱镜指挥官扫射激光遇掩体截断、可破坏晶簇/电容柱、战役整备页离线工坊入口与本地自制芯片库实机 GPU 截图；顺手发现并修复「过载充能圈」贴近战区底边越界裁切的问题（`free_spawn_pos` 动态按半径留白），复验全部 100% 零重叠。
+- **第 13 波 · 全自动 AI 平衡试玩机器人 & MCP 工具 #10（`run_balance_playtest`）**：
+  - `CircuitForge/playtest_runner.gd` + `ai_playtester.py` + `BALANCE_REPORT.md`：构建无头 Godot 4.8 全自动 AI 试玩 Bot（走位风筝、敌弹/扫射激光躲避、主动冲刺与专属技、战区晶簇引爆、回合间调用真实 ECHO AI 参谋配装），一键跑完 **3 角色 × 5 难度 = 15 场全 5 波实机战役**并生成量化平衡分析报告（`BALANCE_REPORT.md`），打通「**自然语言 → DSL 编译 → 沙盒校验 → 物理试射 → AI 自动试玩 → 平衡遥测反馈**」完整闭环。
+  - `CircuitForge/mcp_server.py` + `test_mcp.py`：暴露第 10 个 MCP 工具 **`run_balance_playtest`**（受沙盒局数与超时熔断保护），`test_mcp.py` 扩展至 9 项全绿。
+  - `chara/scripts/arena.gd`：新增极简无头输入注入钩子（`bot_control` / `bot_move` / `bot_fire`，4 行纯引擎状态，零耦合 `CircuitForge`）。
+- **第 12 波 · 战区可破坏战术设施 + 第 3 回合中 Boss「重装棱镜指挥官」**（提交 `af45374`）：
+  - `chara/assets/enemies/commander.png` + `roster.gd` + `arena.gd`：新增第 6 款 2D 科幻机甲精灵（288×288 透明 RGBA）「**重装棱镜指挥官**」作为第 3 回合（及无尽每 5n+3 波）精英中 Boss，拥有专属顶栏血条、双肩长枪齐射与**受掩体阻挡的预警扫射激光**（`raycast_arena` 射线-AABB 截断，玩家可躲柱子或相位冲刺规避）。
+  - `chara/scripts/arena.gd`：第 2 回合起部署可破坏战术设施——**过载晶簇（⚡引爆）**（击破触发 168px 范围高伤冲击波）与**相位电容柱（✦充能）**（击破立即刷新冲刺、缩减 60% 主动技冷却并回复 14 护甲），全面兼容实弹、激光与角色技能。
+- **第 11 波 · 跨局持久化自制芯片库 & 战役整备页离线试制工坊**（提交 `5b2e2ec`）：
+  - `chara/scripts/nl_forge.gd` + `forge_modal.gd` + `arena.gd`：新增本地自制芯片库（`user://custom_blueprints.json`，上限 12 枚，读取时二次执行 `pattern.gd` 白名单校验防御磁盘篡改），支持一键保存/载入/删除；战役整备页新增 **`✨ 离线试制工坊 N`** 入口，打通靶场与战役跨局复用自制弹道芯片。
+- **第 10 波 · v2.4 全页面 GPU 视觉验收与最终抛光**（提交 `f133de9`）：
   - 抓取并逐张检查 5 款新 2D 机甲敌机/Boss 同屏激战、战绩与成就弹窗、无尽过载 3 按钮结算页与离线自然语言工坊实机截图；修复自然语言工坊 JSON 预览行数溢出问题（改为单步紧凑排版 + `clip_contents` 边界裁切）并复验零重叠。
 - **第 9 波 · 游戏内离线自然语言试制工坊 & MCP A/B 对比工具**（提交 `7959a51`）：
   - `chara/scripts/nl_forge.gd` + `forge_modal.gd` + `lab.gd`：实现 100% 纯 GDScript 零外部依赖的中文自然语言→安全白名单 DSL 解析器与弹窗 UI（训练靶场按 `N` 或点 `✨ 试制工坊 N` 即开，内置 4 套模板、实时白名单校验与一键试装/回滚，解锁「试制工匠」成就）。
@@ -93,11 +104,12 @@
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 关卡 + 精灵/无尽/成就/自然语言工坊/沙盒/AI复盘回归 | `chara/tests/smoke.gd` | `Checks: 286   Failures: 0` |
+| 游戏本体 + 关卡 + 精灵/指挥官/晶簇/无尽/成就/自制芯片库/沙盒/AI复盘回归 | `chara/tests/smoke.gd` | `Checks: 296   Failures: 0` |
 | 工作台模块与 16+ 预设校验 | `CircuitForge/verify.gd` | `Module checks 207 / failures 0` |
 | Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
-| MCP 协议 + 双适配器 + A/B 对比 + 沙盒攻防测试 | `CircuitForge/test_mcp.py` | `Ran 8 tests ... OK` |
+| MCP 协议 + 双适配器 + A/B 对比 + AI 自动试玩 + 沙盒攻防测试 | `CircuitForge/test_mcp.py` | `Ran 9 tests ... OK` |
 | 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
+| 全自动 AI 平衡试玩矩阵（`ai_playtester.py`） | 3 角色 × 5 难度 = 15 场全 5 波实机战役 | `15/15` 完成 · 生成 `CircuitForge/BALANCE_REPORT.md` |
 | 极端多分裂 120 帧压力基准（`benchmark_suite.py`） | 激光 / 实体弹 3×分裂+索敌+融合+4掩体+8靶 | 激光均值 `2.746 ms/帧` · 实体弹 `1.056 ms/帧` · 合束误差 `0.0%` · 攻击拦截 `7/7 (100%)` |
 
 ## 4. 下一阶段可选进阶方向（简历冲刺 / 面试加分）

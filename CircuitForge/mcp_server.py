@@ -18,6 +18,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import adapter
+import ai_playtester
 import forge
 import sandbox
 
@@ -146,6 +147,20 @@ TOOLS: list[dict[str, Any]] = [
                 "bonus_watts": {"type": "integer", "minimum": 0, "maximum": 12},
             },
             "required": ["spec_a", "spec_b"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "run_balance_playtest",
+        "description": "Launch an autonomous headless Godot AI playtest bot through real Overload Circuit campaign waves (combat dodging, tactical props, Wave 3 Commander, Wave 5 Boss, ECHO AI Advisor builds) and return structured balance telemetry.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "char_index": {"type": "integer", "minimum": 0, "maximum": 2, "description": "0=零式, 1=星织, 2=绯刃 (omit to test all 3)"},
+                "difficulty": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Difficulty tier 1..5 (default: 1)"},
+                "max_waves": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Waves to simulate per run (default: 3)"},
+                "seeds": {"type": "integer", "minimum": 1, "maximum": 2, "description": "Deterministic seed runs per character (default: 1)"},
+            },
             "additionalProperties": False,
         },
     },
@@ -325,6 +340,30 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 "sim_ms_b": float(res_b.get("budget", {}).get("sim_ms", 0.0)),
                 "verdict": f"{winner} 胜出（伤害变化 {delta:+.2f} / {pct:+.1f}%）" if winner != "TIE" else "两者输出持平",
             }
+        elif name == "run_balance_playtest":
+            diff = int(arguments.get("difficulty", 1))
+            max_waves = int(arguments.get("max_waves", 3))
+            seeds = int(arguments.get("seeds", 1))
+            if not (1 <= diff <= 5):
+                raise sandbox.SandboxError("difficulty 须在 1–5 之间。")
+            if not (1 <= max_waves <= 5):
+                raise sandbox.SandboxError("max_waves 须在 1–5 之间。")
+            if not (1 <= seeds <= 2):
+                raise sandbox.SandboxError("seeds 须在 1–2 之间。")
+            if "char_index" in arguments:
+                ci = int(arguments["char_index"])
+                if not (0 <= ci <= 2):
+                    raise sandbox.SandboxError("char_index 须在 0–2 之间。")
+                chars = [ci]
+            else:
+                chars = [0, 1, 2]
+            cases = []
+            for c_idx in chars:
+                for s_i in range(seeds):
+                    cases.append({"char_index": c_idx, "difficulty": diff, "seed": 202600 + c_idx * 100 + diff * 10 + s_i})
+            if len(cases) > 6:
+                raise sandbox.SandboxError("单次 MCP 自动试玩最多运行 6 局。")
+            data = ai_playtester.run_playtest(cases, max_waves=max_waves, timeout=24.0)
         else:
             raise sandbox.SandboxError(f"未知工具：{name}")
 

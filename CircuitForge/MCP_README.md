@@ -11,7 +11,7 @@
 
 ## 暴露能力
 
-### Tools（9 个）
+### Tools（10 个）
 1. `list_adapters` — 列出已注册的可插拔引擎适配器（`overload-circuit` + 第二验证项目 `tower-defense-demo`）
 2. `get_engine_schema` — 查询选定适配器的实机规则、功耗、同款上限（3 枚）、DSL 白名单与内置预设
 3. `parse_module_prompt` — 将中文/英文自然语言模块想法解析为 DSL JSON（歧义时返回结构化澄清选项）
@@ -19,8 +19,9 @@
 5. `simulate_module` — 调用选定适配器执行沙盒试射，返回裸枪对比伤害、峰值实体、融合次数、共振、10 组矩阵与帧预算遥测
 6. `optimize_loadout` — 调用实机 `Circuit.predict_best()` 在功耗与同款上限内求解最优配装（支持传入自定义候选蓝图）
 7. `diff_modules` — 对两份候选模块执行同条件 A/B 沙盒对比评测，输出伤害差值、峰值差、耗时差与胜者结论
-8. `save_sandbox_preset` — 校验并持久化保存模块到隔离目录 `CircuitForge/sandbox_presets/`
-9. `list_sandbox_presets` — 列出隔离目录中所有已保存预设
+8. `run_balance_playtest` — 启动无头 Godot 4.8 全自动 AI 平衡试玩机器人运行真实战役波次，返回胜率、DPS、残甲、技能频次与自动平衡诊断
+9. `save_sandbox_preset` — 校验并持久化保存模块到隔离目录 `CircuitForge/sandbox_presets/`
+10. `list_sandbox_presets` — 列出隔离目录中所有已保存预设
 
 ### Resources（3 个）
 - `overload://schema`（JSON）
