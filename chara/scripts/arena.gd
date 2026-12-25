@@ -1644,14 +1644,15 @@ func draw_intermission_left() -> void:
 		label(Vector2(186, 274), "当前无共振 · 试试「先分裂再索敌」或下方 AI 参谋激发强力共振！", 12, Display.DIM)
 	else:
 		var rx := 186.0
-		for r in res_list.slice(0, 3):
-			var txt_r := "✦ %s（%s）" % [r.name, r.short]
-			var rw := minf(248.0, font.get_string_size(txt_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 16.0)
-			Display.pill(self, Rect2(rx, 258, rw, 21), Color(r.color, 0.16), r.color)
-			label(Vector2(rx + 8, 273), txt_r, 11, r.color)
-			rx += rw + 6.0
-			if rx > 710.0:
+		for r in res_list.slice(0, 4):
+			var bonus_pct := roundi(float(r.get("dmg_bonus", 0.0)) * 100.0)
+			var txt_r := "✦ %s  +%d%%" % [r.name, bonus_pct]
+			var rw := float(font.get_string_size(txt_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 18.0
+			if rx + rw > pcard.end.x - 10.0:
 				break
+			Display.pill(self, Rect2(rx, 258, rw, 21), Color(r.color, 0.16), r.color)
+			label(Vector2(rx, 273), txt_r, 11, r.color, rw)
+			rx += rw + 6.0
 	label(Vector2(186, 297), "技巧：空槽紧邻活跃线路末端点芯片自动连线；同款弹道模块每枪限 3 枚。", 11, Color("728BA3"))
 	# AI 战术参谋诊断卡片（波次针对性出装推荐 + 一键事务应用与撤销）
 	if advisor_brief.is_empty():

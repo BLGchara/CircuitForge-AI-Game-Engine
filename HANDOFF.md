@@ -19,12 +19,22 @@
 
 ## 1. 当前版本与基线状态
 
-- **更新日期**：2026-12-23
+- **更新日期**：2026-12-25
 - **当前更新者**：Antigravity
-- **当前版本**：`v1.0`（《过载回路》5 回合完整可玩关卡 + Circuit Forge 交互式裸枪实测工作台）
+- **当前版本**：`v1.2`（标准 MCP 引擎通信层 + AI 原生执行沙盒与预算熔断 + 波次感知 AI 战术参谋 + 完整 5 回合 Roguelite 关卡）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
+
+- **里程碑 1 · 标准引擎 ↔ AI 通信层（CircuitForge MCP Server）**（提交 `3e6eca0`）：
+  - `CircuitForge/mcp_server.py` + `mcp_runner.gd` + `MCP_README.md`：实现零第三方依赖的 **标准 MCP（JSON-RPC 2.0 over stdio）服务端**（兼容新行分隔与 `Content-Length` 两种帧协议，可直接接入 Antigravity / Desktop GPT / Claude Desktop / Cursor），通过无头 Godot 4.8 实机桥接暴露 **7 个 Tools**（`get_engine_schema`、`parse_module_prompt`、`validate_module_spec`、`simulate_module`、`optimize_loadout`、`save_sandbox_preset`、`list_sandbox_presets`）与 **3 个 Resources**（`overload://schema`、`overload://presets/builtin`、`overload://handoff`）。
+  - `CircuitForge/sandbox.py` + `test_mcp.py`：实现动态资源隔离与安全管控——静态动作白名单预检 + Godot `pattern.gd` 双层校验、隔离目录路径穿越防护（锁定 `CircuitForge/sandbox_presets/`）、子进程剥离外部 API 密钥与 `12s` 硬超时熔断、结构化审计日志 `CircuitForge/sandbox_logs/mcp_audit.jsonl`；6 项端到端协议与攻防安全测试全部通过。
+- **里程碑 2 · AI 原生执行沙盒、事务快照回滚与性能预算监控**（提交 `25fc7f5`）：
+  - `chara/scripts/circuit.gd`：新增 `snapshot()`、`restore()`、`verify_invariants()` 与 `apply_transaction()` 事务接口，对任意批量/AI 改装强制校验链路无环、供电上限、互斥规则、同款 ≤ 3 上限与试制白名单，任一不变量失败即原子回滚；靶场与关卡整备均支持 `Ctrl+Z` 一键撤销。
+  - `chara/scripts/sandbox_budget.gd` + `beam.gd` + `lab.gd` + `arena.gd`：实现 **3 档性能预算（节能 14光/56弹、标准 24光/84弹、高配 32光/108弹）**、实时模拟帧耗时（`ema_ms`）统计与 **超载动态熔断保护**（连续 >10.5 ms 自动收紧 LOD 与粒子预算保 60 FPS，负载回落自动恢复）；游戏设置菜单新增性能预算档位与 `F3` 沙盒遥测 HUD 开关。
+- **里程碑 3 · 游戏内波次感知 AI 战术参谋与扩展试制蓝图**（提交 `be1b22b` + UI 视觉修整）：
+  - `chara/scripts/advisor.gd` + `arena.gd`：实现纯离线确定性 **ECHO AI 战术参谋**，结合下一回合敌群/Boss 特性（第 5 回合主脑攻坚 / 第 3–4 回合狙击重盾 / 第 2 回合敌群清场）、玩家血量状态、现有库存与解锁试制蓝图，给出波次特化出装方案、预估战力提升百分比与可读战术解释；整备页新增「一键应用参谋」与「撤销改装」按钮（经事务快照保护），并经实机 1280×720 截图目视验收确认零 UI 重叠。
+  - `chara/scripts/roster.gd` + `CircuitForge/dialogs.gd`：新增 2 枚高联动试制蓝图——**「极光折跃」**（5W，1.6× 提速斜切绕柱 + 索敌 + 爆炸）与**「双星超新星」**（7W，星形红蓝触尾融合 + 4 颗环绕星芒），关卡试制蓝图库扩展至 6 枚并同步进入工作台资源库。
 
 - **超额分裂限流、过载合束与渲染/计算性能预算**：
   - `chara/scripts/beam.gd`：新增分裂深度上限（`MAX_SPLIT_DEPTH = 2`）、同屏激光分支预算（`MAX_PATHS = 24`）与单帧步进预算（`MAX_SEGMENTS = 640`）；超额分裂不再继续生成卡顿细光束，而是**原地触发「⚡ 过载合束」**，将截断分支的能量按比例浓缩叠加回现存光束（总伤害能量守恒且光束视觉自动增粗）；重构热路径——单分支缓存索敌与掩体视线（消除逐段重复 LOS 检测）、零分配内联射线-掩体/靶机求交、`resolve_fusion()` 引入 AABB 预剔除与 `600` 次配对预算。极限压测（`扇射+并排+3×分裂+索敌+红蓝融合+4掩体+8靶`）均值降至 `5.9 ms/帧`。
@@ -50,22 +60,23 @@
   - `chara/scripts/arena.gd`：敌人改为**分批跃迁传送门入场**（先投前锋、后续按时间或清场节奏分波增援，带传送门预警光柱）；支持 **`R / F` 换弹**；大幅丰富敌方与 Boss 弹幕（重盾堡垒新增裂变子母弹，第 5 回合 Boss 扩展为 6 套花式弹幕：双螺旋星云、裂变子母星弹、三叉预警过载光束、能量莲花瓣环、交错网格弹墙、二阶段追踪弧弹）。
   - `chara/scripts/circuit.gd` / `panel.gd` / `lab.gd`：将「随机装配（`G`）」升级为 **「AI 智能预测（`G`）」**（`predict_best()`），在当前库存、互斥与供电预算内联合优化整枪配件 + 弹道芯片 + Ⅱ 级升级，一键装入理论最大伤害方案，同时靶场/战斗均支持 `R` 换弹。
 
-## 3. 最新基线复测结果（2026-12-23，全部通过）
+## 3. 最新基线复测结果（2026-12-25，全部通过）
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 5 回合关卡回归 | `chara/tests/smoke.gd` | `Checks: 247   Failures: 0` |
-| 工作台模块与预设校验 | `CircuitForge/verify.gd` | `Module checks 197 / failures 0` |
-| Python 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
+| 游戏本体 + 5 回合关卡 + 沙盒/AI 参谋回归 | `chara/tests/smoke.gd` | `Checks: 259   Failures: 0` |
+| 工作台模块与 16+ 预设校验 | `CircuitForge/verify.gd` | `Module checks 207 / failures 0` |
+| Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
+| MCP 协议 + 实机工具 + 沙盒安全攻防测试 | `CircuitForge/test_mcp.py` | `Ran 6 tests ... OK` |
 | 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
+| 极端多分裂 120 帧压力基准 | 激光 / 实体弹 3×分裂+索敌+融合+4掩体+8靶 | 激光均值 `5.90 ms/帧` · 实体弹均值 `0.335 ms/帧` |
 
-## 4. 未完成事项 / 下一阶段候选方向（待与用户确认优先级）
+## 4. 下一阶段可选进阶方向（简历冲刺 / 面试加分）
 
-1. **标准引擎 ↔ AI 通信层（MCP Server / JSON-RPC）**：把 `CircuitForge` 的工具能力标准化为 MCP Tool/Resource，支持双向事件流、状态查询与多轮工具调用。
-2. **动态资源隔离与安全沙盒**：在应用层白名单之外，补充资源访问边界（只读/可写目录与 VFS 隔离）、事务式快照回滚、执行预算熔断（帧耗时/实体数/内存）。
-3. **通用项目适配层（Adapter）**：解耦 `CircuitForge` 与 `lab.tscn` 的硬绑定，并在第二个最小演示场景验证复用性。
-4. **C++ GDExtension 原型**（可选高含金量加分项）：用 C++ 编写原生校验/沙盒或通信加速模块，贴合 JD 中的 C++ 与开源引擎二次开发偏好。
-5. **简历与 GitHub 仓库整理**：等 v1.0 里程碑完成后推送至 GitHub，并整理面试讲解脚本与量化评测指标。
+1. **C++ GDExtension 原生加速模块**（贴合 JD 的 C++/开源引擎二次开发偏好）：将 `beam.gd` 射线求交或 `pattern.gd` 沙盒校验器的热路径用 C++ GDExtension 改写，并与 GDScript 版本做同场景性能对比数据放进简历。
+2. **通用项目适配层（Adapter）**：让 `CircuitForge/mcp_server.py` 通过声明式 Adapter 接口接入第二个极简 Godot 演示场景，证明工具链可跨项目复用。
+3. **二次元角色立绘/帧动画替换**：`roster.gd` 已预留 `sprite_path` / `portrait_path`，备好素材后即可一键替换机师视觉。
+4. **GitHub 公开仓库整理 + 面试讲解稿**：配置个人 GitHub 账号推送代码，补充架构图（引擎 ↔ MCP ↔ 沙盒 ↔ AI 工具链）和 3 分钟项目展示脚本。
 
 ## 5. 关键注意事项 / 踩坑备忘
 

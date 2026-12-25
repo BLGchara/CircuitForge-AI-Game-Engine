@@ -23,15 +23,23 @@
 | `chara/scripts/beam.gd` | 激光光路逐段求交、遮挡截断、穿透、分叉与持续索敌 |
 | `chara/scripts/fusion.gd` | 红蓝光幕反弹、三触发模式 × 四作用域判定与紫弹融合 |
 | `chara/scripts/instruments.gd` | 靶场、改装预览与工作台共用的示波器网格、靶机与光束渲染 |
-| `chara/scripts/panel.gd` | 弹道板与整枪改装 UI、命中检测、无靶出膛预览 |
-| `chara/tests/smoke.gd` | 游戏本体无头回归测试 |
+| `chara/scripts/panel.gd` | 弹道板与整枪改装 UI、命中检测、无靶出膛预览、同款上限与过载合束指示 |
+| `chara/scripts/sandbox_budget.gd` | 性能预算三档（节能/标准/高配）、实时帧耗时监控与动态熔断降级 HUD |
+| `chara/scripts/advisor.gd` | 游戏内波次感知 AI 战术参谋（敌群/Boss 弱点研判、方案推荐与事务快照） |
+| `chara/scripts/roster.gd` | 3 角色、5 难度正负面词条、3 科幻地图主题、3 选 1 奖励与 6 枚试制蓝图 |
+| `chara/scripts/arena.gd` | 5 回合 Roguelite 实战循环、分批跃迁刷怪、多弹幕 Boss 与整备改装界面 |
+| `chara/tests/smoke.gd` | 游戏本体、关卡、合束、事务沙盒与 AI 参谋无头回归测试 |
 | `CircuitForge/forge.py` | 本机 WebSocket 服务、本地规则解析、多轮澄清逻辑、可选 Anthropic API 请求 |
+| `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（7 Tools + 3 Resources） |
+| `CircuitForge/mcp_runner.gd` | 无头 Godot 4.8 沙盒执行器，供 MCP Server 调用实机校验/试射/优化 |
+| `CircuitForge/sandbox.py` | 动态资源隔离、路径穿越防护、动作白名单预检与结构化审计日志 |
 | `CircuitForge/main.gd` | 工作台主入口、表单/JSON 双向同步、防抖校验、试装与单枪撤销 |
 | `CircuitForge/bench.gd` | 场景树外 60 Hz 独立沙盒试射与 10 组组合矩阵报告 |
-| `CircuitForge/viewer.gd` | 逐帧弹道回放、原装/试制对比、基准切换与点击瞄准 |
+| `CircuitForge/viewer.gd` | 裸枪实时交互试射沙盒、试制/裸枪对照、激光开关与模板直选 |
 | `CircuitForge/dialogs.gd` | 多轮澄清弹窗与分类资源库（内置只读 + 本地持久化自建预设） |
-| `CircuitForge/verify.gd` | 工作台模块与回放无头测试 |
-| `CircuitForge/test_forge.py` | Python 桥接服务单元测试 |
+| `CircuitForge/verify.gd` | 工作台模块与预设无头测试 |
+| `CircuitForge/test_forge.py` | Python WebSocket 桥接服务单元测试 |
+| `CircuitForge/test_mcp.py` | MCP 协议握手、实机工具链路与沙盒安全攻防集成测试 |
 
 ## 3. 安全与工程红线
 
@@ -50,6 +58,7 @@ $godot = '..\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe'
 & $godot --headless --path ../chara --script res://tests/smoke.gd
 & $godot --headless --path ../chara --script "$env:FORGE_DIR/verify.gd"
 python test_forge.py -v
+python test_mcp.py -v
 python forge.py --check
 ```
 
