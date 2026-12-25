@@ -29,6 +29,7 @@ var hp: Array
 var field: Rect2
 var obstacles: Array = []
 var branches := 0
+var max_paths := MAX_PATHS
 var segments_used := 0
 var condensed_splits := 0
 var cur_plan: Dictionary
@@ -121,7 +122,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 		if is_dual:
 			pair_seq += 1
 			for side in [-1, 1]:
-				if branches >= MAX_PATHS:
+				if branches >= max_paths:
 					break
 				var start_p: Vector2 = base_origin + base_dir.orthogonal() * (side * dual_spread)
 				if not field.has_point(start_p):
@@ -141,7 +142,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 				}
 				follow(state, stages, 0)
 		else:
-			if branches >= MAX_PATHS:
+			if branches >= max_paths:
 				break
 			var toned := (base_tone != "")
 			branches += 1
@@ -261,7 +262,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			elif op.op == "split":
 				var cnt: int = int(op.count)
 				state.scale *= op.ratio
-				if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= MAX_PATHS:
+				if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= max_paths:
 					# 原地过载合束：免除递归与路径切分，直接浓缩能量并增粗主束
 					condensed_splits += maxi(0, cnt - 1)
 					state.scale = float(state.scale) * float(cnt)
@@ -279,7 +280,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			"重弹": state.scale *= 1.20
 			"分裂", "分裂Ⅱ":
 				state.scale *= (7.0 if stage.chip == "分裂Ⅱ" else 6.0) / 15.0
-				if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= MAX_PATHS:
+				if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= max_paths:
 					condensed_splits += 2
 					state.scale = float(state.scale) * 3.0
 					scale = state.scale
@@ -301,7 +302,7 @@ func fork(state: Dictionary, stages: Array, i: int, angles: Array) -> void:
 	var base_mult: float = state.speed_mult
 	var base_depth: int = state.depth
 	var want_extra: int = ordered.size() - 1
-	var extra_allowed: int = 0 if base_depth >= MAX_SPLIT_DEPTH else mini(want_extra, MAX_PATHS - branches)
+	var extra_allowed: int = 0 if base_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, max_paths - branches))
 	var skipped: int = want_extra - extra_allowed
 	var condense_mult := 1.0
 	if skipped > 0:
@@ -695,7 +696,7 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 		})
 	for sp in spawned:
 		fused_events.append({"p": sp.p, "scale": sp.scale, "reach": sp.reach, "time": sp.t})
-		if branches >= MAX_PATHS:
+		if branches >= max_paths:
 			continue
 		branches += 1
 		next_branch_id += 1

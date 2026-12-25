@@ -684,5 +684,30 @@ func test_campaign() -> void:
 		if m_board.grid.count(fp) > Circuit.MAX_SAME_MODULE:
 			st_ok = false
 	check(st_ok, "一键流派构筑严格遵守同模块最多 3 个上限")
+	# 事务式快照、不变量校验自动回滚与沙盒性能预算熔断验证
+	var tx_board = Circuit.new()
+	var orig_grid: Array = tx_board.grid.duplicate()
+	var bad_tx: Dictionary = tx_board.apply_transaction(func(bd):
+		bd.grid[1] = "分裂"; bd.grid[2] = "分裂"; bd.grid[3] = "分裂"; bd.grid[7] = "分裂"
+	)
+	check(not bad_tx.ok and bad_tx.rolled_back and tx_board.grid == orig_grid, "非法批量写入触发事务自动回滚并还原原电路")
+	var good_tx: Dictionary = tx_board.apply_transaction(func(bd):
+		bd.equip(false, 1, "加速")
+	)
+	check(good_tx.ok and not good_tx.rolled_back, "合法事务通过全部不变量校验")
+	tx_board.restore(good_tx.before)
+	check(tx_board.grid == orig_grid, "事务快照支持一键撤销还原")
+	var Budget = preload("res://scripts/sandbox_budget.gd")
+	var sb = Budget.new()
+	check(sb.effective_max_paths() == 24 and sb.effective_max_shots() == 84, "默认标准档性能预算正确")
+	sb.set_tier(0)
+	check(sb.effective_max_paths() == 14 and sb.effective_max_shots() == 56 and not sb.high_fx_enabled(), "节能档性能预算收紧")
+	sb.set_tier(1)
+	for _k in 16:
+		sb.record_frame(14.5, 60, 20, 4)
+	check(sb.throttled and sb.throttle_trips == 1 and sb.effective_max_paths() < 24, "持续高耗时自动触发动态熔断降级保护 60 FPS")
+	for _k in 45:
+		sb.record_frame(2.0, 10, 4, 0)
+	check(not sb.throttled and sb.effective_max_paths() == 24, "负载回落后自动解除熔断恢复标准预算")
 	p_lab.queue_free()
 	game.queue_free()

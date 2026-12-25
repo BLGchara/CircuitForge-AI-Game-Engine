@@ -17,6 +17,71 @@ func copy_board():
 	result.bonus_watts = bonus_watts
 	return result
 
+# 事务式快照与自动回滚：确保 AI 配装/批量改写满足全部不变量（链路无环、电力合法、同款上限、试制白名单）
+func snapshot() -> Dictionary:
+	return {
+		"model": model,
+		"core": core,
+		"bonus_watts": bonus_watts,
+		"unlimited": unlimited,
+		"gun": gun.duplicate(),
+		"grid": grid.duplicate(),
+		"dirs": dirs.duplicate(),
+		"boosted": boosted.duplicate(true),
+		"design": design.duplicate(true)
+	}
+
+func restore(snap: Dictionary) -> void:
+	if snap.is_empty():
+		return
+	model = int(snap.get("model", model))
+	core = int(snap.get("core", core))
+	bonus_watts = int(snap.get("bonus_watts", bonus_watts))
+	unlimited = bool(snap.get("unlimited", unlimited))
+	gun = snap.get("gun", gun).duplicate()
+	grid = snap.get("grid", grid).duplicate()
+	dirs = snap.get("dirs", dirs).duplicate()
+	boosted = snap.get("boosted", boosted).duplicate(true)
+	design = snap.get("design", design).duplicate(true)
+	reason = ""
+
+func verify_invariants() -> String:
+	if grid.size() != 12 or gun.size() != 12 or grid[0] != "枪械":
+		return "电路槽位结构异常。"
+	if not valid_links():
+		return "电路连线存在回路或重复输入。"
+	if not can_fire():
+		return "功耗 %d / %d W 超出核心供电上限。" % [power(), limit()]
+	if gun.has("速射") and gun.has("慢射"):
+		return "速射与慢射互斥冲突。"
+	for gp in GUN_PARTS:
+		if gun.count(gp) > 1:
+			return "枪械配件「%s」超出同款 1 枚上限。" % gp
+		if available(gp) < 0:
+			return "枪械配件「%s」超出库存。" % gp
+	for fp in FLIGHT_PARTS:
+		if grid.count(fp) > MAX_SAME_MODULE:
+			return "弹道模块「%s」超出同款 %d 枚上限。" % [fp, MAX_SAME_MODULE]
+		if available(fp) < 0:
+			return "弹道模块「%s」超出库存。" % fp
+	if grid.count(CUSTOM) > 1:
+		return "每把枪最多安装 1 枚试制件。"
+	if grid.has(CUSTOM):
+		var perr := Pattern.validate(design)
+		if perr != "":
+			return "试制件未通过白名单校验：" + perr
+	return ""
+
+func apply_transaction(mutator: Callable) -> Dictionary:
+	var before := snapshot()
+	mutator.call(self)
+	var err := verify_invariants()
+	if err != "":
+		restore(before)
+		reason = "沙盒事务回滚：" + err
+		return {"ok": false, "rolled_back": true, "error": err, "before": before}
+	return {"ok": true, "rolled_back": false, "error": "", "before": before}
+
 # 在克隆上试装，成功后调用者才能替换原电路。
 func install(slot: int, data: Dictionary) -> String:
 	var error := Pattern.validate(data)

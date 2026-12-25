@@ -9,6 +9,7 @@ const Fusion = preload("res://scripts/fusion.gd")
 const Pattern = preload("res://scripts/pattern.gd")
 const Display = preload("res://scripts/instruments.gd")
 const Roster = preload("res://scripts/roster.gd")
+const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 const PanelScript = preload("res://scripts/panel.gd")
 
 const FIELD := Rect2(26, 66, 1228, 628)
@@ -96,6 +97,9 @@ var motes: Array = []
 var settings_open := false
 var show_aim_guide := true
 var high_fx := true
+var budget := SandboxBudget.new()
+var show_telemetry := false
+var undo_snapshot := {}
 var guide_enabled := true
 var guide_done := {"combat": false, "intermission": false, "gun": false}
 var combat_guide_t := 0.0
@@ -360,7 +364,21 @@ func switch_weapon(index: int) -> void:
 	reload_left = float(state.reload)
 	reload_duration = float(state.duration)
 	shot_clock = -1.0
+	undo_snapshot = {}
 	tip = "已切换至" + Circuit.GUN_NAMES[index]
+
+func undo_last_build() -> void:
+	if phase != "intermission":
+		return
+	if undo_snapshot.is_empty():
+		tip = "没有可撤销的改装快照。"
+		return
+	stop_beam()
+	board.restore(undo_snapshot)
+	undo_snapshot = {}
+	plan = board.compile_plan()
+	ammo = mini(ammo, plan.capacity)
+	tip = "已按事务快照回滚至上一次配装。"
 
 func modify(action: String) -> void:
 	if phase != "intermission":
@@ -396,11 +414,14 @@ func modify(action: String) -> void:
 					start_wave(wave + 1)
 					return
 				tip = "当前电力过载，无法进入下一回合！"
-			"roll": board.random_build(inside)
+			"roll":
+				undo_snapshot = board.snapshot()
+				board.random_build(inside)
 			"predict":
+				undo_snapshot = board.snapshot()
 				var res: Dictionary = board.predict_best(blueprints)
 				var extra_c := (" · 含试制「%s」" % res.custom) if res.custom != "" else ""
-				tip = "AI 智能预测最优组合%s：理论出力 %.1f，功耗 %d / %d W。" % [extra_c, res.score, res.power, res.limit]
+				tip = "AI 智能预测最优组合%s：理论出力 %.1f，功耗 %d / %d W（Ctrl+Z 撤销）。" % [extra_c, res.score, res.power, res.limit]
 			"core":
 				board.core = (board.core + 1) % board.CORE_NAMES.size()
 				tip = "%s核心  %d W  基础换弹 %.1f 秒" % [board.CORE_NAMES[board.core], board.limit(), board.RELOAD[board.core]]
@@ -443,7 +464,7 @@ func end_button(i: int) -> Rect2:
 	return Rect2(416 + i * 236, 488, 212, 50)
 
 func settings_btn(i: int) -> Rect2:
-	return Rect2(460, 200 + i * 48, 360, 40)
+	return Rect2(460, 184 + i * 44, 360, 36)
 
 func resonance_mods() -> Dictionary:
 	var dmg := 1.0
@@ -488,6 +509,7 @@ func enter_intermission() -> void:
 	phase = "intermission"
 	inside = false
 	editing = true
+	undo_snapshot = {}
 	if is_instance_valid(panel_node):
 		panel_node.visible = true
 	tip = "第 %d 回合整备：可自由改装两把武器，完成后进入第 %d 回合。" % [wave, wave + 1]
@@ -500,11 +522,13 @@ func install_blueprint(bp_index: int) -> void:
 	var target_slot := board.grid.find(Circuit.CUSTOM)
 	if target_slot < 1:
 		target_slot = selected if selected >= 1 else 1
+	var snap := board.snapshot()
 	var err: String = board.install(target_slot, spec)
 	if err == "":
+		undo_snapshot = snap
 		plan = board.compile_plan()
 		ammo = mini(ammo, plan.capacity)
-		tip = "已将试制芯片「%s」装入第 %d 格！" % [spec.name, target_slot]
+		tip = "已将试制芯片「%s」装入第 %d 格！（Ctrl+Z 撤销）" % [spec.name, target_slot]
 	else:
 		tip = "安装失败：" + err
 
@@ -522,23 +546,30 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif settings_btn(2).has_point(mp):
 				show_aim_guide = not show_aim_guide
 			elif settings_btn(3).has_point(mp):
-				high_fx = not high_fx
+				var t: Dictionary = budget.cycle_tier()
+				high_fx = bool(t.high_fx)
+				beam.max_paths = budget.effective_max_paths()
 			elif settings_btn(4).has_point(mp):
+				show_telemetry = not show_telemetry
+			elif settings_btn(5).has_point(mp):
 				guide_enabled = not guide_enabled
 				if guide_enabled:
 					guide_done = {"combat": false, "intermission": false, "gun": false}
 					combat_guide_t = 0.0
-			elif settings_btn(5).has_point(mp):
-				settings_open = false
-				setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
 			elif settings_btn(6).has_point(mp):
 				settings_open = false
-				return_to_setup.emit()
+				setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
 			elif settings_btn(7).has_point(mp):
+				settings_open = false
+				return_to_setup.emit()
+			elif settings_btn(8).has_point(mp):
 				settings_open = false
 				return_to_title.emit()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F3:
+			show_telemetry = not show_telemetry
+			return
 		if phase == "combat":
 			match event.keycode:
 				KEY_1: switch_weapon(0)
@@ -577,6 +608,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_R: modify("rotate")
 				KEY_C: modify("core")
 				KEY_G: modify("predict")
+				KEY_Z:
+					if Input.is_key_pressed(KEY_CTRL):
+						undo_last_build()
 				KEY_DELETE, KEY_BACKSPACE: modify("remove")
 				KEY_ENTER, KEY_SPACE:
 					if not inside:
@@ -609,10 +643,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				var styles := [["burst", "裂变爆发"], ["prism", "光路追踪"], ["barrage", "高频弹幕"]]
 				for i in 3:
 					if style_button(i).has_point(mp):
+						undo_snapshot = board.snapshot()
 						var res: Dictionary = board.apply_style(styles[i][0])
 						plan = board.compile_plan()
 						ammo = mini(ammo, plan.capacity)
-						tip = "已套用「%s」流派（激活 %d 项回路共振，功耗 %d/%d W），可在右侧继续微调顺序！" % [styles[i][1], res.resonances.size(), res.power, res.limit]
+						tip = "已套用「%s」流派（激活 %d 项回路共振，功耗 %d/%d W，Ctrl+Z 撤销）" % [styles[i][1], res.resonances.size(), res.power, res.limit]
 						return
 				for i in mini(blueprints.size(), 4):
 					if blueprint_button(i).has_point(mp):
@@ -672,6 +707,8 @@ func _physics_process(dt: float) -> void:
 			m.p = Vector2(rng.randf_range(FIELD.position.x, FIELD.end.x), rng.randf_range(FIELD.position.y, FIELD.end.y))
 	if phase != "combat":
 		return
+	var sim_t0 := Time.get_ticks_usec()
+	beam.max_paths = budget.effective_max_paths()
 	run_time += dt
 	wave_timer += dt
 	invuln = maxf(0.0, invuln - dt)
@@ -713,6 +750,9 @@ func _physics_process(dt: float) -> void:
 		ripples[i].life -= dt
 		if ripples[i].life <= 0:
 			ripples.remove_at(i)
+	var sim_ms := (Time.get_ticks_usec() - sim_t0) / 1000.0
+	budget.record_frame(sim_ms, shots.size(), beam.branches if beam_time > 0.0 else 0, beam.condensed_splits)
+	high_fx = budget.high_fx_enabled()
 	# 回合清场判定（全部实体、传送门与待增援敌人都清空才算胜利）
 	if remaining_enemy_count() == 0 and phase == "combat":
 		stop_beam()
@@ -874,7 +914,7 @@ func sustain_beam(dt: float) -> void:
 		start_reload()
 
 func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0, source := -1) -> void:
-	if shots.size() >= CAP:
+	if shots.size() >= budget.effective_max_shots():
 		return
 	shots.append({
 		"p": origin, "v": velocity, "steps": spec.get("steps", []), "index": 0,
@@ -906,7 +946,7 @@ func split_shot(b: Dictionary, angles: Array = [0.0, -0.25, 0.25]) -> void:
 	var velocity: Vector2 = b.v
 	var cur_depth: int = int(b.get("split_depth", 0))
 	var want_extra: int = ordered.size() - 1
-	var allowed: int = 0 if cur_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, CAP - shots.size()))
+	var allowed: int = 0 if cur_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, budget.effective_max_shots() - shots.size()))
 	var skipped: int = want_extra - allowed
 	if skipped > 0:
 		b.damage *= float(ordered.size()) / float(1 + allowed)
@@ -974,9 +1014,9 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2) -> void:
 	if e.hp <= 0.0001:
 		e.hp = 0.0
 		kills += 1
-		if ripples.size() < MAX_RIPPLES:
+		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": e.p, "life": 0.30, "max_life": 0.30, "radius": float(e.radius) * 2.1, "color": Display.GOLD})
-		var spark_n: int = mini(20 if e.kind == "boss" else 10, maxi(0, MAX_SPARKS - sparks.size()))
+		var spark_n: int = mini(20 if e.kind == "boss" else 10, maxi(0, budget.effective_max_sparks() - sparks.size()))
 		for _s in spark_n:
 			sparks.append({"p": hit_pt, "v": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(65, 250), "life": rng.randf_range(0.14, 0.34)})
 		maybe_drop(e)
@@ -1650,18 +1690,20 @@ func draw_guide_bar(c: CanvasItem) -> void:
 
 func draw_settings_overlay(c: CanvasItem) -> void:
 	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.80))
-	var card := Rect2(416, 118, 448, 488)
+	var card := Rect2(416, 108, 448, 498)
 	Display.rounded_box(c, card, Display.PANEL, Color(Display.MINT, 0.65), 14, 1.8, true)
 	Display.brackets(c, card, Display.MINT, 14.0, 2.0)
-	c.draw_string(font, Vector2(card.position.x, 162), "游戏设置  /  已暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 23, Display.MINT)
-	c.draw_line(Vector2(446, 182), Vector2(834, 182), Display.GRID, 1.0)
+	c.draw_string(font, Vector2(card.position.x, 148), "游戏设置  /  已暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 22, Display.MINT)
+	c.draw_line(Vector2(446, 168), Vector2(834, 168), Display.GRID, 1.0)
 	var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	var cur_t: Dictionary = budget.current_tier()
 	var items := [
 		["继续游戏  (Esc)", Display.MINT, true],
 		["显示模式： " + ("全屏" if is_fs else "窗口"), Display.BLUE, false],
 		["瞄准引导线： " + ("开启" if show_aim_guide else "关闭"), Display.BLUE, false],
-		["战场特效： " + ("标准" if high_fx else "精简"), Display.BLUE, false],
-		["新手引导： " + ("开启（重置提示）" if guide_enabled else "已关闭"), Display.CYAN, false],
+		["性能预算： %s (%s)" % [cur_t.name, cur_t.desc], Display.CYAN, false],
+		["沙盒性能遥测 (F3)： " + ("开启" if show_telemetry else "关闭"), Display.CYAN, false],
+		["新手引导： " + ("开启（重置提示）" if guide_enabled else "已关闭"), Display.BLUE, false],
 		["重新开始本局", Display.GOLD, false],
 		["返回角色与难度选择", Display.DIM, false],
 		["返回主标题界面", Display.RED, false]
@@ -1674,7 +1716,7 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		var primary: bool = items[i][2]
 		var bg := col if (primary and hov) else (Color(col, 0.22 if hov else (0.14 if primary else 0.06)))
 		Display.rounded_box(c, r, bg, col if (hov or primary) else Display.BORDER, 8, 1.5 if (hov or primary) else 1.0)
-		c.draw_string(font, Vector2(r.position.x, r.position.y + 26), items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
+		c.draw_string(font, Vector2(r.position.x, r.position.y + 24), items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
 
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
@@ -1723,8 +1765,9 @@ func _draw() -> void:
 	for e in enemies:
 		draw_enemy_unit(e)
 	# 玩家弹丸（高密弹幕自动切换单折线 LOD，保持流畅帧率）
-	var dense_shots := shots.size() > 28
-	var very_dense_shots := shots.size() > 48
+	var lod_cut: int = budget.effective_lod_shots()
+	var dense_shots := shots.size() > lod_cut
+	var very_dense_shots := shots.size() > lod_cut + 20
 	for b in shots:
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue
@@ -1812,6 +1855,8 @@ func _draw() -> void:
 		draw_arc(mouse, 10.0, 0, TAU, 20, Color(char_data.accent, 0.6), 1.2, true)
 		draw_circle(mouse, 2.0, Color.WHITE)
 	draw_combat_hud()
+	if show_telemetry and phase == "combat":
+		budget.draw_hud(self, font, Vector2(FIELD.end.x - 304, FIELD.end.y - 34))
 	if phase == "reward":
 		draw_reward_overlay()
 	elif phase in ["victory", "defeat"]:

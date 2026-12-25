@@ -19,7 +19,11 @@ const TARGETS := [Vector2(548,361), Vector2(606,292), Vector2(664,470)]
 const MAX_HP := 75.0
 const BLAST_RADIUS := 92.0
 const Beam = preload("res://scripts/beam.gd")
+const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 var beam := Beam.new()
+var budget := SandboxBudget.new()
+var show_telemetry := false
+var undo_snapshot := {}
 var beam_time := 0.0
 var fuel_used := 0.0
 var beam_ratio := 0.0
@@ -109,6 +113,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_P: modify("power")
 			KEY_DELETE, KEY_BACKSPACE: modify("remove")
 			KEY_T: reset_lab()
+			KEY_F3: show_telemetry = not show_telemetry
+			KEY_Z:
+				if Input.is_key_pressed(KEY_CTRL):
+					undo_last_build()
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if not event.pressed:
@@ -212,15 +220,18 @@ func modify(action: String) -> void:
 			"pause":
 				inside = false
 				editing = not editing
-			"roll": board.random_build(inside)
+			"roll":
+				undo_snapshot = board.snapshot()
+				board.random_build(inside)
 			"predict":
+				undo_snapshot = board.snapshot()
 				var Roster = preload("res://scripts/roster.gd")
 				var bp_specs := []
 				for bp in Roster.CUSTOM_BLUEPRINTS:
 					bp_specs.append(bp.spec)
 				var res: Dictionary = board.predict_best(bp_specs)
 				var extra_c := (" · 含试制「%s」" % res.custom) if res.custom != "" else ""
-				tip = "AI 智能预测最优组合%s：理论出力 %.1f，功耗 %d / %d W。" % [extra_c, res.score, res.power, res.limit]
+				tip = "AI 智能预测最优组合%s：理论出力 %.1f，功耗 %d / %d W（Ctrl+Z 撤销）。" % [extra_c, res.score, res.power, res.limit]
 			"core":
 				board.core = (board.core+1)%board.CORE_NAMES.size()
 				tip = "%s核心  %d W   基础换弹 %.1f 秒" % [board.CORE_NAMES[board.core],board.limit(),board.RELOAD[board.core]]
@@ -239,6 +250,17 @@ func modify(action: String) -> void:
 	shot_clock = -1
 	if board.reason != "":
 		tip = board.reason
+
+func undo_last_build() -> void:
+	if undo_snapshot.is_empty():
+		tip = "没有可撤销的改装快照。"
+		return
+	stop_beam()
+	board.restore(undo_snapshot)
+	undo_snapshot = {}
+	plan = board.compile_plan()
+	ammo = mini(ammo, plan.capacity)
+	tip = "已按事务快照回滚至上一次配装。"
 
 func reset_lab() -> void:
 	targets = TARGETS.duplicate()
@@ -278,6 +300,8 @@ func patrol_targets() -> void:
 func _physics_process(dt: float) -> void:
 	if editing:
 		return
+	var sim_t0 := Time.get_ticks_usec()
+	beam.max_paths = budget.effective_max_paths()
 	elapsed += dt
 	if shot_clock >= 0:
 		shot_clock += dt
@@ -326,6 +350,9 @@ func _physics_process(dt: float) -> void:
 		popups[i].life -= dt
 		if popups[i].life <= 0:
 			popups.remove_at(i)
+	if not simulation:
+		var sim_ms := (Time.get_ticks_usec() - sim_t0) / 1000.0
+		budget.record_frame(sim_ms, shots.size(), beam.branches if beam_time > 0.0 else 0, beam.condensed_splits + condensed_splits)
 
 func start_reload() -> void:
 	if (ammo < plan.capacity or fuel_used>0) and reload_left<=0:
@@ -457,7 +484,8 @@ func sustain_beam(dt: float) -> void:
 
 # 每发弹共用不可变的步骤快照，各自推进进度。分裂弹只继承剩余步骤。
 func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, source:=-1) -> void:
-	if shots.size() >= CAP:
+	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
+	if shots.size() >= shot_cap:
 		return
 	shots.append({"p":origin,"v":velocity,"steps":spec.get("steps",[]),"index":0,
 		"tone":spec.get("tone",""),"pair":spec.get("pair",0),"rule":spec.get("rule",{}),
@@ -476,7 +504,8 @@ func split_shot(b: Dictionary, angles: Array=[0.0,-0.25,0.25]) -> void:
 	var velocity: Vector2 = b.v
 	var cur_depth: int = int(b.get("split_depth", 0))
 	var want_extra: int = ordered.size() - 1
-	var allowed: int = 0 if cur_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, CAP - shots.size()))
+	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
+	var allowed: int = 0 if cur_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, shot_cap - shots.size()))
 	var skipped: int = want_extra - allowed
 	if skipped > 0:
 		condensed_splits += skipped
@@ -560,10 +589,10 @@ func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bo
 	hits += 1
 	if not simulation:
 		var want_sparks: int = 14 if hp[j]==0 else 5
-		var spark_n: int = mini(want_sparks, maxi(0, MAX_SPARKS - sparks.size()))
+		var spark_n: int = mini(want_sparks, maxi(0, budget.effective_max_sparks() - sparks.size()))
 		for _k in spark_n:
 			sparks.append({"p":point,"v":Vector2.RIGHT.rotated(randf()*TAU)*randf_range(52,225),"life":randf_range(0.12,0.29)})
-		if ripples.size() < MAX_RIPPLES:
+		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p":point,"life":0.22,"max_life":0.22,"radius":38.0 if hp[j]==0 else 22.0,"color":GOLD if hp[j]==0 else MINT})
 		if popups.size() < MAX_POPUPS:
 			popups.append({"p":point+Vector2(randf_range(-10,10),-18),"text":"−%.1f" % damage,"life":0.55,"max_life":0.55,"color":GOLD if damage>=16.0 else Display.TEXT})
@@ -747,10 +776,12 @@ func _draw() -> void:
 		draw_circle(pos,46,Color("162635",0.42))
 		for k in 4:
 			draw_arc(pos,46,k*PI/2.0+0.12,(k+1)*PI/2.0-0.12,14,Color("2F4D64",0.85),1.6,true)
-	# 靶场顶角标识胶囊
+	# 靶场顶角标识胶囊与可选沙盒预算遥测（按 F3 显隐）
 	Display.pill(self,Rect2(64,138,196,26),Color("0B1623",0.88),Color(MINT,0.28))
 	draw_circle(Vector2(78,151),3.2,MINT)
 	label(Vector2(88,156),"LAB 01   /   巡逻靶机",13,DIM)
+	if show_telemetry:
+		budget.draw_hud(self, font, Vector2(FIELD.end.x - 310, 138))
 	for k in 5:
 		draw_line(Vector2(366,225+k*65),Vector2(366,251+k*65),Color("2C4558",0.85),2.0)
 
@@ -798,8 +829,9 @@ func _draw() -> void:
 		draw_target(i)
 
 	# 实体弹与拖尾（同屏高密弹幕自动切换单折线 LOD，防止 draw call 暴涨掉帧）
-	var dense_shots := shots.size() > 28
-	var very_dense_shots := shots.size() > 48
+	var lod_cut: int = budget.effective_lod_shots()
+	var dense_shots := shots.size() > lod_cut
+	var very_dense_shots := shots.size() > lod_cut + 20
 	for b in shots:
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue
