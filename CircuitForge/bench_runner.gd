@@ -51,14 +51,14 @@ func _init() -> void:
 	var results := []
 
 	# 1. Baseline single laser + seek
-	var b0 := Circuit.new(1); b0.unlimited = true
-	b0.gun.fill(""); b0.gun[9] = "激光"
+	var b0 := Circuit.new(1, 1); b0.unlimited = true
+	b0.gun.fill("")
 	b0.grid.fill(""); b0.grid[0] = "枪械"; b0.grid[1] = "索敌"
 	results.append(measure_beam("laser_single_seek", b0.compile_plan(), targets, hp, obs))
 
 	# 2. Extreme Fan+Row + 3xSplit (no seek)
-	var b1 := Circuit.new(1); b1.unlimited = true; b1.owned["分裂"] = 6
-	b1.gun.fill(""); b1.gun[0] = "扇射"; b1.gun[1] = "并排"; b1.gun[9] = "激光"; b1.gun[10] = "穿透"
+	var b1 := Circuit.new(1, 1); b1.unlimited = true; b1.owned["分裂"] = 6
+	b1.gun.fill(""); b1.gun[0] = "扇射"; b1.gun[1] = "并排"; b1.gun[10] = "穿透"
 	b1.grid.fill(""); b1.grid[0] = "枪械"; b1.grid[1] = "分裂"; b1.grid[2] = "分裂"; b1.grid[3] = "分裂"
 	b1.dirs = Circuit.INITIAL.duplicate()
 	results.append(measure_beam("laser_fan_row_3xsplit", b1.compile_plan(), targets, hp, obs))
@@ -74,8 +74,8 @@ func _init() -> void:
 	results.append(measure_beam("laser_extreme_with_fusion", b1.compile_plan(), targets, hp, obs))
 
 	# 5. Energy conservation check (3 rays * 3 splits => 3 * 1.2^3 = 5.184)
-	var bc := Circuit.new(1); bc.unlimited = true; bc.owned["分裂"] = 6
-	bc.gun.fill(""); bc.gun[0] = "扇射"; bc.gun[9] = "激光"
+	var bc := Circuit.new(1, 1); bc.unlimited = true; bc.owned["分裂"] = 6
+	bc.gun.fill(""); bc.gun[0] = "扇射"
 	bc.grid.fill(""); bc.grid[0] = "枪械"; bc.grid[1] = "分裂"; bc.grid[2] = "分裂"; bc.grid[3] = "分裂"
 	bc.dirs = Circuit.INITIAL.duplicate()
 	var cbeam := Beam.new()

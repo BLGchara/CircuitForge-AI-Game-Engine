@@ -154,7 +154,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 			var state := {
 				"p": base_origin, "dir": base_dir, "seen": [],
 				"left": 999 if toned else 1 + int(plan.get("pierce", 0)),
-				"bounces": 4 if toned else 0,
+				"bounces": 4 if toned else int(plan.get("ricochet", 0)),
 				"seek": false, "scale": 1.0, "depth": 0, "hue": 0.0,
 				"tone": base_tone, "star": plan.get("star", false),
 				"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
@@ -249,7 +249,10 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				continue
 			if seg_hit_wall and state.bounces > 0:
 				state.bounces -= 1
-				reflections.append({"p": state.p, "tone": state.tone})
+				if state.tone == "":
+					state.scale = float(state.scale) * 1.15
+					scale = state.scale
+				reflections.append({"p": state.p, "tone": state.tone if state.tone != "" else "cyan"})
 				var axis: int = seg_wall_axis
 				state.dir[axis] *= -1.0
 				state.seek_dir = state.dir

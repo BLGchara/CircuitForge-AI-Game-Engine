@@ -7,11 +7,18 @@ extends Node
 
 const MIX_RATE := 22050
 const POOL_SIZE := 10
+const BGM_TRACKS := [
+	{"id": "starlight", "name": "星海微光", "desc": "74 BPM · 空灵八音盒与温暖星云铺底"},
+	{"id": "rain_neon", "name": "霓虹细雨", "desc": "80 BPM · 轻缓 Lo-Fi 暖电钢琴"},
+	{"id": "prism_waltz", "name": "棱镜圆舞", "desc": "84 BPM · 柔和竖琴分解和弦"},
+	{"id": "lounge", "name": "港湾小憩", "desc": "82 BPM · 惬意安全屋电钢小调"}
+]
 
 static var muted := false
 static var bgm_muted := false
+static var selected_bgm := "starlight"
 static var volume_db := -5.0
-static var bgm_volume_db := -16.5
+static var bgm_volume_db := -17.5
 static var _cache: Dictionary = {}
 static var _bgm_cache: Dictionary = {}
 
@@ -64,10 +71,30 @@ static func ensure_samples() -> void:
 static func ensure_bgm() -> void:
 	if not _bgm_cache.is_empty():
 		return
-	# 三套风格鲜明的无缝循环合成背景音乐（战斗冒险 / 指挥官与主脑 Boss / 轻松愉悦黑市商店）
-	_bgm_cache["combat"] = _synth_bgm_loop(124.0, [73.42, 73.42, 87.31, 65.41], [293.66, 349.23, 440.0, 523.25, 440.0, 349.23, 329.63, 293.66], 0.25, true)
-	_bgm_cache["boss"] = _synth_bgm_loop(138.0, [65.41, 73.42, 77.78, 87.31], [261.63, 311.13, 392.0, 523.25, 466.16, 392.0, 349.23, 311.13], 0.29, true)
-	_bgm_cache["shop"] = _synth_bgm_loop(100.0, [130.81, 110.0, 87.31, 98.0], [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880.0, 783.99], 0.21, false)
+	# 4 首轻柔舒缓的无缝循环纯合成配乐（无刺耳锯齿波与激昂鼓点，主界面与战斗皆温柔流动）
+	_bgm_cache["starlight"] = _synth_gentle_bgm(74.0, [130.81, 110.0, 87.31, 98.0], [523.25, 659.25, 783.99, 987.77, 783.99, 659.25, 587.33, 523.25], 0.22, 0)
+	_bgm_cache["rain_neon"] = _synth_gentle_bgm(80.0, [110.0, 98.0, 87.31, 82.41], [440.0, 523.25, 659.25, 587.33, 523.25, 493.88, 440.0, 392.0], 0.21, 1)
+	_bgm_cache["prism_waltz"] = _synth_gentle_bgm(84.0, [146.83, 130.81, 110.0, 98.0], [587.33, 739.99, 880.0, 739.99, 659.25, 783.99, 880.0, 659.25], 0.21, 2)
+	_bgm_cache["lounge"] = _synth_gentle_bgm(82.0, [130.81, 110.0, 87.31, 98.0], [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880.0, 783.99], 0.20, 1)
+	# 兼容旧曲目名映射：战斗与 Boss 均保持轻缓流动，不再激烈刺耳
+	_bgm_cache["combat"] = _bgm_cache["starlight"]
+	_bgm_cache["boss"] = _bgm_cache["rain_neon"]
+	_bgm_cache["shop"] = _bgm_cache["lounge"]
+
+static func track_label(track_id: String) -> String:
+	for t in BGM_TRACKS:
+		if String(t.id) == track_id:
+			return String(t.name)
+	return "星海微光"
+
+static func next_bgm_track() -> String:
+	var idx := 0
+	for i in BGM_TRACKS.size():
+		if String(BGM_TRACKS[i].id) == selected_bgm:
+			idx = i
+			break
+	selected_bgm = String(BGM_TRACKS[(idx + 1) % BGM_TRACKS.size()].id)
+	return selected_bgm
 
 static func _pack_pcm(samples: PackedFloat32Array) -> AudioStreamWAV:
 	var n := samples.size()
@@ -285,7 +312,8 @@ static func _synth_whoosh(f0: float, f1: float, dur: float, gain: float) -> Audi
 		out[i] = (0.52 * sin(phase) + 0.48 * lp) * env * gain
 	return _pack_pcm(out)
 
-static func _synth_bgm_loop(bpm: float, bass_notes: Array, arp_notes: Array, gain: float, energetic: bool) -> AudioStreamWAV:
+static func _synth_gentle_bgm(bpm: float, bass_notes: Array, melody_notes: Array, gain: float, timbre := 0) -> AudioStreamWAV:
+	# 轻柔空灵无缝循环合成：柔波正弦电钢/八音盒 + 温暖大七度铺底和声，极低打击感，听感安静松弛
 	var step_sec := 60.0 / bpm * 0.5
 	var steps := 16
 	var total_sec := step_sec * steps
@@ -293,43 +321,44 @@ static func _synth_bgm_loop(bpm: float, bass_notes: Array, arp_notes: Array, gai
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var b_phase := 0.0
-	var a_phase := 0.0
-	var p_phase := 0.0
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(bpm * 37.0)
+	var m_phase := 0.0
+	var p1_phase := 0.0
+	var p2_phase := 0.0
 	for i in n:
 		var t := float(i) / float(MIX_RATE)
 		var step_f := t / step_sec
 		var si := mini(steps - 1, int(step_f))
 		var u := step_f - float(si)
 		var bf: float = float(bass_notes[(si / 4) % bass_notes.size()])
-		var af: float = float(arp_notes[si % arp_notes.size()])
+		var mf: float = float(melody_notes[si % melody_notes.size()])
 		b_phase += TAU * bf / MIX_RATE
-		a_phase += TAU * af / MIX_RATE
-		p_phase += TAU * (bf * 2.0) / MIX_RATE
-		var kick := 0.0
-		var hat := 0.0
-		if energetic:
-			if si % 2 == 0:
-				var k_env := pow(maxf(0.0, 1.0 - u * 2.8), 3.0)
-				kick = sin(TAU * lerpf(122.0, 42.0, minf(1.0, u * 3.0)) * u * step_sec) * k_env * 0.42
+		m_phase += TAU * mf / MIX_RATE
+		# 温暖三度 + 五度柔和氛围铺底（无尖锐泛音）
+		p1_phase += TAU * (bf * 2.0) / MIX_RATE
+		p2_phase += TAU * (bf * 3.0) / MIX_RATE
+		var breath := 0.78 + 0.22 * sin(TAU * t / maxf(1.0, total_sec) * 2.0)
+		var bass_env := pow(1.0 - u, 1.35) * minf(1.0, u * 16.0)
+		var bass := (0.85 * sin(b_phase) + 0.15 * sin(b_phase * 2.0)) * bass_env * 0.30
+		var note_on := (si % 2 == 0) if timbre == 0 else true
+		var mel := 0.0
+		if note_on:
+			var mel_env := pow(1.0 - u, 1.9 if timbre == 0 else 2.2) * minf(1.0, u * 26.0)
+			if timbre == 0:
+				# 星海微光：通透柔润八音盒
+				mel = (0.76 * sin(m_phase) + 0.20 * sin(m_phase * 2.0) + 0.04 * sin(m_phase * 3.0)) * mel_env * 0.34
+			elif timbre == 1:
+				# 霓虹细雨 / 港湾小憩：暖音 Rhodes 电钢
+				mel = (0.82 * sin(m_phase) + 0.14 * sin(m_phase * 2.0) * (1.0 - u)) * mel_env * 0.32
 			else:
-				hat = rng.randf_range(-1.0, 1.0) * pow(maxf(0.0, 1.0 - u * 5.0), 3.0) * 0.09
-		else:
-			# 商店轻快弹性贝斯 + 柔和沙锤节拍
-			if si % 4 == 0:
-				kick = sin(TAU * 85.0 * u * step_sec) * pow(maxf(0.0, 1.0 - u * 3.2), 2.5) * 0.22
-		var bass_env := pow(1.0 - u, 0.9 if energetic else 1.3) * minf(1.0, u * 32.0)
-		var bass := (0.74 * sin(b_phase) + 0.26 * sin(b_phase * 2.0)) * bass_env * (0.44 if energetic else 0.36)
-		var arp_env := pow(1.0 - u, 1.8 if energetic else 2.2) * minf(1.0, u * 45.0)
-		var arp := (0.68 * sin(a_phase) + 0.24 * sin(a_phase * 2.0) + 0.08 * sin(a_phase * 3.0)) * arp_env * 0.34
-		var pad := sin(p_phase) * (0.11 if energetic else 0.16)
+				# 棱镜圆舞：轻盈竖琴拨弦
+				mel = (0.72 * sin(m_phase) + 0.22 * sin(m_phase * 2.0) + 0.06 * sin(m_phase * 4.0) * pow(1.0 - u, 2.0)) * mel_env * 0.31
+		var pad := (0.62 * sin(p1_phase) + 0.38 * sin(p2_phase)) * 0.20 * breath
 		var seam := 1.0
-		if i < 64:
-			seam = float(i) / 64.0
-		elif i > n - 64:
-			seam = float(n - i) / 64.0
-		out[i] = clampf((kick + hat + bass + arp + pad) * gain * seam, -1.0, 1.0)
+		if i < 96:
+			seam = float(i) / 96.0
+		elif i > n - 96:
+			seam = float(n - i) / 96.0
+		out[i] = clampf((bass + mel + pad) * gain * seam, -1.0, 1.0)
 	var wav := _pack_pcm(out)
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	wav.loop_begin = 0
@@ -345,9 +374,14 @@ func set_bgm(track: String) -> void:
 			bgm_player.stop()
 		return
 	ensure_bgm()
-	if not _bgm_cache.has(track):
-		return
-	var want_stream: AudioStreamWAV = _bgm_cache[track]
+	var resolved := track
+	if track in ["combat", "boss", "title"]:
+		resolved = selected_bgm
+	elif track == "shop":
+		resolved = "lounge"
+	if not _bgm_cache.has(resolved):
+		resolved = "starlight"
+	var want_stream: AudioStreamWAV = _bgm_cache[resolved]
 	if bgm_player.stream != want_stream or not bgm_player.playing:
 		bgm_player.stream = want_stream
 		bgm_player.volume_db = bgm_volume_db

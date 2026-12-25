@@ -9,11 +9,12 @@ const CHARACTERS := [
 		"name": "零式 · 霓虹",
 		"codename": "VANGUARD-01",
 		"role": "均衡突击",
-		"desc": "稳健的全能机师，兼顾机动与生存。开局自带额外「加速」与「速射」模块，适合实体弹与激光双修。",
+		"desc": "稳健的实弹突击机师，兼顾机动与生存。开局自带额外「加速」与「速射」模块，擅长高稳态弹幕压制。",
 		"accent": Color("4FEAC8"),
 		"secondary": Color("65AEFF"),
 		"hair_color": Color("68F2D6"),
 		"default_gun": 0,
+		"laser_exclusive": false,
 		"max_hp": 120.0,
 		"move_speed": 265.0,
 		"bonus_watts": 1,
@@ -30,18 +31,19 @@ const CHARACTERS := [
 		"id": "prism",
 		"name": "星织 · 棱镜",
 		"codename": "PRISM-07",
-		"role": "光学特化",
-		"desc": "专注高能光路构筑的战术观测员。核心供电上限 +2 W，默认主手为「星弧」激光枪。",
+		"role": "专属光束",
+		"desc": "唯一掌握「专属光学激光」的战术观测员（激光已设为角色专属）。核心供电 +2W，自带「偏折」「加速」。",
 		"accent": Color("B38CFF"),
 		"secondary": Color("5DEAFF"),
 		"hair_color": Color("CBA8FF"),
 		"default_gun": 1,
+		"laser_exclusive": true,
 		"max_hp": 105.0,
 		"move_speed": 255.0,
 		"bonus_watts": 2,
 		"reload_mult": 0.95,
 		"damage_mult": 0.96,
-		"starter_parts": ["偏折", "穿透"],
+		"starter_parts": ["偏折", "加速"],
 		"skill_name": "全息折光塔",
 		"skill_cd": 10.0,
 		"skill_desc": "部署 6.5s 折光棱镜塔，自动锁敌射束并强化穿过弹丸",
@@ -53,17 +55,18 @@ const CHARACTERS := [
 		"name": "绯刃 · 过载",
 		"codename": "STRIKER-09",
 		"role": "高机动爆发",
-		"desc": "极限输出型突击手。移速与换弹大幅加快、伤害 +12%，开局自带「爆炸」「速射」，依赖走位与掩体。",
+		"desc": "极限输出型实弹突击手。移速与换弹大幅加快、伤害 +15%，开局自带「重弹」「速射」，依赖走位与掩体。",
 		"accent": Color("FF7184"),
 		"secondary": Color("FFC262"),
 		"hair_color": Color("FF8B9A"),
 		"default_gun": 0,
+		"laser_exclusive": false,
 		"max_hp": 96.0,
 		"move_speed": 305.0,
 		"bonus_watts": 1,
 		"reload_mult": 0.82,
 		"damage_mult": 1.15,
-		"starter_parts": ["爆炸", "速射"],
+		"starter_parts": ["重弹", "速射"],
 		"skill_name": "绯红闪刃",
 		"skill_cd": 7.0,
 		"skill_desc": "无敌长距穿透斩击重创路径敌机，落点爆散绯红火花",
@@ -240,15 +243,20 @@ static func theme_for_wave(wave: int) -> Dictionary:
 	return MAP_THEMES[0]
 
 static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false) -> Array:
+	var CircuitRef = preload("res://scripts/circuit.gd")
+	var max_tier: int = 2 if wave <= 2 else 3
 	var pool := []
-	# 1. 弹道芯片组合包（优先发尚未囤满 3 枚的模块，避免浪费掉落）
-	var all_flight := ["分裂","加速","索敌","爆炸","命散","重弹","偏折","延时","减速"]
+	# 1. 弹道芯片组合包（按波次渐进开放 T1→T2→T3，优先发已解锁且未囤满 3 枚的模块）
 	var flight_picks := []
-	for p in all_flight:
-		if int(board.owned.get(p, 0)) < 3:
+	for p in CircuitRef.FLIGHT_PARTS:
+		if int(CircuitRef.MODULE_TIER.get(p, 1)) <= max_tier and board.is_unlocked(p) and int(board.owned.get(p, 0)) < 3:
 			flight_picks.append(p)
 	if flight_picks.is_empty():
-		flight_picks = all_flight
+		for p in CircuitRef.FLIGHT_PARTS:
+			if board.is_unlocked(p):
+				flight_picks.append(p)
+	if flight_picks.is_empty():
+		flight_picks = CircuitRef.STARTER_UNLOCKED.slice(0, 4)
 	var f1: String = flight_picks[rng.randi() % flight_picks.size()]
 	var f2: String = flight_picks[rng.randi() % flight_picks.size()]
 	if flight_picks.size() > 1 and f2 == f1:
@@ -262,14 +270,17 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		"desc": "将两枚弹道芯片加入仓库，可在整备阶段自由装入两把武器（同款每枪限 3 枚）。",
 		"parts": [f1, f2]
 	})
-	# 2. 枪械组件 + 修复（优先发尚未持有的枪械配件）
-	var all_gun := ["穿透","高速","速射","慢射","扩容","快换","扇射","并排","收束","尾弹","首击"]
+	# 2. 枪械组件 + 修复（按波次渐进，绝不掉落已移除的激光模块）
 	var gun_picks := []
-	for p in all_gun:
-		if int(board.owned.get(p, 0)) < 1:
+	for p in CircuitRef.GUN_PARTS:
+		if int(CircuitRef.MODULE_TIER.get(p, 1)) <= max_tier and board.is_unlocked(p) and int(board.owned.get(p, 0)) < 1:
 			gun_picks.append(p)
 	if gun_picks.is_empty():
-		gun_picks = all_gun
+		for p in CircuitRef.GUN_PARTS:
+			if board.is_unlocked(p):
+				gun_picks.append(p)
+	if gun_picks.is_empty():
+		gun_picks = ["扩容", "快换", "速射", "高速"]
 	var g1: String = gun_picks[rng.randi() % gun_picks.size()]
 	pool.append({
 		"kind": "gun_and_heal",

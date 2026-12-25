@@ -8,12 +8,10 @@ const TARGETS := [Vector2(447,361),Vector2(476,284),Vector2(476,438)]
 
 # 0 沿用当前电路。其它项只保留对应机型的基础参数，清空内外层组件。
 static func baseline(model:int, laser:bool):
-	var board := Circuit.new(model)
+	var board := Circuit.new(model, 1 if laser else 0)
 	board.gun.fill("")
 	board.grid.fill("")
 	board.grid[0] = "枪械"
-	if laser:
-		board.gun[9] = "激光"
 	return board
 
 # 保留每一帧的渲染数据。不能引用会被后续帧改写的弹丸和轨迹数组。

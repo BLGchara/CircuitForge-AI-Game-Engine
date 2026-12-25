@@ -21,6 +21,7 @@ const BLAST_RADIUS := 92.0
 const Beam = preload("res://scripts/beam.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 const Roster = preload("res://scripts/roster.gd")
+const Profile = preload("res://scripts/profile.gd")
 const Sfx = preload("res://scripts/sfx.gd")
 const ForgeModal = preload("res://scripts/forge_modal.gd")
 var beam := Beam.new()
@@ -98,6 +99,12 @@ func _ready() -> void:
 		sfx = Sfx.new()
 		add_child(sfx)
 		nl_modal = ForgeModal.new(self)
+		if DisplayServer.get_name() != "headless":
+			var pdata := Profile.load_profile()
+			var unl: Array = pdata.get("unlocked_modules", Circuit.all_modules())
+			board.set_unlocked_list(unl)
+			Sfx.selected_bgm = String(pdata.get("bgm_track", "starlight"))
+			sfx.set_bgm("title")
 		add_child(nl_modal)
 	plan = board.compile_plan()
 
@@ -211,6 +218,7 @@ func switch_weapon(index: int) -> void:
 	if not stored.has(index):
 		var other := Circuit.new(index)
 		other.owned = board.owned
+		other.unlocked_set = board.unlocked_set.duplicate()
 		stored[index] = {"board":other,"ammo":other.compile_plan().capacity,"fuel":0.0,
 			"cool":0.0,"reload":0.0,"duration":0.0}
 	var state: Dictionary = stored[index]
@@ -265,6 +273,9 @@ func modify(action: String) -> void:
 				undo_snapshot = board.snapshot()
 				board.random_build(inside)
 			"predict":
+				if not is_predict_unlocked():
+					tip = "解锁满 14 枚模块后自动开启智能预测（或在主界面输入作弊码 chara 瞬间全解锁）！"
+					return
 				undo_snapshot = board.snapshot()
 				var Roster = preload("res://scripts/roster.gd")
 				var bp_specs := []
@@ -291,6 +302,16 @@ func modify(action: String) -> void:
 	shot_clock = -1
 	if board.reason != "":
 		tip = board.reason
+
+func is_predict_unlocked() -> bool:
+	if simulation or DisplayServer.get_name() == "headless":
+		return true
+	return Profile.is_predict_unlocked(Profile.load_profile())
+
+func unlocked_module_count() -> int:
+	if simulation or DisplayServer.get_name() == "headless":
+		return Circuit.all_modules().size()
+	return Profile.load_profile().get("unlocked_modules", []).size()
 
 func undo_last_build() -> void:
 	if undo_snapshot.is_empty():
@@ -976,7 +997,7 @@ func _draw() -> void:
 		Display.rounded_box(self,box,Color("133436") if active else Display.PANEL,MINT if active else Display.BORDER,7,1.4 if active else 1.0,active)
 		if active:
 			draw_rect(Rect2(box.position+Vector2(2,5),Vector2(3.5,box.size.y-10)),MINT)
-		label(box.position+Vector2(14,23),"%d  %s · %s" % [index+1,Circuit.GUN_NAMES[index],"重击" if index==0 else "高速"],15,MINT if active else DIM)
+		label(box.position+Vector2(14,23),"%d  %s · %s" % [index+1,Circuit.GUN_NAMES[index],"重击实弹" if index==0 else "星织激光"],15,MINT if active else DIM)
 	var mode := ("实体弹 %d发/次" % plan.cost) if not plan.laser else "激光 %.1fs/匣" % (plan.capacity*Circuit.SECONDS_PER_ROUND/maxf(1.0,float(plan.cost)))
 	var dmg_txt := ("%.1f/s" % plan.dps) if plan.laser else "%d 基伤" % plan.damage
 	Display.pill(self,Rect2(378,78,266,30),Color("0E1824"),Display.GRID)

@@ -311,9 +311,9 @@ func hold_beam(n: int) -> void:
 
 func plain_laser() -> void:
 	fresh()
+	lab.board.innate_laser = true
 	lab.board.grid.fill("")
 	lab.board.grid[0] = "枪械"
-	lab.board.equip(true,9,"激光")
 	lab.modify("play")
 
 func test_beam() -> void:
@@ -344,7 +344,7 @@ func test_beam() -> void:
 	lab.modify("play")
 	hold_beam(72)
 	check(lab.hp[1]<75 and lab.hp[0]==75,"激光只穿透一台")
-	lab.board.equip(true,9,"")
+	lab.board.innate_laser = false
 	lab.modify("play")
 	lab.reset_lab()
 	lab.targets = [Vector2(430,361),Vector2(380,361),Vector2(340,361)]
@@ -465,7 +465,7 @@ func test_beam() -> void:
 	check(lab.ammo==7 and lab.plan.steps[0]=="分裂Ⅱ" and lab.beam.paths.is_empty(),"切枪保留弹药与改装")
 	lab.switch_weapon(1)
 	check(lab.ammo==11 and lab.plan.blast==1,"星弧弹药独立")
-	check(panel.action_at(panel.shelf(7).get_center())=="part:爆炸","爆炸与电力按钮独立")
+	check(panel.action_at(panel.shelf(8).get_center())=="part:爆炸","爆炸与电力按钮独立（12 模块 6×2 货架）")
 
 func test_tracking() -> void:
 	fresh()
@@ -608,12 +608,11 @@ func test_campaign() -> void:
 	arena._physics_process(1.0/60.0)
 	check(arena.phase=="victory","击败第 5 回合 Boss 触发通关结算")
 	# 性能与玩法双控验证：超额分裂自动触发「过载合束」，控上限且能量守恒不亏伤害
-	var c_board = Circuit.new()
+	var c_board = Circuit.new(0, 1)
 	c_board.unlimited = true
 	c_board.owned["分裂"] = 6
 	c_board.gun.fill("")
 	c_board.gun[0] = "扇射"
-	c_board.gun[3] = "激光"
 	c_board.grid.fill("")
 	c_board.grid[0] = "枪械"
 	c_board.grid[1] = "分裂"
@@ -1000,6 +999,57 @@ func test_campaign() -> void:
 	for _ef in 30:
 		dash_arena.advance_enemies(1.0 / 60.0)
 	check(float(dash_arena.enemies[1].p.y) < y_before_escort - 10.0, "棱镜护卫小队 AI 主动移动至高价值狙击手前方卡位护航")
+	# 第 20 波迭代验证（v3.4）：爆炸抖动限流与独立开关 + 激光角色专属化 + 24 模块三阶扩容 + 渐进解锁与智能预测门控 + chara 作弊码 + 4 首轻柔配乐
+	check(not ("激光" in Circuit.GUN_PARTS) and "暴击" in Circuit.GUN_PARTS and Circuit.FLIGHT_PARTS.size() == 12 and Circuit.GUN_PARTS.size() == 12, "激光移出模块池，模块库扩容为 12 弹道 + 12 整枪共 24 枚")
+	# 激光角色专属：零式切 2 号枪仍为实弹，星织开局自带专属激光
+	dash_arena.setup_run(0, 1)
+	check(not dash_arena.plan.laser, "零式·霓虹默认实弹且无激光模块")
+	dash_arena.switch_weapon(1)
+	check(not dash_arena.plan.laser, "零式·霓虹切换第二把枪仍保持实弹（激光仅星织专属）")
+	dash_arena.setup_run(1, 1)
+	check(dash_arena.plan.laser, "星织·棱镜天生具备专属光学激光")
+	# 爆炸抖动限流防叠加 & 独立关闭开关
+	dash_arena.shake_enabled = true
+	dash_arena.blast_shake_enabled = true
+	dash_arena.shake_trauma = 0.0
+	dash_arena.blast_shake_cd = 0.0
+	for _bk in 12:
+		dash_arena.add_blast_shake(0.10)
+	check(dash_arena.shake_trauma <= 0.25 and dash_arena.blast_shake_cd > 0.10, "多弹同时爆炸抖动自动冷却限流并封顶，不剧烈叠加")
+	dash_arena.shake_trauma = 0.0
+	dash_arena.blast_shake_cd = 0.0
+	dash_arena.blast_shake_enabled = false
+	dash_arena.add_blast_shake(0.15)
+	check(is_equal_approx(dash_arena.shake_trauma, 0.0), "独立关闭「爆炸抖动」后爆炸不再触发抖动")
+	# 新模块机制：反弹、穿甲、链雷与新共振
+	var nmod_b := Circuit.new(0, 0)
+	nmod_b.grid.fill(""); nmod_b.grid[0] = "枪械"
+	nmod_b.equip(false, 1, "反弹"); nmod_b.equip(false, 2, "索敌"); nmod_b.equip(false, 3, "链雷")
+	var nmod_p: Dictionary = nmod_b.compile_plan()
+	check(int(nmod_p.ricochet) == 1 and int(nmod_p.chain_lightning) == 1 and nmod_p.resonances.any(func(x): return x.id == "ricochet_hunt"), "新模块反弹+索敌+链雷正确编译并激活「跳弹追猎」共振")
+	# 链雷实战跃迁测试
+	dash_arena.start_wave(2)
+	dash_arena.enemies.clear()
+	var ce1: Dictionary = dash_arena.make_enemy("scout", Vector2(500, 360))
+	var ce2: Dictionary = dash_arena.make_enemy("scout", Vector2(590, 360))
+	var hp2_before: float = float(ce2.hp)
+	dash_arena.enemies.append(ce1); dash_arena.enemies.append(ce2)
+	dash_arena.on_hit(0, Vector2.RIGHT, 20.0, false, 0, false, 1)
+	check(float(dash_arena.enemies[1].hp) < hp2_before - 5.0, "链雷命中自动向 165px 内邻近敌机跃迁造成连锁伤害")
+	# 渐进解锁与智能预测延迟开放 + chara 作弊码一键全解锁（写入独立临时路径避免污染用户存档）
+	var tmp_prof_v34 := "user://test_v34_profile.json"
+	if FileAccess.file_exists(tmp_prof_v34):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof_v34))
+	var fresh_p: Dictionary = Profile.load_profile(tmp_prof_v34)
+	check(fresh_p.unlocked_modules.size() == Circuit.STARTER_UNLOCKED.size() and not Profile.is_predict_unlocked(fresh_p), "新玩家初始开放 9 枚 T1 基础模块且智能预测暂未开放")
+	dash_arena.apply_profile_progression(fresh_p)
+	check(not dash_arena.board.equip(false, 1, "分裂") and not dash_arena.is_predict_unlocked(), "未解锁的 T3 模块与智能预测被正确锁定")
+	var cheated_p: Dictionary = Profile.activate_cheat_chara(tmp_prof_v34)
+	check(cheated_p.unlocked_modules.size() == 24 and Profile.is_predict_unlocked(cheated_p) and bool(cheated_p.tutorial_done) and bool(cheated_p.cheat_unlocked), "作弊码 chara 一键解锁全部 24 枚模块、智能预测、成就与教程")
+	if FileAccess.file_exists(tmp_prof_v34):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof_v34))
+	# 4 首轻柔舒缓配乐曲目校验
+	check(Sfx.BGM_TRACKS.size() == 4 and "starlight" in Sfx.bgm_names() and "rain_neon" in Sfx.bgm_names() and "prism_waltz" in Sfx.bgm_names() and "lounge" in Sfx.bgm_names(), "新增 4 首轻柔舒缓可选配乐曲目")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

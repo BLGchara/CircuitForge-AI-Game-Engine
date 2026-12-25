@@ -37,7 +37,11 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(data["limits"]["max_same_flight_module"], 3)
         self.assertEqual(data["limits"]["max_split_depth"], 2)
         self.assertIn("分裂", data["flight_parts"])
-        self.assertIn("激光", data["gun_parts"])
+        self.assertIn("链雷", data["flight_parts"])
+        self.assertIn("反弹", data["flight_parts"])
+        self.assertIn("穿甲", data["flight_parts"])
+        self.assertIn("暴击", data["gun_parts"])
+        self.assertNotIn("激光", data["gun_parts"])
         self.assertGreaterEqual(len(data["builtin_presets"]), 6)
 
         handoff = mcp_server.read_resource("overload://handoff")

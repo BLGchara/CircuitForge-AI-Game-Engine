@@ -90,17 +90,19 @@ static func build_candidate(base_board: Circuit, g_order: Array, f_order: Array,
 		if cand.install(route[slot_i], custom_spec) == "":
 			slot_i += 1
 	for gp in g_order:
-		if cand.available(gp) > 0 and not cand.gun.has(gp):
+		if cand.is_unlocked(gp) and cand.available(gp) > 0 and not cand.gun.has(gp):
 			var base_s := (Circuit.GUN_PARTS.find(gp) / 3) * 3
 			var empty_s: int = cand.gun.find("", base_s)
 			if empty_s >= base_s and empty_s < base_s + 3:
 				cand.equip(true, empty_s, gp)
 	for fp in f_order:
+		if not cand.is_unlocked(fp):
+			continue
 		while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < Circuit.MAX_SAME_MODULE:
 			if not cand.equip(false, route[slot_i], fp):
 				break
 			slot_i += 1
-	for up_part in ["分裂", "索敌", "加速"]:
+	for up_part in ["分裂", "链雷", "索敌", "反弹", "穿甲", "加速"]:
 		for s_idx in cand.grid.size():
 			if cand.grid[s_idx] == up_part:
 				cand.upgrade(false, s_idx)
@@ -156,14 +158,14 @@ static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp
 			specs.append(bp.duplicate(true))
 
 	var g_templates := [
-		["激光", "穿透", "扇射", "收束", "高速", "速射", "快换", "扩容", "尾弹", "首击"],
-		["扇射", "并排", "收束", "速射", "穿透", "高速", "快换", "扩容", "尾弹", "首击"],
-		["扇射", "慢射", "收束", "穿透", "高速", "首击", "尾弹", "扩容", "快换"]
+		["穿透", "暴击", "扇射", "收束", "高速", "速射", "快换", "扩容", "尾弹", "首击"],
+		["扇射", "并排", "收束", "速射", "暴击", "穿透", "高速", "快换", "扩容", "尾弹", "首击"],
+		["扇射", "慢射", "收束", "暴击", "穿透", "高速", "首击", "尾弹", "扩容", "快换"]
 	]
 	var f_templates := [
-		["分裂", "索敌", "加速", "爆炸", "重弹", "命散", "延时"],
-		["分裂", "爆炸", "命散", "索敌", "加速", "重弹", "延时"],
-		["加速", "爆炸", "重弹", "分裂", "索敌", "命散", "延时"]
+		["分裂", "索敌", "链雷", "反弹", "穿甲", "加速", "爆炸", "重弹", "命散", "延时"],
+		["分裂", "爆炸", "链雷", "命散", "穿甲", "索敌", "加速", "反弹", "重弹", "延时"],
+		["加速", "爆炸", "穿甲", "重弹", "反弹", "分裂", "索敌", "链雷", "命散", "延时"]
 	]
 	for sp in specs:
 		for gt in g_templates:
@@ -190,10 +192,22 @@ static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp
 	elif custom_name != "":
 		strat = "已自动纳入试制「%s」！" % custom_name + strat
 
+	var rationale_parts: Array[String] = ["理论DPS(45%爆发+55%续航)"]
+	if kind == "boss":
+		rationale_parts.append("主脑权重(索敌/穿透/低换弹)")
+	elif kind == "heavy":
+		rationale_parts.append("重盾权重(分裂索敌/穿甲爆炸)")
+	elif kind == "swarm":
+		rationale_parts.append("敌群权重(链雷/命散/范围爆)")
+	if not res_names.is_empty():
+		rationale_parts.append("触发「%s」" % "+".join(res_names.slice(0, 2)))
+	if hp_ratio < 0.45:
+		rationale_parts.append("残甲+10%索敌")
 	return {
 		"wave_title": prof.title,
 		"threat": prof.threat,
 		"strategy": strat,
+		"rationale": "依据：" + " × ".join(rationale_parts),
 		"summary": format_summary(best_board),
 		"current_score": snappedf(cur_score, 0.1),
 		"best_score": snappedf(best_score, 0.1),
@@ -328,8 +342,8 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 				if int(board.owned.get(gp, 0)) >= 1:
 					score = 18.0
 					reason = "已持有该枪械配件，建议优先选购未解锁组件。"
-				elif gp in ["激光", "扇射", "穿透", "速射", "收束"]:
-					score = 81.0 if (not p.laser or gp != "激光") else 32.0
+				elif gp in ["暴击", "扇射", "穿透", "速射", "收束"]:
+					score = 81.0
 					reason = "核心整枪配件「%s」，可显著质变武器输出形态！" % gp
 				else:
 					score = 60.0

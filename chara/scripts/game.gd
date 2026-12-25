@@ -3,6 +3,8 @@ extends Node2D
 const Display = preload("res://scripts/instruments.gd")
 const Roster = preload("res://scripts/roster.gd")
 const Profile = preload("res://scripts/profile.gd")
+const Sfx = preload("res://scripts/sfx.gd")
+const Circuit = preload("res://scripts/circuit.gd")
 const ArenaScript = preload("res://scripts/arena.gd")
 const LabScene = preload("res://scenes/lab.tscn")
 
@@ -14,8 +16,14 @@ var active_mode: Node = null
 var mode_name := "title" # title / setup / campaign / lab
 var quit_prompt := false
 var profile_open := false
+var cheat_open := false
+var cheat_input := ""
+var secret_buffer := ""
+var toast_text := ""
+var toast_timer := 0.0
 var profile_data := {}
 var lab_menu := false
+var title_sfx: Node
 var menu_layer := CanvasLayer.new()
 var menu_draw := Node2D.new()
 var stars: Array = []
@@ -31,6 +39,10 @@ func _ready() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261223
 	profile_data = Profile.load_profile()
+	Sfx.selected_bgm = String(profile_data.get("bgm_track", "starlight"))
+	title_sfx = Sfx.new()
+	add_child(title_sfx)
+	title_sfx.set_bgm("title")
 	for _i in 64:
 		stars.append({
 			"p": Vector2(rng.randf_range(0, 1280), rng.randf_range(0, 720)),
@@ -38,6 +50,24 @@ func _ready() -> void:
 			"r": rng.randf_range(0.9, 2.5),
 			"a": rng.randf_range(0.18, 0.75)
 		})
+
+func show_toast(msg: String, dur := 3.2) -> void:
+	toast_text = msg
+	toast_timer = dur
+
+func activate_cheat_code(code: String) -> bool:
+	if code.strip_edges().to_lower() != Profile.CHEAT_CODE:
+		if is_instance_valid(title_sfx):
+			title_sfx.play("deny")
+		show_toast("口令无效：请输入作弊码 chara 以解锁全部内容。", 2.4)
+		return false
+	profile_data = Profile.activate_cheat_chara()
+	cheat_open = false
+	cheat_input = ""
+	if is_instance_valid(title_sfx):
+		title_sfx.play("victory")
+	show_toast("★ 作弊码「chara」已生效！全部 24 模块、8 蓝图、智能预测与成就已解锁！", 4.2)
+	return true
 
 func title_btn(i: int) -> Rect2:
 	return Rect2(94, 412 + i * 68, 286, 52)
@@ -50,6 +80,15 @@ func profile_badge_btn() -> Rect2:
 
 func tutorial_badge_btn() -> Rect2:
 	return Rect2(884, 38, 142, 38)
+
+func bgm_badge_btn() -> Rect2:
+	return Rect2(642, 38, 230, 38)
+
+func cheat_badge_btn() -> Rect2:
+	return Rect2(526, 38, 104, 38)
+
+func cheat_dialog_btn(i: int) -> Rect2:
+	return Rect2(452 + i * 198, 416, 178, 42)
 
 func profile_close_btn() -> Rect2:
 	return Rect2(546, 566, 188, 40)
@@ -73,6 +112,8 @@ func lab_btn() -> Rect2:
 	return Rect2(1072, 578, 152, 56)
 
 func launch_campaign() -> void:
+	if is_instance_valid(title_sfx):
+		title_sfx.set_bgm("")
 	clear_active()
 	var arena := Node2D.new()
 	arena.set_script(ArenaScript)
@@ -84,6 +125,8 @@ func launch_campaign() -> void:
 	mode_name = "campaign"
 
 func launch_tutorial() -> void:
+	if is_instance_valid(title_sfx):
+		title_sfx.set_bgm("")
 	clear_active()
 	var arena := Node2D.new()
 	arena.set_script(ArenaScript)
@@ -106,6 +149,8 @@ func enter_play_flow() -> void:
 		show_setup()
 
 func launch_lab() -> void:
+	if is_instance_valid(title_sfx):
+		title_sfx.set_bgm("")
 	clear_active()
 	var lab = LabScene.instantiate()
 	add_child(lab)
@@ -122,15 +167,22 @@ func show_title() -> void:
 	clear_active()
 	quit_prompt = false
 	profile_open = false
+	cheat_open = false
 	profile_data = Profile.load_profile()
 	lab_menu = false
 	mode_name = "title"
+	if is_instance_valid(title_sfx):
+		title_sfx.set_bgm("title")
 
 func show_setup() -> void:
 	clear_active()
 	quit_prompt = false
+	cheat_open = false
+	profile_data = Profile.load_profile()
 	lab_menu = false
 	mode_name = "setup"
+	if is_instance_valid(title_sfx):
+		title_sfx.set_bgm("title")
 
 func _input(event: InputEvent) -> void:
 	if mode_name == "lab" and is_instance_valid(active_mode):
@@ -167,6 +219,24 @@ func _unhandled_input(event: InputEvent) -> void:
 	if mode_name == "lab":
 		return
 	if mode_name == "title":
+		if cheat_open:
+			if event is InputEventKey and event.pressed and not event.echo:
+				if event.keycode == KEY_ESCAPE:
+					cheat_open = false
+				elif event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+					activate_cheat_code(cheat_input)
+				elif event.keycode == KEY_BACKSPACE:
+					if cheat_input.length() > 0:
+						cheat_input = cheat_input.substr(0, cheat_input.length() - 1)
+				elif event.unicode >= 32 and event.unicode < 127 and cheat_input.length() < 16:
+					cheat_input += char(event.unicode)
+			elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				var mp_c := get_global_mouse_position()
+				if cheat_dialog_btn(0).has_point(mp_c):
+					cheat_open = false
+				elif cheat_dialog_btn(1).has_point(mp_c):
+					activate_cheat_code(cheat_input)
+			return
 		if profile_open:
 			if (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE) or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and profile_close_btn().has_point(get_global_mouse_position())):
 				profile_open = false
@@ -185,13 +255,36 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_tree().quit()
 			return
 		if event is InputEventKey and event.pressed and not event.echo:
+			if event.unicode >= 65 and event.unicode <= 122:
+				secret_buffer = (secret_buffer + char(event.unicode).to_lower()).right(8)
+				if secret_buffer.ends_with(Profile.CHEAT_CODE):
+					secret_buffer = ""
+					activate_cheat_code(Profile.CHEAT_CODE)
+					return
 			if event.keycode in [KEY_ENTER, KEY_SPACE]:
 				enter_play_flow()
 			elif event.keycode == KEY_ESCAPE:
 				quit_prompt = true
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var mp := get_global_mouse_position()
-			if profile_badge_btn().has_point(mp):
+			if cheat_badge_btn().has_point(mp):
+				cheat_open = true
+				cheat_input = ""
+			elif bgm_badge_btn().has_point(mp):
+				if Sfx.bgm_muted:
+					Sfx.bgm_muted = false
+					Sfx.selected_bgm = String(Sfx.BGM_TRACKS[0].id)
+				else:
+					if Sfx.selected_bgm == String(Sfx.BGM_TRACKS[-1].id):
+						Sfx.bgm_muted = true
+					else:
+						Sfx.next_bgm_track()
+				Profile.set_bgm_track(Sfx.selected_bgm)
+				if is_instance_valid(title_sfx):
+					title_sfx.set_bgm("title")
+					title_sfx.play("ui")
+				show_toast("♪ 轻柔配乐已切换为「%s」（主界面与战斗均保持轻缓舒缓）" % ("静音" if Sfx.bgm_muted else Sfx.track_label(Sfx.selected_bgm)), 2.4)
+			elif profile_badge_btn().has_point(mp):
 				profile_data = Profile.load_profile()
 				profile_open = true
 			elif tutorial_badge_btn().has_point(mp):
@@ -206,6 +299,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if mode_name != "setup":
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.unicode >= 65 and event.unicode <= 122:
+			secret_buffer = (secret_buffer + char(event.unicode).to_lower()).right(8)
+			if secret_buffer.ends_with(Profile.CHEAT_CODE):
+				secret_buffer = ""
+				activate_cheat_code(Profile.CHEAT_CODE)
+				return
 		match event.keycode:
 			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
 				selected_diff = event.keycode - KEY_0
@@ -237,6 +336,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	elapsed += dt
+	toast_timer = maxf(0.0, toast_timer - dt)
 	for s in stars:
 		s.p.x -= float(s.s) * dt
 		s.p.y += float(s.s) * 0.22 * dt
@@ -338,8 +438,22 @@ func draw_title_screen() -> void:
 		txt(Vector2(r.position.x + 22, r.position.y + 24), labels[i][0], 19, Display.TEXT if (hov or primary) else Color("C8D8E8"))
 		txt(Vector2(r.position.x + 22, r.position.y + 43), labels[i][1], 12, accent if hov else Display.DIM)
 
-	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 调出退出确认   ·   开发者可从 Forge.cmd 启动 Circuit Forge 工作台", 13, Color("667B91"))
-	# 右上角战绩与成就 + 新手引导关快捷胶囊
+	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 退出   ·   右上角可选轻柔配乐   ·   直接键入或点「🔑 作弊码」输入 chara 解锁全部", 13, Color("667B91"))
+	# 顶部功能胶囊：作弊码入口 + 轻柔背景音乐选择器 + 新手引导关 + 战绩与成就
+	var cb_top := cheat_badge_btn()
+	var cthov := cb_top.has_point(mp)
+	var cheat_on := bool(profile_data.get("cheat_unlocked", false))
+	var ccol := Display.MINT if cheat_on else Display.IRIS
+	Display.rounded_box(self, cb_top, Color(ccol, 0.22 if cthov else 0.10), Color(ccol, 0.80 if cthov else 0.45), 9, 1.3)
+	txt(Vector2(cb_top.position.x, cb_top.position.y + 25), "🔑 全解锁 ✓" if cheat_on else "🔑 作弊码", 12, ccol, cb_top.size.x)
+
+	var bgb := bgm_badge_btn()
+	var bghov := bgb.has_point(mp)
+	var bgcol := Display.DIM if Sfx.bgm_muted else Display.MINT
+	Display.rounded_box(self, bgb, Color(bgcol, 0.20 if bghov else 0.10), Color(bgcol, 0.80 if bghov else 0.45), 9, 1.3)
+	var bg_name := "♪ 轻柔配乐：静音" if Sfx.bgm_muted else ("♪ 轻柔配乐：%s ▸" % Sfx.track_label(Sfx.selected_bgm))
+	txt(Vector2(bgb.position.x, bgb.position.y + 25), bg_name, 12, bgcol, bgb.size.x)
+
 	var tb := tutorial_badge_btn()
 	var thov := tb.has_point(mp)
 	Display.rounded_box(self, tb, Color(Display.CYAN, 0.22 if thov else 0.10), Color(Display.CYAN, 0.80 if thov else 0.45), 9, 1.3)
@@ -349,15 +463,40 @@ func draw_title_screen() -> void:
 	var achs_n: int = profile_data.get("achievements", []).size()
 	Display.rounded_box(self, pb, Color(Display.GOLD, 0.20 if phov else 0.10), Color(Display.GOLD, 0.78 if phov else 0.45), 9, 1.3)
 	txt(Vector2(pb.position.x, pb.position.y + 25), "🏆 战绩与成就  %d / %d" % [achs_n, Profile.ACHIEVEMENTS.size()], 13, Display.GOLD, pb.size.x)
+	if toast_timer > 0.0:
+		var tw := clampf(font.get_string_size(toast_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 44.0, 300.0, 740.0)
+		var tr := Rect2(640.0 - tw * 0.5, 92.0, tw, 34.0)
+		Display.pill(self, tr, Color("0A1B2A", 0.95), Color(Display.GOLD, 0.82))
+		txt(Vector2(tr.position.x, tr.position.y + 22), toast_text, 13, Display.GOLD, tr.size.x)
+	if cheat_open:
+		draw_rect(Rect2(0, 0, 1280, 720), Color("04070F", 0.82))
+		var cdlg := Rect2(416, 224, 448, 260)
+		Display.rounded_box(self, cdlg, Display.PANEL, Color(Display.IRIS, 0.78), 14, 1.8, true)
+		Display.brackets(self, cdlg, Display.IRIS, 14.0, 2.0)
+		txt(Vector2(cdlg.position.x, 272), "🔑 输入开发口令 / 作弊码", 22, Display.IRIS, cdlg.size.x)
+		txt(Vector2(cdlg.position.x, 304), "输入 chara 并回车，立即解锁全部 24 模块、蓝图与智能预测", 13, Display.DIM, cdlg.size.x)
+		var ibox := Rect2(462, 330, 356, 46)
+		Display.rounded_box(self, ibox, Display.FIELD, Display.MINT, 8, 1.5)
+		var caret := "_" if int(elapsed * 2.5) % 2 == 0 else ""
+		txt(Vector2(ibox.position.x + 16, ibox.position.y + 30), (cheat_input + caret) if cheat_input != "" else ("请直接键盘输入 chara" + caret), 16, Display.TEXT if cheat_input != "" else Display.DIM)
+		var c_lbls := [["取消  (Esc)", Display.DIM, false], ["确认激活  (Enter)", Display.MINT, true]]
+		for ci in 2:
+			var r_c := cheat_dialog_btn(ci)
+			var h_c := r_c.has_point(mp)
+			var cc: Color = c_lbls[ci][1]
+			var pr_c: bool = c_lbls[ci][2]
+			Display.rounded_box(self, r_c, cc if (pr_c and h_c) else Color(cc, 0.22 if h_c else 0.10), cc, 8, 1.4)
+			txt(Vector2(r_c.position.x, r_c.position.y + 27), c_lbls[ci][0], 14, Display.BASE if (pr_c and h_c) else (cc if h_c else Display.TEXT), r_c.size.x)
 	if profile_open:
 		draw_rect(Rect2(0, 0, 1280, 720), Color("04070F", 0.84))
 		var pcard := Rect2(226, 68, 828, 578)
 		Display.rounded_box(self, pcard, Display.PANEL, Color(Display.GOLD, 0.72), 14, 1.8, true)
 		Display.brackets(self, pcard, Display.GOLD, 16.0, 2.0)
 		txt(Vector2(pcard.position.x, 108), "指挥官生涯战绩  &  战术成就", 23, Display.GOLD, pcard.size.x)
+		var unl_n: int = profile_data.get("unlocked_modules", []).size()
 		var kpis := [
 			["行动 / 通关", "%d / %d" % [int(profile_data.get("runs", 0)), int(profile_data.get("victories", 0))]],
-			["最高波次", "Wave %d" % int(profile_data.get("best_wave", 0))],
+			["模块图鉴解锁", "%d / %d%s" % [unl_n, Circuit.all_modules().size(), " ✓" if Profile.is_predict_unlocked(profile_data) else ""]],
 			["最高实战 DPS", "%.1f /s" % float(profile_data.get("best_dps", 0.0))],
 			["击破 / 最佳评级", "%d · %s" % [int(profile_data.get("total_kills", 0)), String(profile_data.get("best_grade", "-")) if String(profile_data.get("best_grade", "")) != "" else "-"]]
 		]
@@ -446,7 +585,7 @@ func draw_setup_screen() -> void:
 		txt(Vector2(stage.position.x + 8, stage.position.y + 24), ch.role, 12, col, 76)
 		txt(Vector2(r.position.x + 16, r.position.y + 166), ch.name, 19, Display.TEXT)
 		txt(Vector2(r.position.x + 16, r.position.y + 192), "护甲 %d  ·  移速 %d" % [roundi(ch.max_hp), roundi(ch.move_speed)], 13, col)
-		txt(Vector2(r.position.x + 16, r.position.y + 214), "供电 +%dW  ·  主手 %s" % [int(ch.bonus_watts), "星弧激光" if int(ch.default_gun) == 1 else "折线实弹"], 13, Display.DIM)
+		txt(Vector2(r.position.x + 16, r.position.y + 214), "供电 +%dW  ·  %s" % [int(ch.bonus_watts), "专属星弧激光" if bool(ch.get("laser_exclusive", false)) else "专精实弹双枪"], 13, Display.CYAN if bool(ch.get("laser_exclusive", false)) else Display.DIM)
 		txt(Vector2(r.position.x + 16, r.position.y + 236), "赠品：" + "/".join(ch.starter_parts) + " · E技:" + String(ch.skill_name), 11, Display.GOLD)
 		if sel:
 			Display.pill(self, Rect2(r.end.x - 68, r.end.y - 30, 56, 20), Color(col, 0.22), col)

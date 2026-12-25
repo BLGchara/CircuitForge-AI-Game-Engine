@@ -2,8 +2,21 @@ extends RefCounted
 
 # 局外持久战绩与战术成就档案（纯本地 user:// JSON，零外部依赖）
 
+const Circuit = preload("res://scripts/circuit.gd")
+
 const DEFAULT_PATH := "user://overload_profile.json"
 const GRADE_ORDER := {"B": 1, "A": 2, "S": 3, "S+": 4}
+const PREDICT_UNLOCK_COUNT := 14
+const CHEAT_CODE := "chara"
+
+# 渐进式模块库波次解锁表（逐步升级强度，避免开局一次性全开；输入作弊码 chara 可瞬间全解）
+const WAVE_UNLOCK_GROUPS := {
+	1: ["索敌", "反弹", "扇射"],
+	2: ["穿甲", "穿透", "减速", "并排"],
+	3: ["爆炸", "分裂", "尾弹"],
+	4: ["命散", "链雷", "慢射"],
+	5: ["暴击", "首击"]
+}
 
 const ACHIEVEMENTS := [
 	{"id": "first_boss", "name": "初破主脑", "desc": "通关第 5 回合，摧毁主脑核心"},
@@ -43,6 +56,11 @@ static func empty_data() -> Dictionary:
 		"best_grade": "",
 		"forged_count": 0,
 		"tutorial_done": false,
+		"cheat_unlocked": false,
+		"bgm_track": "starlight",
+		"shake_enabled": true,
+		"blast_shake_enabled": true,
+		"unlocked_modules": Circuit.STARTER_UNLOCKED.duplicate(),
 		"achievements": []
 	}
 
@@ -57,7 +75,71 @@ static func load_profile(path := DEFAULT_PATH) -> Dictionary:
 				data[k] = parsed[k]
 	if not (data.achievements is Array):
 		data.achievements = []
+	if not (data.unlocked_modules is Array) or data.unlocked_modules.is_empty():
+		data.unlocked_modules = Circuit.STARTER_UNLOCKED.duplicate()
+	# 确保初始基础模块始终可用，并过滤已移除旧模块名（如旧版「激光」）
+	var valid_all: Array = Circuit.all_modules()
+	var cleaned: Array = []
+	for m in Circuit.STARTER_UNLOCKED:
+		if m not in cleaned:
+			cleaned.append(m)
+	for m in data.unlocked_modules:
+		var ms := String(m)
+		if ms in valid_all and ms not in cleaned:
+			cleaned.append(ms)
+	if bool(data.get("cheat_unlocked", false)):
+		cleaned = valid_all.duplicate()
+	data.unlocked_modules = cleaned
 	return data
+
+static func is_predict_unlocked(data: Dictionary) -> bool:
+	if bool(data.get("cheat_unlocked", false)):
+		return true
+	var mods: Array = data.get("unlocked_modules", [])
+	return mods.size() >= PREDICT_UNLOCK_COUNT
+
+static func unlock_modules(parts: Array, path := DEFAULT_PATH) -> Dictionary:
+	var data := load_profile(path)
+	var valid_all: Array = Circuit.all_modules()
+	var newly: Array = []
+	for p in parts:
+		var ps := String(p)
+		if ps in valid_all and ps not in data.unlocked_modules:
+			data.unlocked_modules.append(ps)
+			newly.append(ps)
+	if not newly.is_empty():
+		save_profile(data, path)
+	return {"profile": data, "newly_unlocked": newly}
+
+static func unlock_for_wave(w: int, path := DEFAULT_PATH) -> Array:
+	var grp: Array = WAVE_UNLOCK_GROUPS.get(w, [])
+	if grp.is_empty():
+		return []
+	var res := unlock_modules(grp, path)
+	return res.newly_unlocked
+
+static func activate_cheat_chara(path := DEFAULT_PATH) -> Dictionary:
+	var data := load_profile(path)
+	data.cheat_unlocked = true
+	data.tutorial_done = true
+	data.unlocked_modules = Circuit.all_modules().duplicate()
+	for ach in ACHIEVEMENTS:
+		var aid: String = String(ach.id)
+		if aid not in data.achievements:
+			data.achievements.append(aid)
+	save_profile(data, path)
+	return data
+
+static func set_bgm_track(track: String, path := DEFAULT_PATH) -> void:
+	var data := load_profile(path)
+	data.bgm_track = track
+	save_profile(data, path)
+
+static func set_shake_prefs(shake_on: bool, blast_on: bool, path := DEFAULT_PATH) -> void:
+	var data := load_profile(path)
+	data.shake_enabled = shake_on
+	data.blast_shake_enabled = blast_on
+	save_profile(data, path)
 
 static func save_profile(data: Dictionary, path := DEFAULT_PATH) -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)

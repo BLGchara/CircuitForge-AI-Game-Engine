@@ -28,42 +28,45 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	var items: Array = []
 	var scale := 1.0 + maxf(0.0, float(wave - 2) * 0.12)
 
-	# 1. 稀缺弹道芯片（优先推荐未满 3 枚的高价值模块）
+	# 1. 稀缺弹道芯片（按波次渐进，黑市可提前刷出已解锁或下一阶新模块，购入即永久解锁！）
+	var max_t: int = 2 if wave <= 2 else 3
 	var fpool: Array = []
 	for p in Circuit.FLIGHT_PARTS:
-		if int(board.owned.get(p, 0)) < Circuit.MAX_SAME_MODULE:
+		if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < Circuit.MAX_SAME_MODULE:
 			fpool.append(p)
 	if fpool.is_empty():
 		fpool = Circuit.FLIGHT_PARTS.duplicate()
 	var fp: String = fpool[rng.randi() % fpool.size()]
+	var fp_new: String = "【新解锁】" if not board.is_unlocked(fp) else ""
 	items.append({
 		"id": "flight",
 		"kind": "flight_part",
 		"part": fp,
 		"name": "芯片 · " + fp,
-		"tag": "弹道模块",
-		"desc": "「%s」×1 入库（%s）" % [fp, String(Circuit.HELP.get(fp, "强化弹道回路"))],
+		"tag": "弹道模块 T%d" % int(Circuit.MODULE_TIER.get(fp, 1)),
+		"desc": "%s「%s」×1 入库（%s）" % [fp_new, fp, String(Circuit.HELP.get(fp, "强化弹道回路"))],
 		"price": roundi(rng.randi_range(22, 32) * scale),
 		"color": Display.MINT,
 		"pos": ITEM_SPOTS[0],
 		"sold": false
 	})
 
-	# 2. 枪械核心配件（优先推荐未持有的强力枪械内层组件）
+	# 2. 枪械核心配件（不含激光，按波次渐进）
 	var gpool: Array = []
 	for p in Circuit.GUN_PARTS:
-		if int(board.owned.get(p, 0)) < 1:
+		if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < 1:
 			gpool.append(p)
 	if gpool.is_empty():
 		gpool = Circuit.GUN_PARTS.duplicate()
 	var gp: String = gpool[rng.randi() % gpool.size()]
+	var gp_new: String = "【新解锁】" if not board.is_unlocked(gp) else ""
 	items.append({
 		"id": "gun",
 		"kind": "gun_part",
 		"part": gp,
 		"name": "配件 · " + gp,
-		"tag": "枪械内层",
-		"desc": "「%s」×1 入库（%s）" % [gp, String(Circuit.HELP.get(gp, "改造整枪形态"))],
+		"tag": "枪械内层 T%d" % int(Circuit.MODULE_TIER.get(gp, 1)),
+		"desc": "%s「%s」×1 入库（%s）" % [gp_new, gp, String(Circuit.HELP.get(gp, "改造整枪形态"))],
 		"price": roundi(rng.randi_range(26, 38) * scale),
 		"color": Display.BLUE,
 		"pos": ITEM_SPOTS[1],

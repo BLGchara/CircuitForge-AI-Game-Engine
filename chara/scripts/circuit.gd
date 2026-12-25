@@ -5,11 +5,12 @@ const CUSTOM := "试制"
 var design := {}
 
 func copy_board():
-	var result = get_script().new(model)
+	var result = get_script().new(model, 1 if innate_laser else 0)
 	result.gun = gun.duplicate()
 	result.grid = grid.duplicate()
 	result.dirs = dirs.duplicate()
 	result.owned = owned.duplicate()
+	result.unlocked_set = unlocked_set.duplicate()
 	result.boosted = boosted.duplicate(true)
 	result.design = design.duplicate(true)
 	result.unlimited = unlimited
@@ -21,6 +22,7 @@ func copy_board():
 func snapshot() -> Dictionary:
 	return {
 		"model": model,
+		"innate_laser": innate_laser,
 		"core": core,
 		"bonus_watts": bonus_watts,
 		"unlimited": unlimited,
@@ -35,6 +37,7 @@ func restore(snap: Dictionary) -> void:
 	if snap.is_empty():
 		return
 	model = int(snap.get("model", model))
+	innate_laser = bool(snap.get("innate_laser", innate_laser))
 	core = int(snap.get("core", core))
 	bonus_watts = int(snap.get("bonus_watts", bonus_watts))
 	unlimited = bool(snap.get("unlimited", unlimited))
@@ -127,37 +130,51 @@ const SPLIT_SPEED_MULT := 1.3
 const SECONDS_PER_ROUND := 0.65
 const MAX_SAME_MODULE := 3
 var model := 0
+var innate_laser := false
 const RELOAD := [1.5,2.1,1.0]
-# 每个部位使用三个连续槽位，保留原枪口的 0..2 编号。
+# 每个部位使用三个连续槽位，保留原枪口的 0..2 编号。激光已移除出模块池，改为「星织·棱镜」角色专属光学武器！
 const SECTIONS := ["枪口","弹匣","顶针","枪管"]
-const GUN_PARTS := ["扇射","并排","收束","扩容","快换","尾弹","速射","慢射","首击","高速","穿透","激光"]
-const FLIGHT_PARTS := ["分裂","加速","索敌","重弹","偏折","命散","延时","爆炸","减速"]
-const COST := {"扇射":3,"并排":2,"收束":1,"扩容":2,"快换":1,"尾弹":2,
-	"速射":3,"慢射":1,"首击":1,"高速":2,"穿透":2,"激光":4,
-	"分裂":4,"加速":2,"索敌":2,"重弹":3,"偏折":1,"命散":3,"延时":1,"爆炸":3,"减速":1}
-const EXTRA := {"分裂":2,"索敌":3,"扩容":2,"加速":1}
+const GUN_PARTS := ["扇射","并排","收束","扩容","快换","尾弹","速射","慢射","首击","高速","穿透","暴击"]
+# 弹道模块库扩充至 12 枚，按 T1 基础 / T2 战术 / T3 过载 三档渐进解锁
+const FLIGHT_PARTS := ["加速","偏折","重弹","延时","减速","索敌","反弹","穿甲","爆炸","命散","分裂","链雷"]
+const MODULE_TIER := {
+	"加速":1,"偏折":1,"重弹":1,"延时":1,"收束":1,"扩容":1,"快换":1,"速射":1,"高速":1,
+	"减速":2,"索敌":2,"反弹":2,"穿甲":2,"扇射":2,"并排":2,"尾弹":2,"慢射":2,"穿透":2,
+	"爆炸":3,"命散":3,"分裂":3,"链雷":3,"首击":3,"暴击":3
+}
+const STARTER_UNLOCKED := ["加速","偏折","重弹","延时","收束","扩容","快换","速射","高速"]
+const COST := {
+	"扇射":3,"并排":2,"收束":1,"扩容":2,"快换":1,"尾弹":2,
+	"速射":3,"慢射":1,"首击":1,"高速":2,"穿透":2,"暴击":2,
+	"加速":2,"偏折":1,"重弹":3,"延时":1,"减速":1,"索敌":2,
+	"反弹":2,"穿甲":3,"爆炸":3,"命散":3,"分裂":4,"链雷":4
+}
+const EXTRA := {"分裂":2,"索敌":3,"扩容":2,"加速":1,"反弹":2,"穿甲":2,"链雷":3}
 const HELP := {
-	"扩容":"弹匣容量 +6。升级后改为 +12。",
-	"快换":"装填用时缩短 25%。",
-	"尾弹":"弹匣最后一发的伤害 +30%。",
-	"速射":"射击间隔缩短 20%，激光输出 +20%，和慢射互斥。",
-	"慢射":"射击间隔延至 1.3 倍，基础伤害 +50%（单发重击）。",
-	"首击":"满匣时的第一发伤害 +25%。",
-	"高速":"初速 +100 px/s。激光的射程也会延长。",
-	"穿透":"可多命中一台靶机，每条光路只算一次。",
-	"激光":"按住发射，光头沿回路实时推进触发形变。",
-	"扇射":"出膛变为 3 支扇形（总伤 +20%），配收束/特效爆发极强。",
-	"并排":"出膛变为 3 支平行弹（总伤 +20%），适合近距叠加触发。",
-	"收束":"将前面已生成的夹角和横距减半，提高全弹命中率。",
-	"分裂":"分成三支，每支保留 40%（总伤 +20%），升级后 47%。",
-	"加速":"速度 ×1.5，升级后 ×2。配合重弹/爆炸激活「动能过载」。",
-	"索敌":"指向最近目标。放在分裂后可激活「聚焦裂变」共振！",
-	"减速":"速度 ×0.7。激光只缩短芯片之后的部分。",
-	"重弹":"伤害 +3（+20%），速度 ×0.8，额外扣 30 px 射程。",
-	"偏折":"弹道顺时针转 20°，可绕开前排目标。",
-	"命散":"命中散出三发 40% 伤害副弹，配多发/速射触发「连环弹幕」。",
-	"爆炸":"命中在 92 px 内溅射 22% 伤害（含主目标），多枚/分裂叠炸极强。",
-	"延时":"出膛即生效。寿命 +0.5 秒，不占形变步骤。"
+	"扩容":"[T1] 弹匣容量 +6。升级后改为 +12。",
+	"快换":"[T1] 装填用时缩短 25%。",
+	"尾弹":"[T2] 弹匣最后一发的伤害 +30%。",
+	"速射":"[T1] 射击间隔缩短 20%，激光输出 +20%，和慢射互斥。",
+	"慢射":"[T2] 射击间隔延至 1.3 倍，基础伤害 +50%（单发重击）。",
+	"首击":"[T3] 满匣时的第一发伤害 +25%。",
+	"高速":"[T1] 初速 +100 px/s。星织专属激光射程同步延长。",
+	"穿透":"[T2] 可多命中一台目标，每条光路/弹丸独立计次。",
+	"暴击":"[T3] 25% 几率触发 1.75× 会心暴击（激光转化为持续暴击过载增伤）。",
+	"扇射":"[T2] 出膛变为 3 支扇形（总伤 +20%），配收束/特效爆发极强。",
+	"并排":"[T2] 出膛变为 3 支平行弹（总伤 +20%），适合近距叠加触发。",
+	"收束":"[T1] 将前面已生成的夹角和横距减半，提高全弹命中率。",
+	"加速":"[T1] 速度 ×1.5，升级后 ×2。配合重弹/爆炸激活「动能过载」。",
+	"偏折":"[T1] 弹道顺时针转 20°，可绕开前排掩体与盾牌。",
+	"重弹":"[T1] 伤害 +3（+20%），速度 ×0.8，额外扣 30 px 射程。",
+	"延时":"[T1] 出膛即生效。寿命 +0.5 秒，控距延后触发后续形变。",
+	"减速":"[T2] 速度 ×0.7。激光只缩短芯片之后的部分。",
+	"索敌":"[T2] 自动指向最近目标。放在分裂后激活「聚焦裂变」共振！",
+	"反弹":"[T2] 遇掩体或战场边缘弹射 1 次（Ⅱ级 2 次），每次弹射增伤 +15%！",
+	"穿甲":"[T2] 额外穿透 +1 目标（Ⅱ级 +2），且无视 50% 护盾减伤！",
+	"爆炸":"[T3] 命中在 92 px 内溅射范围伤害，多枚/分裂叠炸极强。",
+	"命散":"[T3] 命中散出三发破片副弹，配多发/速射触发「连环弹幕」。",
+	"分裂":"[T3] 一分为三，每支 40%（总伤 +20%），升级后 47%，强力联动核心。",
+	"链雷":"[T3] 命中触发电磁链跃，自动电击 165 px 内邻近敌机（Ⅱ级 2 跳，55% 伤）！"
 }
 const STEP := [Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT,Vector2i.UP]
 const ARROW := ["→","↓","←","↑"]
@@ -166,21 +183,35 @@ var gun := ["","","", "","","", "","","", "","",""]
 var grid := ["枪械","分裂","加速","索敌","","","","","","","",""]
 var dirs := INITIAL.duplicate()
 var owned := {}
+var unlocked_set := {} # 若为空表示全解锁（自由沙盒/测试）；战役模式由 Profile 注入渐进解锁表
 var boosted := [{},{}] # 两块板分别按槽位记录升级，拆下时释放额外功耗。
 var core := 0
 var bonus_watts := 0
 var unlimited := false
 var reason := ""
 
-func _init(index:=0) -> void:
+func _init(index := 0, laser_override := -1) -> void:
 	model = index
-	if model==1:
-		gun[9] = "激光"
+	innate_laser = (laser_override == 1) if laser_override >= 0 else (model == 1)
+	if model == 1:
 		grid[1] = "索敌"
 		grid[2] = "爆炸"
 		grid[3] = "加速"
 	for part in GUN_PARTS + FLIGHT_PARTS:
 		owned[part] = 1
+
+static func all_modules() -> Array:
+	return FLIGHT_PARTS + GUN_PARTS
+
+func is_unlocked(part: String) -> bool:
+	if unlocked_set.is_empty():
+		return true
+	return unlocked_set.has(part)
+
+func set_unlocked_list(list: Array) -> void:
+	unlocked_set.clear()
+	for p in list:
+		unlocked_set[String(p)] = true
 
 func available(part: String) -> int:
 	return owned.get(part,0) - gun.count(part) - grid.count(part)
@@ -202,7 +233,7 @@ func power() -> int:
 		for slot in slots.size():
 			var part: String = slots[slot]
 			total += int(design.watts) if part==CUSTOM else COST.get(part,0)
-			if upgraded(inside,slot) and not (part=="索敌" and gun.has("激光")):
+			if upgraded(inside,slot) and not (part=="索敌" and innate_laser):
 				total += EXTRA.get(part,0)
 	return total
 
@@ -212,11 +243,11 @@ func can_fire() -> bool:
 func upgrade(inside: bool, slot: int) -> bool:
 	reason = ""
 	var part: String = gun[slot] if inside else grid[slot]
-	if part=="索敌" and gun.has("激光"):
-		reason = "激光自带索敌Ⅱ，无需额外供电。"
+	if part=="索敌" and innate_laser:
+		reason = "角色专属激光自带索敌Ⅱ，无需额外供电。"
 		return false
 	if not EXTRA.has(part):
-		reason = "可升级扩容、分裂、加速或索敌。"
+		reason = "可升级扩容、分裂、加速、索敌、反弹、穿甲或链雷。"
 		return false
 	var flags: Dictionary = boosted[int(inside)]
 	if flags.erase(slot):
@@ -239,6 +270,9 @@ func equip(inside: bool, slot: int, part: String) -> bool:
 	if part!="":
 		if part not in (options(slot) if inside else FLIGHT_PARTS):
 			reason = "该部位无法安装此组件。"
+			return false
+		if not is_unlocked(part):
+			reason = "模块「%s」(T%d) 尚未解锁！推进波次、黑市探索或输入作弊码解锁。" % [part, int(MODULE_TIER.get(part, 2))]
 			return false
 		if inside and gun.has(part):
 			reason = "同种枪械模块只能安装一枚。"
@@ -371,8 +405,11 @@ func compile_plan() -> Dictionary:
 	var timing := {}
 	var life := LIFETIME
 	var armed := false
-	var laser := gun.has("激光")
+	var laser := innate_laser
 	var blast := 0
+	var ricochet := 0
+	var armor_pierce := 0
+	var chain_lightning := 0
 	var star := false
 	var tone := ""
 	var rule := {}
@@ -416,6 +453,9 @@ func compile_plan() -> Dictionary:
 			"延时": life += EXTEND
 			"命散": armed = true
 			"爆炸": blast += 1
+			"反弹": ricochet += 2 if upgraded(false,slot) else 1
+			"穿甲": armor_pierce += 2 if upgraded(false,slot) else 1
+			"链雷": chain_lightning += 2 if upgraded(false,slot) else 1
 			_:
 				var boosted_step: bool = upgraded(false,slot) or (laser and grid[slot]=="索敌")
 				steps.append(grid[slot]+("Ⅱ" if boosted_step else ""))
@@ -479,20 +519,21 @@ func compile_plan() -> Dictionary:
 			split_product = mini(999, split_product * 3)
 	var max_branches: int = rays.size() * (2 if tone == "dual" else 1) * split_product
 	var condensed: bool = (split_count > 2 or max_branches > (24 if laser else 48))
-	var resonances := detect_resonances(steps, laser, blast, armed)
-	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"stages":stages,"base_reach":base_reach,
+	var resonances := detect_resonances(steps, laser, blast, armed, ricochet, armor_pierce, chain_lightning)
+	var crit_chance := 0.25 if gun.has("暴击") else 0.0
+	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"ricochet":ricochet,"armor_pierce":armor_pierce,"chain_lightning":chain_lightning,"crit_chance":crit_chance,"stages":stages,"base_reach":base_reach,
 		"resonances":resonances,"ray_scale":ray_scale,"focused":gun.has("收束"),
 		"max_branches":max_branches,"split_depth":split_count,"condensed":condensed,
 		"charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":rays, "path":path, "steps":steps, "timing":timing,
 		"life":life, "armed":armed, "distance":distance, "reach":limit,
-		"laser":laser, "speed":muzzle_speed, "pierce":int(gun.has("穿透")),
+		"laser":laser, "speed":muzzle_speed, "pierce":int(gun.has("穿透")) + armor_pierce,
 		"capacity":capacity, "reload":RELOAD[core]*(0.75 if gun.has("快换") else 1.0),
 		"interval":interval,
 		"damage":eff_damage, "first":gun.has("首击"), "last":gun.has("尾弹"),
 		"idle":grid.size()-grid.count("")-path.size()}
 
-# 4 组强调「芯片顺序与内外层协同」的回路共振：单件约 +20%，多模块组合触发共振后强力超标！
-func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool) -> Array:
+# 7 组强调「芯片顺序与内外层协同」的回路共振：单件约 +20%，多模块组合触发共振后强力超标！
+func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool, ricochet := 0, armor_pierce := 0, chain_lightning := 0) -> Array:
 	var list := []
 	var split_idx := -1
 	var seek_idx := -1
@@ -510,12 +551,16 @@ func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool) -> Ar
 			elif s == "重弹": has_heavy = true
 	if split_idx >= 0 and seek_idx > split_idx:
 		list.append({"id":"cascade","name":"聚焦裂变","short":"先分裂后索敌 · 伤+28%","color":Color("4FEAC8"),"dmg_bonus":0.28})
-	if laser and (split_idx >= 0 or gun.has("穿透")):
-		list.append({"id":"prism","name":"超导光棱","short":"激光+分裂/穿透 · 蓄能-25% 伤+24%","color":Color("5DEAFF"),"dmg_bonus":0.24,"charge_mult":0.75})
-	if has_speed and (has_heavy or blast > 0):
-		list.append({"id":"kinetic","name":"动能过载","short":"提速+重弹/爆炸 · 范围+35% 伤+25%","color":Color("FFC262"),"dmg_bonus":0.25,"blast_mult":1.35})
-	if (gun.has("速射") or gun.has("扇射") or gun.has("并排")) and (armed or gun.has("首击") or gun.has("尾弹") or gun.has("收束")):
+	if laser and (split_idx >= 0 or gun.has("穿透") or ricochet > 0):
+		list.append({"id":"prism","name":"超导光棱","short":"专属激光+分裂/穿透/反弹 · 蓄能-25% 伤+24%","color":Color("5DEAFF"),"dmg_bonus":0.24,"charge_mult":0.75})
+	if has_speed and (has_heavy or blast > 0 or armor_pierce > 0):
+		list.append({"id":"kinetic","name":"动能过载","short":"提速+重弹/爆炸/穿甲 · 范围+35% 伤+25%","color":Color("FFC262"),"dmg_bonus":0.25,"blast_mult":1.35})
+	if (gun.has("速射") or gun.has("扇射") or gun.has("并排")) and (armed or gun.has("首击") or gun.has("尾弹") or gun.has("收束") or gun.has("暴击")):
 		list.append({"id":"barrage","name":"连环弹幕","short":"多发/速射+协同 · 换弹-25% 伤+22%","color":Color("B38CFF"),"dmg_bonus":0.22,"reload_mult":0.75})
+	if ricochet > 0 and seek_idx >= 0:
+		list.append({"id":"ricochet_hunt","name":"跳弹追猎","short":"反弹+索敌 · 弹射锁敌 伤+24%","color":Color("65AEFF"),"dmg_bonus":0.24})
+	if chain_lightning > 0 and (split_idx >= 0 or blast > 0):
+		list.append({"id":"storm_arc","name":"雷暴链裂","short":"链雷+分裂/爆炸 · 电弧过载 伤+26%","color":Color("7CF4FF"),"dmg_bonus":0.26})
 	if list.size() >= 2:
 		list.append({"id":"overdrive","name":"多重共鸣","short":"双共振叠加 · 额外伤+20%","color":Color("FF7184"),"dmg_bonus":0.20})
 	return list
@@ -529,7 +574,9 @@ func random_build(inside: bool) -> void:
 	var old_dirs := dirs.duplicate()
 	var pool := []
 	for kind in (GUN_PARTS if inside else FLIGHT_PARTS):
-		for n in mini(owned[kind],1 if inside else MAX_SAME_MODULE):
+		if not is_unlocked(kind):
+			continue
+		for n in mini(owned.get(kind, 0), 1 if inside else MAX_SAME_MODULE):
 			pool.append(kind)
 	pool.shuffle()
 	slots.fill("")
@@ -583,8 +630,11 @@ func evaluate_build_score() -> float:
 				"加速": speed_bonus += 0.06
 				"加速Ⅱ": speed_bonus += 0.11
 	var blast_mult: float = 1.0 + 0.24 * float(p.blast)
-	var pierce_mult: float = 1.0 + (0.28 if p.pierce > 0 or p.tone != "" else 0.0)
+	var pierce_mult: float = 1.0 + (0.28 if p.pierce > 0 or p.tone != "" else 0.0) + 0.10 * float(p.get("armor_pierce", 0))
 	var armed_mult: float = 1.24 if p.armed else 1.0
+	var rico_mult: float = 1.0 + 0.14 * float(p.get("ricochet", 0))
+	var chain_mult: float = 1.0 + 0.26 * float(p.get("chain_lightning", 0))
+	var crit_mult: float = 1.0 + float(p.get("crit_chance", 0.0)) * 0.75
 	var orbit_mult: float = 1.0 + (float(p.orbit.count) * float(p.orbit.ratio) * 0.42 if not p.orbit.is_empty() else 0.0)
 	var fusion_mult: float = float(p.rule.gain) * 1.15 if not p.rule.is_empty() else 1.0
 	var res_mult := 1.0
@@ -593,7 +643,7 @@ func evaluate_build_score() -> float:
 	var base_dps: float
 	if p.laser:
 		var reach_factor: float = clampf(float(p.reach) / 300.0, 0.65, 1.45)
-		base_dps = float(p.dps) * rays * split_mult * blast_mult * pierce_mult * armed_mult * seek_bonus * reach_factor * orbit_mult * fusion_mult * res_mult
+		base_dps = float(p.dps) * rays * split_mult * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * reach_factor * orbit_mult * fusion_mult * res_mult
 		# 考虑满匣续航与换弹周期
 		var sustain: float = float(p.capacity) * SECONDS_PER_ROUND / maxf(1.0, float(p.cost))
 		var uptime: float = sustain / (sustain + float(p.reload))
@@ -605,7 +655,7 @@ func evaluate_build_score() -> float:
 		var mag_shots: float = maxf(1.0, floorf(float(p.capacity) / maxf(1.0, float(p.cost))))
 		var cycle_time: float = mag_shots * float(p.interval) + float(p.reload)
 		var sustained_dps: float = ((shot_dmg + avg_bonus) * rays * mag_shots) / maxf(0.2, cycle_time)
-		return (burst_dps * 0.45 + sustained_dps * 0.55) * blast_mult * pierce_mult * armed_mult * seek_bonus * speed_bonus * orbit_mult * fusion_mult * res_mult
+		return (burst_dps * 0.45 + sustained_dps * 0.55) * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * speed_bonus * orbit_mult * fusion_mult * res_mult
 
 # AI 智能预测：同时优化整枪配件、弹道芯片、实验性试制模块（当前已装或传入的蓝图池）与 Ⅱ 级升级。
 func predict_best(extra_blueprints: Array = []) -> Dictionary:
@@ -625,20 +675,20 @@ func predict_best(extra_blueprints: Array = []) -> Dictionary:
 	var best_score: float = best_board.evaluate_build_score()
 	var route := [1,2,3,7,6,5,4,8,9,10,11]
 	var gun_templates := [
-		["扇射","并排","收束","扩容","快换","尾弹","速射","首击","","穿透","高速",""],
-		["扇射","并排","","扩容","快换","尾弹","速射","首击","","激光","穿透","高速"],
-		["扇射","","","扩容","快换","尾弹","慢射","首击","","穿透","高速",""],
-		["扇射","并排","","扩容","尾弹","","速射","","","激光","穿透",""],
+		["扇射","并排","收束","扩容","快换","尾弹","速射","首击","","穿透","高速","暴击"],
+		["扇射","并排","","扩容","快换","尾弹","速射","首击","","穿透","暴击","高速"],
+		["扇射","","","扩容","快换","尾弹","慢射","首击","","穿透","高速","暴击"],
+		["扇射","并排","","扩容","尾弹","","速射","","","暴击","穿透",""],
 		["扇射","","","扩容","快换","","速射","","","穿透","高速",""],
-		["","","","扩容","快换","","速射","","","激光","穿透",""],
+		["","","","扩容","快换","","速射","","","暴击","穿透",""],
 		["扇射","并排","","","","","速射","","","","",""],
 		["","","","","","","慢射","首击","","高速","",""]
 	]
 	var flight_orders := [
-		["分裂","索敌","加速","爆炸","命散","重弹","偏折","延时"],
-		["分裂","爆炸","命散","加速","索敌","重弹","延时"],
-		["加速","爆炸","分裂","索敌","重弹","命散"],
-		["爆炸","命散","重弹","索敌","加速","分裂"]
+		["分裂","索敌","链雷","加速","爆炸","穿甲","反弹","命散","重弹","偏折","延时"],
+		["分裂","爆炸","链雷","命散","穿甲","加速","索敌","反弹","重弹","延时"],
+		["加速","爆炸","穿甲","分裂","索敌","反弹","重弹","命散"],
+		["链雷","爆炸","命散","反弹","穿甲","重弹","索敌","加速","分裂"]
 	]
 	for custom_spec in candidate_specs:
 		var use_custom: bool = not custom_spec.is_empty()
@@ -656,23 +706,25 @@ func predict_best(extra_blueprints: Array = []) -> Dictionary:
 						slot_i += 1
 				for g_idx in g_tpl.size():
 					var gp: String = g_tpl[g_idx]
-					if gp != "" and cand.available(gp) > 0:
+					if gp != "" and cand.is_unlocked(gp) and cand.available(gp) > 0:
 						var base_s := (GUN_PARTS.find(gp) / 3) * 3
 						var empty_s: int = cand.gun.find("", base_s)
 						if empty_s >= base_s and empty_s < base_s + 3:
 							cand.equip(true, empty_s, gp)
 				for fp in f_ord:
+					if not cand.is_unlocked(fp):
+						continue
 					while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < MAX_SAME_MODULE:
 						if not cand.equip(false, route[slot_i], fp):
 							break
 						slot_i += 1
-				for gp in ["扇射","并排","穿透","速射","高速","尾弹","首击","扩容","快换","收束"]:
-					if cand.available(gp) > 0 and not cand.gun.has(gp):
+				for gp in ["扇射","并排","暴击","穿透","速射","高速","尾弹","首击","扩容","快换","收束"]:
+					if cand.is_unlocked(gp) and cand.available(gp) > 0 and not cand.gun.has(gp):
 						var base_s := (GUN_PARTS.find(gp) / 3) * 3
 						var empty_s: int = cand.gun.find("", base_s)
 						if empty_s >= base_s and empty_s < base_s + 3:
 							cand.equip(true, empty_s, gp)
-				for up_part in ["分裂","索敌","加速"]:
+				for up_part in ["分裂","链雷","索敌","反弹","穿甲","加速"]:
 					for s_idx in cand.grid.size():
 						if cand.grid[s_idx] == up_part:
 							cand.upgrade(false, s_idx)
@@ -690,21 +742,21 @@ func predict_best(extra_blueprints: Array = []) -> Dictionary:
 	design = best_board.design.duplicate(true)
 	reason = ""
 	var chosen_custom: String = String(design.get("name", "")) if grid.has(CUSTOM) else ""
-	return {"score": best_score, "power": power(), "limit": limit(), "laser": gun.has("激光"), "custom": chosen_custom}
+	return {"score": best_score, "power": power(), "limit": limit(), "laser": innate_laser, "custom": chosen_custom}
 
-# 一键流派快捷构筑（burst: 裂变爆发 / prism: 光路追踪 / barrage: 高频弹幕），降低上手门槛同时保留深度微调空间。
+# 一键流派快捷构筑（burst: 裂变爆发 / prism: 精准追猎 / barrage: 高频弹幕），降低上手门槛同时保留深度微调空间。
 func apply_style(style_id: String) -> Dictionary:
 	var g_order: Array
 	var f_order: Array
 	if style_id == "prism":
-		g_order = ["激光","穿透","高速","速射","扩容","快换","扇射","收束","尾弹","首击"]
-		f_order = ["分裂","索敌","爆炸","加速","命散","重弹","偏折","延时"]
+		g_order = ["穿透","暴击","高速","速射","扩容","快换","扇射","收束","尾弹","首击"]
+		f_order = ["分裂","索敌","反弹","穿甲","链雷","爆炸","加速","命散","重弹","偏折","延时"]
 	elif style_id == "barrage":
-		g_order = ["速射","扇射","并排","收束","扩容","快换","首击","尾弹","穿透","高速"]
-		f_order = ["命散","爆炸","加速","分裂","索敌","重弹","延时"]
+		g_order = ["速射","扇射","并排","暴击","收束","扩容","快换","首击","尾弹","穿透","高速"]
+		f_order = ["命散","链雷","爆炸","加速","分裂","索敌","反弹","重弹","延时"]
 	else:
-		g_order = ["扇射","并排","慢射","尾弹","首击","穿透","高速","扩容","快换"]
-		f_order = ["分裂","加速","爆炸","重弹","索敌","命散","延时"]
+		g_order = ["扇射","并排","暴击","慢射","尾弹","首击","穿透","高速","扩容","快换"]
+		f_order = ["分裂","加速","爆炸","穿甲","重弹","链雷","索敌","命散","延时"]
 	var cand = copy_board()
 	cand.gun.fill("")
 	cand.grid.fill("")
@@ -714,17 +766,19 @@ func apply_style(style_id: String) -> Dictionary:
 	var route := [1,2,3,7,6,5,4,8,9,10,11]
 	var slot_i := 0
 	for gp in g_order:
-		if cand.available(gp) > 0 and not cand.gun.has(gp):
+		if cand.is_unlocked(gp) and cand.available(gp) > 0 and not cand.gun.has(gp):
 			var base_s := (GUN_PARTS.find(gp) / 3) * 3
 			var empty_s: int = cand.gun.find("", base_s)
 			if empty_s >= base_s and empty_s < base_s + 3:
 				cand.equip(true, empty_s, gp)
 	for fp in f_order:
+		if not cand.is_unlocked(fp):
+			continue
 		while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < MAX_SAME_MODULE:
 			if not cand.equip(false, route[slot_i], fp):
 				break
 			slot_i += 1
-	for up_part in ["分裂","加速","索敌"]:
+	for up_part in ["分裂","链雷","加速","索敌","反弹","穿甲"]:
 		for s_idx in cand.grid.size():
 			if cand.grid[s_idx] == up_part:
 				cand.upgrade(false, s_idx)
