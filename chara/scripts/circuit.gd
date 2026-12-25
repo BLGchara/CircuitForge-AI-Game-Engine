@@ -334,6 +334,178 @@ func clear_layer(inner: bool) -> void:
 		design = {}
 	reason = ""
 
+# 鼠标拖动核心接口 1：槽位间移动或直接互换（完整保留 Ⅱ 级升级状态与试制蓝图，且保证链路合法）
+func move_or_swap_slot(inside: bool, from_slot: int, to_slot: int) -> Dictionary:
+	reason = ""
+	if from_slot == to_slot:
+		return {"ok": true, "mode": "noop", "reason": ""}
+	if inside:
+		if from_slot < 0 or from_slot >= gun.size() or to_slot < 0 or to_slot >= gun.size():
+			reason = "无效的枪械槽位。"
+			return {"ok": false, "mode": "error", "reason": reason}
+		if gun[from_slot] == "":
+			reason = "源槽位为空。"
+			return {"ok": false, "mode": "error", "reason": reason}
+		if from_slot / 3 != to_slot / 3:
+			reason = "只能在同部位（%s）内拖动排序。" % SECTIONS[from_slot / 3]
+			return {"ok": false, "mode": "error", "reason": reason}
+		var was_empty: bool = gun[to_slot] == ""
+		var tmp_g: String = gun[from_slot]
+		gun[from_slot] = gun[to_slot]
+		gun[to_slot] = tmp_g
+		var b_from: bool = boosted[1].has(from_slot)
+		var b_to: bool = boosted[1].has(to_slot)
+		boosted[1].erase(from_slot)
+		boosted[1].erase(to_slot)
+		if b_from:
+			boosted[1][to_slot] = true
+		if b_to:
+			boosted[1][from_slot] = true
+		return {"ok": true, "mode": "move" if was_empty else "swap", "reason": ""}
+	# 外层弹道电路板（0 格为固定枪口）
+	if to_slot == 0:
+		reason = "枪口是固定发射起点，不能覆盖。"
+		return {"ok": false, "mode": "error", "reason": reason}
+	if from_slot < 1 or from_slot >= grid.size() or to_slot < 1 or to_slot >= grid.size():
+		reason = "无效的弹道槽位。"
+		return {"ok": false, "mode": "error", "reason": reason}
+	if grid[from_slot] == "":
+		reason = "源槽位为空。"
+		return {"ok": false, "mode": "error", "reason": reason}
+	if grid[to_slot] != "":
+		# 两个已装槽位直接互换：保持箭头拓扑与两枚芯片各自的 Ⅱ 级升级状态！
+		var tmp_f: String = grid[from_slot]
+		grid[from_slot] = grid[to_slot]
+		grid[to_slot] = tmp_f
+		var bf: bool = boosted[0].has(from_slot)
+		var bt: bool = boosted[0].has(to_slot)
+		boosted[0].erase(from_slot)
+		boosted[0].erase(to_slot)
+		if bf:
+			boosted[0][to_slot] = true
+		if bt:
+			boosted[0][from_slot] = true
+		return {"ok": true, "mode": "swap", "reason": ""}
+	# 移动到空槽：自动修复潜在回路冲突，并在邻近主链末端时自动续接箭头
+	var old_grid := grid.duplicate()
+	var old_dirs := dirs.duplicate()
+	var old_b: Dictionary = boosted[0].duplicate()
+	grid[to_slot] = grid[from_slot]
+	grid[from_slot] = ""
+	if boosted[0].erase(from_slot):
+		boosted[0][to_slot] = true
+	if not valid_links():
+		var fixed := false
+		for k in 4:
+			dirs[to_slot] = (old_dirs[to_slot] + k) % 4
+			if valid_links():
+				fixed = true
+				break
+		if not fixed:
+			grid = old_grid
+			dirs = old_dirs
+			boosted[0] = old_b
+			reason = "目标格会造成回路冲突，请先调整箭头方向。"
+			return {"ok": false, "mode": "error", "reason": reason}
+	var cur_path: Array = compile_plan().path
+	if to_slot not in cur_path and not cur_path.is_empty():
+		var tail: int = cur_path[-1]
+		if tail > 0:
+			var delta := Vector2i(to_slot % 4 - tail % 4, to_slot / 4 - tail / 4)
+			var dir_idx := STEP.find(delta)
+			if dir_idx >= 0:
+				var prev_tail_dir: int = dirs[tail]
+				dirs[tail] = dir_idx
+				if not valid_links():
+					dirs[tail] = prev_tail_dir
+	return {"ok": true, "mode": "move", "reason": ""}
+
+# 鼠标拖动核心接口 2：从货架直接拖放到指定槽位（自动支持替换旧芯片、整枪互斥无缝切换与部位提醒）
+func drop_shelf_part(inside: bool, part: String, to_slot: int) -> Dictionary:
+	reason = ""
+	if inside:
+		var g_idx: int = GUN_PARTS.find(part)
+		if g_idx < 0:
+			reason = "未知枪械配件。"
+			return {"ok": false, "mode": "error", "reason": reason}
+		var want_sec: int = g_idx / 3
+		if to_slot < 0 or to_slot >= gun.size() or to_slot / 3 != want_sec:
+			reason = "「%s」属于「%s」部位，请拖入对应行。" % [part, SECTIONS[want_sec]]
+			return {"ok": false, "mode": "error", "reason": reason}
+		var was_empty_g: bool = gun[to_slot] == ""
+		# 若互斥件（速射/慢射）装在同行另一槽，先自动卸下以便丝滑拖入目标槽
+		var snap_g := snapshot()
+		if part in ["速射", "慢射"]:
+			var opp := "慢射" if part == "速射" else "速射"
+			var opp_idx: int = gun.find(opp)
+			if opp_idx >= 0 and opp_idx != to_slot:
+				equip(true, opp_idx, "")
+		if equip(true, to_slot, part):
+			return {"ok": true, "mode": "install" if was_empty_g else "replace", "reason": ""}
+		var err_g := reason
+		restore(snap_g)
+		reason = err_g
+		return {"ok": false, "mode": "error", "reason": reason}
+	if to_slot == 0:
+		reason = "枪口是固定发射起点，请拖放到右侧 1~11 号槽位。"
+		return {"ok": false, "mode": "error", "reason": reason}
+	if to_slot < 1 or to_slot >= grid.size():
+		reason = "无效的弹道槽位。"
+		return {"ok": false, "mode": "error", "reason": reason}
+	var was_empty_f: bool = grid[to_slot] == ""
+	if equip(false, to_slot, part):
+		return {"ok": true, "mode": "install" if was_empty_f else "replace", "reason": ""}
+	return {"ok": false, "mode": "error", "reason": reason}
+
+# 鼠标拖动核心接口 3：将试制蓝图直接拖放到弹道板指定槽位（自动替换旧试制位并智能续接末端箭头）
+func drop_blueprint(to_slot: int, data: Dictionary) -> Dictionary:
+	reason = ""
+	var err := Pattern.validate(data)
+	if err != "":
+		reason = err
+		return {"ok": false, "mode": "error", "reason": reason}
+	if to_slot < 1 or to_slot >= grid.size():
+		reason = "请将试制芯片拖放到弹道板 1~11 号槽位。"
+		return {"ok": false, "mode": "error", "reason": reason}
+	var snap := snapshot()
+	var prev_custom: int = grid.find(CUSTOM)
+	if prev_custom >= 1 and prev_custom != to_slot:
+		grid[prev_custom] = ""
+		boosted[0].erase(prev_custom)
+	var was_empty: bool = grid[to_slot] == ""
+	boosted[0].erase(to_slot)
+	grid[to_slot] = CUSTOM
+	design = data.duplicate(true)
+	if not valid_links():
+		var fixed := false
+		for k in 4:
+			dirs[to_slot] = (dirs[to_slot] + 1) % 4
+			if valid_links():
+				fixed = true
+				break
+		if not fixed:
+			restore(snap)
+			reason = "目标格会造成回路冲突，请先调整箭头。"
+			return {"ok": false, "mode": "error", "reason": reason}
+	if to_slot not in compile_plan().path:
+		var cur_p: Array = compile_plan().path
+		if not cur_p.is_empty():
+			var tail: int = cur_p[-1]
+			if tail > 0:
+				var delta := Vector2i(to_slot % 4 - tail % 4, to_slot / 4 - tail / 4)
+				var dir_idx := STEP.find(delta)
+				if dir_idx >= 0:
+					var old_td: int = dirs[tail]
+					dirs[tail] = dir_idx
+					if not valid_links():
+						dirs[tail] = old_td
+	if not can_fire():
+		var need_str := "需 %d / %d W，请降低功耗或更换核心。" % [power(), limit()]
+		restore(snap)
+		reason = need_str
+		return {"ok": false, "mode": "error", "reason": reason}
+	return {"ok": true, "mode": "install" if was_empty else "replace", "reason": ""}
+
 func equip(inside: bool, slot: int, part: String) -> bool:
 	reason = ""
 	var slots := gun if inside else grid

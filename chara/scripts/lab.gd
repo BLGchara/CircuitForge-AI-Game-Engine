@@ -205,22 +205,31 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_Z:
 				if Input.is_key_pressed(KEY_CTRL):
 					undo_last_build()
+	if event is InputEventMouseMotion:
+		$CircuitPanel.update_drag(get_global_mouse_position())
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if not event.pressed:
+				$CircuitPanel.end_pointer(get_global_mouse_position())
 				blocked_click = false
 				return
 			blocked_click = not FIELD.has_point(get_global_mouse_position())
 		if event.pressed and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
-			if event.button_index == MOUSE_BUTTON_LEFT and lab_codex_button_rect().has_point(get_global_mouse_position()):
+			var mp_lab := get_global_mouse_position()
+			if event.button_index == MOUSE_BUTTON_LEFT and lab_codex_button_rect().has_point(mp_lab):
+				$CircuitPanel.cancel_drag()
 				res_guide_open = true
 				blocked_click = true
 				play_sfx("ui")
 				return
-			if event.button_index == MOUSE_BUTTON_LEFT and is_instance_valid(nl_modal) and forge_button_rect().has_point(get_global_mouse_position()):
+			if event.button_index == MOUSE_BUTTON_LEFT and is_instance_valid(nl_modal) and forge_button_rect().has_point(mp_lab):
+				$CircuitPanel.cancel_drag()
 				nl_modal.open_modal()
 				return
-			var action: String = $CircuitPanel.action_at(get_global_mouse_position())
+			if event.button_index == MOUSE_BUTTON_LEFT and $CircuitPanel.begin_pointer(mp_lab):
+				blocked_click = true
+				return
+			var action: String = $CircuitPanel.action_at(mp_lab)
 			if action == "":
 				return
 			if event.button_index == MOUSE_BUTTON_RIGHT:
@@ -283,6 +292,8 @@ func switch_weapon(index: int) -> void:
 	status = "武器已切换"
 
 func modify(action: String) -> void:
+	if is_instance_valid($CircuitPanel):
+		$CircuitPanel.cancel_drag()
 	if action.begins_with("weapon:"):
 		switch_weapon(int(action.get_slice(":",1)))
 		return

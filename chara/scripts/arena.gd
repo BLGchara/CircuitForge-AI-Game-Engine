@@ -1182,6 +1182,8 @@ func modify(action: String) -> void:
 	if action.begins_with("weapon:"):
 		switch_weapon(int(action.get_slice(":", 1)))
 		return
+	if is_instance_valid(panel_node):
+		panel_node.cancel_drag()
 	stop_beam()
 	tip = ""
 	board.reason = ""
@@ -1704,6 +1706,7 @@ func enter_intermission() -> void:
 	if is_instance_valid(sfx):
 		sfx.set_bgm("")
 	if is_instance_valid(panel_node):
+		panel_node.cancel_drag()
 		panel_node.visible = true
 	tip = "改装调试模式：右侧改芯片/整枪，左上试射舱按住左键当场开火验证手感！"
 	plan = board.compile_plan()
@@ -1996,6 +1999,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif phase in ["victory", "defeat"]:
 			if event.keycode == KEY_ESCAPE:
 				settings_open = true
+	if phase == "intermission" and is_instance_valid(panel_node):
+		if event is InputEventMouseMotion:
+			panel_node.update_drag(get_global_mouse_position())
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			if panel_node.has_pointer():
+				panel_node.end_pointer(get_global_mouse_position())
+				latch_fire_release()
+				return
 	if event is InputEventMouseButton and event.pressed:
 		var mp := get_global_mouse_position()
 		if phase in ["combat", "hub", "shop"] and event.button_index == MOUSE_BUTTON_LEFT and hud_stats_btn().has_point(mp):
@@ -2059,8 +2070,14 @@ func _unhandled_input(event: InputEvent) -> void:
 						return
 				for i in mini(blueprints.size(), 6):
 					if blueprint_button(i).has_point(mp):
-						install_blueprint(i)
+						if panel_node.begin_blueprint_pointer(mp, i, blueprints[i]):
+							latch_fire_release()
+						else:
+							install_blueprint(i)
 						return
+			if event.button_index == MOUSE_BUTTON_LEFT and panel_node.begin_pointer(mp):
+				latch_fire_release()
+				return
 			var action: String = panel_node.action_at(mp)
 			if action != "":
 				if event.button_index == MOUSE_BUTTON_RIGHT:
@@ -2196,7 +2213,7 @@ func _physics_process(dt: float) -> void:
 		var bmouse := get_global_mouse_position()
 		if TEST_BAY.has_point(bmouse) and pilot.distance_to(bmouse) > 4.0:
 			aim = pilot.direction_to(bmouse)
-		var b_trig := TEST_BAY.has_point(bmouse) and not require_fire_release and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		var b_trig: bool = TEST_BAY.has_point(bmouse) and not require_fire_release and not (is_instance_valid(panel_node) and bool(panel_node.has_pointer())) and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		if plan.laser:
 			if b_trig and cooldown <= 0 and reload_left <= 0:
 				sustain_beam(dt)

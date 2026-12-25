@@ -1622,6 +1622,67 @@ func test_campaign() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_b))
 	check(not game.newcomer_badge_btn().intersects(game.cheat_badge_btn()) and not game.setup_newcomer_btn().intersects(Rect2(812, 44, 248, 36)), "标题页与出击整备页的「切到新人」按钮均与邻近控件零重叠")
 
+	# v4.5 专项回归：电路板鼠标拖放交互（货架拖入/替换、槽位互换保留Ⅱ级、空槽拖移、拖出拆下、整枪同部位拖排、蓝图直拖）
+	var drag_lab = load("res://scenes/lab.tscn").instantiate()
+	drag_lab.simulation = true
+	root.add_child(drag_lab)
+	drag_lab.grant_lab_stock()
+	drag_lab.board.clear_layer(false)
+	drag_lab.board.clear_layer(true)
+	drag_lab.plan = drag_lab.board.compile_plan()
+	var dpanel = drag_lab.get_node("CircuitPanel")
+	dpanel.visible = true
+	# 1) 货架拖放到指定弹道槽（分裂 -> 槽 1，加速 -> 槽 2，重弹替换槽 2）
+	var sh_split: Vector2 = dpanel.shelf(Circuit.FLIGHT_PARTS.find("分裂")).get_center()
+	var sh_spd: Vector2 = dpanel.shelf(Circuit.FLIGHT_PARTS.find("加速")).get_center()
+	var sh_hvy: Vector2 = dpanel.shelf(Circuit.FLIGHT_PARTS.find("重弹")).get_center()
+	check(dpanel.begin_pointer(sh_split), "可从货架抓起「分裂」芯片")
+	dpanel.update_drag(dpanel.cell(1))
+	check(dpanel.is_dragging(), "拖动超过阈值进入 active 拖动状态")
+	dpanel.end_pointer(dpanel.cell(1))
+	check(drag_lab.board.grid[1] == "分裂" and not dpanel.is_dragging(), "货架拖放「分裂」直接装入第 1 格")
+	dpanel.begin_pointer(sh_spd); dpanel.update_drag(dpanel.cell(2)); dpanel.end_pointer(dpanel.cell(2))
+	check(drag_lab.board.grid[2] == "加速", "货架拖放「加速」装入第 2 格")
+	dpanel.begin_pointer(sh_hvy); dpanel.update_drag(dpanel.cell(2)); dpanel.end_pointer(dpanel.cell(2))
+	check(drag_lab.board.grid[2] == "重弹" and drag_lab.board.available("加速") == 3, "货架拖放「重弹」至已占格自动替换并退还旧芯片库存")
+	# 2) 槽位互换（保留 Ⅱ 级升级状态）
+	check(drag_lab.board.upgrade(false, 1) and drag_lab.board.upgraded(false, 1), "升级第 1 格「分裂」为 Ⅱ 级")
+	check(dpanel.begin_pointer(dpanel.cell(1)), "可抓起板上已装槽位")
+	dpanel.update_drag(dpanel.cell(2))
+	dpanel.end_pointer(dpanel.cell(2))
+	check(drag_lab.board.grid[1] == "重弹" and drag_lab.board.grid[2] == "分裂" and drag_lab.board.upgraded(false, 2) and not drag_lab.board.upgraded(false, 1), "板上拖动互换槽位完整保留各自 Ⅱ 级升级标记")
+	# 3) 拖移到空槽 + 拖出电路板自动拆下
+	dpanel.begin_pointer(dpanel.cell(2)); dpanel.update_drag(dpanel.cell(3)); dpanel.end_pointer(dpanel.cell(3))
+	check(drag_lab.board.grid[3] == "分裂" and drag_lab.board.grid[2] == "" and drag_lab.board.upgraded(false, 3), "板上芯片可拖移至空槽并保留升级")
+	dpanel.begin_pointer(dpanel.cell(3)); dpanel.update_drag(Vector2(900, 420)); dpanel.end_pointer(Vector2(900, 420))
+	check(drag_lab.board.grid[3] == "" and drag_lab.board.available("分裂") == 3, "将板上芯片拖出电路板外自动卸下并返还库存")
+	# 4) 短点击（位移 < 7px）仍保持单点自动串联
+	dpanel.begin_pointer(sh_spd); dpanel.end_pointer(sh_spd + Vector2(2, 1))
+	check(drag_lab.board.grid[2] == "加速", "短点击货架芯片仍自动串联上板不冲突")
+	# 5) 蓝图拖放到指定槽位
+	var bp_prism: Dictionary = Roster.CUSTOM_BLUEPRINTS[0].spec
+	check(dpanel.begin_blueprint_pointer(Vector2(120, 536), 0, bp_prism), "可抓起试制蓝图卡")
+	dpanel.update_drag(dpanel.cell(3))
+	dpanel.end_pointer(dpanel.cell(3))
+	check(drag_lab.board.grid[3] == Circuit.CUSTOM and String(drag_lab.board.design.name) == "棱镜", "蓝图卡可直接拖放到弹道板指定槽位")
+	# 6) 整枪改装层拖动：同部位排序、跨部位拦截、速射/慢射无缝互斥拖换
+	drag_lab.inside = true
+	var sh_fan: Vector2 = dpanel.shelf(Circuit.GUN_PARTS.find("扇射")).get_center()
+	var sh_foc: Vector2 = dpanel.shelf(Circuit.GUN_PARTS.find("收束")).get_center()
+	var sh_fast: Vector2 = dpanel.shelf(Circuit.GUN_PARTS.find("速射")).get_center()
+	var sh_slow: Vector2 = dpanel.shelf(Circuit.GUN_PARTS.find("慢射")).get_center()
+	dpanel.begin_pointer(sh_fan); dpanel.update_drag(dpanel.cell(4)); dpanel.end_pointer(dpanel.cell(4))
+	check(drag_lab.board.gun[4] == "", "整枪层跨部位拖放被安全拦截（枪口件不可拖入弹匣行）")
+	dpanel.begin_pointer(sh_fan); dpanel.update_drag(dpanel.cell(0)); dpanel.end_pointer(dpanel.cell(0))
+	dpanel.begin_pointer(sh_foc); dpanel.update_drag(dpanel.cell(1)); dpanel.end_pointer(dpanel.cell(1))
+	check(drag_lab.board.gun[0] == "扇射" and drag_lab.board.gun[1] == "收束", "整枪货架件可拖入对应部位精确槽位")
+	dpanel.begin_pointer(dpanel.cell(0)); dpanel.update_drag(dpanel.cell(1)); dpanel.end_pointer(dpanel.cell(1))
+	check(drag_lab.board.gun[0] == "收束" and drag_lab.board.gun[1] == "扇射", "整枪同部位内可拖动互换顺序改变出膛阵形")
+	dpanel.begin_pointer(sh_slow); dpanel.update_drag(dpanel.cell(6)); dpanel.end_pointer(dpanel.cell(6))
+	dpanel.begin_pointer(sh_fast); dpanel.update_drag(dpanel.cell(7)); dpanel.end_pointer(dpanel.cell(7))
+	check(drag_lab.board.gun[6] == "" and drag_lab.board.gun[7] == "速射", "整枪层拖入互斥件（速射/慢射）自动替换旧互斥件")
+	drag_lab.queue_free()
+
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

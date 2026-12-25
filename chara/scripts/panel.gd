@@ -8,7 +8,246 @@ const DIM := Color("99b1c4")
 const LINE := Display.GRID
 const DARK := Display.FIELD
 const BLUE := Color("6bcaff")
+const DRAG_THRESHOLD := 7.0
 @onready var lab = get_parent()
+
+var drag := {}
+
+func board_panel_rect() -> Rect2:
+	return Rect2(827, 93, 435, 237) if lab.inside else Rect2(827, 97, 435, 241)
+
+func slot_at(p: Vector2) -> int:
+	for i in 12:
+		if cell_box(i).has_point(p):
+			return i
+	return -1
+
+func has_pointer() -> bool:
+	return not drag.is_empty()
+
+func is_dragging() -> bool:
+	return not drag.is_empty() and bool(drag.get("active", false))
+
+func cancel_drag() -> void:
+	drag.clear()
+
+func can_drop_on_slot(d: Dictionary, idx: int) -> bool:
+	if d.is_empty() or idx < 0 or idx >= 12:
+		return false
+	var d_inside: bool = bool(d.get("inside", false))
+	var kind: String = String(d.get("kind", ""))
+	if not d_inside:
+		if idx == 0:
+			return false
+		if kind == "slot" and idx == int(d.get("from_slot", -1)):
+			return false
+		return true
+	if kind == "slot":
+		var fslot: int = int(d.get("from_slot", -1))
+		return idx != fslot and (idx / 3 == fslot / 3)
+	if kind == "gpart":
+		var g_idx: int = lab.board.GUN_PARTS.find(String(d.get("part", "")))
+		return g_idx >= 0 and (idx / 3 == g_idx / 3)
+	return false
+
+func _chip_accent(part: String, is_inner: bool) -> Color:
+	if part == lab.board.CUSTOM:
+		return Display.IRIS
+	if is_inner:
+		var sec_cols := [MINT, GOLD, Display.IRIS, Display.CYAN]
+		var gi: int = lab.board.GUN_PARTS.find(part)
+		return sec_cols[gi / 3] if gi >= 0 else GOLD
+	var tier: int = int(lab.board.MODULE_TIER.get(part, 1))
+	return GOLD if tier == 3 else (BLUE if tier == 2 else MINT)
+
+func begin_pointer(mp: Vector2) -> bool:
+	drag.clear()
+	var act: String = action_at(mp)
+	if act == "":
+		return false
+	if act.begins_with("slot:"):
+		var idx: int = int(act.get_slice(":", 1))
+		if lab.inside:
+			lab.selected_gun = idx
+			var gp: String = lab.board.gun[idx]
+			if gp == "":
+				return false
+			drag = {
+				"kind": "slot", "inside": true, "from_slot": idx, "part": gp,
+				"label": gp, "upgraded": lab.board.upgraded(true, idx),
+				"color": _chip_accent(gp, true),
+				"start_pos": mp, "pos": mp, "active": false
+			}
+			return true
+		if idx == 0:
+			return false
+		lab.selected = idx
+		var fp: String = lab.board.grid[idx]
+		if fp == "":
+			return false
+		var lbl: String = String(lab.board.design.get("name", fp)) if fp == lab.board.CUSTOM else fp
+		drag = {
+			"kind": "slot", "inside": false, "from_slot": idx, "part": fp,
+			"label": lbl, "upgraded": lab.board.upgraded(false, idx),
+			"color": _chip_accent(fp, false),
+			"start_pos": mp, "pos": mp, "active": false
+		}
+		return true
+	if act.begins_with("fpart:") and not lab.inside:
+		var part_f: String = act.get_slice(":", 1)
+		if not lab.board.is_unlocked(part_f) or lab.board.available(part_f) <= 0 or lab.board.grid.count(part_f) >= lab.board.MAX_SAME_MODULE:
+			return false
+		drag = {
+			"kind": "fpart", "inside": false, "from_slot": -1, "part": part_f,
+			"label": part_f, "upgraded": false,
+			"color": _chip_accent(part_f, false),
+			"start_pos": mp, "pos": mp, "active": false
+		}
+		return true
+	if act.begins_with("gpart:") and lab.inside:
+		var part_g: String = act.get_slice(":", 1)
+		if not lab.board.is_unlocked(part_g) or lab.board.available(part_g) <= 0 or lab.board.gun.has(part_g):
+			return false
+		drag = {
+			"kind": "gpart", "inside": true, "from_slot": -1, "part": part_g,
+			"label": part_g, "upgraded": false,
+			"color": _chip_accent(part_g, true),
+			"start_pos": mp, "pos": mp, "active": false
+		}
+		return true
+	return false
+
+func begin_blueprint_pointer(mp: Vector2, bp_index: int, bp_spec: Dictionary) -> bool:
+	drag.clear()
+	if lab.inside or bp_spec.is_empty():
+		return false
+	drag = {
+		"kind": "blueprint", "inside": false, "from_slot": -1,
+		"bp_index": bp_index, "bp_spec": bp_spec.duplicate(true),
+		"part": lab.board.CUSTOM, "label": String(bp_spec.get("name", "试制")),
+		"upgraded": false, "color": Display.IRIS,
+		"start_pos": mp, "pos": mp, "active": false
+	}
+	return true
+
+func update_drag(mp: Vector2) -> void:
+	if drag.is_empty():
+		return
+	if not visible or bool(drag.inside) != bool(lab.inside):
+		drag.clear()
+		return
+	drag.pos = mp
+	if not bool(drag.active) and Vector2(drag.start_pos).distance_to(mp) >= DRAG_THRESHOLD:
+		drag.active = true
+		if lab.has_method("stop_beam"):
+			lab.stop_beam()
+		if lab.has_method("play_sfx"):
+			lab.play_sfx("ui", 1.16, 30)
+
+func _commit_board_change(snap: Dictionary, prev_rn: int, ok_tip: String, is_remove := false) -> void:
+	lab.undo_snapshot = snap
+	lab.plan = lab.board.compile_plan()
+	lab.ammo = mini(int(lab.ammo), int(lab.plan.capacity))
+	if lab.get("tutorial_mode") == true and lab.get("tutorial") != null:
+		lab.tutorial.modified_weapon = true
+	if lab.has_method("refresh_advisor"):
+		lab.refresh_advisor()
+	var new_res: Array = lab.plan.get("resonances", [])
+	if not is_remove and new_res.size() > prev_rn:
+		var rn_d: Dictionary = new_res[-1]
+		lab.tip = "✦ 回路共振激活：【%s】（%s）！" % [String(rn_d.name), String(rn_d.short)]
+		if lab.has_method("play_sfx"):
+			lab.play_sfx("combo", 1.12, 60)
+	else:
+		lab.tip = ok_tip
+		if lab.has_method("play_sfx"):
+			lab.play_sfx("ui", 0.88 if is_remove else 1.10, 40)
+
+func end_pointer(mp: Vector2) -> bool:
+	if drag.is_empty():
+		return false
+	var d: Dictionary = drag.duplicate(true)
+	drag.clear()
+	if not bool(d.get("active", false)):
+		# 短点击（位移 < 7px）：完整保留原有「点一下自动串联/装卸」快捷体验
+		var kind_c: String = String(d.get("kind", ""))
+		if kind_c == "fpart":
+			lab.modify("fpart:" + String(d.part))
+		elif kind_c == "gpart":
+			lab.modify("gpart:" + String(d.part))
+		elif kind_c == "blueprint" and lab.has_method("install_blueprint"):
+			lab.install_blueprint(int(d.bp_index))
+		return true
+	# 正式拖放落点结算
+	var d_inside: bool = bool(d.get("inside", false))
+	var kind: String = String(d.get("kind", ""))
+	var target_slot: int = slot_at(mp)
+	var snap: Dictionary = lab.board.snapshot()
+	var prev_rn: int = lab.plan.get("resonances", []).size()
+	if kind == "slot":
+		var fslot: int = int(d.from_slot)
+		if target_slot >= 0:
+			if target_slot == fslot:
+				return true
+			var res_m: Dictionary = lab.board.move_or_swap_slot(d_inside, fslot, target_slot)
+			if bool(res_m.ok):
+				if d_inside:
+					lab.selected_gun = target_slot
+				else:
+					lab.selected = target_slot
+				var m_str: String = String(res_m.mode)
+				var msg_m := ""
+				if d_inside:
+					msg_m = "已调整%s槽位顺序：「%s」（Ctrl+Z 撤销）。" % [lab.board.SECTIONS[target_slot / 3], String(d.label)]
+				elif m_str == "swap":
+					msg_m = "已互换第 %d 格与第 %d 格芯片（Ctrl+Z 撤销）。" % [fslot, target_slot]
+				else:
+					msg_m = "已将「%s」拖移至第 %d 格（Ctrl+Z 撤销）。" % [String(d.label), target_slot]
+				_commit_board_change(snap, prev_rn, msg_m, false)
+			else:
+				lab.tip = String(res_m.reason)
+				if lab.has_method("play_sfx"):
+					lab.play_sfx("deny", 1.0, 60)
+		elif not board_panel_rect().has_point(mp):
+			if lab.board.equip(d_inside, fslot, ""):
+				_commit_board_change(snap, prev_rn, "已拖出拆下「%s」（Ctrl+Z 可撤销）。" % String(d.label), true)
+		return true
+	if kind in ["fpart", "gpart"]:
+		if target_slot >= 0:
+			var part_s: String = String(d.part)
+			var res_d: Dictionary = lab.board.drop_shelf_part(d_inside, part_s, target_slot)
+			if bool(res_d.ok):
+				if d_inside:
+					lab.selected_gun = target_slot
+				else:
+					lab.selected = target_slot
+				var verb := "替换入" if String(res_d.mode) == "replace" else "拖入"
+				var where_s: String = String(lab.board.SECTIONS[target_slot / 3]) if d_inside else ("第 %d 格" % target_slot)
+				_commit_board_change(snap, prev_rn, "已将「%s」%s%s：%s" % [part_s, verb, where_s, lab.board.HELP[part_s]], false)
+			else:
+				lab.tip = String(res_d.reason)
+				if lab.has_method("play_sfx"):
+					lab.play_sfx("deny", 1.0, 60)
+		return true
+	if kind == "blueprint":
+		if target_slot >= 1 and not lab.inside:
+			var bp_spec: Dictionary = d.bp_spec
+			var res_b: Dictionary = lab.board.drop_blueprint(target_slot, bp_spec)
+			if bool(res_b.ok):
+				lab.selected = target_slot
+				var Roster = preload("res://scripts/roster.gd")
+				var bp_tip := ""
+				if Roster.is_single_use_blueprint(bp_spec):
+					bp_tip = "已拖装💎单次紫晶「%s」至第 %d 格（试射舱免费测，实战1波后熔毁）" % [String(bp_spec.name), target_slot]
+				else:
+					bp_tip = "已将试制芯片「%s」拖入第 %d 格！（Ctrl+Z 撤销）" % [String(bp_spec.name), target_slot]
+				_commit_board_change(snap, prev_rn, bp_tip, false)
+			else:
+				lab.tip = String(res_b.reason)
+				if lab.has_method("play_sfx"):
+					lab.play_sfx("deny", 1.0, 60)
+		return true
+	return true
 
 func cell(i: int) -> Vector2:
 	if lab.inside:
@@ -130,6 +369,8 @@ func draw_grid() -> void:
 	Display.rounded_box(self,Rect2(827,97,435,241),DARK,Display.BORDER,8,1.2,true)
 	var board = lab.board
 	var next_open: int = board.next_open_flight_slot(lab.selected)
+	var dragging: bool = is_dragging() and not bool(drag.get("inside", false))
+	var hover_slot: int = slot_at(drag.pos) if dragging else -1
 	for i in 12:
 		var p := cell(i)
 		var target: int = board.next_slot(i)
@@ -167,20 +408,33 @@ func draw_grid() -> void:
 			color = Display.CYAN
 		var selected: bool = i==lab.selected
 		var is_next_open: bool = (kind == "" and i == next_open)
-		if kind == "" and not selected and not is_next_open:
+		var is_drag_origin: bool = dragging and String(drag.kind) == "slot" and i == int(drag.from_slot)
+		var is_drop_hover: bool = dragging and hover_slot == i and can_drop_on_slot(drag, i)
+		if kind == "" and not selected and not is_next_open and not dragging:
 			# 远端未用空槽降噪淡化，让新手一眼聚焦在当前的连招路径上！
 			Display.rounded_box(self, box, Color("0A121C", 0.45), Color("293A4C", 0.38), 6, 1.0, false)
 			draw_circle(p, 2.2, Color("3A4E63", 0.55))
 			continue
-		chip_rect(box, MINT if (selected or is_next_open) and kind == "" else (color if kind != "" else Color("4E6378")), selected or is_next_open, 6)
+		if kind == "" and dragging and not is_drop_hover and not selected and not is_next_open:
+			Display.rounded_box(self, box, Color(MINT, 0.06), Color(MINT, 0.42), 6, 1.1, false)
+			label(p + Vector2(-40, 6), "+", 16, Color(MINT, 0.60), 80)
+			continue
+		var box_col: Color = Display.CYAN if is_drop_hover else (MINT if (selected or is_next_open) and kind == "" else (Color(color, 0.32) if is_drag_origin else (color if kind != "" else Color("4E6378"))))
+		chip_rect(box, box_col, selected or is_next_open or is_drop_hover, 6)
+		if is_drop_hover:
+			var drop_tag := ("互换" if kind != "" else "移入") if String(drag.kind) == "slot" else ("替换" if kind != "" else "放入")
+			if String(drag.kind) == "fpart" and board.would_trigger_new_resonance(false, i, String(drag.part)) != "":
+				drop_tag = "✦共振"
+			Display.pill(self, Rect2(box.position.x + 14, box.position.y - 10, 52, 16), Color("071A26", 0.96), Display.CYAN)
+			label(Vector2(box.position.x + 14, box.position.y + 2), drop_tag, 10, Display.CYAN, 52)
 		if kind!="" and i>0:
-			draw_rect(Rect2(box.position.x+8,box.position.y+2,box.size.x-16,2.2),Color(color,0.65 if k>=0 else 0.25))
+			draw_rect(Rect2(box.position.x+8,box.position.y+2,box.size.x-16,2.2),Color(color,0.22 if is_drag_origin else (0.65 if k>=0 else 0.25)))
 			if k > 0:
-				draw_circle(box.position+Vector2(10,10),6.5,Color(color,0.20))
-				label(box.position+Vector2(4,14),str(k),10,color,12)
+				draw_circle(box.position+Vector2(10,10),6.5,Color(color,0.10 if is_drag_origin else 0.20))
+				label(box.position+Vector2(4,14),str(k),10,Color(color,0.35 if is_drag_origin else 1.0),12)
 		if kind == "":
-			label(p + Vector2(-40, -2), "+", 18, MINT, 80)
-			label(p + Vector2(-40, 19), "点下方装入" if is_next_open else "已选空槽", 10, Color(MINT, 0.85), 80)
+			label(p + Vector2(-40, -2), "+", 18, Display.CYAN if is_drop_hover else MINT, 80)
+			label(p + Vector2(-40, 19), "松手放入" if is_drop_hover else ("点下方装入" if is_next_open else "已选空槽"), 10, Color(Display.CYAN if is_drop_hover else MINT, 0.88), 80)
 			continue
 		if i==0:
 			label(p+Vector2(-40,-2),"枪口",17,color,80)
@@ -189,17 +443,20 @@ func draw_grid() -> void:
 		var boosted: bool = board.upgraded(false,i) or (kind=="索敌" and lab.plan.laser)
 		if boosted:
 			kind += "Ⅱ"
-			draw_circle(box.position+Vector2(box.size.x-8,9),2.8,GOLD)
-		label(p+Vector2(-40,-1),kind,14 if kind.length()>=5 else 17,color,80)
+			draw_circle(box.position+Vector2(box.size.x-8,9),2.8,Color(GOLD, 0.35 if is_drag_origin else 1.0))
+		var t_col: Color = Color(color, 0.35) if is_drag_origin else color
+		label(p+Vector2(-40,-1),kind,14 if kind.length()>=5 else 17,t_col,80)
 		var sub := board.ARROW[board.dirs[i]] as String
-		if k>0:
+		if is_drag_origin:
+			sub = "拖动中…"
+		elif k>0:
 			sub = "第%d步 %s" % [k, sub]
 		elif k==0:
 			var full_charge_only: bool = bool(lab.plan.laser) and (board.grid[i] in ["命散", "爆炸"])
 			sub = ("满蓄 " if full_charge_only else "常驻 ")+sub
 		elif kind!="":
 			sub = "未连通 "+sub
-		label(p+Vector2(-40,21),sub,12,Color(color,0.88),80)
+		label(p+Vector2(-40,21),sub,12,Color(t_col,0.88),80)
 
 func core_box(i: int) -> Rect2:
 	return Rect2(128+190*i,454,178,67)
@@ -400,25 +657,39 @@ func draw_gun() -> void:
 	Display.rounded_box(self,Rect2(827,93,435,237),DARK,Display.BORDER,8,1.2,true)
 	var sec_cols := [MINT, GOLD, Display.IRIS, Display.CYAN]
 	var sec_subs := ["枪口·弹型", "弹匣·续航", "顶针·节拍", "枪管·特效"]
+	var dragging_g: bool = is_dragging() and bool(drag.get("inside", false))
+	var hover_g: int = slot_at(drag.pos) if dragging_g else -1
 	for i in 12:
 		var p := cell(i)
+		var box := cell_box(i)
 		var part: String = lab.board.gun[i]
 		var sec_i: int = i / 3
 		var scol: Color = sec_cols[sec_i]
 		var selected: bool = i==lab.selected_gun
-		var c := GOLD if selected else (scol if part!="" else DIM)
-		chip_rect(cell_box(i),c,selected,6)
+		var is_orig_g: bool = dragging_g and String(drag.kind) == "slot" and i == int(drag.from_slot)
+		var can_drop_g: bool = dragging_g and can_drop_on_slot(drag, i)
+		var is_hov_g: bool = can_drop_g and hover_g == i
+		var c := Display.CYAN if is_hov_g else (GOLD if selected else (scol if (part != "" or can_drop_g) else DIM))
+		if is_orig_g:
+			c = Color(c, 0.35)
+		elif dragging_g and not can_drop_g:
+			c = Color(DIM, 0.35)
+		chip_rect(box, c, selected or is_hov_g, 6)
+		if is_hov_g:
+			var gtag := ("互换" if part != "" else "移入") if String(drag.kind) == "slot" else ("替换" if part != "" else "放入")
+			Display.pill(self, Rect2(box.position.x + 28, box.position.y - 9, 50, 15), Color("071A26", 0.96), Display.CYAN)
+			label(Vector2(box.position.x + 28, box.position.y + 2), gtag, 10, Display.CYAN, 50)
 		if i%3==0:
 			draw_circle(Vector2(834, p.y), 3.0, scol)
 			label(Vector2(842, p.y - 2), lab.board.SECTIONS[sec_i], 13, scol)
 			label(Vector2(842, p.y + 14), sec_subs[sec_i].get_slice("·", 1), 10, DIM)
 		if part=="":
-			label(p+Vector2(-53,6),"+",18,c if selected else Color("485C72"),106)
+			label(p+Vector2(-53,6),"松手装入" if is_hov_g else "+",12 if is_hov_g else 18,c if (selected or can_drop_g) else Color("485C72"),106)
 		else:
 			var level: bool = lab.board.upgraded(true,i)
 			label(p+Vector2(-53,0),part+("Ⅱ" if level else ""),15,c,106)
 			var cost: int = lab.board.COST[part]+(lab.board.EXTRA[part] if level else 0)
-			label(p+Vector2(-53,18),"%d W" % cost,12,TEXT,106)
+			label(p+Vector2(-53,18),"拖动中…" if is_orig_g else ("%d W" % cost),12,Color(TEXT, 0.35) if is_orig_g else TEXT,106)
 
 func _draw() -> void:
 	draw_rect(Rect2(808,0,472,720),Display.PANEL)
@@ -428,10 +699,10 @@ func _draw() -> void:
 		draw_gun()
 	else:
 		draw_grid()
-	var title := "点击芯片自动串联上板（同款限 %d 枚）" % lab.board.MAX_SAME_MODULE
+	var title := "点击串联或鼠标拖动上板（同款限 %d 枚 · 板上可拖换/拖出拆）" % lab.board.MAX_SAME_MODULE
 	if lab.inside:
-		title = "全 12 件枪械配件 · 点一下装 / 再点一键拆"
-	label(Vector2(835,361),title,13,DIM)
+		title = "全 12 件枪械配件 · 点击装卸或拖动至对应部位排序"
+	label(Vector2(835,361),title,12 if not lab.inside else 13,DIM)
 	_refresh_res_hints()
 	var in_tut_bench: bool = (lab.get("return_to_tutorial") == true) and not lab.inside
 	var tut_pick := ""
@@ -583,7 +854,7 @@ func _draw() -> void:
 	if not lab.board.can_fire():
 		hint = "当前电力过载，请拆下 1 枚芯片或切换到「② 整枪改装」换增压核心。"
 
-	var footer := "点下方芯片自动串联 · 右键格子可微调方向" if not lab.inside else "点下方任意枪械件一键装卸 · 换下方核心可提电力"
+	var footer := "点芯片自动串联 · 鼠标拖动可装/换/拆 · 右键转箭头" if not lab.inside else "点击一键装卸 · 拖动可调整同部位顺序或拖出拆下"
 	var is_condensed: bool = lab.plan.get("condensed", false)
 	if not res_list.is_empty():
 		footer = "已激活共振：" + String(res_list[0].name) + "（" + String(res_list[0].short) + "）"
@@ -615,6 +886,52 @@ func _draw() -> void:
 	else:
 		draw_string(lab.font, Vector2(842,658), hint, HORIZONTAL_ALIGNMENT_LEFT, 412, 12, TEXT if lab.board.can_fire() else GOLD)
 		draw_string(lab.font, Vector2(842,686), footer, HORIZONTAL_ALIGNMENT_LEFT, 412, 12, GOLD if is_condensed and res_list.is_empty() else DIM)
+	if is_dragging():
+		draw_drag_ghost()
+
+func draw_drag_ghost() -> void:
+	if drag.is_empty() or not bool(drag.get("active", false)):
+		return
+	if bool(drag.get("inside", false)) != bool(lab.inside):
+		drag.clear()
+		return
+	var pos: Vector2 = drag.pos
+	var d_inside: bool = bool(drag.get("inside", false))
+	var kind: String = String(drag.get("kind", ""))
+	var target_slot: int = slot_at(pos)
+	var will_remove: bool = (kind == "slot") and (target_slot < 0) and (not board_panel_rect().has_point(pos))
+	var invalid_hover: bool = (target_slot >= 0) and (not can_drop_on_slot(drag, target_slot)) and not (kind == "slot" and target_slot == int(drag.from_slot))
+	var col: Color = Display.RED if (will_remove or invalid_hover) else (drag.color as Color)
+	var sz := Vector2(108, 48) if d_inside else Vector2(86, 62)
+	var box := Rect2(pos - sz * 0.5 + Vector2(0, -3), sz)
+	# 悬浮阴影 + 霓虹抬起芯片卡
+	Display.rounded_box(self, Rect2(box.position + Vector2(4, 7), box.size), Color("03070E", 0.58), Color.TRANSPARENT, 8, 0.0, false)
+	Display.rounded_box(self, box, Color("0D1A29", 0.96), col, 7, 2.0, true)
+	Display.brackets(self, box, col, 8.0, 2.0)
+	draw_rect(Rect2(box.position.x + 8, box.position.y + 2, box.size.x - 16, 2.5), Color(col, 0.90))
+	var lbl: String = String(drag.get("label", "")) + ("Ⅱ" if bool(drag.get("upgraded", false)) else "")
+	label(Vector2(box.position.x, box.position.y + (24 if d_inside else 28)), lbl, 14 if lbl.length() >= 5 else 16, TEXT, box.size.x)
+	var sub := "松手拖入"
+	if will_remove:
+		sub = "✕ 松手拆下"
+	elif invalid_hover:
+		if not d_inside and target_slot == 0:
+			sub = "枪口不可覆盖"
+		elif d_inside:
+			var want_s: int = (int(drag.from_slot) / 3) if kind == "slot" else (lab.board.GUN_PARTS.find(String(drag.part)) / 3)
+			sub = "请拖入「%s」行" % lab.board.SECTIONS[clampi(want_s, 0, 3)]
+	elif target_slot >= 0 and can_drop_on_slot(drag, target_slot):
+		var occ: bool = (lab.board.gun[target_slot] != "") if d_inside else (lab.board.grid[target_slot] != "")
+		sub = ("松手互换" if occ else "松手移入") if kind == "slot" else ("松手替换" if occ else "松手装入")
+	elif kind == "slot":
+		sub = "拖至目标格或拖出拆"
+	label(Vector2(box.position.x, box.position.y + (41 if d_inside else 49)), sub, 10, Display.RED if (will_remove or invalid_hover) else col, box.size.x)
+	if not will_remove and not invalid_hover and target_slot >= 0 and kind == "fpart":
+		var rname: String = lab.board.would_trigger_new_resonance(false, target_slot, String(drag.part))
+		if rname != "":
+			var pr := Rect2(pos.x - 62, box.end.y + 6, 124, 20)
+			Display.pill(self, pr, Color("071D28", 0.96), Display.CYAN)
+			label(Vector2(pr.position.x, pr.position.y + 14), "✦ 激活「%s」" % rname, 10, Display.CYAN, pr.size.x)
 
 const RES_CODEX_CARD := Rect2(198, 66, 884, 588)
 const RES_CODEX_CLOSE := Rect2(546, 602, 188, 38)
