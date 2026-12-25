@@ -1,0 +1,96 @@
+extends RefCounted
+
+# 局外持久战绩与战术成就档案（纯本地 user:// JSON，零外部依赖）
+
+const DEFAULT_PATH := "user://overload_profile.json"
+const GRADE_ORDER := {"B": 1, "A": 2, "S": 3, "S+": 4}
+
+const ACHIEVEMENTS := [
+	{"id": "first_boss", "name": "初破主脑", "desc": "通关第 5 回合，摧毁主脑核心"},
+	{"id": "endless_push", "name": "无尽突围者", "desc": "在无尽过载模式抵达第 7 回合及以上"},
+	{"id": "abyss_clear", "name": "深渊征服者", "desc": "在难度 4 或 5 击败主脑核心"},
+	{"id": "condense_master", "name": "过载合束大师", "desc": "单局触发过载合束 5 次以上"},
+	{"id": "triple_res", "name": "多重共鸣学者", "desc": "通关或结算时同时激活 3 项回路共振"},
+	{"id": "skill_ace", "name": "技战术王牌", "desc": "单局释放角色专属主动技 5 次以上"},
+	{"id": "dash_dancer", "name": "相位舞者", "desc": "单局施展相位冲刺 12 次以上"},
+	{"id": "blueprint_smith", "name": "试制工匠", "desc": "在游戏内自然语言工坊打造并试装试制芯片"}
+]
+
+static func empty_data() -> Dictionary:
+	return {
+		"runs": 0,
+		"victories": 0,
+		"best_wave": 0,
+		"best_dps": 0.0,
+		"total_kills": 0,
+		"best_grade": "",
+		"forged_count": 0,
+		"achievements": []
+	}
+
+static func load_profile(path := DEFAULT_PATH) -> Dictionary:
+	var data := empty_data()
+	if not FileAccess.file_exists(path):
+		return data
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if parsed is Dictionary:
+		for k in data:
+			if parsed.has(k):
+				data[k] = parsed[k]
+	if not (data.achievements is Array):
+		data.achievements = []
+	return data
+
+static func save_profile(data: Dictionary, path := DEFAULT_PATH) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(data, "  "))
+	f.close()
+	return true
+
+static func unlock_achievement(aid: String, path := DEFAULT_PATH) -> bool:
+	var data := load_profile(path)
+	if aid in data.achievements:
+		return false
+	data.achievements.append(aid)
+	if aid == "blueprint_smith":
+		data.forged_count = int(data.forged_count) + 1
+	save_profile(data, path)
+	return true
+
+static func record_run(summary: Dictionary, path := DEFAULT_PATH) -> Dictionary:
+	var data := load_profile(path)
+	data.runs = int(data.runs) + 1
+	var won: bool = bool(summary.get("won", false))
+	var wave: int = int(summary.get("wave", 1))
+	var diff_lv: int = int(summary.get("diff_level", 1))
+	var dps: float = float(summary.get("avg_dps", 0.0))
+	var kills: int = int(summary.get("kills", 0))
+	var grade: String = String(summary.get("grade", "B"))
+	if won:
+		data.victories = int(data.victories) + 1
+	data.best_wave = maxi(int(data.best_wave), wave)
+	data.best_dps = maxf(float(data.best_dps), snappedf(dps, 0.1))
+	data.total_kills = int(data.total_kills) + kills
+	var prev_g: String = String(data.best_grade)
+	if int(GRADE_ORDER.get(grade, 0)) > int(GRADE_ORDER.get(prev_g, 0)):
+		data.best_grade = grade
+
+	var newly := []
+	var checks := {
+		"first_boss": won or wave > 5,
+		"endless_push": wave >= 7,
+		"abyss_clear": (won or wave > 5) and diff_lv >= 4,
+		"condense_master": int(summary.get("condensed", 0)) >= 5,
+		"triple_res": int(summary.get("resonances", 0)) >= 3,
+		"skill_ace": int(summary.get("skills_used", 0)) >= 5,
+		"dash_dancer": int(summary.get("dashes_used", 0)) >= 12
+	}
+	for item in ACHIEVEMENTS:
+		var aid: String = String(item.id)
+		if checks.get(aid, false) and aid not in data.achievements:
+			data.achievements.append(aid)
+			newly.append(String(item.name))
+	save_profile(data, path)
+	return {"profile": data, "newly_unlocked": newly}

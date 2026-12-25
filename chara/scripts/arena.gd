@@ -20,6 +20,7 @@ const MAX_SPLIT_DEPTH := 2
 const MAX_SPARKS := 64
 const MAX_RIPPLES := 20
 const MAX_BURSTS := 14
+const MAX_POPUPS := 22
 const MAX_ENEMY_SHOTS := 140
 const BLAST_RADIUS := 92.0
 const MAX_WAVES := 5
@@ -88,6 +89,7 @@ var shots: Array = []
 var sparks: Array = []
 var ripples: Array = []
 var bursts: Array = []
+var popups: Array = []
 var pickups: Array = []
 var proc_wait: Dictionary = {}
 var reward_choices: Array = []
@@ -244,6 +246,7 @@ func start_wave(w: int) -> void:
 	sparks.clear()
 	ripples.clear()
 	bursts.clear()
+	popups.clear()
 	pickups.clear()
 	proc_wait.clear()
 	stop_beam()
@@ -1047,6 +1050,11 @@ func _physics_process(dt: float) -> void:
 		ripples[i].life -= dt
 		if ripples[i].life <= 0:
 			ripples.remove_at(i)
+	for i in range(popups.size() - 1, -1, -1):
+		popups[i].p.y -= 32.0 * dt
+		popups[i].life = float(popups[i].life) - dt
+		if float(popups[i].life) <= 0.0:
+			popups.remove_at(i)
 	var sim_ms := (Time.get_ticks_usec() - sim_t0) / 1000.0
 	var active_beams := beam.branches if beam_time > 0.0 else 0
 	peak_shots_run = maxi(peak_shots_run, shots.size())
@@ -1365,6 +1373,11 @@ func retarget(b: Dictionary) -> void:
 			heading = b.p.direction_to(e.p)
 	b.v = heading * b.v.length()
 
+func spawn_popup(pos: Vector2, text: String, col: Color, sz := 12) -> void:
+	if popups.size() >= MAX_POPUPS:
+		return
+	popups.append({"p": pos + Vector2(rng.randf_range(-10.0, 10.0), -18.0), "text": text, "life": 0.55, "max_life": 0.55, "color": col, "size": sz})
+
 func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> void:
 	if index < 0 or index >= enemies.size():
 		return
@@ -1372,11 +1385,13 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> 
 	if e.hp <= 0:
 		return
 	var eff_amt := amount
+	var shielded_hit := false
 	# 棱镜护卫（warden）正面旋转光盾减伤 60%，鼓励绕射 / 偏折 / 分裂索敌侧击！
 	if e.kind == "warden" and hit_pt.distance_squared_to(Vector2(e.p)) > 4.0:
 		var inc_ang: float = (hit_pt - Vector2(e.p)).angle()
 		if absf(angle_difference(float(e.shield_angle), inc_ang)) <= 1.05:
 			eff_amt *= 0.40
+			shielded_hit = true
 			play_sfx("ui", 1.35, 90)
 	# 强盾精英吸收护盾层
 	if float(e.get("shield_hp", 0.0)) > 0.0:
@@ -1388,7 +1403,11 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> 
 		elif src == "skill": skill_damage += absorb
 		else: proj_damage += absorb
 		e.flash = 0.06
+		if float(e.shield_hp) <= 0.01:
+			spawn_popup(e.p, "破盾!", Display.CYAN, 13)
 		if eff_amt <= 0.001:
+			if src != "laser" and absorb >= 3.0:
+				spawn_popup(hit_pt, "盾 −%.0f" % absorb, Display.CYAN, 11)
 			play_sfx("ui", 1.2, 70)
 			return
 	var dealt := minf(e.hp, eff_amt)
@@ -1398,11 +1417,15 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> 
 	if src == "laser": laser_damage += dealt
 	elif src == "skill": skill_damage += dealt
 	else: proj_damage += dealt
+	if dealt >= (4.0 if src == "laser" else 2.5):
+		var pcol := Display.BLUE if shielded_hit else (Display.GOLD if (dealt >= 22.0 or src == "skill") else Display.TEXT)
+		spawn_popup(hit_pt, ("盾−%.0f" if shielded_hit else "−%.0f") % dealt, pcol, 13 if dealt >= 25.0 else 11)
 	if e.hp <= 0.0001:
 		e.hp = 0.0
 		kills += 1
 		if lifesteal_on_kill > 0.0:
 			player_hp = minf(player_max_hp, player_hp + lifesteal_on_kill)
+			spawn_popup(pilot, "+%.0f" % lifesteal_on_kill, Display.MINT, 12)
 		add_shake(0.45 if e.kind == "boss" else 0.18)
 		hitstop_t = maxf(hitstop_t, 0.06 if e.kind == "boss" else 0.026)
 		play_sfx("kill", 0.78 if e.kind == "boss" else rng.randf_range(0.95, 1.15), 55)
@@ -1873,9 +1896,32 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		col = Display.TEXT
 	var elite_tag := String(e.get("elite", ""))
 	if elite_tag != "":
-		draw_arc(p, r + 6.5, elapsed * 2.4, elapsed * 2.4 + TAU * 0.72, 24, Color(Display.GOLD, 0.75), 1.8, true)
+		draw_arc(p, r + 8.5, elapsed * 2.4, elapsed * 2.4 + TAU * 0.72, 24, Color(Display.GOLD, 0.78), 2.0, true)
 	Display.glow(self, p, r * 0.95, col)
-	if e.kind == "scout":
+	var etex := Roster.get_enemy_sprite(String(e.kind))
+	if etex != null:
+		var hover_y := sin(elapsed * (3.2 if e.kind == "boss" else 5.2) + float(e.id % 97)) * (4.0 if e.kind == "boss" else 2.2)
+		var draw_p := p + Vector2(0.0, hover_y)
+		var flip_x := -1.0 if (e.kind != "boss" and pilot.x > p.x + 14.0) else 1.0
+		var sz := (r * 3.15) if e.kind == "boss" else (r * 2.65)
+		var tint := Color(1.9, 1.9, 1.9, 1.0) if flash else (Color(1.15, 0.85, 1.05, 1.0) if (e.kind == "boss" and e.phase2) else Color.WHITE)
+		# 悬停底部投影 + Boss 二阶段脉冲环
+		draw_set_transform(p + Vector2(0.0, r * 0.92), 0.0, Vector2(1.0, 0.36))
+		draw_circle(Vector2.ZERO, r * 0.95, Color("04070E", 0.52))
+		draw_set_transform(Vector2.ZERO)
+		if e.kind == "boss":
+			var spin := elapsed * (1.8 if e.phase2 else 0.95)
+			draw_arc(draw_p, r * 1.18, spin, spin + TAU * 0.72, 32, Color(col, 0.52), 2.4, true)
+			if e.phase2:
+				draw_arc(draw_p, r * 1.34, -spin * 1.3, -spin * 1.3 + TAU * 0.55, 28, Color(Display.HOT, 0.60), 2.0, true)
+		draw_set_transform(draw_p, sin(elapsed * 2.8 + float(e.id % 31)) * 0.04, Vector2(flip_x, 1.0))
+		draw_texture_rect(etex, Rect2(Vector2(-sz * 0.5, -sz * 0.5), Vector2(sz, sz)), false, tint)
+		draw_set_transform(Vector2.ZERO)
+		if e.kind == "warden":
+			var sa: float = float(e.shield_angle)
+			draw_arc(draw_p, r + 11.0, sa - 1.05, sa + 1.05, 22, Color(Display.CYAN, 0.92), 4.2, true)
+			draw_arc(draw_p, r + 14.5, sa - 0.95, sa + 0.95, 18, Color(Color.WHITE, 0.65), 1.4, true)
+	elif e.kind == "scout":
 		var dir: Vector2 = (pilot - p).normalized()
 		var pts := PackedVector2Array([p + dir * r, p + dir.rotated(2.2) * (r * 0.9), p - dir * (r * 0.45), p + dir.rotated(-2.2) * (r * 0.9)])
 		draw_colored_polygon(pts, Color("201119"))
@@ -2372,10 +2418,13 @@ func _draw() -> void:
 		else:
 			draw_circle(s.p, sr, scol)
 			draw_circle(s.p, sr * 0.42, Color.WHITE)
-	# 火花
+	# 火花与战斗伤害飘字
 	for s in sparks:
 		var a := clampf(float(s.life) / 0.34, 0.0, 1.0)
 		draw_line(s.p, s.p - s.v * 0.036, Color(Display.HOT, a), 2.2 * a + 0.8, true)
+	for pop in popups:
+		var pa := clampf(float(pop.life) / maxf(0.01, float(pop.max_life)), 0.0, 1.0)
+		draw_string(font, pop.p, String(pop.text), HORIZONTAL_ALIGNMENT_LEFT, -1, int(pop.get("size", 12)), Color(pop.color, pa))
 	# 全息折光塔与协同射束、绯红闪刃轨
 	for py in pylons:
 		var pp: Vector2 = py.p

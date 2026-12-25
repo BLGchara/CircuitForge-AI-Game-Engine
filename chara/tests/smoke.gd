@@ -803,6 +803,14 @@ func test_campaign() -> void:
 	# 第 4 波迭代验证：战后 ECHO AI 复盘报告生成与伤害源分类统计
 	dash_arena.build_debrief(true)
 	check(dash_arena.skill_damage > 40.0 and dash_arena.debrief_report.has("grade") and dash_arena.debrief_report.insights.size() >= 2, "战后 ECHO AI 复盘报告正确汇总输出构成与 2 条改进建议")
+	# 第 7 波迭代验证：5 款 2D 科幻机甲敌机与 Boss 精灵加载 + 战斗伤害飘字
+	var enemy_tex_ok := true
+	for ek in ["scout", "bastion", "sniper", "warden", "boss"]:
+		var etex: Texture2D = Roster.get_enemy_sprite(ek)
+		if etex == null or etex.get_width() < 256:
+			enemy_tex_ok = false
+	check(enemy_tex_ok, "全部 5 款 2D 敌机与 Boss 透明 PNG 精灵加载正常")
+	check(dash_arena.popups.size() > 0, "战斗命中/技能伤害自动生成飘字反馈")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

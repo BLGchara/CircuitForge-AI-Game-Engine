@@ -335,8 +335,15 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int) -> Array
 
 static var _tex_cache := {}
 
-static func get_sprite(char_data: Dictionary) -> Texture2D:
-	var path: String = String(char_data.get("sprite_path", ""))
+const ENEMY_SPRITES := {
+	"scout": "res://assets/enemies/scout.png",
+	"bastion": "res://assets/enemies/bastion.png",
+	"sniper": "res://assets/enemies/sniper.png",
+	"warden": "res://assets/enemies/warden.png",
+	"boss": "res://assets/enemies/boss.png"
+}
+
+static func _load_tex(path: String) -> Texture2D:
 	if path == "":
 		return null
 	if _tex_cache.has(path):
@@ -351,6 +358,12 @@ static func get_sprite(char_data: Dictionary) -> Texture2D:
 		tex = load(path)
 	_tex_cache[path] = tex
 	return tex
+
+static func get_sprite(char_data: Dictionary) -> Texture2D:
+	return _load_tex(String(char_data.get("sprite_path", "")))
+
+static func get_enemy_sprite(kind: String) -> Texture2D:
+	return _load_tex(String(ENEMY_SPRITES.get(kind, "")))
 
 # 绘制 2D 二次元女性 Q 版机师小人（直立视角：左右水平翻转朝向 + 呼吸/奔跑微弹跳 + 后坐力 + 脚底投影，永不倒立旋转）
 static func draw_character(c: CanvasItem, char_data: Dictionary, p: Vector2, angle: float, laser: bool, elapsed: float, scale := 1.0, cooldown := 0.0, moving := false, tint := Color.WHITE, show_aim_chevron := true) -> void:
