@@ -11,6 +11,8 @@ const Circuit = preload("res://scripts/circuit.gd")
 const Roster = preload("res://scripts/roster.gd")
 
 const MERCHANT_POS := Vector2(640, 178)
+const DUMMY_POS := Vector2(181, 154)
+const DUMMY_RADIUS := 24.0
 const WORKBENCH_RECT := Rect2(74, 246, 214, 276)
 const PORTAL_RECT := Rect2(1036, 272, 176, 224)
 const ITEM_SPOTS := [
@@ -22,7 +24,7 @@ const ITEM_SPOTS := [
 ]
 const REFRESH_POS := Vector2(856, 508)
 
-static func generate_stock(board, rng: RandomNumberGenerator, wave: int) -> Array:
+static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false) -> Array:
 	var items: Array = []
 	var scale := 1.0 + maxf(0.0, float(wave - 2) * 0.12)
 
@@ -97,7 +99,8 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int) -> Arra
 	items.append(b_item)
 
 	# 5. 黑市传说试制蓝图
-	var bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[rng.randi() % Roster.CUSTOM_BLUEPRINTS.size()]
+	var bp_pool: Array = Roster.all_blueprints(include_bonus_bps)
+	var bp: Dictionary = bp_pool[rng.randi() % bp_pool.size()]
 	items.append({
 		"id": "bp",
 		"kind": "blueprint",
@@ -178,6 +181,26 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 		var sb := Rect2(640.0 - sw * 0.5, 84.0, sw, 32.0)
 		Display.rounded_box(c, sb, Color("131A29", 0.94), Color(Display.GOLD, 0.72), 9, 1.2, true)
 		c.draw_string(font, Vector2(sb.position.x, sb.position.y + 21), speech, HORIZONTAL_ALIGNMENT_CENTER, sb.size.x, 12, Display.TEXT)
+
+	# 2.5 左上角黑市「全息试枪沙袋」（买完芯片/改完枪即可当场试射看实时 DPS！）
+	var dbox := Rect2(74, 96, 214, 126)
+	Display.rounded_box(c, dbox, Color("0E1824", 0.88), Color(Display.GOLD, 0.50), 10, 1.3)
+	c.draw_string(font, Vector2(dbox.position.x, dbox.position.y + 20), "🎯 试枪全息沙袋 (左键验货)", HORIZONTAL_ALIGNMENT_CENTER, dbox.size.x, 11, Display.GOLD)
+	var dflash: float = float(arena.shop_dummy_flash)
+	var dcol := Display.TEXT if dflash > 0.0 else Display.GOLD
+	var wobble := sin(dflash * 48.0) * 4.5 if dflash > 0.0 else 0.0
+	var dp := DUMMY_POS + Vector2(wobble, 0.0)
+	Display.glow(c, dp, 24.0, Display.GOLD)
+	var oct := PackedVector2Array()
+	for k in 8:
+		oct.append(dp + Vector2.from_angle(k * TAU / 8.0 + PI / 8.0) * DUMMY_RADIUS)
+	c.draw_colored_polygon(oct, Color("241B12"))
+	oct.append(oct[0])
+	c.draw_polyline(oct, dcol, 2.2, true)
+	c.draw_arc(dp, 13.0, 0.0, TAU, 18, Color(dcol, 0.72), 1.6, true)
+	c.draw_circle(dp, 5.0, Display.HOT if dflash > 0.0 else Display.GOLD)
+	var dps_v: float = float(arena.shop_dummy_dps)
+	c.draw_string(font, Vector2(dbox.position.x, dbox.end.y - 11), "实时 DPS: %.1f  ·  累计 %.0f" % [dps_v, float(arena.shop_dummy_total)], HORIZONTAL_ALIGNMENT_CENTER, dbox.size.x, 11, Display.MINT if dps_v > 0.1 else Display.DIM)
 
 	# 3. 左侧实体「武器改装区域」（改装台）
 	var wb_near := WORKBENCH_RECT.grow(16.0).has_point(pilot) or WORKBENCH_RECT.has_point(mp)
@@ -271,4 +294,4 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	else:
 		var hint := Rect2(356, 622, 594, 44)
 		Display.rounded_box(c, hint, Color("0B121F", 0.88), Color(Display.GOLD, 0.42), 9, 1.1)
-		c.draw_string(font, Vector2(hint.position.x, hint.position.y + 27), "黑市安全屋：WASD 自由走动 · 走近地上商品按 F 或点击购买 · 左侧改装台随时改枪 · 右侧传送门出发", HORIZONTAL_ALIGNMENT_CENTER, hint.size.x, 12, Display.TEXT)
+		c.draw_string(font, Vector2(hint.position.x, hint.position.y + 27), "黑市安全屋：WASD 走动 · 按 F/点击买货 · 左侧改枪 · 左上角对着沙袋左键试射 · 右侧出发", HORIZONTAL_ALIGNMENT_CENTER, hint.size.x, 12, Display.TEXT)

@@ -887,31 +887,39 @@ func test_campaign() -> void:
 	for ci in range(3, -1, -1):
 		dash_arena.damage_enemy(ci, 20.0, Vector2(560, 360))
 	check(dash_arena.combo_count == 4 and dash_arena.best_combo >= 4 and dash_arena.combo_timer > 3.5, "连续击破 4 台敌机累计连破并激活加速增幅状态")
-	# 第 17 波迭代验证：新音效(元气骑士/杀戮尖塔风)+BGM、胸口判定核心+红色擦弹区+极限擦弹奖励、浮动金币掉落、元气骑士风实体商店、强制新手引导关
-	check(Sfx.sample_names().size() >= 19 and Sfx.sample_bytes("graze") > 500 and Sfx.sample_bytes("coin") > 500 and Sfx.sample_bytes("buy") > 800 and Sfx.sample_bytes("shield_block") > 500, "新增元气骑士/杀戮尖塔风全套打击、护盾、擦弹、金币与购物音效")
+	# 第 17–18 波迭代验证：新音效+BGM、胸口判定核心、双枪速切与后台换弹、45° 光学折射镜、浮动金币、实体黑市商店+试枪沙袋、成就局外加成、强制新手引导关
+	check(Sfx.sample_names().size() >= 19 and Sfx.sample_bytes("coin") > 500 and Sfx.sample_bytes("buy") > 800 and Sfx.sample_bytes("shield_block") > 500, "新增元气骑士/杀戮尖塔风全套打击、护盾、金币与购物音效")
 	check("shop" in Sfx.bgm_names() and Sfx.bgm_names().size() >= 3, "合成 BGM 扩展为 combat / boss / shop 三套循环曲目")
 	var merch_tex: Texture2D = Roster.get_merchant_sprite()
 	check(merch_tex != null and merch_tex.get_width() == 256, "2D 二次元黑市商人透明 PNG 加载正常 (256x256)")
-	# 胸口核心判定与极限擦弹奖励测试
+	# 胸口核心精准判定测试（未命中胸口 7.5px 核心不扣血，命中核心才扣血）
 	dash_arena.start_wave(1)
 	dash_arena.enemies.clear()
 	dash_arena.enemy_shots.clear()
 	dash_arena.invuln = 0.0
-	dash_arena.ammo = 2
-	dash_arena.skill_cd = 5.0
-	dash_arena.credits = 10
-	dash_arena.graze_count = 0
 	var hp_g0: float = dash_arena.player_hp
 	var cpos_t: Vector2 = dash_arena.player_core_pos()
-	# 距胸口核心 24px（在 30px 擦弹环内但未触及 7.5px 核心）-> 触发擦弹不扣血，且回弹 + 减CD + 赚金币！
-	dash_arena.spawn_enemy_bullet(cpos_t + Vector2(24.0, 0.0), Vector2(0.0, 10.0), 15.0, Color.RED, 5.0)
+	dash_arena.spawn_enemy_bullet(cpos_t + Vector2(20.0, 0.0), Vector2(0.0, 10.0), 15.0, Color.RED, 5.0)
 	dash_arena.advance_enemy_shots(0.016)
-	check(is_equal_approx(dash_arena.player_hp, hp_g0) and dash_arena.graze_count == 1 and dash_arena.ammo >= 4 and dash_arena.skill_cd < 4.6 and dash_arena.credits >= 12, "极限擦弹不扣血并立即奖励弹药、冷却缩减与信用点")
-	# 直接命中胸口核心（距核心 3px）-> 正常扣血
+	check(is_equal_approx(dash_arena.player_hp, hp_g0), "未触及胸口核心源判定点（7.5px）的敌弹不会误扣血")
 	dash_arena.spawn_enemy_bullet(cpos_t + Vector2(3.0, 0.0), Vector2.ZERO, 15.0, Color.RED, 5.0)
 	dash_arena.advance_enemy_shots(0.016)
-	check(dash_arena.player_hp < hp_g0, "仅敌弹命中胸口核心判定点时才会扣血")
-	# 敌机浮动金币掉落验证（多次统计在区间内且非固定单一值）
+	check(dash_arena.player_hp < hp_g0 and dash_arena.hurt_flash > 0.2, "敌弹命中胸口核心源扣血并触发红边受击警报")
+	# 双枪速切增幅与后台自动换弹测试
+	dash_arena.quick_swap_icd = 0.0
+	dash_arena.ammo = 2
+	dash_arena.switch_weapon(1)
+	check(dash_arena.quick_swap_t >= 1.7, "战斗中切枪触发 1.8s 速切增幅 (+25%)")
+	for _bgf in 120:
+		dash_arena.advance_weapon(0.05)
+	check(int(dash_arena.stored[0].ammo) == int(dash_arena.stored[0].board.compile_plan().capacity), "副枪收枪后台自动完成换弹")
+	# 45° 光学折射镜柱反射激光与实弹 (+15% 增伤)
+	var m_beam = preload("res://scripts/beam.gd").new()
+	var m_plan: Dictionary = Circuit.new(1).compile_plan()
+	var test_mirror := [{"a": Vector2(400, 320), "b": Vector2(480, 400), "n": Vector2(-1, 1).normalized()}]
+	m_beam.trace(m_plan, Vector2(240, 360), Vector2.RIGHT, 1.0, [], [], Rect2(26, 66, 1228, 628), true, 1.0 / 60.0, [], test_mirror)
+	check(not m_beam.reflections.is_empty() and m_beam.paths[-1].scale > 1.10, "45° 光学折射镜精准反射普通激光并赋予 +15% 聚焦增伤")
+	# 敌机浮动金币掉落验证
 	var coin_vals := {}
 	for _ck in 12:
 		dash_arena.pickups.clear()
@@ -923,7 +931,7 @@ func test_campaign() -> void:
 		check(sum_g >= 11 and sum_g <= 20, "重盾堡垒掉落金币严格落在 11–20 G 浮动区间")
 		coin_vals[sum_g] = true
 	check(coin_vals.size() >= 2, "击杀敌机掉落金币为浮动随机值而非固定值")
-	# 元气骑士风实体黑市商店（每 3 回合进入、地上 5 件商品购买、刷新货架、改装台往返）
+	# 元气骑士风实体黑市商店（每 3 回合进入、地上 5 件商品、试枪沙袋实时 DPS、刷新货架、改装台往返）
 	dash_arena.wave = 2
 	dash_arena.phase = "reward"
 	dash_arena.reward_choices = Roster.build_rewards(dash_arena.board, dash_arena.rng, 2)
@@ -935,6 +943,8 @@ func test_campaign() -> void:
 	dash_arena.reward_choices = Roster.build_rewards(dash_arena.board, dash_arena.rng, 3)
 	dash_arena.claim_reward(0)
 	check(dash_arena.phase == "shop" and dash_arena.shop_stock.size() == 5, "第 3 回合后正确进入实体黑市商店并铺陈 5 件地面商品")
+	dash_arena.record_shop_dummy_hit(25.0, Vector2(181, 154))
+	check(dash_arena.shop_dummy_total >= 25.0 and dash_arena.shop_dummy_flash > 0.0, "黑市商店内左上角全息试枪沙袋可受击并累计伤害")
 	var p_cost0: int = int(dash_arena.shop_stock[0].price)
 	check(dash_arena.buy_shop_item(0) and bool(dash_arena.shop_stock[0].sold) and dash_arena.credits == 150 - p_cost0, "实体商店可成功扣费购买地面商品并标记售罄")
 	var c_before_ref: int = dash_arena.credits
@@ -943,14 +953,17 @@ func test_campaign() -> void:
 	dash_arena.enter_intermission()
 	dash_arena.modify("play")
 	check(dash_arena.phase == "shop", "商店内打开左侧武器改装台后可无损返回商店继续购物")
-	# 强制新兵实战引导关测试（未通关引导前自动进引导，4 阶段通关后解锁）
+	# 局外成就解锁加成验证
+	var perks_chk: Dictionary = Profile.active_perks({"achievements": ["first_boss", "shop_vip", "abyss_clear"]})
+	check(int(perks_chk.bonus_gold) == 15 and int(perks_chk.bonus_watts) == 1 and bool(perks_chk.bonus_blueprints) and Roster.all_blueprints(true).size() == 8, "成就局外加成正确解锁 +15G、+1W 与 2 枚隐藏传说试制蓝图")
+	# 强制新兵实战引导关测试（4 阶段通关解锁，无擦弹要求）
 	dash_arena.skip_profile_save = true
 	dash_arena.setup_tutorial()
 	check(dash_arena.tutorial_mode and dash_arena.tutorial.stage == 0, "强制新兵引导关正确初始化第 1/4 阶段")
 	dash_arena.tutorial.moved_dist = 120.0
-	dash_arena.graze_count = 1
+	dash_arena.dashes_used = 1
 	dash_arena.tutorial.step(dash_arena, 0.016)
-	check(dash_arena.tutorial.stage == 1 and dash_arena.enemies.size() == 2, "完成走位与擦弹自动推进至引导 2/4")
+	check(dash_arena.tutorial.stage == 1 and dash_arena.enemies.size() == 2, "完成走位与相位冲刺自动推进至引导 2/4")
 	dash_arena.enemies.clear()
 	dash_arena.skills_used = 1
 	dash_arena.tutorial.step(dash_arena, 0.016)

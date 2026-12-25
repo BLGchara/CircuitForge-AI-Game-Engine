@@ -14,8 +14,24 @@ const ACHIEVEMENTS := [
 	{"id": "skill_ace", "name": "技战术王牌", "desc": "单局释放角色专属主动技 5 次以上"},
 	{"id": "dash_dancer", "name": "相位舞者", "desc": "单局施展相位冲刺 12 次以上"},
 	{"id": "blueprint_smith", "name": "试制工匠", "desc": "在游戏内自然语言工坊打造并试装试制芯片"},
-	{"id": "graze_master", "name": "弹幕舞者", "desc": "单局极限擦弹 10 次以上或在黑市购物消费"}
+	{"id": "shop_vip", "name": "黑市常客", "desc": "在黑市商店累计采购 2 件及以上强化或部件（解锁开局 +15G）"}
 ]
+
+static func active_perks(data: Dictionary) -> Dictionary:
+	var achs: Array = data.get("achievements", [])
+	return {
+		"bonus_gold": 15 if "shop_vip" in achs else 0,
+		"bonus_watts": 1 if "abyss_clear" in achs else 0,
+		"bonus_blueprints": "first_boss" in achs
+	}
+
+static func perk_summary_lines(data: Dictionary) -> Array:
+	var p := active_perks(data)
+	var out: Array = []
+	if bool(p.bonus_blueprints): out.append("★ [初破主脑] 已解锁 2 枚隐藏传说试制蓝图")
+	if int(p.bonus_gold) > 0: out.append("★ [黑市常客] 每局开局自带 +%dG 黑市启动资金" % int(p.bonus_gold))
+	if int(p.bonus_watts) > 0: out.append("★ [深渊征服者] 全角色永久 +%dW 核心供电上限" % int(p.bonus_watts))
+	return out
 
 static func empty_data() -> Dictionary:
 	return {
@@ -94,7 +110,7 @@ static func record_run(summary: Dictionary, path := DEFAULT_PATH) -> Dictionary:
 		"triple_res": int(summary.get("resonances", 0)) >= 3,
 		"skill_ace": int(summary.get("skills_used", 0)) >= 5,
 		"dash_dancer": int(summary.get("dashes_used", 0)) >= 12,
-		"graze_master": int(summary.get("grazes", 0)) >= 10 or int(summary.get("shop_buys", 0)) >= 2
+		"shop_vip": int(summary.get("shop_buys", 0)) >= 2
 	}
 	for item in ACHIEVEMENTS:
 		var aid: String = String(item.id)

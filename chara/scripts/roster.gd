@@ -141,10 +141,10 @@ const DIFFICULTIES := [
 		"player_dmg_mult": 1.18,
 		"wave_heal": 15.0,
 		"drop_chance": 0.40,
-		"enemy_hp_mult": 1.85,
-		"enemy_speed_mult": 1.32,
-		"enemy_fire_mult": 1.44,
-		"enemy_dmg_mult": 1.42,
+		"enemy_hp_mult": 1.95,
+		"enemy_speed_mult": 1.38,
+		"enemy_fire_mult": 1.56,
+		"enemy_dmg_mult": 1.52,
 		"extra_enemies": 2,
 		"extra_starter_chips": 2,
 		"color": Color("FF9A52")
@@ -154,16 +154,16 @@ const DIFFICULTIES := [
 		"name": "Ⅴ · 深渊过载",
 		"tag": "极限过载",
 		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局获赠 2 枚芯片，击破掉落率 48%"],
-		"cons": ["敌方耐久 +125%，伤害 +65%", "高密度敌群 + Boss 狂暴弹幕"],
-		"player_hp_bonus": -10.0,
+		"cons": ["敌方耐久 +145%，伤害 +80%，射频 +85%", "Boss 二阶段激活过载护盾 + 狂暴弹幕"],
+		"player_hp_bonus": -15.0,
 		"player_watts_bonus": 6,
 		"player_dmg_mult": 1.26,
-		"wave_heal": 8.0,
+		"wave_heal": 6.0,
 		"drop_chance": 0.48,
-		"enemy_hp_mult": 2.25,
-		"enemy_speed_mult": 1.45,
-		"enemy_fire_mult": 1.65,
-		"enemy_dmg_mult": 1.65,
+		"enemy_hp_mult": 2.45,
+		"enemy_speed_mult": 1.54,
+		"enemy_fire_mult": 1.85,
+		"enemy_dmg_mult": 1.80,
 		"extra_enemies": 2,
 		"extra_starter_chips": 2,
 		"color": Color("FF5A78")
@@ -219,6 +219,18 @@ const CUSTOM_BLUEPRINTS := [
 	{"name":"双星超新星","watts":7,"desc":"双星红蓝触尾融合成高能紫星，终结绽放 4 颗环绕星芒。","spec":{"name":"双星超新星","watts":7,"steps":[{"op":"star"},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"touch","scope":"pair","gain":1.8,"range_scale":3.5},{"op":"orbit","count":4,"radius":56,"rpm":120,"seconds":1.1,"ratio":0.35}]}}
 ]
 
+# 通关「初破主脑」成就后解锁的 2 枚隐藏传说试制蓝图
+const BONUS_BLUEPRINTS := [
+	{"name":"时空折跃","watts":6,"desc":"【成就解锁】高速星弹五分叉 + 索敌 + 范围爆裂。","spec":{"name":"时空折跃","watts":6,"steps":[{"op":"star"},{"op":"split","count":5,"angle":56,"ratio":0.36},{"op":"seek"},{"op":"blast"}]}},
+	{"name":"超星棱镜","watts":7,"desc":"【成就解锁】红蓝极速融合紫光束 + 高能重弹冲击。","spec":{"name":"超星棱镜","watts":7,"steps":[{"op":"speed","factor":1.5},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.9,"range_scale":3.8},{"op":"heavy"}]}}
+]
+
+static func all_blueprints(include_bonus := false) -> Array:
+	var out: Array = CUSTOM_BLUEPRINTS.duplicate()
+	if include_bonus:
+		out.append_array(BONUS_BLUEPRINTS)
+	return out
+
 static func theme_for_wave(wave: int) -> Dictionary:
 	if wave % 5 == 0:
 		return MAP_THEMES[2]
@@ -227,7 +239,7 @@ static func theme_for_wave(wave: int) -> Dictionary:
 		return MAP_THEMES[1]
 	return MAP_THEMES[0]
 
-static func build_rewards(board, rng: RandomNumberGenerator, wave: int) -> Array:
+static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false) -> Array:
 	var pool := []
 	# 1. 弹道芯片组合包（优先发尚未囤满 3 枚的模块，避免浪费掉落）
 	var all_flight := ["分裂","加速","索敌","爆炸","命散","重弹","偏折","延时","减速"]
@@ -292,7 +304,8 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int) -> Array
 		"heal": 55.0
 	})
 	# 5. 试制芯片蓝图（每回合高概率刷出 1 枚强力联动试制件！）
-	var bp: Dictionary = CUSTOM_BLUEPRINTS[rng.randi() % CUSTOM_BLUEPRINTS.size()]
+	var bp_pool: Array = all_blueprints(include_bonus_bps)
+	var bp: Dictionary = bp_pool[rng.randi() % bp_pool.size()]
 	pool.append({
 		"kind": "blueprint",
 		"rarity": "传说",

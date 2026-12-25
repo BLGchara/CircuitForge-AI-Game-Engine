@@ -351,10 +351,10 @@ func draw_title_screen() -> void:
 	txt(Vector2(pb.position.x, pb.position.y + 25), "🏆 战绩与成就  %d / %d" % [achs_n, Profile.ACHIEVEMENTS.size()], 13, Display.GOLD, pb.size.x)
 	if profile_open:
 		draw_rect(Rect2(0, 0, 1280, 720), Color("04070F", 0.84))
-		var pcard := Rect2(236, 92, 808, 536)
+		var pcard := Rect2(226, 68, 828, 578)
 		Display.rounded_box(self, pcard, Display.PANEL, Color(Display.GOLD, 0.72), 14, 1.8, true)
 		Display.brackets(self, pcard, Display.GOLD, 16.0, 2.0)
-		txt(Vector2(pcard.position.x, 138), "指挥官生涯战绩  &  战术成就", 24, Display.GOLD, pcard.size.x)
+		txt(Vector2(pcard.position.x, 108), "指挥官生涯战绩  &  战术成就", 23, Display.GOLD, pcard.size.x)
 		var kpis := [
 			["行动 / 通关", "%d / %d" % [int(profile_data.get("runs", 0)), int(profile_data.get("victories", 0))]],
 			["最高波次", "Wave %d" % int(profile_data.get("best_wave", 0))],
@@ -362,19 +362,25 @@ func draw_title_screen() -> void:
 			["击破 / 最佳评级", "%d · %s" % [int(profile_data.get("total_kills", 0)), String(profile_data.get("best_grade", "-")) if String(profile_data.get("best_grade", "")) != "" else "-"]]
 		]
 		for k in 4:
-			var tile := Rect2(268 + k * 188, 160, 176, 66)
+			var tile := Rect2(256 + k * 194, 124, 182, 58)
 			Display.rounded_box(self, tile, Display.FIELD, Display.GRID, 8, 1.0)
-			txt(Vector2(tile.position.x, tile.position.y + 24), kpis[k][0], 11, Display.DIM, tile.size.x)
-			txt(Vector2(tile.position.x, tile.position.y + 48), kpis[k][1], 16, Display.TEXT, tile.size.x)
+			txt(Vector2(tile.position.x, tile.position.y + 21), kpis[k][0], 11, Display.DIM, tile.size.x)
+			txt(Vector2(tile.position.x, tile.position.y + 44), kpis[k][1], 15, Display.TEXT, tile.size.x)
 		var unlocked: Array = profile_data.get("achievements", [])
 		for ai in Profile.ACHIEVEMENTS.size():
 			var ach: Dictionary = Profile.ACHIEVEMENTS[ai]
 			var ok: bool = String(ach.id) in unlocked
-			var ar := Rect2(268 + (ai % 2) * 378, 246 + (ai / 2) * 76, 366, 64)
+			var ar := Rect2(256 + (ai % 2) * 388, 196 + (ai / 2) * 58, 378, 50)
 			var acol := Display.GOLD if ok else Display.BORDER
-			Display.rounded_box(self, ar, Color(Display.GOLD, 0.12) if ok else Display.FIELD, acol, 8, 1.3 if ok else 1.0)
-			txt(Vector2(ar.position.x + 14, ar.position.y + 25), ("★ " if ok else "○ ") + String(ach.name), 14, Display.GOLD if ok else Display.DIM)
-			txt(Vector2(ar.position.x + 14, ar.position.y + 48), String(ach.desc), 12, Display.TEXT if ok else Color("6B7E92"))
+			Display.rounded_box(self, ar, Color(Display.GOLD, 0.12) if ok else Display.FIELD, acol, 7, 1.3 if ok else 1.0)
+			txt(Vector2(ar.position.x + 12, ar.position.y + 21), ("★ " if ok else "○ ") + String(ach.name), 13, Display.GOLD if ok else Display.DIM)
+			txt(Vector2(ar.position.x + 12, ar.position.y + 40), String(ach.desc), 11, Display.TEXT if ok else Color("6B7E92"))
+		var perk_lines: Array = Profile.perk_summary_lines(profile_data)
+		var pk_bar := Rect2(256, 498, 766, 54)
+		Display.rounded_box(self, pk_bar, Color("0D1A28"), Color(Display.MINT, 0.55), 8, 1.1)
+		txt(Vector2(pk_bar.position.x + 12, pk_bar.position.y + 20), "已激活局外成就加成：", 12, Display.MINT)
+		var pk_txt := "   ｜   ".join(perk_lines) if not perk_lines.is_empty() else "达成「初破主脑 / 黑市常客 / 深渊征服者」可解锁隐藏蓝图、开局 +15G 与永久 +1W 供电！"
+		txt(Vector2(pk_bar.position.x + 12, pk_bar.position.y + 41), pk_txt, 11, Display.GOLD if not perk_lines.is_empty() else Display.DIM)
 		var cb := profile_close_btn()
 		var chov := cb.has_point(mp)
 		Display.rounded_box(self, cb, Display.MINT if chov else Color(Display.MINT, 0.16), Display.MINT, 8, 1.4)

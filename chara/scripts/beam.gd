@@ -28,6 +28,7 @@ var targets: Array
 var hp: Array
 var field: Rect2
 var obstacles: Array = []
+var mirrors: Array = []
 var branches := 0
 var max_paths := MAX_PATHS
 var segments_used := 0
@@ -43,6 +44,8 @@ var is_full := false
 var seg_moved := 0.0
 var seg_hit_wall := false
 var seg_wall_axis := -1
+var seg_hit_mirror := false
+var seg_mirror_normal := Vector2.UP
 var seg_stopped := false
 
 func reset() -> void:
@@ -79,11 +82,12 @@ static func chip_visual_kind(chip: Variant) -> String:
 		"索敌", "索敌Ⅱ": return "seek"
 	return ""
 
-func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false, dt := 1.0 / 60.0, blocks: Array = []) -> void:
+func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false, dt := 1.0 / 60.0, blocks: Array = [], mirror_list: Array = []) -> void:
 	targets = positions
 	hp = health
 	field = area
 	obstacles = blocks
+	mirrors = mirror_list
 	cur_plan = plan
 	step_dt = dt
 	is_full = full
@@ -230,6 +234,19 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			line.append(state.p)
 			times.append(state.elapsed)
 			distance -= moved
+			if seg_hit_mirror and int(state.get("mirror_left", 2)) > 0:
+				state["mirror_left"] = int(state.get("mirror_left", 2)) - 1
+				state.scale = float(state.scale) * 1.15
+				scale = state.scale
+				reflections.append({"p": state.p, "tone": state.tone if state.tone != "" else "cyan"})
+				var mn: Vector2 = seg_mirror_normal
+				if state.dir.dot(mn) > 0.0:
+					mn = -mn
+				state.dir = state.dir.bounce(mn).normalized()
+				state.seek_dir = state.dir
+				state.bounce_grace = 24.0
+				state.p += state.dir * 2.0
+				continue
 			if seg_hit_wall and state.bounces > 0:
 				state.bounces -= 1
 				reflections.append({"p": state.p, "tone": state.tone})
@@ -411,6 +428,8 @@ func segment(state: Dictionary, distance: float, head_speed: float) -> void:
 	var dy: float = dir.y
 	var end_at := distance
 	var wall_axis := -1
+	var hit_mirror := false
+	var hit_mirror_n := Vector2.UP
 	if absf(dx) > 0.00001:
 		var edge_x: float = field.end.x if dx > 0.0 else field.position.x
 		var dw_x := maxf(0.0, (edge_x - px) / dx)
@@ -470,6 +489,24 @@ func segment(state: Dictionary, distance: float, head_speed: float) -> void:
 			if not miss and hit_axis >= 0 and tmin < end_at:
 				end_at = tmin
 				wall_axis = hit_axis
+	if not mirrors.is_empty():
+		for m in mirrors:
+			var ma: Vector2 = m.a
+			var mb: Vector2 = m.b
+			var sx: float = mb.x - ma.x
+			var sy: float = mb.y - ma.y
+			var denom: float = dx * sy - dy * sx
+			if absf(denom) < 0.00001:
+				continue
+			var qpx: float = ma.x - px
+			var qpy: float = ma.y - py
+			var t_m: float = (qpx * sy - qpy * sx) / denom
+			var u_m: float = (qpx * dy - qpy * dx) / denom
+			if t_m > 1.2 and t_m < end_at and u_m >= 0.0 and u_m <= 1.0:
+				end_at = t_m
+				wall_axis = -1
+				hit_mirror = true
+				hit_mirror_n = Vector2(m.n)
 	var hit_count := 0
 	var first_at := 0.0
 	var first_j := -1
@@ -533,13 +570,21 @@ func segment(state: Dictionary, distance: float, head_speed: float) -> void:
 				hit_stopped = true
 				break
 	state.p = Vector2(px + dx * end_at, py + dy * end_at)
-	var hit_wall := (wall_axis >= 0 and not hit_stopped)
+	if hit_stopped:
+		hit_mirror = false
+	var hit_wall := (wall_axis >= 0 and not hit_stopped and not hit_mirror)
 	if hit_wall and state.bounces <= 0:
+		state.left = 0
+		hit_stopped = true
+	if hit_mirror and int(state.get("mirror_left", 2)) <= 0:
+		hit_mirror = false
 		state.left = 0
 		hit_stopped = true
 	seg_moved = end_at
 	seg_hit_wall = hit_wall
 	seg_wall_axis = wall_axis
+	seg_hit_mirror = hit_mirror
+	seg_mirror_normal = hit_mirror_n
 	seg_stopped = hit_stopped
 
 static func ray_rect_dist(px: float, py: float, dx: float, dy: float, rect: Rect2, max_d: float) -> float:

@@ -33,7 +33,7 @@
 | `chara/scripts/nl_forge.gd` + `forge_modal.gd` | 游戏内纯 GDScript 离线自然语言试制工坊 + 跨局持久化自制芯片库（靶场/战役 `N` 通用） |
 | `chara/scripts/roster.gd` | 3 位 2D 女性 Q 版机师与 6 款 2D 机甲敌机/中 Boss/主脑精灵加载、5 难度、3 主题与 6 蓝图 |
 | `chara/scripts/arena.gd` | 5 回合 + 无尽过载（Wave 6+）、第 3 回合指挥官扫射激光、可破坏晶簇/电容柱、主动技与 AI 复盘 |
-| `chara/tests/smoke.gd` | 游戏本体、关卡、擦弹/核心、黑市商店、强制引导关与事务沙盒无头回归测试（325 项） |
+| `chara/tests/smoke.gd` | 游戏本体、关卡、折射镜、速切、黑市商店/沙袋、强制引导关与事务沙盒回归测试（331 项） |
 | `CircuitForge/forge.py` | 本机 WebSocket 服务、本地规则解析、多轮澄清逻辑、可选 Anthropic API 请求 |
 | `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（10 Tools + 3 Resources） |
 | `CircuitForge/adapter.py` | 可插拔 `EngineAdapter` 抽象层（`overload-circuit` + 第二验证项目 `tower-defense-demo`） |

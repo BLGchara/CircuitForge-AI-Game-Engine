@@ -1,7 +1,7 @@
 extends RefCounted
 
 # 强制性实战「新兵引导关」（4 个短促上手环节，约 45 秒完成，过关后永久解锁正式战役，也可随时重玩）
-# Stage 0: WASD 走位 + 认识胸口受击核心 + 贴近红色擦弹区完成 1 次极限擦弹（或 Space 冲刺）
+# Stage 0: WASD 走位 + 认识胸口白色受击核心 + 按 Space 施展无敌相位冲刺躲避红色敌弹
 # Stage 1: 左键射击击破 2 台训练靶机 + R 换弹 + E/右键释放专属主动技
 # Stage 2: 走上战场内发光「武器改装台」打开电路板完成一次芯片/流派改装
 # Stage 3: 引爆战区「过载晶簇」并清空 2 台侦察机完成实战毕业认证
@@ -12,7 +12,7 @@ const BENCH_RECT := Rect2(320, 290, 176, 176)
 
 var stage := 0 # 0..3, 4 = done
 var moved_dist := 0.0
-var did_graze_or_dash := false
+var did_dash := false
 var did_reload := false
 var did_skill := false
 var killed_targets := 0
@@ -25,7 +25,7 @@ var bench_open := false
 func reset(arena) -> void:
 	stage = 0
 	moved_dist = 0.0
-	did_graze_or_dash = false
+	did_dash = false
 	did_reload = false
 	did_skill = false
 	killed_targets = 0
@@ -42,7 +42,7 @@ func reset(arena) -> void:
 	arena.sector_event = {}
 	arena.pilot = Vector2(220, 380)
 	last_pilot = arena.pilot
-	arena.announce("【新兵必修引导 1/4】看准胸口发光核心！WASD 走位，贴近红圈触发「极限擦弹」或按 Space 冲刺", 3.4)
+	arena.announce("【新兵必修引导 1/4】看准胸口发光白色核心！WASD 走位躲避红弹，并按 Space 施展无敌相位冲刺", 3.4)
 
 func _advance_to(arena, next_stage: int) -> void:
 	stage = next_stage
@@ -95,9 +95,9 @@ func step(arena, dt: float) -> void:
 			for ang in [-0.22, 0.0, 0.22]:
 				var d: Vector2 = dir.rotated(float(ang))
 				arena.spawn_enemy_bullet(origin, d * 195.0, 6.0, Display.RED, 6.5, {"style": "orb", "life": 4.8})
-		if int(arena.graze_count) >= 1 or int(arena.dashes_used) >= 1:
-			did_graze_or_dash = true
-		if moved_dist >= 85.0 and did_graze_or_dash:
+		if int(arena.dashes_used) >= 1:
+			did_dash = true
+		if moved_dist >= 85.0 and did_dash:
 			_advance_to(arena, 1)
 	elif stage == 1:
 		if int(arena.skills_used) >= 1:
@@ -148,8 +148,8 @@ func draw_hud(c: CanvasItem, arena) -> void:
 	var lines: Array = []
 	if stage == 0:
 		lines = [
-			[moved_dist >= 85.0, "WASD 移动（仅胸口白色核心受击）"],
-			[did_graze_or_dash, "擦过红圈触发「极限擦弹」或 Space 冲刺"]
+			[moved_dist >= 85.0, "WASD 移动（仅胸口白色核心源受击）"],
+			[did_dash, "按 Space 或 Shift 施展 1 次无敌相位冲刺"]
 		]
 	elif stage == 1:
 		lines = [
