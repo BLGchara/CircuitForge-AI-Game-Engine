@@ -876,6 +876,17 @@ func test_campaign() -> void:
 	dash_arena.obstacles = [Rect2(500, 300, 60, 120)]
 	var ray_stop: Vector2 = dash_arena.raycast_arena(Vector2(700, 360), Vector2.LEFT, 900.0)
 	check(absf(ray_stop.x - 560.0) < 2.0, "重装棱镜指挥官扫射激光精准受掩体阻挡（可躲柱子规避）")
+	# 第 15 波迭代验证：程序化循环合成 BGM + 击破连破加速系统
+	check(Sfx.bgm_names().size() == 2 and "combat" in Sfx.bgm_names() and "boss" in Sfx.bgm_names(), "程序化音频引擎生成 combat 与 boss 两套无缝循环合成 BGM")
+	dash_arena.combo_count = 0
+	dash_arena.enemies.clear()
+	for _ci in 4:
+		var m_sc: Dictionary = dash_arena.make_enemy("scout", Vector2(560, 360))
+		m_sc.hp = 5.0
+		dash_arena.enemies.append(m_sc)
+	for ci in range(3, -1, -1):
+		dash_arena.damage_enemy(ci, 20.0, Vector2(560, 360))
+	check(dash_arena.combo_count == 4 and dash_arena.best_combo >= 4 and dash_arena.combo_timer > 3.5, "连续击破 4 台敌机累计连破并激活加速增幅状态")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

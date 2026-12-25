@@ -7,10 +7,15 @@ const MIX_RATE := 22050
 const POOL_SIZE := 8
 
 static var muted := false
+static var bgm_muted := false
 static var volume_db := -6.0
+static var bgm_volume_db := -17.0
 static var _cache: Dictionary = {}
+static var _bgm_cache: Dictionary = {}
 
 var players: Array[AudioStreamPlayer] = []
+var bgm_player: AudioStreamPlayer
+var current_bgm := ""
 var pool_idx := 0
 var last_played: Dictionary = {}
 var play_count := 0
@@ -25,6 +30,9 @@ func _ready() -> void:
 			p.volume_db = volume_db
 			add_child(p)
 			players.append(p)
+		bgm_player = AudioStreamPlayer.new()
+		bgm_player.volume_db = bgm_volume_db
+		add_child(bgm_player)
 
 static func ensure_samples() -> void:
 	if not _cache.is_empty():
@@ -41,6 +49,53 @@ static func ensure_samples() -> void:
 	_cache["reload"] = _synth_chime(560.0, 820.0, 0.09, 0.28)
 	_cache["hurt"] = _synth_sweep(210.0, 75.0, 0.16, 0.52, 0.35)
 	_cache["ui"] = _synth_chime(760.0, 1020.0, 0.055, 0.20)
+	_cache["combo"] = _synth_chime(880.0, 1320.0, 0.11, 0.32)
+
+static func ensure_bgm() -> void:
+	if not _bgm_cache.is_empty():
+		return
+	_bgm_cache["combat"] = _synth_bgm_loop(120.0, [73.42, 73.42, 87.31, 65.41], [293.66, 349.23, 440.0, 523.25, 440.0, 349.23, 329.63, 293.66], 0.24)
+	_bgm_cache["boss"] = _synth_bgm_loop(136.0, [65.41, 73.42, 77.78, 87.31], [261.63, 311.13, 392.0, 523.25, 466.16, 392.0, 349.23, 311.13], 0.28)
+
+static func _synth_bgm_loop(bpm: float, bass_notes: Array, arp_notes: Array, gain: float) -> AudioStreamWAV:
+	var step_sec := 60.0 / bpm * 0.5 # 8th-note grid
+	var steps := 16
+	var total_sec := step_sec * steps
+	var n := int(roundf(total_sec * MIX_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var b_phase := 0.0
+	var a_phase := 0.0
+	var p_phase := 0.0
+	for i in n:
+		var t := float(i) / float(MIX_RATE)
+		var step_f := t / step_sec
+		var si := mini(steps - 1, int(step_f))
+		var u := step_f - float(si)
+		var bf: float = float(bass_notes[(si / 4) % bass_notes.size()])
+		var af: float = float(arp_notes[si % arp_notes.size()])
+		b_phase += TAU * bf / MIX_RATE
+		a_phase += TAU * af / MIX_RATE
+		p_phase += TAU * (bf * 2.0) / MIX_RATE
+		var kick_env := pow(maxf(0.0, 1.0 - u * 2.6), 3.0) if (si % 2 == 0) else 0.0
+		var kick := sin(TAU * lerpf(115.0, 42.0, minf(1.0, u * 3.0)) * u * step_sec) * kick_env * 0.42
+		var bass_env := pow(1.0 - u, 0.85) * minf(1.0, u * 28.0)
+		var bass := (0.72 * sin(b_phase) + 0.28 * sin(b_phase * 2.0)) * bass_env * 0.45
+		var arp_env := pow(1.0 - u, 1.9) * minf(1.0, u * 45.0)
+		var arp := (0.68 * sin(a_phase) + 0.22 * sin(a_phase * 2.0)) * arp_env * 0.34
+		var pad := sin(p_phase) * 0.12
+		# Soft fade only across very first/last 64 samples to guarantee click-free loop seam
+		var seam := 1.0
+		if i < 64:
+			seam = float(i) / 64.0
+		elif i > n - 64:
+			seam = float(n - i) / 64.0
+		out[i] = (kick + bass + arp + pad) * gain * seam
+	var wav := _pack_pcm(out)
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = n
+	return wav
 
 static func _pack_pcm(samples: PackedFloat32Array) -> AudioStreamWAV:
 	var n := samples.size()
@@ -179,6 +234,30 @@ func play(kind: String, pitch := 1.0, min_gap_ms := 40) -> void:
 	p.pitch_scale = clampf(pitch, 0.65, 1.45)
 	p.volume_db = volume_db
 	p.play()
+
+func set_bgm(track: String) -> void:
+	current_bgm = track
+	if headless or not is_instance_valid(bgm_player):
+		return
+	if bgm_muted or track == "":
+		if bgm_player.playing:
+			bgm_player.stop()
+		return
+	ensure_bgm()
+	if not _bgm_cache.has(track):
+		return
+	var want_stream: AudioStreamWAV = _bgm_cache[track]
+	if bgm_player.stream != want_stream or not bgm_player.playing:
+		bgm_player.stream = want_stream
+		bgm_player.volume_db = bgm_volume_db
+		bgm_player.play()
+
+func sync_bgm() -> void:
+	set_bgm(current_bgm)
+
+static func bgm_names() -> Array:
+	ensure_bgm()
+	return _bgm_cache.keys()
 
 static func sample_names() -> Array:
 	ensure_samples()

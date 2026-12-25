@@ -21,12 +21,19 @@
 
 - **更新日期**：2026-12-25
 - **当前更新者**：Antigravity
-- **当前版本**：`v2.8`（14 波连续全景迭代完成：3 位 2D 二次元女性 Q 版机师 + 6 款 2D 科幻机甲敌机/中 Boss 指挥官/主脑 Boss + 战区可破坏晶簇与电容柱 + 战斗飘字 + 无尽过载 Wave 6+ + 局外战绩/8 成就 + 跨局持久化自制芯片库与战役整备离线试制工坊 + 标准 MCP 10 工具/双适配器 + 全自动 AI 平衡试玩机器人 `BALANCE_REPORT.md` + 量化压测与 `ARCHITECTURE.md`）
+- **当前版本**：`v3.0`（16 波完整迭代收官：3 位 2D 二次元女性 Q 版机师 + 6 款 2D 科幻机甲敌机/指挥官中 Boss/主脑 Boss + 可破坏晶簇与电容柱 + 连破加速系统 + 零依赖程序化音效与循环合成 BGM + 无尽过载 Wave 6+ + 持久化战绩/8 成就/自制芯片库 + 离线自然语言工坊 + 标准 MCP 10 工具/双适配器 + 全自动 AI 平衡试玩闭环调优 + 1 键现场演示脚本 `demo_mcp_pipeline.py` 与 `INTERVIEW_DEMO.md`）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
-- **第 14 波 · v2.8 GPU 视觉巡检与全链路门禁验收**：
+- **第 16 波 · v3.0 面试 1 键现场演示脚本、讲解稿与闭环平衡调优验收**：
+  - `CircuitForge/demo_mcp_pipeline.py`：新增 1 键实时端到端 MCP 演示脚本（`~2.6s` 跑通握手与双适配器 → 自然语言编 DSL → 现场攻防拦截 → Godot 4.8 A/B 实机对比 → 约束优化 → AI 自动试玩机器人全 6 阶段）。
+  - `INTERVIEW_DEMO.md`：编写面向 TapTap AI 游戏引擎开发实习的 3 分钟实机演示脚本、AI 驱动闭环平衡数据对比与高频追问速答表。
+  - 闭环平衡验证：依据 `v2.8` AI 试玩遥测发现零式·霓虹 DPS 偏低（55.1 vs 70.1），强化零式「相位过载」为 +25% 伤害 + 6 枚寻的相位针并上调难度 IV–V 压力；复测 15 局后零式均伤跃升至 **`65.3 DPS`（+18.5%）**，三角色极差由 `27–37%` 收窄至 **`13.5%`**。
+- **第 15 波 · 零依赖程序化循环合成 BGM、连破加速 HUD 与 AI 驱动数值调优**：
+  - `chara/scripts/sfx.gd`：新增 `combat`（120 BPM）与 `boss`（136 BPM）两套无缝循环纯 GDScript PCM 合成科幻 BGM 与连破和弦音效；设置菜单新增与音效并排的独立「合成 BGM：开/静音」按钮。
+  - `chara/scripts/arena.gd`：新增连破计数（`combo_count` / `best_combo`）与右上角脉冲 HUD，达成 `×4+ COMBO` 激活 **+12% 射速/激光蓄能飙升**；经 GPU 截图验收并拓宽胶囊宽度消除文字贴边。
+- **第 14 波 · v2.8 GPU 视觉巡检与全链路门禁验收**（提交 `30680c2`）：
   - 抓取并目视检查第 3 回合重装棱镜指挥官扫射激光遇掩体截断、可破坏晶簇/电容柱、战役整备页离线工坊入口与本地自制芯片库实机 GPU 截图；顺手发现并修复「过载充能圈」贴近战区底边越界裁切的问题（`free_spawn_pos` 动态按半径留白），复验全部 100% 零重叠。
 - **第 13 波 · 全自动 AI 平衡试玩机器人 & MCP 工具 #10（`run_balance_playtest`）**：
   - `CircuitForge/playtest_runner.gd` + `ai_playtester.py` + `BALANCE_REPORT.md`：构建无头 Godot 4.8 全自动 AI 试玩 Bot（走位风筝、敌弹/扫射激光躲避、主动冲刺与专属技、战区晶簇引爆、回合间调用真实 ECHO AI 参谋配装），一键跑完 **3 角色 × 5 难度 = 15 场全 5 波实机战役**并生成量化平衡分析报告（`BALANCE_REPORT.md`），打通「**自然语言 → DSL 编译 → 沙盒校验 → 物理试射 → AI 自动试玩 → 平衡遥测反馈**」完整闭环。
@@ -104,12 +111,13 @@
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 关卡 + 精灵/指挥官/晶簇/无尽/成就/自制芯片库/沙盒/AI复盘回归 | `chara/tests/smoke.gd` | `Checks: 296   Failures: 0` |
+| 游戏本体 + 关卡 + 精灵/指挥官/晶簇/BGM/连破/芯片库/沙盒/AI复盘回归 | `chara/tests/smoke.gd` | `Checks: 298   Failures: 0` |
 | 工作台模块与 16+ 预设校验 | `CircuitForge/verify.gd` | `Module checks 207 / failures 0` |
 | Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
 | MCP 协议 + 双适配器 + A/B 对比 + AI 自动试玩 + 沙盒攻防测试 | `CircuitForge/test_mcp.py` | `Ran 9 tests ... OK` |
 | 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
-| 全自动 AI 平衡试玩矩阵（`ai_playtester.py`） | 3 角色 × 5 难度 = 15 场全 5 波实机战役 | `15/15` 完成 · 生成 `CircuitForge/BALANCE_REPORT.md` |
+| 6 阶段实时 MCP 现场演示脚本（`demo_mcp_pipeline.py`） | stdio JSON-RPC 2.0 实机全链路 | `ALL 6 LIVE MCP STAGES PASSED`（~2.6s） |
+| 全自动 AI 平衡试玩矩阵（`ai_playtester.py`） | 3 角色 × 5 难度 = 15 场全 5 波实机战役 | `15/15` 完成 · 调优后三角色均伤 `65.3 / 68.0 / 74.1 DPS`（极差 `13.5%`） |
 | 极端多分裂 120 帧压力基准（`benchmark_suite.py`） | 激光 / 实体弹 3×分裂+索敌+融合+4掩体+8靶 | 激光均值 `2.746 ms/帧` · 实体弹 `1.056 ms/帧` · 合束误差 `0.0%` · 攻击拦截 `7/7 (100%)` |
 
 ## 4. 下一阶段可选进阶方向（简历冲刺 / 面试加分）

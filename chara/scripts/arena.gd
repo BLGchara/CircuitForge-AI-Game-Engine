@@ -100,6 +100,9 @@ var blueprints: Array = []
 var banner_text := ""
 var banner_timer := 0.0
 var kills := 0
+var combo_count := 0
+var combo_timer := 0.0
+var best_combo := 0
 var total_damage := 0.0
 var laser_damage := 0.0
 var proj_damage := 0.0
@@ -183,6 +186,9 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	cooldown = 0.0
 	wave = 1
 	kills = 0
+	combo_count = 0
+	combo_timer = 0.0
+	best_combo = 0
 	total_damage = 0.0
 	laser_damage = 0.0
 	proj_damage = 0.0
@@ -285,6 +291,10 @@ func start_wave(w: int) -> void:
 	var ev_tag := (" · " + String(sector_event.get("name", ""))) if not sector_event.is_empty() else ""
 	var wave_head := ("无尽第 %d 回合 · BOSS 战" % wave) if (endless_mode and is_boss_wave(wave)) else (("第 %d 回合 · BOSS 战" % wave) if is_boss_wave(wave) else (("第 %d 回合 · 指挥官遭遇战" % wave) if is_midboss_wave(wave) else (("无尽第 %d 回合" % wave) if endless_mode else ("第 %d / %d 回合开始" % [wave, MAX_WAVES]))))
 	announce(wave_head + "   ·   " + theme.name + ev_tag, 2.6)
+	combo_count = 0
+	combo_timer = 0.0
+	if is_instance_valid(sfx):
+		sfx.set_bgm("boss" if (is_boss_wave(wave) or is_midboss_wave(wave)) else "combat")
 
 func spawn_tactical_props(w: int) -> void:
 	props.clear()
@@ -734,15 +744,18 @@ func trigger_skill() -> bool:
 	skill_cd = skill_cooldown_max()
 	skills_used += 1
 	if cid == "vanguard":
-		# 零式 · 相位过载：瞬间满弹 + 4 秒高频高移速爆发
+		# 零式 · 相位过载：瞬间满弹 + 4 秒高伤高频爆发 + 释放相位脉冲环
 		ammo = plan.capacity
 		reload_left = 0.0
 		fuel_used = 0.0
 		overdrive_t = 4.0
+		for k in 6:
+			var ang := aim.angle() + (float(k) - 2.5) * 0.22
+			launch(pilot + Vector2.from_angle(ang) * 20.0, Vector2.from_angle(ang) * (Circuit.SPEED * 1.5), {"shard": true, "steps": ["索敌"], "life": 0.9, "distance": 420.0}, 16.0 * damage_mult)
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": pilot, "life": 0.35, "max_life": 0.35, "radius": 68.0, "color": Display.MINT})
 		play_sfx("fusion", 1.18, 60)
-		announce("✦ 相位过载激活！4s 满弹高速倾泻！", 1.6)
+		announce("✦ 相位过载激活！4s 伤害+25% 高速倾泻！", 1.6)
 	elif cid == "prism":
 		# 星织 · 全息折光塔：部署 6.5s 自动协同棱镜炮塔 + 增幅穿过弹丸
 		var dir := aim.normalized()
@@ -790,6 +803,8 @@ func trigger_skill() -> bool:
 	return true
 
 func settings_btn(i: int) -> Rect2:
+	if i == 5:
+		return Rect2(460, 174 + 5 * 41, 175, 34)
 	if i == 8:
 		return Rect2(460, 174 + 8 * 41, 175, 34)
 	if i == 9:
@@ -797,6 +812,9 @@ func settings_btn(i: int) -> Rect2:
 	if i == 10:
 		return Rect2(460, 174 + 9 * 41, 360, 34)
 	return Rect2(460, 174 + i * 41, 360, 34)
+
+func settings_bgm_btn() -> Rect2:
+	return Rect2(645, 174 + 5 * 41, 175, 34)
 
 func resonance_mods() -> Dictionary:
 	var dmg := 1.0
@@ -848,6 +866,8 @@ func enter_intermission() -> void:
 	inside = false
 	editing = true
 	undo_snapshot = {}
+	if is_instance_valid(sfx):
+		sfx.set_bgm("")
 	if is_instance_valid(panel_node):
 		panel_node.visible = true
 	tip = "第 %d 回合整备：可自由改装两把武器，完成后进入第 %d 回合。" % [wave, wave + 1]
@@ -900,6 +920,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				Sfx.muted = not Sfx.muted
 				if not Sfx.muted:
 					play_sfx("ui")
+			elif settings_bgm_btn().has_point(mp):
+				Sfx.bgm_muted = not Sfx.bgm_muted
+				if is_instance_valid(sfx):
+					sfx.sync_bgm()
+				play_sfx("ui")
 			elif settings_btn(6).has_point(mp):
 				shake_enabled = not shake_enabled
 				play_sfx("ui")
@@ -1102,6 +1127,10 @@ func _physics_process(dt: float) -> void:
 	dash_cd = maxf(0.0, dash_cd - dt)
 	skill_cd = maxf(0.0, skill_cd - dt)
 	overdrive_t = maxf(0.0, overdrive_t - dt)
+	if combo_timer > 0.0:
+		combo_timer = maxf(0.0, combo_timer - dt)
+		if combo_timer <= 0.0:
+			combo_count = 0
 	for i in range(dash_ghosts.size() - 1, -1, -1):
 		dash_ghosts[i].life = float(dash_ghosts[i].life) - dt
 		if float(dash_ghosts[i].life) <= 0.0:
@@ -1297,8 +1326,9 @@ func fire() -> void:
 		start_reload()
 		return
 	var rmod: Dictionary = resonance_mods()
-	var zone_mult := (1.25 if in_overcharge_zone else 1.0) * (1.35 if overdrive_t > 0.0 else 1.0)
-	var eff_mult: float = damage_mult * float(rmod.dmg) * (1.25 if in_overcharge_zone else 1.0)
+	var combo_surge := 1.12 if combo_count >= 4 else 1.0
+	var zone_mult := (1.25 if in_overcharge_zone else 1.0) * (1.35 if overdrive_t > 0.0 else 1.0) * combo_surge
+	var eff_mult: float = damage_mult * float(rmod.dmg) * (1.25 if in_overcharge_zone else 1.0) * (1.25 if overdrive_t > 0.0 else 1.0)
 	var damage: float = float(plan.damage) * eff_mult
 	if plan.first and ammo == plan.capacity:
 		damage *= 1.25
@@ -1350,7 +1380,8 @@ func sustain_beam(dt: float) -> void:
 	var used := minf(dt, (ammo * Circuit.SECONDS_PER_ROUND - fuel_used) / rate)
 	beam_time += used
 	var rmod: Dictionary = resonance_mods()
-	var zone_mult := (1.25 if in_overcharge_zone else 1.0) * (1.35 if overdrive_t > 0.0 else 1.0)
+	var combo_surge := 1.12 if combo_count >= 4 else 1.0
+	var zone_mult := (1.25 if in_overcharge_zone else 1.0) * (1.35 if overdrive_t > 0.0 else 1.0) * combo_surge
 	var eff_charge: float = maxf(0.2, float(plan.charge) * float(rmod.charge) / maxf(0.5, fire_rate_bonus * zone_mult))
 	beam_ratio = minf(1.0, (beam_time + 0.0000001) / eff_charge)
 	beam_width = lerpf(1.5, 10.0, beam_ratio)
@@ -1628,6 +1659,12 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> 
 	if e.hp <= 0.0001:
 		e.hp = 0.0
 		kills += 1
+		combo_count += 1
+		combo_timer = 4.2
+		best_combo = maxi(best_combo, combo_count)
+		if combo_count >= 3:
+			spawn_popup(e.p + Vector2(0, -14), "×%d 连破!" % combo_count, Display.GOLD if combo_count >= 4 else Display.CYAN, 13)
+			play_sfx("combo", minf(1.38, 0.94 + combo_count * 0.04), 75)
 		if lifesteal_on_kill > 0.0:
 			player_hp = minf(player_max_hp, player_hp + lifesteal_on_kill)
 			spawn_popup(pilot, "+%.0f" % lifesteal_on_kill, Display.MINT, 12)
@@ -2053,6 +2090,8 @@ func hurt_player(dmg: float) -> void:
 		ripples.append({"p": pilot, "life": 0.25, "max_life": 0.25, "radius": 36.0, "color": Display.RED})
 	if player_hp <= 0.001:
 		stop_beam()
+		if is_instance_valid(sfx):
+			sfx.set_bgm("")
 		build_debrief(false)
 		phase = "defeat"
 
@@ -2305,6 +2344,17 @@ func draw_combat_hud() -> void:
 		var st_str := "激活中" if sk_active else ("就绪 ✓" if sk_ready else "%.1fs" % skill_cd)
 		label(Vector2(sk_r.position.x + 10, sk_r.position.y + 21), "[E] %s" % String(char_data.get("skill_name", "主动技")), 12, Display.TEXT)
 		label(Vector2(sk_r.end.x - 66, sk_r.position.y + 21), st_str, 12, sk_col, 58)
+		# 右上角连破计数脉冲条（≥2 连破出现，≥4 连破激活 +12% 射速/蓄能飙升）
+		if combo_count >= 2 and combo_timer > 0.0:
+			var cb_r := Rect2(FIELD.end.x - 196, FIELD.position.y + 12, 182, 40)
+			var hot := combo_count >= 4
+			var cb_col := Display.GOLD if hot else Display.CYAN
+			Display.rounded_box(self, cb_r, Color("131624", 0.90), Color(cb_col, 0.80), 8, 1.4, hot)
+			label(Vector2(cb_r.position.x + 12, cb_r.position.y + 21), "×%d COMBO" % combo_count, 14, cb_col)
+			label(Vector2(cb_r.end.x - 74, cb_r.position.y + 21), "速射+12%" if hot else "连破中", 11, Display.TEXT if hot else Display.DIM, 64)
+			var cb_bar := Rect2(cb_r.position.x + 12, cb_r.end.y - 7, cb_r.size.x - 24, 3.5)
+			draw_rect(cb_bar, Display.GRID)
+			draw_rect(Rect2(cb_bar.position, Vector2(cb_bar.size.x * clampf(combo_timer / 4.2, 0.0, 1.0), cb_bar.size.y)), cb_col)
 	# Boss / 指挥官专属顶栏血条
 	for e in enemies:
 		if e.kind == "boss":
@@ -2563,7 +2613,7 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		["瞄准引导线： " + ("开启" if show_aim_guide else "关闭"), Display.BLUE, false],
 		["性能预算： %s (%s)" % [cur_t.name, cur_t.desc], Display.CYAN, false],
 		["沙盒性能遥测 (F3)： " + ("开启" if show_telemetry else "关闭"), Display.CYAN, false],
-		["程序化音效： " + ("已静音" if Sfx.muted else "开启"), Display.MINT, false],
+		["程序化音效：" + ("静音" if Sfx.muted else "开"), Display.MINT, false],
 		["震屏与击破顿帧： " + ("开启" if shake_enabled else "关闭"), Display.BLUE, false],
 		["新手引导： " + ("开启（重置提示）" if guide_enabled else "已关闭"), Display.BLUE, false],
 		["重新开始本局", Display.GOLD, false],
@@ -2579,6 +2629,11 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		var bg := col if (primary and hov) else (Color(col, 0.22 if hov else (0.14 if primary else 0.06)))
 		Display.rounded_box(c, r, bg, col if (hov or primary) else Display.BORDER, 8, 1.5 if (hov or primary) else 1.0)
 		c.draw_string(font, Vector2(r.position.x, r.position.y + 23), items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
+	var bgr := settings_bgm_btn()
+	var bgh := bgr.has_point(mp)
+	var bg_col := Display.IRIS if not Sfx.bgm_muted else Display.DIM
+	Display.rounded_box(c, bgr, Color(bg_col, 0.22 if bgh else 0.08), bg_col if bgh else Display.BORDER, 8, 1.2 if bgh else 1.0)
+	c.draw_string(font, Vector2(bgr.position.x, bgr.position.y + 23), "合成 BGM：" + ("静音" if Sfx.bgm_muted else "开"), HORIZONTAL_ALIGNMENT_CENTER, bgr.size.x, 13, bg_col if bgh else Display.TEXT)
 
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
