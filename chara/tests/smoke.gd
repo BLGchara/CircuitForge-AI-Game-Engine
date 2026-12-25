@@ -781,6 +781,25 @@ func test_campaign() -> void:
 	warden.shield_hp = 0.0
 	dash_arena.damage_enemy(0, 20.0, Vector2(550, 360)) # 背后侧击全额 20 点
 	check(is_equal_approx(hp_before - float(warden.hp), 20.0), "绕后/侧击棱镜护卫不受光盾减伤触发全额伤害")
+	# 第 3 波迭代验证：3 位角色差异化专属主动技（E / 右键）
+	dash_arena.setup_run(0, 1, 101) # 零式·霓虹 -> 相位过载
+	dash_arena.ammo = 1
+	check(dash_arena.trigger_skill() and dash_arena.ammo == dash_arena.plan.capacity and dash_arena.overdrive_t >= 3.9, "零式主动技「相位过载」瞬满弹匣并激活 4s 爆发")
+	check(not dash_arena.trigger_skill(), "主动技冷却期间不可重复触发")
+	dash_arena.setup_run(1, 1, 102) # 星织·棱镜 -> 全息折光塔
+	dash_arena.enemies.clear()
+	dash_arena.enemies.append(dash_arena.make_enemy("scout", dash_arena.pilot + Vector2(190, 0)))
+	var sc_hp0: float = float(dash_arena.enemies[0].hp)
+	check(dash_arena.trigger_skill() and dash_arena.pylons.size() == 1, "星织主动技「全息折光塔」成功部署棱镜塔")
+	for _pf in 20:
+		dash_arena.advance_pylons(1.0 / 60.0)
+	check(float(dash_arena.enemies[0].hp) < sc_hp0 and not dash_arena.pylon_beams.is_empty(), "全息折光塔自动锁定敌机发射协同光束造成伤害")
+	dash_arena.setup_run(2, 1, 103) # 绯刃·过载 -> 绯红闪刃
+	dash_arena.enemies.clear()
+	dash_arena.enemies.append(dash_arena.make_enemy("bastion", dash_arena.pilot + Vector2(110, 0)))
+	var ba_hp0: float = float(dash_arena.enemies[0].hp)
+	var sp0: Vector2 = dash_arena.pilot
+	check(dash_arena.trigger_skill() and dash_arena.pilot.x > sp0.x + 120.0 and float(dash_arena.enemies[0].hp) < ba_hp0 - 40.0, "绯刃主动技「绯红闪刃」无敌穿透重创敌机并位移")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

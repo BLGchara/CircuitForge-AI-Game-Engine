@@ -20,6 +20,9 @@ const CHARACTERS := [
 		"reload_mult": 1.0,
 		"damage_mult": 1.0,
 		"starter_parts": ["加速"],
+		"skill_name": "相位过载",
+		"skill_cd": 9.0,
+		"skill_desc": "瞬间装满弹匣，4s 内射速 +35%、移速 +25%",
 		"sprite_path": "res://assets/chars/vanguard.png",
 		"portrait_path": "res://assets/chars/vanguard.png"
 	},
@@ -39,6 +42,9 @@ const CHARACTERS := [
 		"reload_mult": 0.95,
 		"damage_mult": 1.05,
 		"starter_parts": ["偏折", "穿透"],
+		"skill_name": "全息折光塔",
+		"skill_cd": 10.0,
+		"skill_desc": "部署 6.5s 折光棱镜塔，自动锁敌射束并强化穿过弹丸",
 		"sprite_path": "res://assets/chars/prism.png",
 		"portrait_path": "res://assets/chars/prism.png"
 	},
@@ -58,6 +64,9 @@ const CHARACTERS := [
 		"reload_mult": 0.82,
 		"damage_mult": 1.12,
 		"starter_parts": ["爆炸"],
+		"skill_name": "绯红闪刃",
+		"skill_cd": 7.5,
+		"skill_desc": "无敌长距穿透斩击重创路径敌机，落点爆散绯红火花",
 		"sprite_path": "res://assets/chars/striker.png",
 		"portrait_path": "res://assets/chars/striker.png"
 	}
