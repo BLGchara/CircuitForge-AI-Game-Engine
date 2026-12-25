@@ -877,6 +877,7 @@ func spawn_tactical_props(w: int) -> void:
 			pos = free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 170.0, 38.0)
 		var max_hp := 38.0 if kind == "crystal" else 34.0
 		props.append({
+			"id": -(w * 100 + i + 1),
 			"kind": kind,
 			"p": pos,
 			"hp": max_hp,
@@ -2377,7 +2378,24 @@ func advance_pylons(dt: float) -> void:
 				b.damage = float(b.damage) * ally_boost
 				b.effect = 0.22
 		py.fire_cd = float(py.fire_cd) - dt
-		if float(py.fire_cd) <= 0.0 and not enemies.is_empty():
+		if float(py.fire_cd) <= 0.0 and (not props.is_empty() or not enemies.is_empty()):
+			var best_pi := -1
+			var best_pd := 480.0
+			for pi in props.size():
+				if float(props[pi].hp) <= 0.0:
+					continue
+				var dp := py_p.distance_to(Vector2(props[pi].p))
+				if dp < best_pd:
+					best_pd = dp
+					best_pi = pi
+			if best_pi >= 0:
+				py.fire_cd = maxf(0.24, 0.46 / s_rate)
+				var tp_p: Vector2 = props[best_pi].p
+				pylon_beams.append({"a": py_p, "b": tp_p, "life": 0.16, "max_life": 0.16})
+				var py_dmg_p: float = 14.0 * damage_mult * s_dmg
+				damage_prop(best_pi, py_dmg_p, tp_p, true)
+				play_sfx("laser_hit_full", 1.18, 95)
+				continue
 			var best_j := -1
 			var best_d := 480.0
 			for j in enemies.size():
@@ -2553,14 +2571,22 @@ func sustain_beam(dt: float) -> void:
 	beam_power = lerpf(0.25, 1.0, beam_ratio)
 	var positions := []
 	var health := []
+	var prop_snap: Array = []
+	var prop_count := 0
 	if phase in ["hub", "shop"]:
 		positions.append(ShopRoom.DUMMY_POS)
 		health.append(99999.0)
 	else:
+		# 场上道具（充能球/电容柱、过载晶簇）排在目标数组首位并以 prio_n 标注，令索敌激光优先锁定！
+		prop_snap = props.duplicate()
+		prop_count = prop_snap.size()
+		for pr in prop_snap:
+			positions.append(pr.p)
+			health.append(pr.hp)
 		for e in enemies:
 			positions.append(e.p)
 			health.append(e.hp)
-	beam.trace(plan, pilot, aim, beam_time, positions, health, active_field(), false, used, obstacles, mirrors)
+	beam.trace(plan, pilot, aim, beam_time, positions, health, active_field(), false, used, obstacles, mirrors, prop_count)
 	play_sfx("laser_tick", lerpf(0.85, 1.25, beam_ratio), 125)
 	if not beam.fused_events.is_empty() and not beam_fused_logged:
 		beam_fused_logged = true
@@ -2579,30 +2605,22 @@ func sustain_beam(dt: float) -> void:
 		var ap_lv: int = int(plan.get("armor_pierce", 0))
 		var ch_lv: int = int(plan.get("chain_lightning", 0))
 		for contact in beam.contacts:
-			var j: int = contact.target
+			var t_idx: int = int(contact.target)
+			var amount: float = dps * float(contact.scale) * beam_power * used
+			if t_idx >= 0 and t_idx < prop_count:
+				var pr_ref: Dictionary = prop_snap[t_idx]
+				var cur_pi := props.find(pr_ref)
+				if cur_pi >= 0:
+					damage_prop(cur_pi, amount, contact.point, true)
+				continue
+			var j: int = t_idx - prop_count
 			if j < 0 or j >= enemies.size() or enemies[j].hp <= 0:
 				continue
-			var amount: float = dps * contact.scale * beam_power * used
 			damage_enemy(j, amount, contact.point, "laser", ap_lv, 0.0)
 			var eid: int = enemies[j].id
 			if beam_ratio >= 1.0 and float(proc_wait.get(eid, 0.0)) <= 0.000001:
 				proc_wait[eid] = 0.45
 				on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true, ch_lv)
-	# 激光束同样可击破战区战术晶簇 / 相位电容柱
-	if not props.is_empty():
-		for pth in beam.paths:
-			var pts: Array = pth.get("points", [])
-			if pts.size() < 2:
-				continue
-			var p_scale: float = float(pth.get("scale", 1.0))
-			for si in range(pts.size() - 1):
-				var sa: Vector2 = pts[si]
-				var sb: Vector2 = pts[si + 1]
-				for pi in range(props.size() - 1, -1, -1):
-					var pr: Dictionary = props[pi]
-					var cl := Geometry2D.get_closest_point_to_segment(Vector2(pr.p), sa, sb)
-					if cl.distance_to(Vector2(pr.p)) <= float(pr.radius) + beam_width * 0.5 + 3.0:
-						damage_prop(pi, dps * p_scale * beam_power * used, cl)
 	var op: Dictionary = plan.orbit
 	if not op.is_empty() and beam_orbit_wait <= 0.000001:
 		var ready_tips := []
@@ -2708,6 +2726,23 @@ func retarget(b: Dictionary) -> void:
 		if b.p.distance_squared_to(ShopRoom.DUMMY_POS) > 4.0:
 			b.v = b.p.direction_to(ShopRoom.DUMMY_POS) * b.v.length()
 		return
+	# 优先索敌场上道具（充能球/电容柱、过载晶簇），自动集火充能或引爆清场！
+	var found_prop := false
+	for pi in props.size():
+		var pr: Dictionary = props[pi]
+		if float(pr.hp) <= 0.0:
+			continue
+		var pid: int = int(pr.get("id", -10000 - pi))
+		if pid in b.seen:
+			continue
+		var dist_p: float = b.p.distance_squared_to(Vector2(pr.p))
+		if dist_p < best and dist_p > 0.01:
+			best = dist_p
+			heading = b.p.direction_to(Vector2(pr.p))
+			found_prop = true
+	if found_prop:
+		b.v = heading * b.v.length()
+		return
 	for e in enemies:
 		if e.hp <= 0 or e.id in b.seen:
 			continue
@@ -2758,14 +2793,17 @@ func raycast_arena(origin: Vector2, dir: Vector2, max_len := 920.0) -> Vector2:
 		best = minf(best, _ray_rect_t(origin, d, ob, best))
 	return origin + d * maxf(0.0, best)
 
-func damage_prop(index: int, amount: float, hit_pt: Vector2) -> void:
+func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false) -> void:
 	if index < 0 or index >= props.size():
 		return
 	var pr: Dictionary = props[index]
 	pr.hp = maxf(0.0, float(pr.hp) - amount)
 	pr.flash = 0.08
 	if float(pr.hp) > 0.001:
-		play_sfx("ui", 1.28, 70)
+		if is_laser:
+			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.95, 1.26, beam_ratio), 95)
+		else:
+			play_sfx("ui", 1.28, 70)
 		return
 	var pp: Vector2 = pr.p
 	var pkind: String = String(pr.kind)
@@ -3132,7 +3170,11 @@ func advance_shots(dt: float) -> void:
 			continue
 		for pi in range(props.size() - 1, -1, -1):
 			var pr: Dictionary = props[pi]
+			var pid: int = int(pr.get("id", -10000 - pi))
+			if pid in b.seen:
+				continue
 			if b.p.distance_to(Vector2(pr.p)) <= float(pr.radius) + 6.0:
+				b.seen.append(pid)
 				damage_prop(pi, float(b.damage), b.p)
 				if b.pierce > 0:
 					b.pierce -= 1

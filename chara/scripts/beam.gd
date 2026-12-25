@@ -27,6 +27,7 @@ var reflections := []
 var stage_reached := 0
 var targets: Array
 var hp: Array
+var priority_count := 0
 var field: Rect2
 var obstacles: Array = []
 var mirrors: Array = []
@@ -83,9 +84,10 @@ static func chip_visual_kind(chip: Variant) -> String:
 		"索敌", "索敌Ⅱ": return "seek"
 	return ""
 
-func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false, dt := 1.0 / 60.0, blocks: Array = [], mirror_list: Array = []) -> void:
+func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false, dt := 1.0 / 60.0, blocks: Array = [], mirror_list: Array = [], prio_n := 0) -> void:
 	targets = positions
 	hp = health
+	priority_count = maxi(0, prio_n)
 	field = area
 	obstacles = blocks
 	mirrors = mirror_list
@@ -435,6 +437,9 @@ func bend(state: Dictionary, step: float) -> void:
 			var delta: Vector2 = targets[i] - state.p
 			var dist := delta.length()
 			var score := dist
+			if i < priority_count:
+				# 场上战术道具（充能球/电容柱、过载晶簇）优先被索敌锁定，更快触发充能与范围引爆
+				score -= 900.0
 			if not has_line_of_sight(state.p, targets[i]):
 				score += 240.0
 			if is_multi:

@@ -1395,6 +1395,45 @@ func test_campaign() -> void:
 	dash_arena.trigger_skill()
 	dash_arena.advance_pylons(0.20)
 	check(float(sp_prism.dmg_scale) >= 1.70 and float(sp_prism.rate_scale) >= 1.20 and (p_hp0 - float(dash_arena.enemies[0].hp)) > 20.0 and float(dash_arena.enemies[1].hp) < p_sc0, "星织·棱镜专属激光改装同步强化全息折光塔伤害、射击频率与链雷传导")
+	# 第 28 波验证（v4.1.1）：实弹索敌、激光索敌（含穿透链锁）与折光塔均优先锁定场上道具（充能球/过载晶簇）
+	dash_arena.setup_run(1, 1, 2044) # 星织·棱镜
+	dash_arena.board.clear_layer(false)
+	dash_arena.board.gun.fill("")
+	dash_arena.board.owned["索敌"] = 1; dash_arena.board.owned["穿透"] = 1; dash_arena.board.owned["高速"] = 1
+	dash_arena.board.equip(false, 1, "索敌")
+	dash_arena.board.smart_toggle_gun_part("穿透")
+	dash_arena.board.smart_toggle_gun_part("高速")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.start_wave(2)
+	dash_arena.obstacles.clear()
+	dash_arena.pilot = Vector2(200, 360)
+	dash_arena.aim = Vector2.RIGHT
+	dash_arena.enemies = [dash_arena.make_enemy("scout", Vector2(360, 420))]
+	dash_arena.props = [{"id": -777, "kind": "capacitor", "p": Vector2(440, 290), "hp": 34.0, "max_hp": 34.0, "radius": 18.0, "flash": 0.0}]
+	# 1) 实弹索敌优先锁充能球，穿透记录 seen 后再转锁敌机
+	var pb_prop := {"p": Vector2(240, 360), "v": Vector2.RIGHT * 240.0, "seen": []}
+	dash_arena.retarget(pb_prop)
+	var to_cap: Vector2 = Vector2(240, 360).direction_to(Vector2(440, 290))
+	var to_en: Vector2 = Vector2(240, 360).direction_to(Vector2(360, 420))
+	check(pb_prop.v.normalized().dot(to_cap) > 0.99, "实弹索敌在敌机更近时仍优先锁定场上充能球道具")
+	pb_prop.seen.append(-777)
+	dash_arena.retarget(pb_prop)
+	check(pb_prop.v.normalized().dot(to_en) > 0.99, "穿透实弹击中充能球后自动转锁剩余敌机")
+	# 2) 激光索敌优先弯向并命中充能球，且穿透激光紧接着链锁敌机
+	var cap_hp0: float = float(dash_arena.props[0].hp)
+	var en_hp0: float = float(dash_arena.enemies[0].hp)
+	for _lf in 45:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	check(dash_arena.props.is_empty() or float(dash_arena.props[0].hp) < cap_hp0, "索敌激光优先曲线锁定并持续灼烧场上充能球道具")
+	check(float(dash_arena.enemies[0].hp) < en_hp0, "穿透索敌激光击中场上道具后无缝链锁后方敌机")
+	# 3) 星织全息折光塔同样优先射击场上充能球/晶簇
+	dash_arena.props = [{"id": -778, "kind": "crystal", "p": Vector2(380, 310), "hp": 38.0, "max_hp": 38.0, "radius": 18.0, "flash": 0.0}]
+	dash_arena.enemies = [dash_arena.make_enemy("boss", Vector2(320, 360))]
+	var cry_hp0: float = float(dash_arena.props[0].hp)
+	var boss_p_hp0: float = float(dash_arena.enemies[0].hp)
+	dash_arena.pylons = [{"p": Vector2(280, 360), "life": 5.0, "max_life": 5.0, "fire_cd": 0.05}]
+	dash_arena.advance_pylons(0.10)
+	check(float(dash_arena.props[0].hp) < cry_hp0 and is_equal_approx(float(dash_arena.enemies[0].hp), boss_p_hp0), "星织全息折光塔同样优先锁定场上战术道具而非近处敌机")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

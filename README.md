@@ -42,7 +42,7 @@
 | 沙盒安全攻防拦截 | `python CircuitForge/benchmark_suite.py` | 7 类注入 / 路径穿越 / 分支炸图 **`7 / 7 (100%)` 拦截** |
 | 7 阶段实时 MCP 全链路演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B 对比 / 优化 / 进化合成 / AI 试玩 **`~3.6s` 全通过** |
 | 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：拟人三角色 DPS 极差 **`18.6%`**，黑市均持 **`162.4 G`** |
-| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`404 + 207 + 8 + 11 + 4` 全部 `0` 失败** |
+| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`409 + 207 + 8 + 11 + 4` 全部 `0` 失败** |
 
 ---
 

@@ -81,7 +81,7 @@ func _advance_to(arena, next_stage: int) -> void:
 			sc.hp = 40.0; sc.max_hp = 40.0; sc.speed = 26.0; sc.fire_cd = 2.3
 			arena.enemies.append(sc)
 		arena.props = [
-			{"kind": "crystal", "p": Vector2(775, 380), "hp": 16.0, "max_hp": 16.0, "radius": 18.0, "flash": 0.0}
+			{"id": -9001, "kind": "crystal", "p": Vector2(775, 380), "hp": 16.0, "max_hp": 16.0, "radius": 18.0, "flash": 0.0}
 		]
 		arena.announce("【高光清场 4/4】对着金色「⚡过载晶簇」开火！看分裂索敌子弹引爆晶簇一波全清！", 3.8)
 	elif stage == 4:

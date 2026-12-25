@@ -21,7 +21,7 @@
 
 - **更新日期**：2026-12-25
 - **当前更新者**：Antigravity
-- **当前版本**：`v4.1`（全装备/模块凑满收集上限〔叠加件 3 枚 / 索敌·命散与 12 枪械件 1 枚 / 常驻蓝图〕再次获取自动折现为金币〔T1 14G / T2 20G / T3 28G / 重复蓝图 36G〕；新增程序化晶透高能激光灼烧命中音 `laser_hit` / `laser_hit_full` 全面替换实弹闷响；全角色主动技实装「武器赋能缩放 `×1.00–×2.60` + 暴击/穿甲/链雷/爆炸/反弹词条继承」并在 `I` 属性面板实时可见；全量 634 项回归零失败且零泄漏）
+- **当前版本**：`v4.1`（全装备/模块凑满收集上限自动折现为金币；新增程序化晶透高能激光灼烧命中音 `laser_hit` / `laser_hit_full`；全角色主动技实装「武器赋能缩放 `×1.00–×2.60` + 暴击/穿甲/链雷/爆炸/反弹词条继承」并在 `I` 属性面板实时可见；实弹索敌、激光索敌与全息折光塔全局优先锁定场上道具〔充能球/过载晶簇〕且支持穿透链锁敌机；全量 639 项回归零失败且零泄漏）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
@@ -30,7 +30,8 @@
   - **全装备满配溢出自动转金币**（`chara/scripts/circuit.gd` + `arena.gd` + `roster.gd` + `shop_room.gd`）：新增 `Circuit.module_collect_cap()`（叠加弹道件 3、索敌/命散与 12 枪械件 1）与 `module_gold_value()`（14/20/28G）；`grant_module_or_gold()` / `grant_blueprint_or_gold()` 统一接入掉落拾取、波次 3 选 1 与黑市商店，满配溢出自动折现金币（重复常驻蓝图 +36G，紫晶单次芯片仍可多枚囤积），黑市全满自动转射速件。
   - **专属高能激光灼烧命中音效**（`chara/scripts/sfx.gd` + `arena.gd` + `lab.gd`）：程序化合成 `laser_hit` / `laser_hit_full`（晶透光棱 FM 泛音 + 高通等离子滋滋声）与温润 `laser_tick`，覆盖实战、试射舱、黑市沙袋、靶场与折光塔命中反馈。
   - **武器赋能角色主动技**（`chara/scripts/arena.gd` + `roster.gd`）：新增 `weapon_skill_profile()`，随当前改装武器 DPS/射速/共振温和缩放 3 位角色主动技（`×1.00–×2.60` 伤、`×1.00–×1.70` 频）并继承暴击/穿甲/链雷/爆炸/反弹词条；在 `I` 键机师属性面板新增 `武器赋能主动技` 与 `技能继承` 实时展示，同步优化右栏多共振双行折行。
-  - **全量回归与实机验收**：`smoke.gd` 404/404、`verify.gd` 207/207、`test_forge.py` 8/8、`test_mcp.py` 11/11、`forge.py --check` 4/4（共 634 项 0 失败且 0 RID 泄漏）+ 更新 GPU 实拍 `docs/screenshots/10_player_stats_panel.png`。
+  - **场上道具优先索敌**（`chara/scripts/beam.gd` + `arena.gd` + `circuit.gd` + `tutorial_stage.gd`）：实弹索敌（含零式追踪针）、激光索敌（含绕柱与穿透链锁）与星织全息折光塔均优先锁定场上「✦充能」电容球与「⚡引爆」过载晶簇，穿透击中后无缝转锁敌机。
+  - **全量回归与实机验收**：`smoke.gd` 409/409、`verify.gd` 207/207、`test_forge.py` 8/8、`test_mcp.py` 11/11、`forge.py --check` 4/4（共 639 项 0 失败且 0 RID 泄漏）+ 更新 GPU 实拍 `docs/screenshots/10_player_stats_panel.png`。
 - **第 26 波 · v4.0 智能推荐去重、7 组羁绊配方图鉴（H）与激光索敌重构**（提交 `f9c6900`）：
   - **修复智能推荐乱堆「索敌/命散」**（`chara/scripts/circuit.gd` + `panel.gd`）：`predict_best()` / `apply_style()` 改为两阶段去重凑羁绊算法，非叠加件严格封顶 1 枚并在评分中惩罚冗余；货架标注 `已生效·勿重` 提醒新手。
   - **回路羁绊配方图鉴**（`chara/scripts/circuit.gd` + `panel.gd` + `arena.gd` + `lab.gd`）：新增 `RESONANCE_RECIPES` 与 `resonance_progress()`，整备页与靶场按 `H` / 点 `📖 羁绊` 查看 7 组完整配方、实时 `✓ 已激活` / `⚡ 差1枚` 与顺序装反提醒。
