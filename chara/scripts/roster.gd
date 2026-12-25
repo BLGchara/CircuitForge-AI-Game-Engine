@@ -341,6 +341,7 @@ const ENEMY_SPRITES := {
 	"bastion": "res://assets/enemies/bastion.png",
 	"sniper": "res://assets/enemies/sniper.png",
 	"warden": "res://assets/enemies/warden.png",
+	"commander": "res://assets/enemies/commander.png",
 	"boss": "res://assets/enemies/boss.png"
 }
 

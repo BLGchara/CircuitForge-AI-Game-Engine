@@ -847,6 +847,35 @@ func test_campaign() -> void:
 	dash_arena.nl_modal.refresh_parse()
 	var applied_campaign: bool = dash_arena.nl_modal.apply_to_host()
 	check(applied_campaign and not dash_arena.nl_modal.is_open and dash_arena.editing and String(dash_arena.board.design.get("name", "")) == "折光", "战役整备页离线试制工坊可直造并安全装入弹道板且保留编辑态")
+	# 第 12 波迭代验证：战区可破坏战术设施（晶簇范围引爆 / 电容柱刷新冷却）+ 第 3 回合重装棱镜指挥官中 Boss 与掩体阻挡扫射激光
+	var cmd_tex: Texture2D = Roster.get_enemy_sprite("commander")
+	check(cmd_tex != null and cmd_tex.get_width() >= 256, "第 3 回合指挥官中 Boss 2D 机甲透明 PNG 加载正常")
+	dash_arena.start_wave(3)
+	check(dash_arena.props.size() >= 2, "第 3 回合自动部署战区可破坏战术晶簇与电容柱")
+	var has_cmd_portal := false
+	for sp in dash_arena.spawn_portals:
+		if String(sp.kind) == "commander":
+			has_cmd_portal = true
+	check(has_cmd_portal, "第 3 回合固定刷出重装棱镜指挥官中 Boss")
+	# 测试晶簇引爆对附近敌机造成高额范围伤害 + 电容柱刷新冲刺与主动技冷却
+	dash_arena.enemies.clear()
+	dash_arena.enemies.append(dash_arena.make_enemy("bastion", Vector2(600, 360)))
+	var b_hp0: float = float(dash_arena.enemies[0].hp)
+	dash_arena.props = [
+		{"kind": "crystal", "p": Vector2(640, 360), "hp": 10.0, "max_hp": 38.0, "radius": 18.0, "flash": 0.0},
+		{"kind": "capacitor", "p": Vector2(400, 360), "hp": 10.0, "max_hp": 34.0, "radius": 18.0, "flash": 0.0}
+	]
+	dash_arena.damage_prop(0, 15.0, Vector2(640, 360))
+	check(dash_arena.props.size() == 1 and float(dash_arena.enemies[0].hp) < b_hp0 - 50.0, "击破过载晶簇触发大范围连锁冲击波重创敌机")
+	dash_arena.dash_cd = 1.2
+	dash_arena.skill_cd = 8.0
+	dash_arena.player_hp = 50.0
+	dash_arena.damage_prop(0, 15.0, Vector2(400, 360))
+	check(dash_arena.props.is_empty() and dash_arena.dash_cd <= 0.001 and dash_arena.skill_cd < 4.0 and dash_arena.player_hp > 60.0, "击破相位电容柱立即刷新冲刺、缩减 60% 主动技冷却并回复护甲")
+	# 测试指挥官扫射激光被掩体阻挡
+	dash_arena.obstacles = [Rect2(500, 300, 60, 120)]
+	var ray_stop: Vector2 = dash_arena.raycast_arena(Vector2(700, 360), Vector2.LEFT, 900.0)
+	check(absf(ray_stop.x - 560.0) < 2.0, "重装棱镜指挥官扫射激光精准受掩体阻挡（可躲柱子规避）")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

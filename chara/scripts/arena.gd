@@ -82,6 +82,7 @@ var aim := Vector2.RIGHT
 var blocked_click := false
 
 var obstacles: Array = []
+var props: Array = []
 var enemies: Array = []
 var pending_spawns: Array = []
 var spawn_portals: Array = []
@@ -230,6 +231,9 @@ func _ready() -> void:
 func is_boss_wave(w: int) -> bool:
 	return w >= MAX_WAVES and (w % MAX_WAVES == 0)
 
+func is_midboss_wave(w: int) -> bool:
+	return w >= 3 and (w % MAX_WAVES == 3)
+
 func start_wave(w: int) -> void:
 	wave = w
 	phase = "combat"
@@ -272,11 +276,37 @@ func start_wave(w: int) -> void:
 	reload_left = 0.0
 	cooldown = 0.0
 	build_obstacles(wave)
+	spawn_tactical_props(wave)
 	setup_sector_event(wave)
 	spawn_wave_enemies(wave)
 	var ev_tag := (" · " + String(sector_event.get("name", ""))) if not sector_event.is_empty() else ""
-	var wave_head := ("无尽第 %d 回合 · BOSS 战" % wave) if (endless_mode and is_boss_wave(wave)) else (("第 %d 回合 · BOSS 战" % wave) if is_boss_wave(wave) else (("无尽第 %d 回合" % wave) if endless_mode else ("第 %d / %d 回合开始" % [wave, MAX_WAVES])))
+	var wave_head := ("无尽第 %d 回合 · BOSS 战" % wave) if (endless_mode and is_boss_wave(wave)) else (("第 %d 回合 · BOSS 战" % wave) if is_boss_wave(wave) else (("第 %d 回合 · 指挥官遭遇战" % wave) if is_midboss_wave(wave) else (("无尽第 %d 回合" % wave) if endless_mode else ("第 %d / %d 回合开始" % [wave, MAX_WAVES]))))
 	announce(wave_head + "   ·   " + theme.name + ev_tag, 2.6)
+
+func spawn_tactical_props(w: int) -> void:
+	props.clear()
+	if w < 2:
+		return
+	var count := 2 if w == 2 else 3
+	for i in count:
+		var kind := "crystal" if (i % 2 == 0) else "capacitor"
+		var pos := free_spawn_pos(FIELD.position.x + 210.0, FIELD.end.x - 190.0, 42.0)
+		var ok := true
+		for pr in props:
+			if pos.distance_to(Vector2(pr.p)) < 110.0:
+				ok = false
+				break
+		if not ok:
+			pos = free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 170.0, 38.0)
+		var max_hp := 38.0 if kind == "crystal" else 34.0
+		props.append({
+			"kind": kind,
+			"p": pos,
+			"hp": max_hp,
+			"max_hp": max_hp,
+			"radius": 18.0,
+			"flash": 0.0
+		})
 
 func setup_sector_event(w: int) -> void:
 	in_overcharge_zone = false
@@ -362,6 +392,14 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		radius = 24.0
 		speed = 76.0
 		fire_cd = 1.75
+	elif kind == "commander":
+		var cmd_tier := 1.0 + maxf(0.0, float(wave - 3) * 0.14)
+		base_hp = 265.0 * float(diff_data.enemy_hp_mult) * cmd_tier
+		hp_mult = 1.0
+		radius = 34.0
+		speed = 72.0
+		fire_cd = 1.65
+		elite_mod = ""
 	elif kind == "boss":
 		var boss_tier := 1.0 + maxf(0.0, float(wave - MAX_WAVES) * 0.14)
 		base_hp = 620.0 * float(diff_data.enemy_hp_mult) * boss_tier
@@ -396,7 +434,10 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		"telegraph": 0.0,
 		"aim_dir": Vector2.LEFT,
 		"pattern": 0,
-		"phase2": false
+		"phase2": false,
+		"sweep_t": 0.0,
+		"sweep_angle": PI,
+		"sweep_dir": 1.0
 	}
 
 func queue_portal(kind: String, pos: Vector2, delay := 0.9, elite_mod := "") -> void:
@@ -407,6 +448,8 @@ func queue_portal(kind: String, pos: Vector2, delay := 0.9, elite_mod := "") -> 
 		col = Display.IRIS
 	elif kind == "warden":
 		col = Display.CYAN
+	elif kind == "commander":
+		col = Color("DA7BFF")
 	elif kind == "boss":
 		col = Color("C86BFF")
 	if elite_mod != "":
@@ -419,6 +462,17 @@ func spawn_wave_enemies(w: int) -> void:
 	spawn_portals.clear()
 	if is_boss_wave(w):
 		queue_portal("boss", Vector2(FIELD.end.x - 210, FIELD.get_center().y), 1.0)
+		return
+	if is_midboss_wave(w):
+		queue_portal("commander", Vector2(FIELD.end.x - 220, FIELD.get_center().y), 0.95)
+		var escorts := ["scout", "warden", "sniper", "bastion"]
+		var esc_n := mini(5, 2 + int(diff_data.extra_enemies))
+		for i in esc_n:
+			var ek: String = escorts[i % escorts.size()]
+			if i < 2:
+				queue_portal(ek, free_spawn_pos(FIELD.get_center().x + 20, FIELD.end.x - 90, 28.0), 0.75 + i * 0.22)
+			else:
+				pending_spawns.append({"kind": ek, "elite": "swift" if i == esc_n - 1 else "", "at": 4.2 + float(i - 2) * 3.4})
 		return
 	var total := mini(12, 3 + w + int(diff_data.extra_enemies))
 	var kinds := ["scout", "bastion", "sniper", "warden"]
@@ -718,6 +772,11 @@ func trigger_skill() -> bool:
 			var closest := Geometry2D.get_closest_point_to_segment(ep, start_p, pilot)
 			if ep.distance_to(closest) <= float(enemies[ei].radius) + 42.0:
 				damage_enemy(ei, slash_dmg, closest, "skill")
+		for pi in range(props.size() - 1, -1, -1):
+			var prp: Vector2 = props[pi].p
+			var clp := Geometry2D.get_closest_point_to_segment(prp, start_p, pilot)
+			if prp.distance_to(clp) <= float(props[pi].radius) + 38.0:
+				damage_prop(pi, slash_dmg, clp)
 		for k in 6:
 			var ang := dir.angle() + TAU * float(k) / 6.0
 			launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.45), {"shard": true, "blast": 1, "life": 0.65, "distance": 180.0}, 16.0 * damage_mult)
@@ -1088,6 +1147,8 @@ func _physics_process(dt: float) -> void:
 			stop_beam()
 	elif trigger:
 		fire()
+	for pr in props:
+		pr.flash = maxf(0.0, float(pr.flash) - dt)
 	advance_shots(dt)
 	advance_enemies(dt)
 	advance_enemy_shots(dt)
@@ -1317,6 +1378,21 @@ func sustain_beam(dt: float) -> void:
 		if beam_ratio >= 1.0 and float(proc_wait.get(eid, 0.0)) <= 0.000001:
 			proc_wait[eid] = 0.45
 			on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true)
+	# 激光束同样可击破战区战术晶簇 / 相位电容柱
+	if not props.is_empty():
+		for pth in beam.paths:
+			var pts: Array = pth.get("points", [])
+			if pts.size() < 2:
+				continue
+			var p_scale: float = float(pth.get("scale", 1.0))
+			for si in range(pts.size() - 1):
+				var sa: Vector2 = pts[si]
+				var sb: Vector2 = pts[si + 1]
+				for pi in range(props.size() - 1, -1, -1):
+					var pr: Dictionary = props[pi]
+					var cl := Geometry2D.get_closest_point_to_segment(Vector2(pr.p), sa, sb)
+					if cl.distance_to(Vector2(pr.p)) <= float(pr.radius) + beam_width * 0.5 + 3.0:
+						damage_prop(pi, dps * p_scale * beam_power * used, cl)
 	var op: Dictionary = plan.orbit
 	if not op.is_empty() and beam_orbit_wait <= 0.000001:
 		var ready_tips := []
@@ -1430,6 +1506,79 @@ func spawn_popup(pos: Vector2, text: String, col: Color, sz := 12) -> void:
 		return
 	popups.append({"p": pos + Vector2(rng.randf_range(-10.0, 10.0), -18.0), "text": text, "life": 0.55, "max_life": 0.55, "color": col, "size": sz})
 
+func _ray_rect_t(origin: Vector2, dir: Vector2, rect: Rect2, max_t: float) -> float:
+	var tmin := 0.0
+	var tmax := max_t
+	if absf(dir.x) < 0.00001:
+		if origin.x < rect.position.x or origin.x > rect.end.x:
+			return max_t
+	else:
+		var tx1 := (rect.position.x - origin.x) / dir.x
+		var tx2 := (rect.end.x - origin.x) / dir.x
+		tmin = maxf(tmin, minf(tx1, tx2))
+		tmax = minf(tmax, maxf(tx1, tx2))
+	if absf(dir.y) < 0.00001:
+		if origin.y < rect.position.y or origin.y > rect.end.y:
+			return max_t
+	else:
+		var ty1 := (rect.position.y - origin.y) / dir.y
+		var ty2 := (rect.end.y - origin.y) / dir.y
+		tmin = maxf(tmin, minf(ty1, ty2))
+		tmax = minf(tmax, maxf(ty1, ty2))
+	if tmax >= tmin and tmin >= 0.0 and tmin < max_t:
+		return tmin
+	return max_t
+
+func raycast_arena(origin: Vector2, dir: Vector2, max_len := 920.0) -> Vector2:
+	var d := dir.normalized()
+	if d.is_zero_approx():
+		return origin
+	var best := max_len
+	if d.x > 0.0001: best = minf(best, (FIELD.end.x - origin.x) / d.x)
+	elif d.x < -0.0001: best = minf(best, (FIELD.position.x - origin.x) / d.x)
+	if d.y > 0.0001: best = minf(best, (FIELD.end.y - origin.y) / d.y)
+	elif d.y < -0.0001: best = minf(best, (FIELD.position.y - origin.y) / d.y)
+	for ob in obstacles:
+		best = minf(best, _ray_rect_t(origin, d, ob, best))
+	return origin + d * maxf(0.0, best)
+
+func damage_prop(index: int, amount: float, hit_pt: Vector2) -> void:
+	if index < 0 or index >= props.size():
+		return
+	var pr: Dictionary = props[index]
+	pr.hp = maxf(0.0, float(pr.hp) - amount)
+	pr.flash = 0.08
+	if float(pr.hp) > 0.001:
+		play_sfx("ui", 1.28, 70)
+		return
+	var pp: Vector2 = pr.p
+	var pkind: String = String(pr.kind)
+	props.remove_at(index)
+	if pkind == "crystal":
+		var blast_r := 168.0
+		var blast_dmg: float = 72.0 * damage_mult
+		if bursts.size() < MAX_BURSTS:
+			bursts.append({"p": pp, "time": 0.25})
+		if ripples.size() < budget.effective_max_ripples():
+			ripples.append({"p": pp, "life": 0.36, "max_life": 0.36, "radius": blast_r, "color": Display.GOLD})
+		for ei in range(enemies.size() - 1, -1, -1):
+			if float(enemies[ei].hp) > 0.0 and Vector2(enemies[ei].p).distance_to(pp) <= blast_r + float(enemies[ei].radius):
+				damage_enemy(ei, blast_dmg, Vector2(enemies[ei].p), "skill")
+		spawn_popup(pp, "⚡ 晶簇引爆!", Display.GOLD, 14)
+		add_shake(0.30)
+		play_sfx("blast", 0.92, 60)
+	else:
+		dash_cd = 0.0
+		skill_cd = maxf(0.0, skill_cd - skill_cooldown_max() * 0.60)
+		player_hp = minf(player_max_hp, player_hp + 14.0)
+		if ripples.size() < budget.effective_max_ripples():
+			ripples.append({"p": pp, "life": 0.32, "max_life": 0.32, "radius": 88.0, "color": Display.CYAN})
+		spawn_popup(pp, "✦ 冷却刷新 +14HP", Display.CYAN, 13)
+		play_sfx("fusion", 1.15, 60)
+	var sp_n: int = mini(12, maxi(0, budget.effective_max_sparks() - sparks.size()))
+	for _s in sp_n:
+		sparks.append({"p": hit_pt, "v": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(70, 220), "life": rng.randf_range(0.14, 0.30)})
+
 func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> void:
 	if index < 0 or index >= enemies.size():
 		return
@@ -1492,6 +1641,11 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> 
 
 func maybe_drop(e: Dictionary) -> void:
 	if e.kind == "boss":
+		return
+	if e.kind == "commander":
+		pickups.append({"p": e.p + Vector2(-16, 0), "life": 0.35, "type": "heal", "label": "修复 +18", "color": Display.MINT})
+		var fp_c: String = Circuit.FLIGHT_PARTS[rng.randi() % Circuit.FLIGHT_PARTS.size()]
+		pickups.append({"p": e.p + Vector2(16, 0), "life": 0.35, "type": "part", "kind": fp_c, "label": fp_c, "color": Display.GOLD})
 		return
 	var is_elite := String(e.get("elite", "")) != ""
 	if not is_elite and rng.randf() > float(diff_data.drop_chance):
@@ -1607,6 +1761,18 @@ func advance_shots(dt: float) -> void:
 			process_chip(b)
 		var expired: bool = b.life <= 0.000001 or b.remaining <= 0.001
 		var collided := false
+		for pi in range(props.size() - 1, -1, -1):
+			var pr: Dictionary = props[pi]
+			if b.p.distance_to(Vector2(pr.p)) <= float(pr.radius) + 6.0:
+				damage_prop(pi, float(b.damage), b.p)
+				if b.pierce > 0:
+					b.pierce -= 1
+					continue
+				end_shot(i)
+				collided = true
+				break
+		if collided:
+			continue
 		for j in enemies.size():
 			var e: Dictionary = enemies[j]
 			if e.hp <= 0 or b.source == e.id or b.p.distance_to(e.p) > float(e.radius) + 6.0:
@@ -1715,6 +1881,47 @@ func advance_enemies(dt: float) -> void:
 				if e.fire_cd <= 0:
 					e.aim_dir = dir
 					e.telegraph = 0.65
+		elif e.kind == "commander":
+			# 第 3 回合精英中 Boss「重装棱镜指挥官」：掩体阻挡扫射激光 + 双肩炮连发
+			var hover_c := Vector2(FIELD.end.x - 250.0 + cos(e.ai_t * 0.85) * 95.0, FIELD.get_center().y + sin(e.ai_t * 1.15) * 155.0)
+			if float(e.sweep_t) > 0.0:
+				e.sweep_t = maxf(0.0, float(e.sweep_t) - dt)
+				e.sweep_angle = float(e.sweep_angle) + float(e.sweep_dir) * 0.88 * dt
+				desired_v = (hover_c - e.p).limit_length(e.speed * 0.35)
+				var s_dir := Vector2.from_angle(float(e.sweep_angle))
+				var s_end := raycast_arena(Vector2(e.p), s_dir, 920.0)
+				if invuln <= 0.0:
+					var cl_p := Geometry2D.get_closest_point_to_segment(pilot, Vector2(e.p), s_end)
+					if pilot.distance_to(cl_p) <= 21.0:
+						hurt_player(16.0 * float(diff_data.enemy_dmg_mult))
+				if float(e.sweep_t) <= 0.0:
+					e.fire_cd = 1.45
+			elif float(e.telegraph) > 0.0:
+				e.telegraph -= dt * fire_rate
+				desired_v = Vector2.ZERO
+				if float(e.telegraph) <= 0.0:
+					e.sweep_t = 1.12
+					play_sfx("laser_tick", 0.72, 60)
+			else:
+				desired_v = (hover_c - e.p).limit_length(e.speed)
+				e.fire_cd -= dt * fire_rate
+				if e.fire_cd <= 0.0:
+					var cpat: int = int(e.pattern) % 2
+					e.pattern = int(e.pattern) + 1
+					if cpat == 0:
+						e.sweep_dir = 1.0 if (int(e.pattern) % 4 < 2) else -1.0
+						e.sweep_angle = dir.angle() - float(e.sweep_dir) * 0.48
+						e.telegraph = 0.72
+					else:
+						var perp := dir.orthogonal()
+						for side in [-1.0, 1.0]:
+							var sp_o: Vector2 = Vector2(e.p) + perp * (side * 22.0) + dir * 20.0
+							for k in 3:
+								spawn_enemy_bullet(sp_o + dir * (k * 10.0), dir * (310.0 + k * 42.0) * float(diff_data.enemy_speed_mult), 12.0, Display.CYAN, 5.8, {"style": "lance"})
+						for ang in [-0.45, -0.22, 0.22, 0.45]:
+							var d_f := dir.rotated(ang)
+							spawn_enemy_bullet(Vector2(e.p) + d_f * 32.0, d_f * 225.0 * float(diff_data.enemy_speed_mult), 10.0, Display.IRIS, 5.4, {"style": "petal"})
+						e.fire_cd = 1.55
 		elif e.kind == "boss":
 			if not e.phase2 and e.hp <= e.max_hp * 0.5:
 				e.phase2 = true
@@ -1929,6 +2136,20 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		var a := 0.35 + 0.45 * absf(sin(elapsed * 26.0))
 		draw_line(p, t_end, Color(Display.RED, a * 0.35), 5.0, true)
 		draw_line(p, t_end, Color(Display.RED, a), 1.6, true)
+	if e.kind == "commander" and float(e.telegraph) > 0.0:
+		var t_dir := Vector2.from_angle(float(e.sweep_angle))
+		var t_end := raycast_arena(p, t_dir, 920.0)
+		var a := 0.35 + 0.45 * absf(sin(elapsed * 26.0))
+		draw_line(p, t_end, Color(Display.IRIS, a * 0.35), 8.0, true)
+		draw_line(p, t_end, Color(Display.GOLD, a), 2.0, true)
+		draw_arc(p, r + 24.0, float(e.sweep_angle), float(e.sweep_angle) + float(e.sweep_dir) * 0.96, 18, Color(Display.GOLD, a * 0.75), 2.0, true)
+	if e.kind == "commander" and float(e.sweep_t) > 0.0:
+		var s_dir := Vector2.from_angle(float(e.sweep_angle))
+		var s_end := raycast_arena(p, s_dir, 920.0)
+		draw_line(p, s_end, Color(Display.IRIS, 0.30), 22.0, true)
+		draw_line(p, s_end, Color("FF5AE0", 0.90), 9.0, true)
+		draw_line(p, s_end, Color.WHITE, 3.2, true)
+		Display.glow(self, s_end, 14.0, Display.IRIS)
 	if e.kind == "boss" and float(e.telegraph) > 0.0:
 		for ang in [-0.30, 0.0, 0.30]:
 			var d: Vector2 = e.aim_dir.rotated(ang)
@@ -1942,6 +2163,8 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		col = Display.IRIS
 	elif e.kind == "warden":
 		col = Display.CYAN
+	elif e.kind == "commander":
+		col = Color("DA7BFF")
 	elif e.kind == "boss":
 		col = Color("FF4D88") if e.phase2 else Color("C86BFF")
 	if flash:
@@ -1954,8 +2177,8 @@ func draw_enemy_unit(e: Dictionary) -> void:
 	if etex != null:
 		var hover_y := sin(elapsed * (3.2 if e.kind == "boss" else 5.2) + float(e.id % 97)) * (4.0 if e.kind == "boss" else 2.2)
 		var draw_p := p + Vector2(0.0, hover_y)
-		var flip_x := -1.0 if (e.kind != "boss" and pilot.x > p.x + 14.0) else 1.0
-		var sz := (r * 3.15) if e.kind == "boss" else (r * 2.65)
+		var flip_x := -1.0 if (e.kind not in ["boss", "commander"] and pilot.x > p.x + 14.0) else 1.0
+		var sz := (r * 3.15) if e.kind == "boss" else ((r * 2.95) if e.kind == "commander" else (r * 2.65))
 		var tint := Color(1.9, 1.9, 1.9, 1.0) if flash else (Color(1.15, 0.85, 1.05, 1.0) if (e.kind == "boss" and e.phase2) else Color.WHITE)
 		# 悬停底部投影 + Boss 二阶段脉冲环
 		draw_set_transform(p + Vector2(0.0, r * 0.92), 0.0, Vector2(1.0, 0.36))
@@ -2021,7 +2244,7 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		draw_arc(p, r * 0.64, -spin * 1.3, -spin * 1.3 + TAU * 0.75, 28, Display.CYAN, 2.4, true)
 		draw_circle(p, r * 0.34, col)
 		draw_circle(p, r * 0.16, Color.WHITE)
-	if e.kind != "boss":
+	if e.kind not in ["boss", "commander"]:
 		var bw := r * 2.0
 		var bar := Rect2(p.x - bw * 0.5, p.y - r - 10, bw, 4)
 		draw_rect(bar, Color("2A1B22"))
@@ -2078,7 +2301,7 @@ func draw_combat_hud() -> void:
 		var st_str := "激活中" if sk_active else ("就绪 ✓" if sk_ready else "%.1fs" % skill_cd)
 		label(Vector2(sk_r.position.x + 10, sk_r.position.y + 21), "[E] %s" % String(char_data.get("skill_name", "主动技")), 12, Display.TEXT)
 		label(Vector2(sk_r.end.x - 66, sk_r.position.y + 21), st_str, 12, sk_col, 58)
-	# Boss 专属大血条
+	# Boss / 指挥官专属顶栏血条
 	for e in enemies:
 		if e.kind == "boss":
 			var br := Rect2(340, 78, 600, 34)
@@ -2088,10 +2311,18 @@ func draw_combat_hud() -> void:
 			var fill_r := Rect2(354, 102, 572, 6)
 			draw_rect(fill_r, Color("311A3D"))
 			draw_rect(Rect2(fill_r.position, Vector2(fill_r.size.x * clampf(e.hp / e.max_hp, 0.0, 1.0), 6)), Color("FF4D88") if e.phase2 else Display.IRIS)
+		elif e.kind == "commander":
+			var cr := Rect2(410, 78, 460, 30)
+			Display.rounded_box(self, cr, Color("160E24", 0.90), Color(Display.GOLD, 0.65), 8, 1.3, true)
+			label(Vector2(422, 95), "PRISM COMMANDER · 重装棱镜指挥官", 12, Display.GOLD)
+			label(Vector2(786, 95), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 12, Display.TEXT)
+			var cfill := Rect2(422, 100, 436, 5)
+			draw_rect(cfill, Color("2D1B3B"))
+			draw_rect(Rect2(cfill.position, Vector2(cfill.size.x * clampf(e.hp / e.max_hp, 0.0, 1.0), 5)), Color("DA7BFF"))
 	# 横幅提示
 	if banner_timer > 0.0:
 		var bw := clampf(font.get_string_size(banner_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 48.0, 280.0, 680.0)
-		var rect := Rect2(640.0 - bw * 0.5, 124.0 if wave == MAX_WAVES else 82.0, bw, 36.0)
+		var rect := Rect2(640.0 - bw * 0.5, 124.0 if (is_boss_wave(wave) or is_midboss_wave(wave)) else 82.0, bw, 36.0)
 		Display.pill(self, rect, Color("0A1624", 0.92), Color(Display.MINT, 0.7))
 		label(Vector2(rect.position.x, rect.position.y + 24), banner_text, 15, Display.TEXT, rect.size.x)
 
@@ -2371,7 +2602,32 @@ func _draw() -> void:
 			draw_circle(ep, er_z, Color(Display.MINT, 0.08))
 			draw_arc(ep, er_z, -elapsed * 1.5, -elapsed * 1.5 + TAU * 0.7, 28, Color(Display.MINT, 0.65), 1.8, true)
 			label(Vector2(ep.x - 52, ep.y + er_z + 14), "纳米信标 %.0fs" % maxf(0.0, float(sector_event.timer)), 11, Display.MINT, 104)
-	# 掉落物
+	# 掉落物与战区可破坏战术设施（过载晶簇 / 相位电容柱）
+	for pr in props:
+		var pp: Vector2 = pr.p
+		var pr_r: float = float(pr.radius)
+		var is_cry := String(pr.kind) == "crystal"
+		var pcol := Display.GOLD if is_cry else Display.CYAN
+		var pflash := float(pr.flash) > 0.0
+		var dcol := Display.TEXT if pflash else pcol
+		Display.glow(self, pp, pr_r * 1.15, pcol)
+		var hex := PackedVector2Array()
+		for k in 6:
+			hex.append(pp + Vector2.from_angle(elapsed * (1.2 if is_cry else -1.5) + k * TAU / 6.0) * pr_r)
+		draw_colored_polygon(hex, Color("2B1A0D") if is_cry else Color("0C222D"))
+		hex.append(hex[0])
+		draw_polyline(hex, dcol, 2.2, true)
+		if is_cry:
+			draw_circle(pp, 6.0, Display.HOT if pflash else Display.GOLD)
+		else:
+			draw_arc(pp, pr_r * 0.55, 0, TAU, 16, dcol, 2.0, true)
+			draw_circle(pp, 3.8, Color.WHITE)
+		var pr_ratio := clampf(float(pr.hp) / maxf(1.0, float(pr.max_hp)), 0.0, 1.0)
+		if pr_ratio < 0.99:
+			var pb := Rect2(pp.x - 16.0, pp.y - pr_r - 9.0, 32.0, 3.5)
+			draw_rect(pb, Color("1A1E28"))
+			draw_rect(Rect2(pb.position, Vector2(pb.size.x * pr_ratio, pb.size.y)), pcol)
+		label(Vector2(pp.x - 28.0, pp.y + pr_r + 13.0), "⚡引爆" if is_cry else "✦充能", 10, pcol, 56)
 	for loot in pickups:
 		var lc: Color = loot.color
 		Display.glow(self, loot.p, 11.0, lc)
