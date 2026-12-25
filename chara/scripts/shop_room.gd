@@ -35,11 +35,13 @@ const ITEM_SPOTS := [
 ]
 const REFRESH_POS := Vector2(856, 522)
 
-const INTERACT_RADIUS_LOOT := 94.0
-const INTERACT_RADIUS_ITEM := 88.0
-const INTERACT_RADIUS_REFRESH := 88.0
-const WORKBENCH_MARGIN := 34.0
-const PORTAL_MARGIN := 30.0
+const INTERACT_RADIUS_LOOT := 74.0
+const INTERACT_RADIUS_ITEM := 68.0
+const INTERACT_RADIUS_REFRESH := 68.0
+const WORKBENCH_MARGIN := 32.0
+const PORTAL_MARGIN := 28.0
+const FOCUS_CARD_RECT := Rect2(356, 604, 594, 78)
+const FOCUS_CTA_RECT := Rect2(812, 626, 122, 34)
 
 static func loot_spots(is_shop: bool) -> Array:
 	return SHOP_LOOT_SPOTS if is_shop else HUB_LOOT_SPOTS
@@ -89,27 +91,43 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		"sold": false
 	})
 
-	# 2. 枪械核心配件（不含激光，按波次渐进）
+	# 2. 枪械核心配件（不含激光；仅刷尚未拥有的配件，若全齐则自动转为过载强化件，绝不浪费货位）
 	var gpool: Array = []
 	for p in Circuit.GUN_PARTS:
 		if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < 1:
 			gpool.append(p)
 	if gpool.is_empty():
-		gpool = Circuit.GUN_PARTS.duplicate()
-	var gp: String = gpool[rng.randi() % gpool.size()]
-	var gp_new: String = "【新解锁】" if not board.is_unlocked(gp) else ""
-	items.append({
-		"id": "gun",
-		"kind": "gun_part",
-		"part": gp,
-		"name": "配件 · " + gp,
-		"tag": "枪械内层 T%d" % int(Circuit.MODULE_TIER.get(gp, 1)),
-		"desc": "%s「%s」×1 入库（%s）" % [gp_new, gp, String(Circuit.HELP.get(gp, "改造整枪形态"))],
-		"price": roundi(rng.randi_range(26, 38) * scale),
-		"color": Display.BLUE,
-		"pos": ITEM_SPOTS[1],
-		"sold": false
-	})
+		for p in Circuit.GUN_PARTS:
+			if int(board.owned.get(p, 0)) < 1:
+				gpool.append(p)
+	if not gpool.is_empty():
+		var gp: String = gpool[rng.randi() % gpool.size()]
+		var gp_new: String = "【新解锁】" if not board.is_unlocked(gp) else ""
+		items.append({
+			"id": "gun",
+			"kind": "gun_part",
+			"part": gp,
+			"name": "配件 · " + gp,
+			"tag": "枪械内层 T%d" % int(Circuit.MODULE_TIER.get(gp, 1)),
+			"desc": "%s「%s」×1 入库（%s）" % [gp_new, gp, String(Circuit.HELP.get(gp, "改造整枪形态"))],
+			"price": roundi(rng.randi_range(26, 38) * scale),
+			"color": Display.BLUE,
+			"pos": ITEM_SPOTS[1],
+			"sold": false
+		})
+	else:
+		items.append({
+			"id": "gun_alt",
+			"kind": "dmg",
+			"dmg_add": 0.10,
+			"name": "精密膛线调校",
+			"tag": "全配件达成替代",
+			"desc": "全武器基础伤害永久 +10%（你已集齐全部枪械配件）。",
+			"price": roundi(rng.randi_range(30, 40) * scale),
+			"color": Display.BLUE,
+			"pos": ITEM_SPOTS[1],
+			"sold": false
+		})
 
 	# 3. 纳米急救试剂（回血 + 最大护甲）
 	items.append({
@@ -367,7 +385,12 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	var pt_lbl := "[F / 点击] 第%d波 →" % (int(arena.wave) + 1) if pt_in_range else "走近出发 (第%d波)" % (int(arena.wave) + 1)
 	c.draw_string(font, Vector2(pt_cta.position.x, pt_cta.position.y + 20), pt_lbl, HORIZONTAL_ALIGNMENT_CENTER, pt_cta.size.x, 11, Display.BASE if pt_in_range else Display.DIM)
 
-	# 5. 场景内实体「3 选 1 掉落战利品底座」（必须走近才能拾取！）
+	# 5. 场景内实体「3 选 1 掉落战利品底座」+ 黑市商品（严格以单一最近目标 active_near 为准，杜绝高亮与 F/底栏不一致！）
+	var stock: Array = arena.shop_stock if is_shop else []
+	var rcost: int = int(arena.shop_refresh_cost)
+	var active_near: Dictionary = nearest_interactable(pilot, stock, rcost, is_shop, rewards, reward_claimed)
+	var near_kind: String = String(active_near.get("kind", ""))
+	var near_idx: int = int(active_near.get("index", -1))
 	var focus_card := {}
 	if not reward_claimed and not rewards.is_empty():
 		var lspots := loot_spots(is_shop)
@@ -380,16 +403,23 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			var lp: Vector2 = lspots[li]
 			var col: Color = ch.color
 			var is_once: bool = bool(ch.get("single_use", false))
-			var in_r := is_near_loot(pilot, li, is_shop)
+			var in_r := (near_kind == "loot" and near_idx == li)
 			var half := Vector2(82, 54) if not is_shop else Vector2(78, 32)
 			var pad := Rect2(lp - half, half * 2.0)
 			var hov := pad.has_point(mp)
-			if in_r or (hov and focus_card.is_empty()):
+			if in_r:
 				focus_card = {
-					"kind": "loot", "in_range": in_r, "color": col,
+					"kind": "loot", "in_range": true, "color": col,
 					"head": "[%s] %s  ·  %s" % [String(ch.rarity), String(ch.title), String(ch.subtitle)],
 					"body": String(ch.desc),
-					"cta": "[F / 点击] 拾取此项" if in_r else "需走近拾取"
+					"cta": "[F / 点击] 拾取此项"
+				}
+			elif hov and focus_card.is_empty():
+				focus_card = {
+					"kind": "loot", "in_range": false, "color": col,
+					"head": "[%s] %s  ·  %s" % [String(ch.rarity), String(ch.title), String(ch.subtitle)],
+					"body": String(ch.desc),
+					"cta": "需走近拾取"
 				}
 			Display.rounded_box(c, pad, Color("1E1330", 0.94) if is_once else Color("0E1B2B", 0.92), col if in_r else (Color(col, 0.78) if hov else Color(col, 0.45)), 10, 2.2 if in_r else 1.2, in_r or is_once)
 			if in_r:
@@ -412,9 +442,8 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 		c.draw_string(font, Vector2(done_box.position.x, done_box.position.y + 34), "✓ 本波战利品已拾取", HORIZONTAL_ALIGNMENT_CENTER, done_box.size.x, 16, Display.MINT)
 		c.draw_string(font, Vector2(done_box.position.x, done_box.position.y + 62), "可走去左侧「🔧 武器改装台」调校电路，或走近右侧传送门开战！", HORIZONTAL_ALIGNMENT_CENTER, done_box.size.x, 12, Display.DIM)
 
-	# 6. 黑市地上陈列的 5 件实体商品 + 刷新货架底座（仅黑市波次显示，严格靠近购买）
+	# 6. 黑市地上陈列的 5 件实体商品 + 刷新货架底座（仅黑市波次显示，严格以 active_near 为单一交互焦点）
 	if is_shop:
-		var stock: Array = arena.shop_stock
 		var rec: Dictionary = arena.shop_advisor
 		var rec_idx: int = int(rec.get("index", -1))
 		for i in stock.size():
@@ -423,17 +452,27 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			var col: Color = it.color
 			var sold: bool = bool(it.sold)
 			var is_rec := (not sold and i == rec_idx)
-			var in_r := not sold and is_near_item(pilot, it)
-			var hov := not sold and mp.distance_to(ip) < 52.0
-			if (in_r and focus_card.get("kind", "") != "loot") or (hov and focus_card.is_empty()):
+			var in_r := (not sold and near_kind == "item" and near_idx == i)
+			var hov := (not sold and mp.distance_to(ip) < 52.0)
+			if in_r:
 				var can_f := credits >= int(it.price)
 				var head_tag := "🤖 ECHO 推荐 · " if is_rec else ""
 				focus_card = {
-					"kind": "item", "in_range": in_r, "can_buy": can_f,
+					"kind": "item", "in_range": true, "can_buy": can_f,
 					"color": Display.CYAN if is_rec else col,
 					"head": "%s[%s] %s   ·   🪙 %d G" % [head_tag, String(it.tag), String(it.name), int(it.price)],
 					"body": ("ECHO 点评：" + String(rec.get("reason", ""))) if is_rec else String(it.desc),
-					"cta": ("[F / 点击] 购买" if can_f else "信用点不足") if in_r else "需走近购买"
+					"cta": "[F / 点击] 购买" if can_f else "信用点不足"
+				}
+			elif hov and not bool(focus_card.get("in_range", false)):
+				var can_fh := credits >= int(it.price)
+				var head_tag_h := "🤖 ECHO 推荐 · " if is_rec else ""
+				focus_card = {
+					"kind": "item", "in_range": false, "can_buy": can_fh,
+					"color": Display.CYAN if is_rec else col,
+					"head": "%s[%s] %s   ·   🪙 %d G" % [head_tag_h, String(it.tag), String(it.name), int(it.price)],
+					"body": ("ECHO 点评：" + String(rec.get("reason", ""))) if is_rec else String(it.desc),
+					"cta": "需走近购买"
 				}
 			var pad := Rect2(ip.x - 52, ip.y - 26, 104, 52)
 			Display.rounded_box(c, pad, Color("1A1224", 0.90) if not sold else Color("12101A", 0.55), col if in_r else (Display.CYAN if is_rec else (Color(col, 0.72) if hov else (Color(col, 0.42) if not sold else Display.BORDER))), 9, 2.2 if (in_r or is_rec) else 1.1, in_r or is_rec)
@@ -456,19 +495,28 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 14), "🪙 %d G" % int(it.price), HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 11, Display.GOLD if can_buy else Display.RED)
 
 		# 刷新货架底座
-		var rcost: int = int(arena.shop_refresh_cost)
-		var r_in_r := is_near_refresh(pilot)
+		var r_in_r := (near_kind == "refresh")
 		var r_hov := mp.distance_to(REFRESH_POS) < 52.0
-		if (r_in_r and focus_card.is_empty()) or (r_hov and focus_card.is_empty()):
+		if r_in_r:
 			var r_ok_c := credits >= rcost
 			focus_card = {
-				"kind": "refresh", "in_range": r_in_r, "can_buy": r_ok_c, "color": Display.CYAN,
+				"kind": "refresh", "in_range": true, "can_buy": r_ok_c, "color": Display.CYAN,
 				"head": "[黑市服务] 刷新全部 5 件货架商品  ·  🪙 %d G" % rcost,
 				"body": "重新从星港调拨一批弹道芯片、枪械件、强化核心与传说/紫晶蓝图。",
-				"cta": ("[F / 点击] 刷新" if r_ok_c else "信用点不足") if r_in_r else "需走近刷新"
+				"cta": "[F / 点击] 刷新" if r_ok_c else "信用点不足"
+			}
+		elif r_hov and not bool(focus_card.get("in_range", false)):
+			var r_ok_h := credits >= rcost
+			focus_card = {
+				"kind": "refresh", "in_range": false, "can_buy": r_ok_h, "color": Display.CYAN,
+				"head": "[黑市服务] 刷新全部 5 件货架商品  ·  🪙 %d G" % rcost,
+				"body": "重新从星港调拨一批弹道芯片、枪械件、强化核心与传说/紫晶蓝图。",
+				"cta": "需走近刷新"
 			}
 		var rpad := Rect2(REFRESH_POS.x - 52, REFRESH_POS.y - 26, 104, 52)
 		Display.rounded_box(c, rpad, Color("1A1828", 0.90), Display.CYAN if r_in_r else Color(Display.CYAN, 0.45), 9, 2.0 if r_in_r else 1.1, r_in_r)
+		if r_in_r:
+			Display.brackets(c, rpad, Display.CYAN, 7.0, 1.8)
 		c.draw_arc(REFRESH_POS + Vector2(0, -6), 12.0, elapsed * 2.5, elapsed * 2.5 + TAU * 0.78, 18, Display.CYAN, 2.4, true)
 		c.draw_string(font, Vector2(REFRESH_POS.x - 60, REFRESH_POS.y + 40), "刷新货架", HORIZONTAL_ALIGNMENT_CENTER, 120, 11, Display.CYAN)
 		var rtag := Rect2(REFRESH_POS.x - 36, REFRESH_POS.y + 45, 72, 19)

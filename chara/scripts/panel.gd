@@ -462,7 +462,7 @@ func _draw() -> void:
 		elif lab.inside:
 			var sec_tags := ["口", "匣", "顶", "管"]
 			label(box.position + Vector2(0, 19), ("✓" if at_cap else "") + part, 12, GOLD if at_cap else color, box.size.x)
-			var gsub := "已装·点拆" if at_cap else (("✦ 触发共振" if (res_new != "" and left > 0) else "%s·%dW" % [sec_tags[i / 3], lab.board.COST[part]]) if left > 0 else "无库存")
+			var gsub := "已装·点拆" if at_cap else (("✦ 触发共振" if (res_new != "" and left > 0) else "%s·%dW" % [sec_tags[i / 3], lab.board.COST[part]]) if left > 0 else "未获取")
 			var gsub_col := GOLD if at_cap else (Display.CYAN if (res_new != "" and left > 0) else (DIM if left > 0 else Color("495A6B")))
 			label(box.position + Vector2(0, 38), gsub, 10, gsub_col, box.size.x)
 		else:
@@ -557,6 +557,8 @@ func _draw() -> void:
 			var hp_eq: int = lab.board.gun.count(hp_part) if lab.inside else lab.board.grid.count(hp_part)
 			if lab.inside and hp_eq >= 1:
 				hint = "已装配「%s」：再次点击可一键卸下。" % hp_part
+			elif lab.inside and lab.board.available(hp_part) < 1:
+				hint = "尚未获取枪械配件「%s」：可通过波次战利品、击破精英敌机或黑市商店购买获得！" % hp_part
 			elif not lab.inside and hp_eq >= lab.board.MAX_SAME_MODULE:
 				hint = "同种模块每把枪最多装 %d 个，已达上限。" % lab.board.MAX_SAME_MODULE
 		if lab.board.reason!="":

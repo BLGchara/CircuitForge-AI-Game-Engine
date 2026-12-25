@@ -589,11 +589,11 @@ func test_campaign() -> void:
 	check(arena.board.grid[1]=="","回合间允许自由改装")
 	arena.modify("play")
 	check(arena.phase=="combat" and arena.wave==2 and not arena.panel_node.visible,"整备完成后进入下一回合")
-	# 第 5 回合 Boss 战与二阶段花式弹幕验证
-	arena.start_wave(5)
+	# 终波 Boss 战与二阶段花式弹幕验证（随当前难度扩容至对应最终波）
+	arena.start_wave(arena.campaign_max_waves())
 	for _f in 65:
 		arena._physics_process(1.0/60.0)
-	check(arena.enemies.size()==1 and arena.enemies[0].kind=="boss","第 5 回合 Boss 经传送门降临")
+	check(arena.enemies.size()==1 and arena.enemies[0].kind=="boss","最终回合 Boss 经传送门降临")
 	# 测试裂变子母弹空中分裂
 	arena.enemy_shots.clear()
 	arena.spawn_enemy_bullet(Vector2(600, 360), Vector2.LEFT * 120.0, 12.0, Color.GOLD, 10.0, {"split_t": 0.1, "split_n": 8, "style": "cluster"})
@@ -607,7 +607,7 @@ func test_campaign() -> void:
 	arena.spawn_portals.clear()
 	arena.pending_spawns.clear()
 	arena._physics_process(1.0/60.0)
-	check(arena.phase=="victory","击败第 5 回合 Boss 触发通关结算")
+	check(arena.phase=="victory","击败最终回合 Boss 触发通关结算")
 	# 性能与玩法双控验证：超额分裂自动触发「过载合束」，控上限且能量守恒不亏伤害
 	var c_board = Circuit.new(0, 1)
 	c_board.unlimited = true
@@ -1184,6 +1184,46 @@ func test_campaign() -> void:
 	check(dash_arena.board.grid.count("") == 11 and not dash_arena.undo_snapshot.is_empty(), "「清空重搭」一键清板并保留撤销快照")
 	dash_arena.undo_last_build()
 	check(dash_arena.board.grid.count("") < 11, "清空后点「↩ 撤销」无损还原原电路")
+	# 第 25 波机师属性面板、枪械配件默认开局、难度波次扩容与商店 Bug 修复验证（v3.9）
+	dash_arena.setup_run(0, 1, 2029) # 零式·霓虹, 难度 1 (5波)
+	var gun_owned_0 := 0
+	for gp in Circuit.GUN_PARTS:
+		if int(dash_arena.board.owned.get(gp, 0)) > 0:
+			gun_owned_0 += 1
+	check(gun_owned_0 == 1 and int(dash_arena.board.owned.get("速射", 0)) == 1 and dash_arena.board.gun.has("速射"), "战役开局枪械配件仅含角色自带默认件「速射」，其余 11 件需局内获取")
+	var st_snap: Dictionary = dash_arena.get_player_stats_snapshot()
+	check(int(st_snap.owned_gun_parts) == 1 and int(st_snap.max_waves) == 5 and float(st_snap.eff_dps) > 10.0 and int(st_snap.damage_mult_pct) >= 100, "机师实时属性面板快照准确汇总护甲/倍率/DPS/已获取枪械件数")
+	var key_i := InputEventKey.new()
+	key_i.keycode = KEY_I
+	key_i.pressed = true
+	dash_arena._unhandled_input(key_i)
+	check(dash_arena.stats_open, "按 I 键正确打开机师实时属性面板")
+	dash_arena._unhandled_input(key_i)
+	check(not dash_arena.stats_open, "再按 I 键关闭机师实时属性面板")
+	# 难度 1-5 关卡波次扩容验证 (5 / 6 / 7 / 8 / 10 波)
+	var expected_waves := [5, 6, 7, 8, 10]
+	var waves_ok := true
+	for d_lv in range(1, 6):
+		dash_arena.setup_run(1, d_lv, 2030 + d_lv)
+		if dash_arena.campaign_max_waves() != expected_waves[d_lv - 1]:
+			waves_ok = false
+	check(waves_ok and dash_arena.is_boss_wave(5) and dash_arena.is_boss_wave(10) and dash_arena.is_midboss_wave(3) and dash_arena.is_midboss_wave(6) and dash_arena.is_midboss_wave(9), "难度 1-5 关卡波次正确扩容为 5/6/7/8/10 波且主脑/指挥官波次准确")
+	# 商店 Bug 修复回归：点击底栏「[F / 点击] 购买」真实成交 + 单一最近焦点不串行 + 沙袋索敌 + 全齐枪械件不刷重复货
+	dash_arena.wave = 3
+	dash_arena.credits = 200
+	dash_arena.enter_hub(true, false)
+	dash_arena.pilot = ShopRoomRef.ITEM_SPOTS[1] + Vector2(0, 42)
+	var near_chk: Dictionary = ShopRoomRef.nearest_interactable(dash_arena.pilot, dash_arena.shop_stock, dash_arena.shop_refresh_cost, true, dash_arena.reward_choices, dash_arena.reward_claimed)
+	check(String(near_chk.get("kind", "")) == "item" and int(near_chk.get("index", -1)) == 1, "商店交互圈收紧后单一最近焦点精准锁定目标商品，不与相邻排冲突")
+	dash_arena.try_room_click(ShopRoomRef.FOCUS_CTA_RECT.get_center())
+	check(bool(dash_arena.shop_stock[1].sold), "点击商店底部浮窗「[F / 点击] 购买」按钮直接成交且不走火")
+	var test_b := {"p": Vector2(400, 300), "v": Vector2.RIGHT * 200.0, "seen": []}
+	dash_arena.retarget(test_b)
+	check(test_b.v.normalized().dot(Vector2(400, 300).direction_to(ShopRoomRef.DUMMY_POS)) > 0.99, "安全屋/黑市「索敌」弹道精准导向左上全息沙袋")
+	for gp in Circuit.GUN_PARTS:
+		dash_arena.board.owned[gp] = 1
+	var full_stock: Array = ShopRoomRef.generate_stock(dash_arena.board, dash_arena.rng, 3, false)
+	check(String(full_stock[1].kind) == "dmg", "集齐全部枪械配件后黑市不再刷新重复配件，自动替换为伤害强化件")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

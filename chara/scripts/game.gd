@@ -605,7 +605,7 @@ func draw_setup_screen() -> void:
 		txt(Vector2(r.position.x + 16, r.position.y + 166), ch.name, 19, Display.TEXT)
 		txt(Vector2(r.position.x + 16, r.position.y + 192), "护甲 %d  ·  移速 %d" % [roundi(ch.max_hp), roundi(ch.move_speed)], 13, col)
 		txt(Vector2(r.position.x + 16, r.position.y + 214), "供电 +%dW  ·  %s" % [int(ch.bonus_watts), "专属星弧激光" if bool(ch.get("laser_exclusive", false)) else "专精实弹双枪"], 13, Display.CYAN if bool(ch.get("laser_exclusive", false)) else Display.DIM)
-		txt(Vector2(r.position.x + 16, r.position.y + 236), "赠品：" + "/".join(ch.starter_parts) + " · E技:" + String(ch.skill_name), 11, Display.GOLD)
+		txt(Vector2(r.position.x + 16, r.position.y + 236), "自带：" + "/".join(ch.get("starter_gun_parts", [])) + " · E技:" + String(ch.skill_name), 11, Display.GOLD)
 		if sel:
 			Display.pill(self, Rect2(r.end.x - 68, r.end.y - 30, 56, 20), Color(col, 0.22), col)
 			txt(Vector2(r.end.x - 68, r.end.y - 15), "已选定", 11, col, 56)
@@ -615,7 +615,7 @@ func draw_setup_screen() -> void:
 	txt(Vector2(76, 542), "%s   /   %s" % [cdata.name, cdata.codename], 18, cdata.accent)
 	txt(Vector2(76, 568), cdata.desc, 13, Display.TEXT)
 	txt(Vector2(76, 594), "[E / 右键] 专属主动技「%s」（冷却 %.1fs）：%s" % [String(cdata.skill_name), float(cdata.skill_cd), String(cdata.skill_desc)], 12, Display.CYAN)
-	txt(Vector2(76, 618), "规则：共 5 回合（第 5 回合多阶段 Boss），Space 无敌冲刺，回合清空后 3 选 1 补给并整备。", 12, Display.DIM)
+	txt(Vector2(76, 618), "规则：当前难度共 %d 回合（终波主脑 Boss），每 3 波后进黑市安全屋，游戏中按 I 随时查看机师属性。" % int(ddata.get("max_waves", 5)), 12, Display.DIM)
 
 	# 右侧：难度选择 1–5
 	draw_rect(Rect2(772, 166, 4, 22), ddata.color)
@@ -650,7 +650,7 @@ func draw_setup_screen() -> void:
 	var sb := start_btn()
 	var sh := sb.has_point(mp)
 	Display.rounded_box(self, sb, Display.MINT if sh else Color("185C53"), Display.MINT, 10, 1.6, true)
-	txt(Vector2(sb.position.x, sb.position.y + 36), "开始 5 回合挑战  →", 19, Display.BASE if sh else Display.TEXT, sb.size.x)
+	txt(Vector2(sb.position.x, sb.position.y + 36), "开始 %d 回合挑战  →" % int(ddata.get("max_waves", 5)), 19, Display.BASE if sh else Display.TEXT, sb.size.x)
 	var lb := lab_btn()
 	var lh := lb.has_point(mp)
 	Display.rounded_box(self, lb, Color("1A2D40") if lh else Display.PANEL, Display.BLUE if lh else Display.BORDER, 10, 1.2)
