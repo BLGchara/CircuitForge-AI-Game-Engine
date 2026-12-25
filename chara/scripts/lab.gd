@@ -20,10 +20,16 @@ const MAX_HP := 75.0
 const BLAST_RADIUS := 92.0
 const Beam = preload("res://scripts/beam.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
+const Sfx = preload("res://scripts/sfx.gd")
 var beam := Beam.new()
 var budget := SandboxBudget.new()
+var sfx: Node
 var show_telemetry := false
 var undo_snapshot := {}
+var dash_cd := 0.0
+var dash_t := 0.0
+var dash_dir := Vector2.RIGHT
+var dash_ghosts: Array = []
 var beam_time := 0.0
 var fuel_used := 0.0
 var beam_ratio := 0.0
@@ -84,7 +90,14 @@ func _ready() -> void:
 	if DisplayServer.get_name()!="headless":
 		DisplayServer.window_set_title("过载回路 0.9")
 	font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "SimHei"])
+	if not simulation:
+		sfx = Sfx.new()
+		add_child(sfx)
 	plan = board.compile_plan()
+
+func play_sfx(kind: String, pitch := 1.0, gap_ms := 40) -> void:
+	if not simulation and is_instance_valid(sfx):
+		sfx.play(kind, pitch, gap_ms)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -114,6 +127,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_DELETE, KEY_BACKSPACE: modify("remove")
 			KEY_T: reset_lab()
 			KEY_F3: show_telemetry = not show_telemetry
+			KEY_SPACE:
+				if not editing and dash_cd <= 0.0 and dash_t <= 0.0:
+					var mv := Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),
+						int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W)))
+					dash_dir = mv.normalized() if mv.length_squared() > 0.01 else aim.normalized()
+					dash_t = 0.14
+					dash_cd = 1.4
+					dash_ghosts.append({"p": pilot, "life": 0.2, "max_life": 0.2})
+					play_sfx("dash")
 			KEY_Z:
 				if Input.is_key_pressed(KEY_CTRL):
 					undo_last_build()
@@ -310,7 +332,16 @@ func _physics_process(dt: float) -> void:
 	collect_drops(dt)
 	var move := Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),
 		int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W)))
-	var next := (pilot + move.normalized()*dt*260).clamp(FIELD.position+Vector2.ONE*20, FIELD.end-Vector2.ONE*20)
+	dash_cd = maxf(0.0, dash_cd - dt)
+	for gi in range(dash_ghosts.size() - 1, -1, -1):
+		dash_ghosts[gi].life = float(dash_ghosts[gi].life) - dt
+		if float(dash_ghosts[gi].life) <= 0.0:
+			dash_ghosts.remove_at(gi)
+	var step_v := dash_dir * (dt * 760.0) if dash_t > 0.0 else move.normalized() * dt * 260.0
+	if dash_t > 0.0:
+		dash_t = maxf(0.0, dash_t - dt)
+		dash_ghosts.append({"p": pilot, "life": 0.18, "max_life": 0.18})
+	var next := (pilot + step_v).clamp(FIELD.position+Vector2.ONE*20, FIELD.end-Vector2.ONE*20)
 	for pos in targets:
 		if next.distance_to(pos) < 43:
 			next = pos + pos.direction_to(next)*43
@@ -359,6 +390,7 @@ func start_reload() -> void:
 		stop_beam()
 		reload_duration = plan.reload
 		reload_left = reload_duration
+		play_sfx("reload", 1.0, 90)
 
 func advance_weapon(dt: float) -> void:
 	cooldown = maxf(0.0,cooldown-dt)
@@ -414,6 +446,7 @@ func fire() -> void:
 		elif FIELD.has_point(origin):
 			launch(origin,direction*plan.speed,plan,damage)
 	status = "出膛 × %d" % (plan.rays.size()*(2 if plan.tone=="dual" else 1))
+	play_sfx("shoot_heavy" if board.model == 0 else "shoot", randf_range(0.95, 1.08), 45)
 
 func stop_beam() -> void:
 	if beam_time>0:
@@ -442,9 +475,11 @@ func sustain_beam(dt: float) -> void:
 	beam_width = lerpf(1.5,10.0,beam_ratio)
 	beam_power = lerpf(0.25,1.0,beam_ratio)
 	beam.trace(plan,pilot,aim,beam_time,targets,hp,FIELD,false,used)
+	play_sfx("laser_tick", lerpf(0.85, 1.25, beam_ratio), 125)
 	if not beam.fused_events.is_empty() and not beam_fused_logged:
 		beam_fused_logged = true
 		fusions += beam.fused_events.size()
+		play_sfx("fusion", 1.0, 120)
 	var dps: float = plan.dps
 	if plan.first and ammo==plan.capacity:
 		dps *= 1.25
@@ -588,6 +623,7 @@ func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bo
 	apply_damage(j,damage)
 	hits += 1
 	if not simulation:
+		play_sfx("kill" if hp[j]==0 else "hit", randf_range(0.94, 1.12), 55)
 		var want_sparks: int = 14 if hp[j]==0 else 5
 		var spark_n: int = mini(want_sparks, maxi(0, budget.effective_max_sparks() - sparks.size()))
 		for _k in spark_n:
@@ -888,6 +924,9 @@ func _draw() -> void:
 	for pop in popups:
 		var pa: float = clampf(float(pop.life) / float(pop.max_life), 0.0, 1.0)
 		draw_string(font, pop.p, pop.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(pop.color, pa))
+	for gh in dash_ghosts:
+		var ga := clampf(float(gh.life) / maxf(0.01, float(gh.max_life)), 0.0, 1.0)
+		draw_circle(gh.p, 15.0 * ga + 4.0, Color(Display.CYAN, ga * 0.25))
 	draw_pilot()
 
 	# 靶场底部状态与掉落胶囊

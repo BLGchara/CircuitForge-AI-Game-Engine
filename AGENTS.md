@@ -26,6 +26,7 @@
 | `chara/scripts/panel.gd` | 弹道板与整枪改装 UI、命中检测、无靶出膛预览、同款上限与过载合束指示 |
 | `chara/scripts/sandbox_budget.gd` | 性能预算三档（节能/标准/高配）、实时帧耗时监控与动态熔断降级 HUD |
 | `chara/scripts/advisor.gd` | 游戏内波次感知 AI 战术参谋（敌群/Boss 弱点研判、方案推荐与事务快照） |
+| `chara/scripts/sfx.gd` | 零依赖程序化 PCM 科幻合成音效引擎（12 组波形 + 8 路复音池 + headless 安全） |
 | `chara/scripts/roster.gd` | 3 角色、5 难度正负面词条、3 科幻地图主题、3 选 1 奖励与 6 枚试制蓝图 |
 | `chara/scripts/arena.gd` | 5 回合 Roguelite 实战循环、分批跃迁刷怪、多弹幕 Boss 与整备改装界面 |
 | `chara/tests/smoke.gd` | 游戏本体、关卡、合束、事务沙盒与 AI 参谋无头回归测试 |

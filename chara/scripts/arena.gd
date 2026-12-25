@@ -11,6 +11,7 @@ const Display = preload("res://scripts/instruments.gd")
 const Roster = preload("res://scripts/roster.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 const Advisor = preload("res://scripts/advisor.gd")
+const Sfx = preload("res://scripts/sfx.gd")
 const PanelScript = preload("res://scripts/panel.gd")
 
 const FIELD := Rect2(26, 66, 1228, 628)
@@ -100,6 +101,15 @@ var show_aim_guide := true
 var high_fx := true
 var budget := SandboxBudget.new()
 var show_telemetry := false
+var shake_enabled := true
+var shake_trauma := 0.0
+var hitstop_t := 0.0
+var dash_cd := 0.0
+var dash_t := 0.0
+var dash_dir := Vector2.RIGHT
+var dash_ghost_tick := 0.0
+var dash_ghosts: Array = []
+var sfx: Node
 var undo_snapshot := {}
 var advisor_brief := {}
 var guide_enabled := true
@@ -158,6 +168,8 @@ func _ready() -> void:
 	panel_node.set_script(PanelScript)
 	panel_node.visible = false
 	add_child(panel_node)
+	sfx = Sfx.new()
+	add_child(sfx)
 	overlay_layer.layer = 20
 	add_child(overlay_layer)
 	overlay_layer.add_child(overlay_draw)
@@ -181,6 +193,11 @@ func start_wave(w: int) -> void:
 	pilot = Vector2(148, FIELD.get_center().y)
 	aim = Vector2.RIGHT
 	invuln = 0.9
+	dash_cd = 0.0
+	dash_t = 0.0
+	dash_ghosts.clear()
+	shake_trauma = 0.0
+	hitstop_t = 0.0
 	shots.clear()
 	enemy_shots.clear()
 	pending_spawns.clear()
@@ -497,8 +514,41 @@ func guide_dismiss_btn() -> Rect2:
 func end_button(i: int) -> Rect2:
 	return Rect2(416 + i * 236, 488, 212, 50)
 
+func dash_cooldown_max() -> float:
+	return 1.20 if String(char_data.get("id", "")) == "striker" else 1.55
+
+func add_shake(amount: float) -> void:
+	if shake_enabled:
+		shake_trauma = minf(1.0, shake_trauma + amount)
+
+func play_sfx(kind: String, pitch := 1.0, gap_ms := 40) -> void:
+	if is_instance_valid(sfx):
+		sfx.play(kind, pitch, gap_ms)
+
+func trigger_dash(move_vec := Vector2.ZERO) -> bool:
+	if phase != "combat" or dash_cd > 0.0 or dash_t > 0.0:
+		return false
+	dash_dir = move_vec.normalized() if move_vec.length_squared() > 0.01 else aim.normalized()
+	if dash_dir.is_zero_approx():
+		dash_dir = Vector2.RIGHT
+	dash_t = 0.15
+	dash_cd = dash_cooldown_max()
+	dash_ghost_tick = 0.0
+	invuln = maxf(invuln, 0.24)
+	dash_ghosts.append({"p": pilot, "angle": aim.angle(), "life": 0.22, "max_life": 0.22})
+	if ripples.size() < budget.effective_max_ripples():
+		ripples.append({"p": pilot, "life": 0.22, "max_life": 0.22, "radius": 34.0, "color": char_data.accent})
+	play_sfx("dash", 1.05 if String(char_data.get("id", "")) == "striker" else 1.0, 50)
+	return true
+
 func settings_btn(i: int) -> Rect2:
-	return Rect2(460, 184 + i * 44, 360, 36)
+	if i == 8:
+		return Rect2(460, 174 + 8 * 41, 175, 34)
+	if i == 9:
+		return Rect2(645, 174 + 8 * 41, 175, 34)
+	if i == 10:
+		return Rect2(460, 174 + 9 * 41, 360, 34)
+	return Rect2(460, 174 + i * 41, 360, 34)
 
 func resonance_mods() -> Dictionary:
 	var dmg := 1.0
@@ -587,18 +637,27 @@ func _unhandled_input(event: InputEvent) -> void:
 				beam.max_paths = budget.effective_max_paths()
 			elif settings_btn(4).has_point(mp):
 				show_telemetry = not show_telemetry
+				play_sfx("ui")
 			elif settings_btn(5).has_point(mp):
+				Sfx.muted = not Sfx.muted
+				if not Sfx.muted:
+					play_sfx("ui")
+			elif settings_btn(6).has_point(mp):
+				shake_enabled = not shake_enabled
+				play_sfx("ui")
+			elif settings_btn(7).has_point(mp):
 				guide_enabled = not guide_enabled
 				if guide_enabled:
 					guide_done = {"combat": false, "intermission": false, "gun": false}
 					combat_guide_t = 0.0
-			elif settings_btn(6).has_point(mp):
+				play_sfx("ui")
+			elif settings_btn(8).has_point(mp):
 				settings_open = false
 				setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
-			elif settings_btn(7).has_point(mp):
+			elif settings_btn(9).has_point(mp):
 				settings_open = false
 				return_to_setup.emit()
-			elif settings_btn(8).has_point(mp):
+			elif settings_btn(10).has_point(mp):
 				settings_open = false
 				return_to_title.emit()
 		return
@@ -611,6 +670,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_1: switch_weapon(0)
 				KEY_2: switch_weapon(1)
 				KEY_R, KEY_F: start_reload()
+				KEY_SPACE, KEY_SHIFT:
+					var mv := Vector2(
+						int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
+						int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))
+					)
+					trigger_dash(mv)
 				KEY_Q, KEY_TAB: announce("战斗回合中禁止改装，清空本波敌人后可自由改装！", 1.5)
 				KEY_ESCAPE:
 					stop_beam()
@@ -750,20 +815,37 @@ func _physics_process(dt: float) -> void:
 			m.p = Vector2(rng.randf_range(FIELD.position.x, FIELD.end.x), rng.randf_range(FIELD.position.y, FIELD.end.y))
 	if phase != "combat":
 		return
+	shake_trauma = maxf(0.0, shake_trauma - dt * 4.5)
+	if hitstop_t > 0.0:
+		hitstop_t = maxf(0.0, hitstop_t - dt)
+		return
 	var sim_t0 := Time.get_ticks_usec()
 	beam.max_paths = budget.effective_max_paths()
 	run_time += dt
 	wave_timer += dt
 	invuln = maxf(0.0, invuln - dt)
+	dash_cd = maxf(0.0, dash_cd - dt)
+	for i in range(dash_ghosts.size() - 1, -1, -1):
+		dash_ghosts[i].life = float(dash_ghosts[i].life) - dt
+		if float(dash_ghosts[i].life) <= 0.0:
+			dash_ghosts.remove_at(i)
 	advance_spawns(dt)
 	if shot_clock >= 0:
 		shot_clock += dt
-	# 玩家移动与掩体碰撞
+	# 玩家移动、相位冲刺与掩体碰撞
 	var move := Vector2(
 		int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
 		int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))
 	)
-	pilot = push_out_of_obstacles(pilot + move.normalized() * float(char_data.move_speed) * dt, 18.0)
+	if dash_t > 0.0:
+		dash_t = maxf(0.0, dash_t - dt)
+		pilot = push_out_of_obstacles(pilot + dash_dir * float(char_data.move_speed) * 3.1 * dt, 18.0)
+		dash_ghost_tick -= dt
+		if dash_ghost_tick <= 0.0:
+			dash_ghost_tick = 0.028
+			dash_ghosts.append({"p": pilot, "angle": aim.angle(), "life": 0.22, "max_life": 0.22})
+	else:
+		pilot = push_out_of_obstacles(pilot + move.normalized() * float(char_data.move_speed) * dt, 18.0)
 	advance_weapon(dt)
 	var mouse := get_global_mouse_position()
 	if FIELD.has_point(mouse) and pilot.distance_to(mouse) > 2.0:
@@ -830,6 +912,7 @@ func start_reload() -> void:
 		var rmod: Dictionary = resonance_mods()
 		reload_duration = float(plan.reload) * float(char_data.reload_mult) * float(rmod.reload)
 		reload_left = reload_duration
+		play_sfx("reload", 1.0, 90)
 
 func advance_weapon(dt: float) -> void:
 	cooldown = maxf(0.0, cooldown - dt)
@@ -886,6 +969,7 @@ func fire() -> void:
 					launch(muzzle, v * plan.speed, spec, damage)
 		elif FIELD.has_point(origin):
 			launch(origin, direction * plan.speed, plan, damage)
+	play_sfx("shoot_heavy" if board.model == 0 else "shoot", rng.randf_range(0.95, 1.08), 45)
 
 func stop_beam() -> void:
 	if beam_time > 0:
@@ -919,9 +1003,11 @@ func sustain_beam(dt: float) -> void:
 		positions.append(e.p)
 		health.append(e.hp)
 	beam.trace(plan, pilot, aim, beam_time, positions, health, FIELD, false, used, obstacles)
+	play_sfx("laser_tick", lerpf(0.85, 1.25, beam_ratio), 125)
 	if not beam.fused_events.is_empty() and not beam_fused_logged:
 		beam_fused_logged = true
 		fusions += beam.fused_events.size()
+		play_sfx("fusion", 1.0, 120)
 	var eff_mult: float = damage_mult * float(rmod.dmg)
 	var dps: float = float(plan.dps) * eff_mult
 	if plan.first and ammo == plan.capacity:
@@ -1003,6 +1089,7 @@ func split_shot(b: Dictionary, angles: Array = [0.0, -0.25, 0.25]) -> void:
 		child.seen = b.seen.duplicate()
 		child.v = velocity.rotated(ordered[i])
 		shots.append(child)
+	play_sfx("split", rng.randf_range(0.95, 1.12), 75)
 
 func process_chip(b: Dictionary) -> void:
 	var chip: Variant = b.steps[b.index]
@@ -1057,12 +1144,17 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2) -> void:
 	if e.hp <= 0.0001:
 		e.hp = 0.0
 		kills += 1
+		add_shake(0.45 if e.kind == "boss" else 0.18)
+		hitstop_t = maxf(hitstop_t, 0.06 if e.kind == "boss" else 0.026)
+		play_sfx("kill", 0.78 if e.kind == "boss" else rng.randf_range(0.95, 1.15), 55)
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": e.p, "life": 0.30, "max_life": 0.30, "radius": float(e.radius) * 2.1, "color": Display.GOLD})
 		var spark_n: int = mini(20 if e.kind == "boss" else 10, maxi(0, budget.effective_max_sparks() - sparks.size()))
 		for _s in spark_n:
 			sparks.append({"p": hit_pt, "v": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(65, 250), "life": rng.randf_range(0.14, 0.34)})
 		maybe_drop(e)
+	else:
+		play_sfx("hit", rng.randf_range(0.92, 1.12), 55)
 
 func maybe_drop(e: Dictionary) -> void:
 	if e.kind == "boss":
@@ -1101,6 +1193,8 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, 
 		var br: float = BLAST_RADIUS * float(rmod.blast)
 		if bursts.size() < MAX_BURSTS:
 			bursts.append({"p": ep, "time": 0.25})
+		add_shake(0.12)
+		play_sfx("blast", rng.randf_range(0.92, 1.08), 80)
 		for i in enemies.size():
 			if enemies[i].hp > 0 and enemies[i].p.distance_to(ep) <= br + float(enemies[i].radius):
 				damage_enemy(i, damage * 0.22 * blast, enemies[i].p)
@@ -1387,7 +1481,11 @@ func advance_enemy_shots(dt: float) -> void:
 func hurt_player(dmg: float) -> void:
 	player_hp = maxf(0.0, player_hp - dmg)
 	invuln = 0.55
-	ripples.append({"p": pilot, "life": 0.25, "max_life": 0.25, "radius": 36.0, "color": Display.RED})
+	add_shake(0.36)
+	hitstop_t = maxf(hitstop_t, 0.036)
+	play_sfx("hurt", 1.0, 90)
+	if ripples.size() < budget.effective_max_ripples():
+		ripples.append({"p": pilot, "life": 0.25, "max_life": 0.25, "radius": 36.0, "color": Display.RED})
 	if player_hp <= 0.001:
 		stop_beam()
 		phase = "defeat"
@@ -1537,9 +1635,12 @@ func draw_combat_hud() -> void:
 	# 干净的极简战斗顶栏（无武器电路面板）
 	draw_rect(Rect2(0, 0, 1280, 56), Color("080F19", 0.94))
 	draw_line(Vector2(0, 56), Vector2(1280, 56), Display.GRID, 1.4)
-	# 角色与生命条
+	# 角色与生命条 + 相位冲刺状态
 	Display.rounded_box(self, Rect2(26, 9, 250, 38), Color("0E1926"), Color(char_data.accent, 0.52), 7, 1.2, true)
-	label(Vector2(38, 26), "%s  ·  HP %d / %d" % [char_data.name, ceili(player_hp), roundi(player_max_hp)], 13, char_data.accent)
+	label(Vector2(38, 26), "%s · HP %d/%d" % [char_data.name, ceili(player_hp), roundi(player_max_hp)], 12, char_data.accent)
+	var dash_ready := dash_cd <= 0.01
+	var dash_txt := "冲刺 ✓" if dash_ready else "冲刺 %.1fs" % dash_cd
+	label(Vector2(204, 26), dash_txt, 11, Display.CYAN if dash_ready else Display.DIM, 64)
 	var hp_bar := Rect2(38, 33, 224, 6)
 	draw_rect(hp_bar, Display.GRID)
 	var hp_ratio := clampf(player_hp / maxf(1.0, player_max_hp), 0.0, 1.0)
@@ -1558,7 +1659,7 @@ func draw_combat_hud() -> void:
 	# 右侧难度与快捷提示
 	Display.pill(self, Rect2(816, 12, 152, 32), Color("0E1824"), Color(diff_data.color, 0.45))
 	label(Vector2(816, 33), diff_data.name, 13, diff_data.color, 152)
-	label(Vector2(982, 33), "WASD 移动 · 左键开火 · R/F 换弹 · Esc 设置", 13, Display.DIM)
+	label(Vector2(980, 33), "WASD · Space冲刺 · R换弹 · Esc设置", 12, Display.DIM)
 	# Boss 专属大血条
 	for e in enemies:
 		if e.kind == "boss":
@@ -1760,11 +1861,11 @@ func draw_guide_bar(c: CanvasItem) -> void:
 
 func draw_settings_overlay(c: CanvasItem) -> void:
 	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.80))
-	var card := Rect2(416, 108, 448, 498)
+	var card := Rect2(416, 102, 448, 514)
 	Display.rounded_box(c, card, Display.PANEL, Color(Display.MINT, 0.65), 14, 1.8, true)
 	Display.brackets(c, card, Display.MINT, 14.0, 2.0)
-	c.draw_string(font, Vector2(card.position.x, 148), "游戏设置  /  已暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 22, Display.MINT)
-	c.draw_line(Vector2(446, 168), Vector2(834, 168), Display.GRID, 1.0)
+	c.draw_string(font, Vector2(card.position.x, 140), "游戏设置  /  已暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 22, Display.MINT)
+	c.draw_line(Vector2(446, 158), Vector2(834, 158), Display.GRID, 1.0)
 	var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 	var cur_t: Dictionary = budget.current_tier()
 	var items := [
@@ -1773,9 +1874,11 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		["瞄准引导线： " + ("开启" if show_aim_guide else "关闭"), Display.BLUE, false],
 		["性能预算： %s (%s)" % [cur_t.name, cur_t.desc], Display.CYAN, false],
 		["沙盒性能遥测 (F3)： " + ("开启" if show_telemetry else "关闭"), Display.CYAN, false],
+		["程序化音效： " + ("已静音" if Sfx.muted else "开启"), Display.MINT, false],
+		["震屏与击破顿帧： " + ("开启" if shake_enabled else "关闭"), Display.BLUE, false],
 		["新手引导： " + ("开启（重置提示）" if guide_enabled else "已关闭"), Display.BLUE, false],
 		["重新开始本局", Display.GOLD, false],
-		["返回角色与难度选择", Display.DIM, false],
+		["角色与难度", Display.DIM, false],
 		["返回主标题界面", Display.RED, false]
 	]
 	var mp := get_global_mouse_position()
@@ -1786,13 +1889,19 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		var primary: bool = items[i][2]
 		var bg := col if (primary and hov) else (Color(col, 0.22 if hov else (0.14 if primary else 0.06)))
 		Display.rounded_box(c, r, bg, col if (hov or primary) else Display.BORDER, 8, 1.5 if (hov or primary) else 1.0)
-		c.draw_string(font, Vector2(r.position.x, r.position.y + 24), items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
+		c.draw_string(font, Vector2(r.position.x, r.position.y + 23), items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
 
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
 	if phase == "intermission":
 		draw_intermission_left()
 		return
+	var shake_off := Vector2.ZERO
+	if shake_enabled and shake_trauma > 0.005:
+		var mag := shake_trauma * shake_trauma * 7.5
+		shake_off = Vector2(sin(elapsed * 73.0) * mag, cos(elapsed * 91.0) * mag)
+	if not shake_off.is_zero_approx():
+		draw_set_transform(shake_off)
 	draw_scifi_map()
 	# 掉落物
 	for loot in pickups:
@@ -1915,9 +2024,18 @@ func _draw() -> void:
 	for s in sparks:
 		var a := clampf(float(s.life) / 0.34, 0.0, 1.0)
 		draw_line(s.p, s.p - s.v * 0.036, Color(Display.HOT, a), 2.2 * a + 0.8, true)
-	# 玩家角色与准星
+	# 相位冲刺残影
+	for gh in dash_ghosts:
+		var ga := clampf(float(gh.life) / maxf(0.01, float(gh.max_life)), 0.0, 1.0)
+		draw_circle(gh.p, 16.0 * ga + 4.0, Color(char_data.accent, ga * 0.24))
+		draw_arc(gh.p, 19.0, 0, TAU, 18, Color(Display.CYAN, ga * 0.55), 1.6, true)
+	# 玩家角色与冲刺充能环、准星
+	if dash_cd > 0.0:
+		var prog := 1.0 - clampf(dash_cd / dash_cooldown_max(), 0.0, 1.0)
+		draw_arc(pilot, 31.0, -PI * 0.5, -PI * 0.5 + TAU * prog, 24, Color(Display.CYAN, 0.42), 1.8, true)
 	if invuln <= 0.0 or int(elapsed * 20.0) % 2 == 0:
 		Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown)
+	draw_set_transform(Vector2.ZERO)
 	var mouse := get_global_mouse_position()
 	if phase == "combat" and not settings_open and FIELD.has_point(mouse):
 		if show_aim_guide:

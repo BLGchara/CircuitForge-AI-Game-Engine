@@ -729,5 +729,33 @@ func test_campaign() -> void:
 	check(adv_tx.ok and adv_board.verify_invariants() == "", "AI 战术参谋推荐方案满足全部沙盒不变量（含同款≤3与功耗）")
 	adv_board.restore(adv_tx.before)
 	check(adv_board.gun.count("") == 12, "AI 战术参谋应用后支持一键事务回滚")
+	# 第 1 波迭代验证：程序化科幻音效合成 + 相位冲刺无敌帧 + 震屏与击破顿帧
+	var Sfx = preload("res://scripts/sfx.gd")
+	var sfx_node = Sfx.new()
+	root.add_child(sfx_node)
+	check(Sfx.sample_names().size() >= 12 and Sfx.sample_bytes("shoot") > 500 and Sfx.sample_bytes("fusion") > 1000, "程序化音效库生成全部 12 组 PCM 波形")
+	Sfx.muted = false
+	sfx_node.play("shoot", 1.0, 0)
+	check(sfx_node.play_count == 1, "音效播放器正常触发并记录播放")
+	Sfx.muted = true
+	sfx_node.play("kill", 1.0, 0)
+	check(sfx_node.play_count == 1, "静音开关生效且不触发播放")
+	Sfx.muted = false
+	sfx_node.queue_free()
+	var dash_arena = Node2D.new()
+	dash_arena.set_script(preload("res://scripts/arena.gd"))
+	root.add_child(dash_arena)
+	dash_arena.set_physics_process(false)
+	dash_arena.setup_run(2, 1, 777) # 绯刃·过载（冲刺冷却更快 1.2s）
+	var p0: Vector2 = dash_arena.pilot
+	check(dash_arena.trigger_dash(Vector2.RIGHT) and dash_arena.invuln >= 0.20 and dash_arena.dash_cd > 1.0, "相位冲刺触发并赋予无敌帧与冷却")
+	check(not dash_arena.trigger_dash(Vector2.RIGHT), "冲刺冷却期间禁止连续触发")
+	for _df in 9:
+		dash_arena._physics_process(1.0 / 60.0)
+	check(dash_arena.pilot.x > p0.x + 80.0 and dash_arena.dash_ghosts.size() > 0, "冲刺高速位移并生成相位残影")
+	dash_arena.shake_enabled = true
+	dash_arena.hurt_player(10.0)
+	check(dash_arena.shake_trauma > 0.2 and dash_arena.hitstop_t > 0.02, "受击触发可控轻微震屏与顿帧反馈")
+	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

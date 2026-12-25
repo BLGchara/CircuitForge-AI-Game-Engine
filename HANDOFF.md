@@ -21,11 +21,14 @@
 
 - **更新日期**：2026-12-25
 - **当前更新者**：Antigravity
-- **当前版本**：`v1.2`（标准 MCP 引擎通信层 + AI 原生执行沙盒与预算熔断 + 波次感知 AI 战术参谋 + 完整 5 回合 Roguelite 关卡）
+- **当前版本**：`v1.3`（5小时连续迭代 · 已完成第 1/6 波：程序化科幻合成音效 + 无敌相位冲刺 + 震屏与击破顿帧；含 MCP 引擎通信层 + 沙盒预算熔断 + AI 战术参谋）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
+- **5小时连续迭代 · 第 1 波（战斗手感与零依赖程序化科幻音效）**：
+  - `chara/scripts/sfx.gd`：新增纯 GDScript PCM 波形程序化合成音效引擎（12 组科幻音效：轻/重射击、激光蓄能嗡鸣、棱镜分裂、红蓝融合、命中、击破、爆炸、相位冲刺、换弹、受击、UI，8 路复音池 + 防爆音最小间隔 + headless 静默安全），零外部音频资源依赖。
+  - `chara/scripts/arena.gd` & `lab.gd`：新增 **`Space / Shift` 相位冲刺闪避**（0.15s 高速突进 + 0.24s 无敌帧 + 相位残影与冷却环，绯刃冷却 1.2s / 其他 1.55s，顶栏 HP 卡集成 `冲刺 ✓ / 1.xs` 指示）；新增**可控轻微震屏**（仅作用于战场世界层，HUD 稳如磐石）与**击破/受击微顿帧**（hitstop）；设置菜单扩容为 10 行清晰布局，新增「程序化音效」与「震屏与击破顿帧」开关并经 GPU 实机截图验收无重叠。
 - **里程碑 1 · 标准引擎 ↔ AI 通信层（CircuitForge MCP Server）**（提交 `3e6eca0`）：
   - `CircuitForge/mcp_server.py` + `mcp_runner.gd` + `MCP_README.md`：实现零第三方依赖的 **标准 MCP（JSON-RPC 2.0 over stdio）服务端**（兼容新行分隔与 `Content-Length` 两种帧协议，可直接接入 Antigravity / Desktop GPT / Claude Desktop / Cursor），通过无头 Godot 4.8 实机桥接暴露 **7 个 Tools**（`get_engine_schema`、`parse_module_prompt`、`validate_module_spec`、`simulate_module`、`optimize_loadout`、`save_sandbox_preset`、`list_sandbox_presets`）与 **3 个 Resources**（`overload://schema`、`overload://presets/builtin`、`overload://handoff`）。
   - `CircuitForge/sandbox.py` + `test_mcp.py`：实现动态资源隔离与安全管控——静态动作白名单预检 + Godot `pattern.gd` 双层校验、隔离目录路径穿越防护（锁定 `CircuitForge/sandbox_presets/`）、子进程剥离外部 API 密钥与 `12s` 硬超时熔断、结构化审计日志 `CircuitForge/sandbox_logs/mcp_audit.jsonl`；6 项端到端协议与攻防安全测试全部通过。
@@ -64,7 +67,7 @@
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 5 回合关卡 + 沙盒/AI 参谋回归 | `chara/tests/smoke.gd` | `Checks: 259   Failures: 0` |
+| 游戏本体 + 关卡 + 音效/冲刺/沙盒/AI 参谋回归 | `chara/tests/smoke.gd` | `Checks: 266   Failures: 0` |
 | 工作台模块与 16+ 预设校验 | `CircuitForge/verify.gd` | `Module checks 207 / failures 0` |
 | Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
 | MCP 协议 + 实机工具 + 沙盒安全攻防测试 | `CircuitForge/test_mcp.py` | `Ran 6 tests ... OK` |
