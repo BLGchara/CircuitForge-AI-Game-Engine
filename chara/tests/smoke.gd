@@ -923,11 +923,18 @@ func test_campaign() -> void:
 		check(sum_g >= 11 and sum_g <= 20, "重盾堡垒掉落金币严格落在 11–20 G 浮动区间")
 		coin_vals[sum_g] = true
 	check(coin_vals.size() >= 2, "击杀敌机掉落金币为浮动随机值而非固定值")
-	# 元气骑士风实体黑市商店（每 2 回合进入、地上 5 件商品购买、刷新货架、改装台往返）
+	# 元气骑士风实体黑市商店（每 3 回合进入、地上 5 件商品购买、刷新货架、改装台往返）
 	dash_arena.wave = 2
+	dash_arena.phase = "reward"
+	dash_arena.reward_choices = Roster.build_rewards(dash_arena.board, dash_arena.rng, 2)
+	dash_arena.claim_reward(0)
+	check(dash_arena.phase == "intermission", "第 2 回合领奖后进入常规整备而非商店")
+	dash_arena.wave = 3
 	dash_arena.credits = 150
-	dash_arena.enter_shop()
-	check(dash_arena.phase == "shop" and dash_arena.shop_stock.size() == 5, "第 2 回合后正确进入实体黑市商店并铺陈 5 件地面商品")
+	dash_arena.phase = "reward"
+	dash_arena.reward_choices = Roster.build_rewards(dash_arena.board, dash_arena.rng, 3)
+	dash_arena.claim_reward(0)
+	check(dash_arena.phase == "shop" and dash_arena.shop_stock.size() == 5, "第 3 回合后正确进入实体黑市商店并铺陈 5 件地面商品")
 	var p_cost0: int = int(dash_arena.shop_stock[0].price)
 	check(dash_arena.buy_shop_item(0) and bool(dash_arena.shop_stock[0].sold) and dash_arena.credits == 150 - p_cost0, "实体商店可成功扣费购买地面商品并标记售罄")
 	var c_before_ref: int = dash_arena.credits

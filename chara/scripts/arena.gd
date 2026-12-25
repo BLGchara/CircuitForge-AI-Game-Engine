@@ -1070,9 +1070,9 @@ func claim_reward(index: int) -> void:
 		"capacitor":
 			fire_rate_bonus *= float(choice.rate_mult)
 			damage_mult += float(choice.dmg_add)
-	# 回合结束额外护甲恢复；每 2 回合（Wave 2/4/6...）自动进入元气骑士风实体黑市商店！
+	# 回合结束额外护甲恢复；每 3 回合（Wave 3/6/9...）自动进入元气骑士风实体黑市商店！
 	player_hp = minf(player_max_hp, player_hp + float(diff_data.wave_heal))
-	if wave % 2 == 0:
+	if wave % 3 == 0:
 		enter_shop()
 	else:
 		enter_intermission()
