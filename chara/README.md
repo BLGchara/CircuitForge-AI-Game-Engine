@@ -1,4 +1,8 @@
-# 过载回路 / Overload Circuit 0.9
+# 过载回路 / Overload Circuit（游戏本体说明）
+
+> **最新演进版本：`v3.4`**（5 回合 + 无尽过载肉鸽、角色专属激光、24 枚三阶模块渐进解锁、`chara` 全解锁作弊码、黑市安全屋与 4 首轻柔配乐）。  
+> 最新完整总览、实机截图与演进日志请优先阅读仓库根目录：[README.md](../README.md) ｜ [DEVLOG.md](../DEVLOG.md) ｜ [ARCHITECTURE.md](../ARCHITECTURE.md)。  
+> 下文保留 `0.9` 早期靶场与基础电路规则细则供查考。
 
 Godot 4.8，GDScript，Windows 键鼠。双击 `Play.cmd` 或用 Godot 导入 `project.godot` 后按 F5。界面在运行时绘制。参见[游戏设计文档 0.5](docs/Overload-Circuit-GDD-v0.5.docx)。
 

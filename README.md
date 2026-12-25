@@ -28,9 +28,9 @@
 - **零分配光学求交与 C++20 GDExtension 原型**（[chara/scripts/beam.gd](chara/scripts/beam.gd) + [CircuitForge/native_proto/beam_kernel.hpp](CircuitForge/native_proto/beam_kernel.hpp)）：过载合束能量守恒误差 **`0.0%`**，极限 3× 分裂激光 + 融合 + 4 掩体 + 8 靶 120 帧均值仅 **`~2.7 ms/帧`**。
 
 ### 2. 完整可玩肉鸽游戏本体（`chara/` · 零外部依赖双击即玩）
-- **美术与视听**：3 位 2D 二次元女性 Q 版机师 + 6 款赛博机甲敌机/中 Boss/主脑 + 2D 黑市商人「露娜」；零外部音频文件实现 19 组元气骑士/杀戮尖塔风分层瞬态打击/护盾/金币音效 + 3 套无缝循环合成 BGM（`combat` / `boss` / `shop`）。
-- **游戏内多维离线 AI 协同**：回合整备 **ECHO 战术参谋** + 黑市商店 **`🤖 ECHO 推荐` 智能导购**（实时评估血量/共振缺口/信用点）+ 试制工坊 **`🤖 ECHO 灵感生成`**（读取当前激光/实弹与剩余瓦数一键定制安全配方）+ **敌方小队协同 AI**（护卫卡位掩护狙击/指挥官、侦察蜂双钳包夹）+ 战后 AI 复盘报告。
-- **硬核肉鸽循环**：强制性 4 阶段实战新兵引导关、胸口 `7.5px` 核心源精准判定 + 高对比绯红敌弹、45° 光学折射镜柱、双枪速切与后台换弹、可破坏过载晶簇/电容柱、打怪浮动金币、每 3 回合进入**可自由走动的实体黑市安全屋（含地上 5 商品、全息试枪沙袋、场内改装台与传送门）**、无尽过载模式（Wave 6+）与 9 项成就局外加成。
+- **美术与舒缓视听**：3 位 2D 二次元女性 Q 版机师（其中「星织·棱镜」独享**角色专属光学激光**）+ 6 款赛博机甲敌机/中 Boss/主脑 + 2D 黑市商人「露娜」；零外部音频文件实现 19 组元气骑士/杀戮尖塔风瞬态音效 + **4 首主界面可选轻柔舒缓配乐**（星海微光 / 霓虹细雨 / 棱镜圆舞 / 港湾小憩，战斗同样保持轻缓），支持独立关闭爆炸抖动与防叠加柔化。
+- **24 枚三阶模块渐进解锁 & 游戏内多维离线 AI**：12 枚弹道芯片（新增反弹/穿甲/链雷）+ 12 枚整枪配件（新增暴击）与 7 组回路共振，按 T1→T2→T3 渐进解锁，满 14 模块开放 AI 智能预测（支持主界面输入 **`chara`** 作弊码一键全解锁）；集成回合 **ECHO 战术参谋（透明展示评分依据）**、黑市 **`🤖 ECHO 推荐` AI 导购**、工坊 **`🤖 ECHO 灵感生成`**、小队协同敌方 AI 与战后复盘。
+- **硬核肉鸽循环**：温柔护航 4 阶段新兵引导关（带动态方向箭头）、胸口 `7.5px` 核心源精准判定 + 高对比绯红敌弹、45° 光学折射镜柱、双枪速切与后台换弹、可破坏过载晶簇/电容柱、打怪浮动金币、每 3 回合进入**可自由走动的实体黑市安全屋（含地上 5 商品、全息试枪沙袋、场内改装台与传送门）**、无尽过载模式（Wave 6+）与 9 项成就局外加成。
 
 ---
 
@@ -42,7 +42,7 @@
 | 沙盒安全攻防拦截 | `python CircuitForge/benchmark_suite.py` | 7 类注入 / 路径穿越 / 分支炸图 **`7 / 7 (100%)` 拦截** |
 | 7 阶段实时 MCP 全链路演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B 对比 / 优化 / 进化合成 / AI 试玩 **`~3.6s` 全通过** |
 | 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：拟人三角色 DPS 极差 **`18.6%`**，黑市均持 **`162.4 G`** |
-| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`335 + 207 + 8 + 11 + 4` 全部 `0` 失败** |
+| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`347 + 207 + 8 + 11 + 4` 全部 `0` 失败** |
 
 ---
 
@@ -63,9 +63,11 @@ python .\CircuitForge\balance_auditor.py --write-report
 ```
 
 更多技术文档：
+- 完整演进开发日志（v0.8 → v3.4）：[DEVLOG.md](DEVLOG.md)
 - 系统架构图与 6 层安全沙盒详述：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 3 分钟面试实机讲解与追问速答：[INTERVIEW_DEMO.md](INTERVIEW_DEMO.md)
 - MCP 接入配置指南：[CircuitForge/MCP_README.md](CircuitForge/MCP_README.md)
+- 多助手协同规范与交接单：[AGENTS.md](AGENTS.md) ｜ [HANDOFF.md](HANDOFF.md)
 - 自动压测与 AI 平衡报告：[CircuitForge/BENCHMARK_REPORT.md](CircuitForge/BENCHMARK_REPORT.md) ｜ [CircuitForge/BALANCE_REPORT.md](CircuitForge/BALANCE_REPORT.md)
 
 ---

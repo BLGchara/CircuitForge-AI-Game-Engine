@@ -1,4 +1,8 @@
-# Circuit Forge · 弹道开发工作台
+# Circuit Forge · AI 游戏引擎控制面与弹道开发工作台
+
+> **最新演进版本：`v3.4`**（已扩展为标准 **MCP 12 工具服务端**、双项目 `EngineAdapter`、闭环进化式芯片合成器 `evolve_module`、双人格 30 场平衡审计官 `audit_game_balance`、6 层安全沙盒与 C++20 原型）。  
+> 最新文档入口：[总览 README.md](../README.md) ｜ [完整开发日志 DEVLOG.md](../DEVLOG.md) ｜ [MCP 接入文档 MCP_README.md](MCP_README.md) ｜ [双人格平衡报告 BALANCE_REPORT.md](BALANCE_REPORT.md) ｜ [性能与安全压测 BENCHMARK_REPORT.md](BENCHMARK_REPORT.md)。  
+> 下文保留 `0.7–0.9` 早期交互工作台详细规则与操作说明。
 
 这是《过载回路》的开发者工具原型。普通版从 [Play.cmd](../chara/Play.cmd) 启动。开发版从 [Forge.cmd](../chara/Forge.cmd) 启动。两个入口使用同一份游戏代码。开发版另起一个本机 Python 服务，并通过外部 Godot 启动脚本创建工作台。发布游戏时只导出 chara 工程，不分发 CircuitForge 目录及 Forge.cmd。
 
