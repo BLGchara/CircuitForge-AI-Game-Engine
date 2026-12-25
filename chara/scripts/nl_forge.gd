@@ -5,12 +5,74 @@ extends RefCounted
 
 const Pattern = preload("res://scripts/pattern.gd")
 
+const LIBRARY_PATH := "user://custom_blueprints.json"
+const MAX_SAVED := 12
+
 const EXAMPLES := [
 	"「炎星」星形，分裂3发，48度，每发45%，爆炸，6W",
 	"「折光」加速1.5倍，偏折-20度，索敌，爆炸，5W",
 	"「星环雨」星形，消耗2发，5颗小星星环绕，半径58，转速110，持续1.2秒，4W",
 	"「紫晶链」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍，7W"
 ]
+
+static func load_library(path := LIBRARY_PATH) -> Array:
+	var out: Array = []
+	if not FileAccess.file_exists(path):
+		return out
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not (parsed is Array):
+		return out
+	for item in parsed:
+		if not (item is Dictionary):
+			continue
+		var spec_raw = item.get("spec", item)
+		if not (spec_raw is Dictionary):
+			continue
+		var spec: Dictionary = spec_raw.duplicate(true)
+		if Pattern.validate(spec) != "":
+			continue
+		var prompt_s: String = String(item.get("prompt", ""))
+		out.append({"spec": spec, "prompt": prompt_s})
+		if out.size() >= MAX_SAVED:
+			break
+	return out
+
+static func _write_library(items: Array, path := LIBRARY_PATH) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(items, "  "))
+	f.close()
+	return true
+
+static func save_blueprint(spec: Dictionary, prompt_text := "", path := LIBRARY_PATH) -> Dictionary:
+	var copy: Dictionary = spec.duplicate(true)
+	var err: String = Pattern.validate(copy)
+	if err != "":
+		return {"ok": false, "error": err, "library": load_library(path)}
+	var lib: Array = load_library(path)
+	var target_name: String = String(copy.get("name", ""))
+	var filtered: Array = []
+	for item in lib:
+		var s: Dictionary = item.spec
+		if String(s.get("name", "")) != target_name:
+			filtered.append(item)
+	filtered.push_front({"spec": copy, "prompt": prompt_text.strip_edges().substr(0, 300)})
+	if filtered.size() > MAX_SAVED:
+		filtered = filtered.slice(0, MAX_SAVED)
+	if not _write_library(filtered, path):
+		return {"ok": false, "error": "本地芯片库写入失败", "library": lib}
+	return {"ok": true, "error": "", "library": filtered}
+
+static func delete_blueprint(name_key: String, path := LIBRARY_PATH) -> Array:
+	var lib: Array = load_library(path)
+	var filtered: Array = []
+	for item in lib:
+		var s: Dictionary = item.spec
+		if String(s.get("name", "")) != name_key:
+			filtered.append(item)
+	_write_library(filtered, path)
+	return filtered
 
 static func _regex_first(pattern_s: String, text: String) -> RegExMatch:
 	var rx := RegEx.new()

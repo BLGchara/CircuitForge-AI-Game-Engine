@@ -13,6 +13,7 @@ const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 const Advisor = preload("res://scripts/advisor.gd")
 const Profile = preload("res://scripts/profile.gd")
 const Sfx = preload("res://scripts/sfx.gd")
+const ForgeModal = preload("res://scripts/forge_modal.gd")
 const PanelScript = preload("res://scripts/panel.gd")
 
 const FIELD := Rect2(26, 66, 1228, 628)
@@ -136,6 +137,7 @@ var pylons: Array = []
 var pylon_beams: Array = []
 var slash_trails: Array = []
 var sfx: Node
+var nl_modal: CanvasLayer
 var undo_snapshot := {}
 var advisor_brief := {}
 var guide_enabled := true
@@ -211,6 +213,8 @@ func _ready() -> void:
 	add_child(panel_node)
 	sfx = Sfx.new()
 	add_child(sfx)
+	nl_modal = ForgeModal.new(self)
+	add_child(nl_modal)
 	overlay_layer.layer = 20
 	add_child(overlay_layer)
 	overlay_layer.add_child(overlay_draw)
@@ -592,6 +596,9 @@ func style_button(i: int) -> Rect2:
 func blueprint_button(i: int) -> Rect2:
 	return Rect2(72 + (i % 3) * 226, 510 + (i / 3) * 40, 212, 34)
 
+func intermission_forge_btn() -> Rect2:
+	return Rect2(578, 482, 158, 24)
+
 func guide_bar_rect() -> Rect2:
 	if phase == "intermission":
 		return Rect2(36, 8, 736, 40)
@@ -803,6 +810,10 @@ func install_blueprint(bp_index: int) -> void:
 		tip = "安装失败：" + err
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(nl_modal) and nl_modal.is_open:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			nl_modal.close_modal()
+		return
 	if settings_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 			settings_open = false
@@ -894,6 +905,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_R: modify("rotate")
 				KEY_C: modify("core")
 				KEY_G: modify("predict")
+				KEY_N:
+					if not inside and is_instance_valid(nl_modal):
+						nl_modal.open_modal()
 				KEY_Z:
 					if Input.is_key_pressed(KEY_CTRL):
 						undo_last_build()
@@ -931,6 +945,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 				if undo_btn().has_point(mp):
 					undo_last_build()
+					return
+				if is_instance_valid(nl_modal) and intermission_forge_btn().has_point(mp):
+					nl_modal.open_modal()
 					return
 				if next_wave_button().has_point(mp):
 					modify("play")
@@ -2193,8 +2210,12 @@ func draw_intermission_left() -> void:
 		var scol: Color = s_meta[i][2]
 		Display.rounded_box(self, sr, Color(scol, 0.22 if sh else 0.09), scol if sh else Color(scol, 0.45), 7, 1.2)
 		label(sr.position + Vector2(12, 22), "%s · %s" % [s_meta[i][0], s_meta[i][1]], 13, Display.TEXT if sh else scol)
-	# 已获得的试制蓝图一键安装区（3×2 网格最多显示 6 枚）
-	label(Vector2(72, 499), "已解锁试制芯片蓝图" + ("（点击一键装入选中槽位）" if not blueprints.is_empty() else "（后续回合 3 选 1 有概率获得）"), 13, Display.IRIS)
+	# 已获得的试制蓝图一键安装区（3×2 网格最多显示 6 枚）+ 战役整备内直开离线试制工坊
+	label(Vector2(72, 499), "已解锁试制芯片蓝图" + ("（点击一键装入选中槽位）" if not blueprints.is_empty() else "（过关掉落或点右侧自造）"), 13, Display.IRIS)
+	var fb := intermission_forge_btn()
+	var fhov := fb.has_point(mp)
+	Display.rounded_box(self, fb, Color(Display.IRIS, 0.28 if fhov else 0.14), Display.IRIS if fhov else Color(Display.IRIS, 0.72), 6, 1.2)
+	label(Vector2(fb.position.x, fb.position.y + 17), "✨ 离线试制工坊 N", 12, Display.TEXT if fhov else Display.IRIS, fb.size.x)
 	for i in mini(blueprints.size(), 6):
 		var bp: Dictionary = blueprints[i]
 		var br := blueprint_button(i)
