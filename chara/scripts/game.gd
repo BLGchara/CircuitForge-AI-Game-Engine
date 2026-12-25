@@ -335,7 +335,7 @@ func draw_setup_screen() -> void:
 	# 左侧：角色选择
 	draw_rect(Rect2(56, 166, 4, 22), Display.MINT)
 	txt(Vector2(70, 184), "选择出战角色", 20, Display.TEXT)
-	txt(Vector2(214, 184), "（已预留 2D 角色立绘/精灵替换接口）", 13, Display.DIM)
+	txt(Vector2(214, 184), "（2D 二次元 Q 版机师 · 实机同步立绘）", 13, Display.DIM)
 	for i in Roster.CHARACTERS.size():
 		var ch: Dictionary = Roster.CHARACTERS[i]
 		var r := char_rect(i)
@@ -347,8 +347,8 @@ func draw_setup_screen() -> void:
 			Display.brackets(self, r, col, 12.0, 2.2)
 		var stage := Rect2(r.position.x + 14, r.position.y + 14, r.size.x - 28, 126)
 		Display.rounded_box(self, stage, Display.FIELD, Color(col, 0.3), 8, 1.0)
-		draw_circle(stage.get_center(), 46.0, Color(col, 0.09))
-		Roster.draw_character(self, ch, stage.get_center(), -0.35 + sin(elapsed * 1.6 + i) * 0.12, int(ch.default_gun) == 1, elapsed, 1.55)
+		draw_circle(stage.get_center() + Vector2(0, 8), 52.0, Color(col, 0.10))
+		Roster.draw_character(self, ch, stage.get_center() + Vector2(8, 8), 0.0, int(ch.default_gun) == 1, elapsed + i * 0.7, 1.62, 0.0, false, Color.WHITE, false)
 		Display.pill(self, Rect2(stage.position.x + 8, stage.position.y + 8, 76, 22), Color(col, 0.18), col)
 		txt(Vector2(stage.position.x + 8, stage.position.y + 24), ch.role, 12, col, 76)
 		txt(Vector2(r.position.x + 16, r.position.y + 166), ch.name, 19, Display.TEXT)

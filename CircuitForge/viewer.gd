@@ -269,13 +269,10 @@ func draw_live_sandbox(c: Control) -> void:
 		else:
 			c.draw_circle(p, rad * 0.82, col)
 		c.draw_circle(p, rad * 0.36, Color.WHITE)
-	# 发射机体
-	var delta := facing.orthogonal()
-	var points := PackedVector2Array([pilot + facing * 17, pilot - facing * 11 + delta * 10, pilot - facing * 6, pilot - facing * 11 - delta * 10])
-	I.glow(c, pilot, 10.0, I.CYAN if laser else I.MINT)
-	c.draw_arc(pilot, 18, facing.angle() + 0.6, facing.angle() + TAU - 0.6, 30, I.MINT, 1.5, true)
-	c.draw_colored_polygon(points, I.MINT)
-	c.draw_circle(pilot, 3.2, I.FIELD)
+	# 发射机师（2D 二次元 Q 版小人）
+	var Roster = preload("res://scripts/roster.gd")
+	var ch: Dictionary = Roster.CHARACTERS[1 if model == 1 else 0]
+	Roster.draw_character(c, ch, pilot, facing.angle(), laser, sim_elapsed, maxf(0.75, zoom * 0.92), sim.cooldown, false)
 	# 实时准星
 	if mouse_inside and AREA.has_point(mouse_canvas):
 		c.draw_arc(mouse_canvas, 9.0, 0, TAU, 20, Color(I.MINT, 0.72), 1.2, true)

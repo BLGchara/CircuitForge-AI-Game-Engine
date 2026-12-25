@@ -756,6 +756,13 @@ func test_campaign() -> void:
 	dash_arena.shake_enabled = true
 	dash_arena.hurt_player(10.0)
 	check(dash_arena.shake_trauma > 0.2 and dash_arena.hitstop_t > 0.02, "受击触发可控轻微震屏与顿帧反馈")
+	# 2D 二次元机师小人精灵加载验证（全部 3 位角色透明 PNG 可用且为 256×256）
+	var all_sprites_ok := true
+	for ch in Roster.CHARACTERS:
+		var tex: Texture2D = Roster.get_sprite(ch)
+		if tex == null or tex.get_width() != 256 or tex.get_height() != 256:
+			all_sprites_ok = false
+	check(all_sprites_ok, "全部 3 位 2D 二次元角色精灵透明 PNG 加载正常 (256x256)")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

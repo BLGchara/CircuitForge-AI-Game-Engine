@@ -20,8 +20,8 @@ const CHARACTERS := [
 		"reload_mult": 1.0,
 		"damage_mult": 1.0,
 		"starter_parts": ["加速"],
-		"sprite_path": "",
-		"portrait_path": ""
+		"sprite_path": "res://assets/chars/vanguard.png",
+		"portrait_path": "res://assets/chars/vanguard.png"
 	},
 	{
 		"id": "prism",
@@ -39,8 +39,8 @@ const CHARACTERS := [
 		"reload_mult": 0.95,
 		"damage_mult": 1.05,
 		"starter_parts": ["偏折", "穿透"],
-		"sprite_path": "",
-		"portrait_path": ""
+		"sprite_path": "res://assets/chars/prism.png",
+		"portrait_path": "res://assets/chars/prism.png"
 	},
 	{
 		"id": "striker",
@@ -58,8 +58,8 @@ const CHARACTERS := [
 		"reload_mult": 0.82,
 		"damage_mult": 1.12,
 		"starter_parts": ["爆炸"],
-		"sprite_path": "",
-		"portrait_path": ""
+		"sprite_path": "res://assets/chars/striker.png",
+		"portrait_path": "res://assets/chars/striker.png"
 	}
 ]
 
@@ -302,50 +302,73 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int) -> Array
 				break
 	return choices
 
-# 绘制角色预览 / 实机小人（预留 sprite 替换点，当前用精细 2D 矢量涂装表现不同机师风格）
-static func draw_character(c: CanvasItem, char_data: Dictionary, p: Vector2, angle: float, laser: bool, elapsed: float, scale := 1.0, cooldown := 0.0) -> void:
+static var _tex_cache := {}
+
+static func get_sprite(char_data: Dictionary) -> Texture2D:
+	var path: String = String(char_data.get("sprite_path", ""))
+	if path == "":
+		return null
+	if _tex_cache.has(path):
+		return _tex_cache[path]
+	var tex: Texture2D = null
+	var abs_path := ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(abs_path):
+		var img := Image.new()
+		if img.load(abs_path) == OK and not img.is_empty():
+			tex = ImageTexture.create_from_image(img)
+	if tex == null and ResourceLoader.exists(path):
+		tex = load(path)
+	_tex_cache[path] = tex
+	return tex
+
+# 绘制 2D 二次元女性 Q 版机师小人（直立视角：左右水平翻转朝向 + 呼吸/奔跑微弹跳 + 后坐力 + 脚底投影，永不倒立旋转）
+static func draw_character(c: CanvasItem, char_data: Dictionary, p: Vector2, angle: float, laser: bool, elapsed: float, scale := 1.0, cooldown := 0.0, moving := false, tint := Color.WHITE, show_aim_chevron := true) -> void:
 	var accent: Color = char_data.accent
 	var sec: Color = char_data.secondary
-	c.draw_circle(p + Vector2(0, 5 * scale), 22 * scale, Color("05090F", 0.55))
-	c.draw_arc(p, 26 * scale, angle - 0.95, angle + 0.95, 24, Color(accent, 0.55), 1.6 * scale, true)
-	c.draw_set_transform(p, angle, Vector2(scale, scale))
-	var pulse := 0.85 + 0.15 * sin(elapsed * 12.0)
-	c.draw_colored_polygon(PackedVector2Array([Vector2(-18, -5), Vector2(-27 * pulse, 0), Vector2(-18, 5)]), Color(sec, 0.58))
-	if char_data.id == "prism":
-		# 星织：棱镜光翼造型
-		var wings := PackedVector2Array([Vector2(-15, -18), Vector2(4, -10), Vector2(10, 0), Vector2(4, 10), Vector2(-15, 18), Vector2(-10, 0)])
-		c.draw_colored_polygon(wings, Color("1A1830"))
-		var out := wings.duplicate()
-		out.append(wings[0])
-		c.draw_polyline(out, accent, 1.6, true)
-	elif char_data.id == "striker":
-		# 绯刃：前掠双刃造型
-		var blades := PackedVector2Array([Vector2(-12, -17), Vector2(12, -11), Vector2(6, -5), Vector2(13, 0), Vector2(6, 5), Vector2(12, 11), Vector2(-12, 17), Vector2(-16, 0)])
-		c.draw_colored_polygon(blades, Color("29141C"))
-		var out := blades.duplicate()
-		out.append(blades[0])
-		c.draw_polyline(out, accent, 1.6, true)
-	else:
-		# 零式：战术双翼造型
-		var wings := PackedVector2Array([Vector2(-14, -16), Vector2(2, -13), Vector2(9, -7), Vector2(9, 7), Vector2(2, 13), Vector2(-14, 16), Vector2(-18, 9), Vector2(-15, 0), Vector2(-18, -9)])
-		c.draw_colored_polygon(wings, Color("162637"))
-		var out := wings.duplicate()
-		out.append(wings[0])
-		c.draw_polyline(out, Color("7FB0CE"), 1.5, true)
-	# 机身与头盔/面罩轮廓
-	var hull := PackedVector2Array([Vector2(-9, -8), Vector2(7, -6), Vector2(12, 0), Vector2(7, 6), Vector2(-9, 8), Vector2(-12, 0)])
-	c.draw_colored_polygon(hull, Color("EAF3FF"))
-	var visor := PackedVector2Array([Vector2(-1, -5), Vector2(7, -3.5), Vector2(9, 0), Vector2(7, 3.5), Vector2(-1, 5)])
-	c.draw_colored_polygon(visor, Color("12283A"))
-	c.draw_line(Vector2(2, -3.5), Vector2(6.5, 0), accent, 2.2, true)
-	c.draw_line(Vector2(6.5, 0), Vector2(2, 3.5), accent, 2.2, true)
-	# 武器导轨
-	c.draw_rect(Rect2(10, -4, 18, 8), Color("26394B"))
-	c.draw_line(Vector2(12, 0), Vector2(28, 0), accent, 2.5, true)
-	if laser:
-		var prism := PackedVector2Array([Vector2(19, -7), Vector2(27, -5), Vector2(31, 0), Vector2(27, 5), Vector2(19, 7)])
-		c.draw_colored_polygon(prism, Color("1E4463"))
-		c.draw_line(Vector2(26, -4), Vector2(26, 4), sec, 2.8, true)
-	if cooldown > 0.18:
-		c.draw_circle(Vector2(33, 0), 5.0, Color("FFE3A7"))
+	var aim_dir := Vector2.from_angle(angle)
+	var flip_x := -1.0 if aim_dir.x < -0.05 else 1.0
+	var bob := (absf(sin(elapsed * 14.0)) * -3.6) if moving else (sin(elapsed * 4.2) * 1.5)
+	var tilt := (sin(elapsed * 14.0) * 0.075 * flip_x) if moving else (sin(elapsed * 2.1) * 0.018)
+	var kick := maxf(0.0, cooldown - 0.16) * 14.0
+	var draw_pos := p + Vector2(0.0, bob * scale) - aim_dir * (kick * 0.35 * scale)
+
+	# 脚底柔和椭圆投影 + 柔和背光轮廓晕（让二次元小人在暗色战区中依然清晰突出）
+	if tint.a > 0.7:
+		c.draw_circle(draw_pos, 26.0 * scale, Color(accent, 0.11))
+		c.draw_circle(draw_pos, 16.0 * scale, Color(sec, 0.08))
+		c.draw_set_transform(p + Vector2(0.0, 23.0 * scale), 0.0, Vector2(1.0, 0.42))
+		c.draw_circle(Vector2.ZERO, 20.0 * scale, Color("04080F", 0.56))
+		c.draw_arc(Vector2.ZERO, 20.5 * scale, 0.0, TAU, 24, Color(accent, 0.36), 1.4 * scale, true)
+		c.draw_set_transform(Vector2.ZERO)
+
+	# 实战轻量瞄准方向小箭头（指示真实弹道出膛方向）
+	if show_aim_chevron and tint.a > 0.7:
+		var tip := p + aim_dir * (27.0 * scale)
+		var side := aim_dir.orthogonal()
+		var chev := PackedVector2Array([tip + aim_dir * (5.5 * scale), tip - aim_dir * (2.5 * scale) + side * (4.5 * scale), tip - aim_dir * (2.5 * scale) - side * (4.5 * scale)])
+		c.draw_colored_polygon(chev, Color(sec if laser else accent, 0.85))
+		if cooldown > 0.19:
+			c.draw_circle(tip + aim_dir * (4.0 * scale), 5.5 * scale, Color("FFE6A8", 0.9))
+
+	var tex := get_sprite(char_data)
+	if tex != null:
+		var sz := 70.0 * scale
+		var rect := Rect2(Vector2(-sz * 0.5, -sz * 0.54), Vector2(sz, sz))
+		c.draw_set_transform(draw_pos, tilt, Vector2(flip_x, 1.0))
+		c.draw_texture_rect(tex, rect, false, tint)
+		c.draw_set_transform(Vector2.ZERO)
+		return
+
+	# 无贴图时的兜底简易 Q 版人形绘制（依然保持直立二次元小人，不再用圆环/战机）
+	c.draw_set_transform(draw_pos, tilt, Vector2(flip_x * scale, scale))
+	var hair: Color = char_data.get("hair_color", accent)
+	c.draw_circle(Vector2(0, -10), 13.0, hair)
+	c.draw_circle(Vector2(1, -9), 9.5, Color("FFE7D6"))
+	c.draw_circle(Vector2(-2, -9), 1.8, accent)
+	c.draw_circle(Vector2(5, -9), 1.8, accent)
+	c.draw_rect(Rect2(-8, 0, 16, 15), Color("1A2638"))
+	c.draw_line(Vector2(-8, 4), Vector2(8, 4), accent, 2.2)
+	c.draw_rect(Rect2(-6, 15, 5, 8), Color("283446"))
+	c.draw_rect(Rect2(1, 15, 5, 8), Color("283446"))
+	c.draw_rect(Rect2(4, 3, 18, 5), sec if laser else accent)
 	c.draw_set_transform(Vector2.ZERO)

@@ -20,6 +20,7 @@ const MAX_HP := 75.0
 const BLAST_RADIUS := 92.0
 const Beam = preload("res://scripts/beam.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
+const Roster = preload("res://scripts/roster.gd")
 const Sfx = preload("res://scripts/sfx.gd")
 var beam := Beam.new()
 var budget := SandboxBudget.new()
@@ -30,6 +31,7 @@ var dash_cd := 0.0
 var dash_t := 0.0
 var dash_dir := Vector2.RIGHT
 var dash_ghosts: Array = []
+var pilot_moving := false
 var beam_time := 0.0
 var fuel_used := 0.0
 var beam_ratio := 0.0
@@ -338,9 +340,10 @@ func _physics_process(dt: float) -> void:
 		if float(dash_ghosts[gi].life) <= 0.0:
 			dash_ghosts.remove_at(gi)
 	var step_v := dash_dir * (dt * 760.0) if dash_t > 0.0 else move.normalized() * dt * 260.0
+	pilot_moving = dash_t > 0.0 or move.length_squared() > 0.01
 	if dash_t > 0.0:
 		dash_t = maxf(0.0, dash_t - dt)
-		dash_ghosts.append({"p": pilot, "life": 0.18, "max_life": 0.18})
+		dash_ghosts.append({"p": pilot, "angle": aim.angle(), "life": 0.18, "max_life": 0.18})
 	var next := (pilot + step_v).clamp(FIELD.position+Vector2.ONE*20, FIELD.end-Vector2.ONE*20)
 	for pos in targets:
 		if next.distance_to(pos) < 43:
@@ -924,9 +927,10 @@ func _draw() -> void:
 	for pop in popups:
 		var pa: float = clampf(float(pop.life) / float(pop.max_life), 0.0, 1.0)
 		draw_string(font, pop.p, pop.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(pop.color, pa))
+	var lab_char: Dictionary = Roster.CHARACTERS[1 if board.model == 1 else 0]
 	for gh in dash_ghosts:
 		var ga := clampf(float(gh.life) / maxf(0.01, float(gh.max_life)), 0.0, 1.0)
-		draw_circle(gh.p, 15.0 * ga + 4.0, Color(Display.CYAN, ga * 0.25))
+		Roster.draw_character(self, lab_char, gh.p, float(gh.get("angle", aim.angle())), plan.laser, elapsed, 0.94, 0.0, false, Color(lab_char.accent, ga * 0.45), false)
 	draw_pilot()
 
 	# 靶场底部状态与掉落胶囊
@@ -981,39 +985,5 @@ func draw_target(i: int) -> void:
 	Display.target(self,p,24,hp[i],flash[i]>0,elapsed)
 
 func draw_pilot() -> void:
-	# 脚底全息投影环与柔和光晕
-	draw_circle(pilot+Vector2(0,5),24,Color(INK,0.65))
-	Display.glow(self,pilot,14.0,Display.CYAN if plan.laser else MINT)
-	draw_arc(pilot,28,aim.angle()-0.95,aim.angle()+0.95,28,Color(MINT,0.52),1.6,true)
-	draw_arc(pilot,28,aim.angle()+1.3,aim.angle()+TAU-1.3,28,Color(MINT,0.18),1.2,true)
-	draw_set_transform(pilot,aim.angle())
-	# 尾部微弱推进器能量光
-	var pulse := 0.85+0.15*sin(elapsed*12.0)
-	draw_colored_polygon(PackedVector2Array([Vector2(-19,-5),Vector2(-28*pulse,0),Vector2(-19,5)]),Color(Display.CYAN,0.55))
-	# 流线双翼装甲底盘
-	var wings := PackedVector2Array([Vector2(-14,-16),Vector2(2,-13),Vector2(9,-7),Vector2(9,7),Vector2(2,13),Vector2(-14,16),Vector2(-18,9),Vector2(-15,0),Vector2(-18,-9)])
-	draw_colored_polygon(wings,Color("162637"))
-	var wings_outline := wings.duplicate()
-	wings_outline.append(wings[0])
-	draw_polyline(wings_outline,Color("7FB0CE"),1.4,true)
-	# 核心装甲壳
-	var hull := PackedVector2Array([Vector2(-10,-9),Vector2(8,-7),Vector2(13,0),Vector2(8,7),Vector2(-10,9),Vector2(-13,0)])
-	draw_colored_polygon(hull,PAPER)
-	# 驾驶舱能量面罩与核心条
-	var visor := PackedVector2Array([Vector2(-2,-6),Vector2(8,-4),Vector2(10,0),Vector2(8,4),Vector2(-2,6)])
-	draw_colored_polygon(visor,Color("16364A"))
-	draw_line(Vector2(2,-4),Vector2(7,0),MINT,2.2,true)
-	draw_line(Vector2(7,0),Vector2(2,4),MINT,2.2,true)
-	draw_rect(Rect2(-11,-3,4,6),Display.CYAN if plan.laser else MINT)
-	# 枪管导轨组件
-	draw_rect(Rect2(10,-4.5,19,9),Color("293E52"))
-	draw_rect(Rect2(10,-4.5,19,9),Color("6B89A4"),false,1.0)
-	draw_line(Vector2(12,0),Vector2(29,0),MINT,2.6,true)
-	if plan.laser:
-		var prism := PackedVector2Array([Vector2(20,-7.5),Vector2(28,-5.5),Vector2(32,0),Vector2(28,5.5),Vector2(20,7.5)])
-		draw_colored_polygon(prism,Color("1D4C6B"))
-		draw_line(Vector2(27,-4.5),Vector2(27,4.5),Display.CYAN,2.8,true)
-	if cooldown>0.19:
-		Display.glow(self,Vector2(34,0),7.0,GOLD)
-		draw_circle(Vector2(34,0),4.5,Display.HOT)
-	draw_set_transform(Vector2.ZERO)
+	var lab_char: Dictionary = Roster.CHARACTERS[1 if board.model == 1 else 0]
+	Roster.draw_character(self, lab_char, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown, pilot_moving)

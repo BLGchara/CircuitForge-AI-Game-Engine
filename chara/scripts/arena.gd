@@ -109,6 +109,7 @@ var dash_t := 0.0
 var dash_dir := Vector2.RIGHT
 var dash_ghost_tick := 0.0
 var dash_ghosts: Array = []
+var pilot_moving := false
 var sfx: Node
 var undo_snapshot := {}
 var advisor_brief := {}
@@ -839,12 +840,14 @@ func _physics_process(dt: float) -> void:
 	)
 	if dash_t > 0.0:
 		dash_t = maxf(0.0, dash_t - dt)
+		pilot_moving = true
 		pilot = push_out_of_obstacles(pilot + dash_dir * float(char_data.move_speed) * 3.1 * dt, 18.0)
 		dash_ghost_tick -= dt
 		if dash_ghost_tick <= 0.0:
 			dash_ghost_tick = 0.028
 			dash_ghosts.append({"p": pilot, "angle": aim.angle(), "life": 0.22, "max_life": 0.22})
 	else:
+		pilot_moving = move.length_squared() > 0.01
 		pilot = push_out_of_obstacles(pilot + move.normalized() * float(char_data.move_speed) * dt, 18.0)
 	advance_weapon(dt)
 	var mouse := get_global_mouse_position()
@@ -1736,7 +1739,7 @@ func draw_intermission_left() -> void:
 	# 角色预览与当前属性 + 已激活回路共振
 	var pcard := Rect2(72, 196, 664, 108)
 	Display.rounded_box(self, pcard, Display.FIELD, Display.GRID, 8, 1.0)
-	Roster.draw_character(self, char_data, Vector2(126, 250), 0.0, plan.laser, elapsed, 1.15)
+	Roster.draw_character(self, char_data, Vector2(126, 254), 0.0, plan.laser, elapsed, 1.32, 0.0, false, Color.WHITE, false)
 	var rmod: Dictionary = resonance_mods()
 	label(Vector2(186, 222), "%s   ·   %s" % [char_data.name, diff_data.name], 16, char_data.accent)
 	label(Vector2(186, 245), "总伤倍率 ×%.2f   ·   换弹 ×%.2f   ·   累计击破 %d" % [damage_mult * float(rmod.dmg), float(char_data.reload_mult) * float(rmod.reload), kills], 12, Display.TEXT)
@@ -2024,17 +2027,18 @@ func _draw() -> void:
 	for s in sparks:
 		var a := clampf(float(s.life) / 0.34, 0.0, 1.0)
 		draw_line(s.p, s.p - s.v * 0.036, Color(Display.HOT, a), 2.2 * a + 0.8, true)
-	# 相位冲刺残影
+	# 相位冲刺残影（使用角色真实 2D 小人透明幻影）
 	for gh in dash_ghosts:
 		var ga := clampf(float(gh.life) / maxf(0.01, float(gh.max_life)), 0.0, 1.0)
-		draw_circle(gh.p, 16.0 * ga + 4.0, Color(char_data.accent, ga * 0.24))
-		draw_arc(gh.p, 19.0, 0, TAU, 18, Color(Display.CYAN, ga * 0.55), 1.6, true)
-	# 玩家角色与冲刺充能环、准星
+		Roster.draw_character(self, char_data, gh.p, float(gh.angle), plan.laser, elapsed, 0.96, 0.0, false, Color(char_data.accent, ga * 0.45), false)
+	# 玩家 2D 机师小人与冲刺充能条、准星
+	if invuln <= 0.0 or int(elapsed * 20.0) % 2 == 0:
+		Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown, pilot_moving)
 	if dash_cd > 0.0:
 		var prog := 1.0 - clampf(dash_cd / dash_cooldown_max(), 0.0, 1.0)
-		draw_arc(pilot, 31.0, -PI * 0.5, -PI * 0.5 + TAU * prog, 24, Color(Display.CYAN, 0.42), 1.8, true)
-	if invuln <= 0.0 or int(elapsed * 20.0) % 2 == 0:
-		Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown)
+		var bar_r := Rect2(pilot.x - 18.0, pilot.y + 30.0, 36.0, 3.5)
+		draw_rect(bar_r, Color("0A141E", 0.85))
+		draw_rect(Rect2(bar_r.position, Vector2(bar_r.size.x * prog, bar_r.size.y)), Display.CYAN)
 	draw_set_transform(Vector2.ZERO)
 	var mouse := get_global_mouse_position()
 	if phase == "combat" and not settings_open and FIELD.has_point(mouse):
