@@ -130,6 +130,25 @@ TOOLS: list[dict[str, Any]] = [
         "description": "List all validated presets saved inside the isolated CircuitForge/sandbox_presets/ directory.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "diff_modules",
+        "description": "Run an A/B head-to-head sandbox simulation comparing two module/entity specs under identical conditions and return structured delta metrics and winner verdict.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "adapter": {"type": "string", "description": "Adapter ID (default: 'overload-circuit')"},
+                "spec_a": {"type": "object", "description": "Baseline candidate A"},
+                "spec_b": {"type": "object", "description": "Challenger candidate B"},
+                "model": {"type": "integer", "enum": [0, 1]},
+                "laser": {"type": "boolean"},
+                "patrol": {"type": "boolean"},
+                "core": {"type": "integer", "enum": [0, 1, 2]},
+                "bonus_watts": {"type": "integer", "minimum": 0, "maximum": 12},
+            },
+            "required": ["spec_a", "spec_b"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 RESOURCES: list[dict[str, Any]] = [
@@ -279,6 +298,33 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 except (OSError, json.JSONDecodeError):
                     continue
             data = {"ok": True, "count": len(items), "presets": items}
+        elif name == "diff_modules":
+            adp = _select_adapter(arguments)
+            opts = dict(arguments)
+            opts["include_matrix"] = False
+            res_a = adp.simulate(arguments.get("spec_a"), opts)
+            res_b = adp.simulate(arguments.get("spec_b"), opts)
+            if not res_a.get("ok") or not res_b.get("ok"):
+                raise sandbox.SandboxError(f"A/B 对比模拟失败：A={res_a.get('error', 'ok')}, B={res_b.get('error', 'ok')}")
+            da = float(res_a.get("damage", 0.0))
+            db = float(res_b.get("damage", 0.0))
+            delta = round(db - da, 2)
+            pct = round((delta / da) * 100.0, 1) if da > 0.01 else 0.0
+            winner = "B" if delta > 0.05 else ("A" if delta < -0.05 else "TIE")
+            data = {
+                "ok": True,
+                "adapter": adp.adapter_id,
+                "winner": winner,
+                "damage_a": da,
+                "damage_b": db,
+                "damage_delta": delta,
+                "damage_pct_change": pct,
+                "peak_a": int(res_a.get("peak_entities", res_a.get("kills", 0))),
+                "peak_b": int(res_b.get("peak_entities", res_b.get("kills", 0))),
+                "sim_ms_a": float(res_a.get("budget", {}).get("sim_ms", 0.0)),
+                "sim_ms_b": float(res_b.get("budget", {}).get("sim_ms", 0.0)),
+                "verdict": f"{winner} 胜出（伤害变化 {delta:+.2f} / {pct:+.1f}%）" if winner != "TIE" else "两者输出持平",
+            }
         else:
             raise sandbox.SandboxError(f"未知工具：{name}")
 

@@ -140,6 +140,21 @@ class McpServerTest(unittest.TestCase):
         unknown_adapter = mcp_server.call_tool("get_engine_schema", {"adapter": "does-not-exist"})
         self.assertTrue(unknown_adapter["isError"])
 
+    def test_diff_modules_ab_benchmark(self):
+        spec_a = {"name": "棱镜", "watts": 4, "steps": [{"op": "split", "count": 3, "angle": 42, "ratio": 0.45}]}
+        spec_b = {"name": "折光追", "watts": 6, "steps": [{"op": "split", "count": 3, "angle": 48, "ratio": 0.45}, {"op": "seek"}]}
+        diff_oc = mcp_server.call_tool("diff_modules", {"adapter": "overload-circuit", "spec_a": spec_a, "spec_b": spec_b, "laser": True})
+        self.assertFalse(diff_oc["isError"])
+        sc = diff_oc["structuredContent"]
+        self.assertIn(sc["winner"], ("A", "B", "TIE"))
+        self.assertGreater(sc["damage_b"], 0)
+
+        td_a = {"name": "基础塔", "cost": 80, "damage": 20, "fire_rate": 1.2, "range": 180, "effects": []}
+        td_b = {"name": "霜链塔", "cost": 120, "damage": 28, "fire_rate": 2.2, "range": 220, "effects": [{"op": "slow", "factor": 0.55, "duration": 2.0}, {"op": "chain", "jumps": 4, "decay": 0.78}]}
+        diff_td = mcp_server.call_tool("diff_modules", {"adapter": "tower-defense-demo", "spec_a": td_a, "spec_b": td_b})
+        self.assertFalse(diff_td["isError"])
+        self.assertEqual(diff_td["structuredContent"]["winner"], "B")
+
 
 if __name__ == "__main__":
     unittest.main()

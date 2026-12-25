@@ -22,9 +22,11 @@ const Beam = preload("res://scripts/beam.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 const Roster = preload("res://scripts/roster.gd")
 const Sfx = preload("res://scripts/sfx.gd")
+const ForgeModal = preload("res://scripts/forge_modal.gd")
 var beam := Beam.new()
 var budget := SandboxBudget.new()
 var sfx: Node
+var nl_modal: CanvasLayer
 var show_telemetry := false
 var undo_snapshot := {}
 var dash_cd := 0.0
@@ -95,17 +97,29 @@ func _ready() -> void:
 	if not simulation:
 		sfx = Sfx.new()
 		add_child(sfx)
+		nl_modal = ForgeModal.new(self)
+		add_child(nl_modal)
 	plan = board.compile_plan()
+
+func forge_button_rect() -> Rect2:
+	return Rect2(654, 78, 124, 30)
 
 func play_sfx(kind: String, pitch := 1.0, gap_ms := 40) -> void:
 	if not simulation and is_instance_valid(sfx):
 		sfx.play(kind, pitch, gap_ms)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(nl_modal) and nl_modal.is_open:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			nl_modal.close_modal()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_1: switch_weapon(0)
 			KEY_2: switch_weapon(1)
+			KEY_N:
+				if is_instance_valid(nl_modal):
+					nl_modal.open_modal()
 			KEY_TAB: modify("pause")
 			KEY_ESCAPE: modify("back" if inside else "play")
 			KEY_X, KEY_U:
@@ -148,6 +162,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			blocked_click = not FIELD.has_point(get_global_mouse_position())
 		if event.pressed and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
+			if event.button_index == MOUSE_BUTTON_LEFT and is_instance_valid(nl_modal) and forge_button_rect().has_point(get_global_mouse_position()):
+				nl_modal.open_modal()
+				return
 			var action: String = $CircuitPanel.action_at(get_global_mouse_position())
 			if action == "":
 				return
@@ -964,6 +981,10 @@ func _draw() -> void:
 	var dmg_txt := ("%.1f/s" % plan.dps) if plan.laser else "%d 基伤" % plan.damage
 	Display.pill(self,Rect2(378,78,266,30),Color("0E1824"),Display.GRID)
 	label(Vector2(392,98),mode+"   ·   "+dmg_txt,14,Display.TEXT)
+	var fb := forge_button_rect()
+	var fhov := fb.has_point(mouse)
+	Display.rounded_box(self,fb,Color(Display.IRIS,0.24 if fhov else 0.12),Display.IRIS,7,1.3)
+	draw_string(font,fb.position+Vector2(0,20),"✨ 试制工坊 N",HORIZONTAL_ALIGNMENT_CENTER,fb.size.x,13,Display.TEXT if fhov else Display.IRIS)
 
 	# 底部键帽操作指引
 	draw_line(Vector2(32,626),Vector2(780,626),Display.GRID,1.0)
