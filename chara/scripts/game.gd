@@ -48,6 +48,9 @@ func quit_dialog_btn(i: int) -> Rect2:
 func profile_badge_btn() -> Rect2:
 	return Rect2(1038, 38, 192, 38)
 
+func tutorial_badge_btn() -> Rect2:
+	return Rect2(884, 38, 142, 38)
+
 func profile_close_btn() -> Rect2:
 	return Rect2(546, 566, 188, 40)
 
@@ -79,6 +82,28 @@ func launch_campaign() -> void:
 	arena.return_to_title.connect(show_title)
 	active_mode = arena
 	mode_name = "campaign"
+
+func launch_tutorial() -> void:
+	clear_active()
+	var arena := Node2D.new()
+	arena.set_script(ArenaScript)
+	add_child(arena)
+	arena.setup_tutorial()
+	arena.tutorial_completed.connect(func():
+		profile_data = Profile.load_profile()
+		show_setup()
+	)
+	arena.return_to_setup.connect(show_setup)
+	arena.return_to_title.connect(show_title)
+	active_mode = arena
+	mode_name = "tutorial"
+
+func enter_play_flow() -> void:
+	profile_data = Profile.load_profile()
+	if not bool(profile_data.get("tutorial_done", false)):
+		launch_tutorial()
+	else:
+		show_setup()
 
 func launch_lab() -> void:
 	clear_active()
@@ -161,7 +186,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode in [KEY_ENTER, KEY_SPACE]:
-				show_setup()
+				enter_play_flow()
 			elif event.keycode == KEY_ESCAPE:
 				quit_prompt = true
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -169,8 +194,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			if profile_badge_btn().has_point(mp):
 				profile_data = Profile.load_profile()
 				profile_open = true
+			elif tutorial_badge_btn().has_point(mp):
+				launch_tutorial()
 			elif title_btn(0).has_point(mp):
-				show_setup()
+				enter_play_flow()
 			elif title_btn(1).has_point(mp):
 				launch_lab()
 			elif title_btn(2).has_point(mp):
@@ -291,8 +318,9 @@ func draw_title_screen() -> void:
 	txt(Vector2(94, 348), "自由编排飞行芯片与枪械电路，对抗多阶段主脑弹幕", 14, Color("7489A0"))
 
 	# 极简启动菜单按钮
+	var need_tut := not bool(profile_data.get("tutorial_done", false))
 	var labels := [
-		["开始行动", "选择角色与难度 · 5 回合挑战", true],
+		["开始行动", "首次行动先完成实战新兵引导关" if need_tut else "选择角色与难度 · 5 回合挑战", true],
 		["自由训练靶场", "无限制试枪与回路调试", false],
 		["退出游戏", "关闭程序", false]
 	]
@@ -311,7 +339,11 @@ func draw_title_screen() -> void:
 		txt(Vector2(r.position.x + 22, r.position.y + 43), labels[i][1], 12, accent if hov else Display.DIM)
 
 	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 调出退出确认   ·   开发者可从 Forge.cmd 启动 Circuit Forge 工作台", 13, Color("667B91"))
-	# 右上角战绩与成就快捷胶囊
+	# 右上角战绩与成就 + 新手引导关快捷胶囊
+	var tb := tutorial_badge_btn()
+	var thov := tb.has_point(mp)
+	Display.rounded_box(self, tb, Color(Display.CYAN, 0.22 if thov else 0.10), Color(Display.CYAN, 0.80 if thov else 0.45), 9, 1.3)
+	txt(Vector2(tb.position.x, tb.position.y + 25), "🎓 新手引导关", 13, Display.CYAN, tb.size.x)
 	var pb := profile_badge_btn()
 	var phov := pb.has_point(mp)
 	var achs_n: int = profile_data.get("achievements", []).size()

@@ -26,12 +26,14 @@
 | `chara/scripts/panel.gd` | 弹道板与整枪改装 UI、命中检测、无靶出膛预览、同款上限与过载合束指示 |
 | `chara/scripts/sandbox_budget.gd` | 性能预算三档（节能/标准/高配）、实时帧耗时监控与动态熔断降级 HUD |
 | `chara/scripts/advisor.gd` | 游戏内波次感知 AI 战术参谋（敌群/Boss 弱点研判、方案推荐与事务快照） |
-| `chara/scripts/sfx.gd` | 零依赖程序化 PCM 科幻音效（13 组）+ 无缝循环合成 BGM（`combat`/`boss`）+ headless 安全 |
-| `chara/scripts/profile.gd` | 局外持久战绩档案（`user://overload_profile.json`）与 8 项战术成就系统 |
+| `chara/scripts/sfx.gd` | 零依赖元气骑士/杀戮尖塔风 PCM 音效（19 组）+ 3 套循环合成 BGM（`combat`/`boss`/`shop`） |
+| `chara/scripts/shop_room.gd` | 元气骑士风实体黑市商店安全屋（2D 商人露娜、地上 5 商品、刷新座、场内改装台与传送门） |
+| `chara/scripts/tutorial_stage.gd` | 强制性 4 阶段实战新兵引导关（核心擦弹 → 射击技能 → 现场改装台 → 晶簇毕业演练） |
+| `chara/scripts/profile.gd` | 局外持久战绩档案（`user://overload_profile.json`）、新手引导解锁态与 9 项战术成就 |
 | `chara/scripts/nl_forge.gd` + `forge_modal.gd` | 游戏内纯 GDScript 离线自然语言试制工坊 + 跨局持久化自制芯片库（靶场/战役 `N` 通用） |
 | `chara/scripts/roster.gd` | 3 位 2D 女性 Q 版机师与 6 款 2D 机甲敌机/中 Boss/主脑精灵加载、5 难度、3 主题与 6 蓝图 |
 | `chara/scripts/arena.gd` | 5 回合 + 无尽过载（Wave 6+）、第 3 回合指挥官扫射激光、可破坏晶簇/电容柱、主动技与 AI 复盘 |
-| `chara/tests/smoke.gd` | 游戏本体、关卡、指挥官/晶簇、BGM/连破、芯片库、事务沙盒与 AI 参谋无头回归测试（298 项） |
+| `chara/tests/smoke.gd` | 游戏本体、关卡、擦弹/核心、黑市商店、强制引导关与事务沙盒无头回归测试（325 项） |
 | `CircuitForge/forge.py` | 本机 WebSocket 服务、本地规则解析、多轮澄清逻辑、可选 Anthropic API 请求 |
 | `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（10 Tools + 3 Resources） |
 | `CircuitForge/adapter.py` | 可插拔 `EngineAdapter` 抽象层（`overload-circuit` + 第二验证项目 `tower-defense-demo`） |

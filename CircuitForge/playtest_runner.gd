@@ -216,6 +216,15 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 				break
 			arena.claim_reward(_choose_reward(arena))
 			continue
+		if arena.phase == "shop":
+			# Buy affordable high-priority upgrades in the Soul Knight-style Shop Room
+			for si in arena.shop_stock.size():
+				var it: Dictionary = arena.shop_stock[si]
+				if not bool(it.sold) and int(arena.credits) >= int(it.price):
+					if String(it.kind) != "medkit" or float(arena.player_hp) < float(arena.player_max_hp) * 0.85:
+						arena.buy_shop_item(si)
+			arena.enter_intermission()
+			continue
 		if arena.phase == "intermission":
 			# Use real ECHO AI Tactical Advisor to optimize weapon loadout between waves
 			arena.refresh_advisor()

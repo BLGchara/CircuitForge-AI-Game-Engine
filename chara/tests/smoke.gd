@@ -877,7 +877,7 @@ func test_campaign() -> void:
 	var ray_stop: Vector2 = dash_arena.raycast_arena(Vector2(700, 360), Vector2.LEFT, 900.0)
 	check(absf(ray_stop.x - 560.0) < 2.0, "重装棱镜指挥官扫射激光精准受掩体阻挡（可躲柱子规避）")
 	# 第 15 波迭代验证：程序化循环合成 BGM + 击破连破加速系统
-	check(Sfx.bgm_names().size() == 2 and "combat" in Sfx.bgm_names() and "boss" in Sfx.bgm_names(), "程序化音频引擎生成 combat 与 boss 两套无缝循环合成 BGM")
+	check(Sfx.bgm_names().size() >= 2 and "combat" in Sfx.bgm_names() and "boss" in Sfx.bgm_names(), "程序化音频引擎生成 combat 与 boss 无缝循环合成 BGM")
 	dash_arena.combo_count = 0
 	dash_arena.enemies.clear()
 	for _ci in 4:
@@ -887,6 +887,74 @@ func test_campaign() -> void:
 	for ci in range(3, -1, -1):
 		dash_arena.damage_enemy(ci, 20.0, Vector2(560, 360))
 	check(dash_arena.combo_count == 4 and dash_arena.best_combo >= 4 and dash_arena.combo_timer > 3.5, "连续击破 4 台敌机累计连破并激活加速增幅状态")
+	# 第 17 波迭代验证：新音效(元气骑士/杀戮尖塔风)+BGM、胸口判定核心+红色擦弹区+极限擦弹奖励、浮动金币掉落、元气骑士风实体商店、强制新手引导关
+	check(Sfx.sample_names().size() >= 19 and Sfx.sample_bytes("graze") > 500 and Sfx.sample_bytes("coin") > 500 and Sfx.sample_bytes("buy") > 800 and Sfx.sample_bytes("shield_block") > 500, "新增元气骑士/杀戮尖塔风全套打击、护盾、擦弹、金币与购物音效")
+	check("shop" in Sfx.bgm_names() and Sfx.bgm_names().size() >= 3, "合成 BGM 扩展为 combat / boss / shop 三套循环曲目")
+	var merch_tex: Texture2D = Roster.get_merchant_sprite()
+	check(merch_tex != null and merch_tex.get_width() == 256, "2D 二次元黑市商人透明 PNG 加载正常 (256x256)")
+	# 胸口核心判定与极限擦弹奖励测试
+	dash_arena.start_wave(1)
+	dash_arena.enemies.clear()
+	dash_arena.enemy_shots.clear()
+	dash_arena.invuln = 0.0
+	dash_arena.ammo = 2
+	dash_arena.skill_cd = 5.0
+	dash_arena.credits = 10
+	dash_arena.graze_count = 0
+	var hp_g0: float = dash_arena.player_hp
+	var cpos_t: Vector2 = dash_arena.player_core_pos()
+	# 距胸口核心 24px（在 30px 擦弹环内但未触及 7.5px 核心）-> 触发擦弹不扣血，且回弹 + 减CD + 赚金币！
+	dash_arena.spawn_enemy_bullet(cpos_t + Vector2(24.0, 0.0), Vector2(0.0, 10.0), 15.0, Color.RED, 5.0)
+	dash_arena.advance_enemy_shots(0.016)
+	check(is_equal_approx(dash_arena.player_hp, hp_g0) and dash_arena.graze_count == 1 and dash_arena.ammo >= 4 and dash_arena.skill_cd < 4.6 and dash_arena.credits >= 12, "极限擦弹不扣血并立即奖励弹药、冷却缩减与信用点")
+	# 直接命中胸口核心（距核心 3px）-> 正常扣血
+	dash_arena.spawn_enemy_bullet(cpos_t + Vector2(3.0, 0.0), Vector2.ZERO, 15.0, Color.RED, 5.0)
+	dash_arena.advance_enemy_shots(0.016)
+	check(dash_arena.player_hp < hp_g0, "仅敌弹命中胸口核心判定点时才会扣血")
+	# 敌机浮动金币掉落验证（多次统计在区间内且非固定单一值）
+	var coin_vals := {}
+	for _ck in 12:
+		dash_arena.pickups.clear()
+		dash_arena.spawn_coin_drop(dash_arena.make_enemy("bastion", Vector2(500, 360)))
+		var sum_g := 0
+		for pk in dash_arena.pickups:
+			if String(pk.type) == "coin":
+				sum_g += int(pk.amount)
+		check(sum_g >= 11 and sum_g <= 20, "重盾堡垒掉落金币严格落在 11–20 G 浮动区间")
+		coin_vals[sum_g] = true
+	check(coin_vals.size() >= 2, "击杀敌机掉落金币为浮动随机值而非固定值")
+	# 元气骑士风实体黑市商店（每 2 回合进入、地上 5 件商品购买、刷新货架、改装台往返）
+	dash_arena.wave = 2
+	dash_arena.credits = 150
+	dash_arena.enter_shop()
+	check(dash_arena.phase == "shop" and dash_arena.shop_stock.size() == 5, "第 2 回合后正确进入实体黑市商店并铺陈 5 件地面商品")
+	var p_cost0: int = int(dash_arena.shop_stock[0].price)
+	check(dash_arena.buy_shop_item(0) and bool(dash_arena.shop_stock[0].sold) and dash_arena.credits == 150 - p_cost0, "实体商店可成功扣费购买地面商品并标记售罄")
+	var c_before_ref: int = dash_arena.credits
+	check(dash_arena.refresh_shop_stock() and dash_arena.credits == c_before_ref - 15 and not bool(dash_arena.shop_stock[0].sold), "商店支持花费信用点刷新货架")
+	dash_arena.return_to_shop = true
+	dash_arena.enter_intermission()
+	dash_arena.modify("play")
+	check(dash_arena.phase == "shop", "商店内打开左侧武器改装台后可无损返回商店继续购物")
+	# 强制新兵实战引导关测试（未通关引导前自动进引导，4 阶段通关后解锁）
+	dash_arena.skip_profile_save = true
+	dash_arena.setup_tutorial()
+	check(dash_arena.tutorial_mode and dash_arena.tutorial.stage == 0, "强制新兵引导关正确初始化第 1/4 阶段")
+	dash_arena.tutorial.moved_dist = 120.0
+	dash_arena.graze_count = 1
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	check(dash_arena.tutorial.stage == 1 and dash_arena.enemies.size() == 2, "完成走位与擦弹自动推进至引导 2/4")
+	dash_arena.enemies.clear()
+	dash_arena.skills_used = 1
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	check(dash_arena.tutorial.stage == 2, "清空靶机与释放主动技自动推进至引导 3/4（改装台）")
+	dash_arena.tutorial.modified_weapon = true
+	dash_arena.tutorial.bench_open = false
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	check(dash_arena.tutorial.stage == 3 and dash_arena.props.size() == 1, "完成武器改装推进至引导 4/4（晶簇毕业演练）")
+	dash_arena.enemies.clear()
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	check(dash_arena.tutorial.stage == 4, "清空毕业演练敌机完成全部新兵引导考核")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

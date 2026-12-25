@@ -13,7 +13,8 @@ const ACHIEVEMENTS := [
 	{"id": "triple_res", "name": "多重共鸣学者", "desc": "通关或结算时同时激活 3 项回路共振"},
 	{"id": "skill_ace", "name": "技战术王牌", "desc": "单局释放角色专属主动技 5 次以上"},
 	{"id": "dash_dancer", "name": "相位舞者", "desc": "单局施展相位冲刺 12 次以上"},
-	{"id": "blueprint_smith", "name": "试制工匠", "desc": "在游戏内自然语言工坊打造并试装试制芯片"}
+	{"id": "blueprint_smith", "name": "试制工匠", "desc": "在游戏内自然语言工坊打造并试装试制芯片"},
+	{"id": "graze_master", "name": "弹幕舞者", "desc": "单局极限擦弹 10 次以上或在黑市购物消费"}
 ]
 
 static func empty_data() -> Dictionary:
@@ -25,6 +26,7 @@ static func empty_data() -> Dictionary:
 		"total_kills": 0,
 		"best_grade": "",
 		"forged_count": 0,
+		"tutorial_done": false,
 		"achievements": []
 	}
 
@@ -48,6 +50,12 @@ static func save_profile(data: Dictionary, path := DEFAULT_PATH) -> bool:
 	f.store_string(JSON.stringify(data, "  "))
 	f.close()
 	return true
+
+static func mark_tutorial_done(path := DEFAULT_PATH) -> Dictionary:
+	var data := load_profile(path)
+	data.tutorial_done = true
+	save_profile(data, path)
+	return data
 
 static func unlock_achievement(aid: String, path := DEFAULT_PATH) -> bool:
 	var data := load_profile(path)
@@ -85,7 +93,8 @@ static func record_run(summary: Dictionary, path := DEFAULT_PATH) -> Dictionary:
 		"condense_master": int(summary.get("condensed", 0)) >= 5,
 		"triple_res": int(summary.get("resonances", 0)) >= 3,
 		"skill_ace": int(summary.get("skills_used", 0)) >= 5,
-		"dash_dancer": int(summary.get("dashes_used", 0)) >= 12
+		"dash_dancer": int(summary.get("dashes_used", 0)) >= 12,
+		"graze_master": int(summary.get("grazes", 0)) >= 10 or int(summary.get("shop_buys", 0)) >= 2
 	}
 	for item in ACHIEVEMENTS:
 		var aid: String = String(item.id)

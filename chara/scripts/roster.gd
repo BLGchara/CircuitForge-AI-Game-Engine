@@ -367,6 +367,52 @@ static func get_sprite(char_data: Dictionary) -> Texture2D:
 static func get_enemy_sprite(kind: String) -> Texture2D:
 	return _load_tex(String(ENEMY_SPRITES.get(kind, "")))
 
+static func get_merchant_sprite() -> Texture2D:
+	return _load_tex("res://assets/chars/merchant.png")
+
+static func draw_merchant(c: CanvasItem, p: Vector2, elapsed: float, scale := 1.0) -> void:
+	var bob := sin(elapsed * 3.4) * 2.2 * scale
+	var dp := p + Vector2(0.0, bob)
+	c.draw_circle(dp, 30.0 * scale, Color("FFC262", 0.14))
+	c.draw_set_transform(p + Vector2(0.0, 26.0 * scale), 0.0, Vector2(1.0, 0.4))
+	c.draw_circle(Vector2.ZERO, 22.0 * scale, Color("04070E", 0.56))
+	c.draw_set_transform(Vector2.ZERO)
+	var tex := get_merchant_sprite()
+	if tex != null:
+		var sz := 78.0 * scale
+		c.draw_set_transform(dp, sin(elapsed * 1.9) * 0.03, Vector2.ONE)
+		c.draw_texture_rect(tex, Rect2(Vector2(-sz * 0.5, -sz * 0.55), Vector2(sz, sz)), false)
+		c.draw_set_transform(Vector2.ZERO)
+		return
+	# 精致 2D 二次元 Q 版黑市商人小姐姐兜底绘制（焦糖双丸子头 + 琥珀护目镜 + 藏青金边斗篷 + 发光芯片）
+	c.draw_set_transform(dp, sin(elapsed * 1.8) * 0.025, Vector2(scale, scale))
+	# 斗篷与围裙
+	var cloak := PackedVector2Array([Vector2(-18, 24), Vector2(-13, -1), Vector2(13, -1), Vector2(18, 24)])
+	c.draw_colored_polygon(cloak, Color("1A243C"))
+	c.draw_polyline(PackedVector2Array([Vector2(-18, 24), Vector2(-13, -1), Vector2(13, -1), Vector2(18, 24), Vector2(-18, 24)]), Color("FFC262"), 2.0, true)
+	c.draw_rect(Rect2(-7, 4, 14, 15), Color("283558"))
+	c.draw_circle(Vector2(0, 11), 4.5, Color("FFC262"))
+	# 焦糖发色双丸子头
+	c.draw_circle(Vector2(-14, -18), 7.5, Color("D99B58"))
+	c.draw_circle(Vector2(14, -18), 7.5, Color("D99B58"))
+	c.draw_circle(Vector2(0, -11), 14.5, Color("E3A864"))
+	# 脸庞与笑容
+	c.draw_circle(Vector2(0, -9), 11.0, Color("FFE8D8"))
+	c.draw_circle(Vector2(-4, -9), 2.1, Color("3A2444"))
+	c.draw_circle(Vector2(4, -9), 2.1, Color("3A2444"))
+	c.draw_circle(Vector2(-4.5, -9.7), 0.8, Color.WHITE)
+	c.draw_circle(Vector2(3.5, -9.7), 0.8, Color.WHITE)
+	c.draw_arc(Vector2(0, -5), 3.0, 0.2, PI - 0.2, 8, Color("C96A6B"), 1.3, true)
+	# 额头琥珀护目镜
+	c.draw_rect(Rect2(-12, -20, 24, 6), Color("2B3448"))
+	c.draw_rect(Rect2(-9, -19, 7, 4), Color("FFB84D"))
+	c.draw_rect(Rect2(2, -19, 7, 4), Color("FFB84D"))
+	# 右手托举发光青色芯片
+	var chip_p := Vector2(18, 5 + sin(elapsed * 5.0) * 1.6)
+	c.draw_circle(chip_p, 7.0, Color("5DEAFF", 0.28))
+	c.draw_rect(Rect2(chip_p - Vector2(4, 4), Vector2(8, 8)), Color("5DEAFF"))
+	c.draw_set_transform(Vector2.ZERO)
+
 # 绘制 2D 二次元女性 Q 版机师小人（直立视角：左右水平翻转朝向 + 呼吸/奔跑微弹跳 + 后坐力 + 脚底投影，永不倒立旋转）
 static func draw_character(c: CanvasItem, char_data: Dictionary, p: Vector2, angle: float, laser: bool, elapsed: float, scale := 1.0, cooldown := 0.0, moving := false, tint := Color.WHITE, show_aim_chevron := true) -> void:
 	var accent: Color = char_data.accent

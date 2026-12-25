@@ -2,6 +2,7 @@ extends Node2D
 
 signal return_to_setup
 signal return_to_title
+signal tutorial_completed
 
 const Circuit = preload("res://scripts/circuit.gd")
 const Beam = preload("res://scripts/beam.gd")
@@ -14,9 +15,13 @@ const Advisor = preload("res://scripts/advisor.gd")
 const Profile = preload("res://scripts/profile.gd")
 const Sfx = preload("res://scripts/sfx.gd")
 const ForgeModal = preload("res://scripts/forge_modal.gd")
+const ShopRoom = preload("res://scripts/shop_room.gd")
+const TutorialStage = preload("res://scripts/tutorial_stage.gd")
 const PanelScript = preload("res://scripts/panel.gd")
 
 const FIELD := Rect2(26, 66, 1228, 628)
+const CORE_HIT_RADIUS := 7.5
+const GRAZE_RADIUS := 30.0
 const CAP := 84
 const MAX_SPLIT_DEPTH := 2
 const MAX_SPARKS := 64
@@ -65,8 +70,21 @@ var fusions := 0
 var status := ""
 
 # 关卡与战斗状态
-var phase := "combat" # combat / reward / intermission / victory / defeat
+var phase := "combat" # combat / reward / shop / intermission / victory / defeat
 var wave := 1
+var credits := 15
+var graze_count := 0
+var graze_cd := 0.0
+var graze_flash := 0.0
+var sweep_graze_cd := 0.0
+var shop_stock: Array = []
+var shop_refresh_cost := 15
+var shop_speech := ""
+var shop_buys := 0
+var return_to_shop := false
+var tutorial_mode := false
+var return_to_tutorial := false
+var tutorial := TutorialStage.new()
 var player_hp := 120.0
 var player_max_hp := 120.0
 var invuln := 0.0
@@ -186,6 +204,18 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	cooldown = 0.0
 	wave = 1
 	kills = 0
+	credits = 15
+	graze_count = 0
+	graze_cd = 0.0
+	graze_flash = 0.0
+	sweep_graze_cd = 0.0
+	shop_stock.clear()
+	shop_refresh_cost = 15
+	shop_speech = ""
+	shop_buys = 0
+	return_to_shop = false
+	tutorial_mode = false
+	return_to_tutorial = false
 	combo_count = 0
 	combo_timer = 0.0
 	best_combo = 0
@@ -236,6 +266,163 @@ func _ready() -> void:
 	)
 	if board == null:
 		setup_run(0, 1)
+
+func setup_tutorial() -> void:
+	setup_run(0, 1, 202607)
+	tutorial_mode = true
+	guide_enabled = false
+	credits = 20
+	tutorial.reset(self)
+	if is_instance_valid(sfx):
+		sfx.set_bgm("combat")
+
+func complete_tutorial() -> void:
+	if not skip_profile_save and DisplayServer.get_name() != "headless":
+		Profile.mark_tutorial_done()
+	tutorial_mode = false
+	if is_instance_valid(sfx):
+		sfx.set_bgm("")
+	tutorial_completed.emit()
+
+func player_core_pos() -> Vector2:
+	return pilot + Vector2(0.0, -2.0)
+
+func trigger_graze(bullet_pos: Vector2) -> void:
+	graze_count += 1
+	graze_flash = 0.28
+	var bonus_g: int = rng.randi_range(2, 4)
+	credits += bonus_g
+	var popup_txt := "⚡ 擦弹 +%dG" % bonus_g
+	if graze_cd <= 0.0:
+		graze_cd = 0.09
+		skill_cd = maxf(0.0, skill_cd - 0.55)
+		dash_cd = maxf(0.0, dash_cd - 0.25)
+		if reload_left > 0.0:
+			reload_left = maxf(0.0, reload_left - 0.38)
+			if reload_left <= 0.001:
+				reload_left = 0.0
+				ammo = plan.capacity
+				fuel_used = 0.0
+			popup_txt = "⚡ 擦弹 速装 +%dG" % bonus_g
+		elif ammo < plan.capacity:
+			var refund: int = 3 if (plan.capacity >= 12 or graze_count % 3 == 0) else 2
+			var gained: int = mini(refund, plan.capacity - ammo)
+			ammo += gained
+			if plan.laser:
+				fuel_used = maxf(0.0, fuel_used - Circuit.SECONDS_PER_ROUND * 0.45)
+			popup_txt = "⚡ 擦弹 +%d弹 +%dG" % [gained, bonus_g]
+		else:
+			popup_txt = "⚡ 擦弹 -CD +%dG" % bonus_g
+	var mid_p := player_core_pos().lerp(bullet_pos, 0.45)
+	spawn_popup(mid_p, popup_txt, Display.GOLD, 12)
+	if ripples.size() < budget.effective_max_ripples():
+		ripples.append({"p": player_core_pos(), "life": 0.22, "max_life": 0.22, "radius": GRAZE_RADIUS + 8.0, "color": Display.GOLD})
+	var sp_n: int = mini(5, maxi(0, budget.effective_max_sparks() - sparks.size()))
+	for _k in sp_n:
+		sparks.append({"p": mid_p, "v": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(60, 175), "life": rng.randf_range(0.10, 0.22)})
+	play_sfx("graze", rng.randf_range(0.95, 1.15), 55)
+
+func enter_shop() -> void:
+	phase = "shop"
+	inside = false
+	editing = false
+	return_to_shop = false
+	if is_instance_valid(panel_node):
+		panel_node.visible = false
+	stop_beam()
+	obstacles.clear()
+	enemies.clear()
+	enemy_shots.clear()
+	props.clear()
+	shots.clear()
+	pickups.clear()
+	popups.clear()
+	banner_timer = 0.0
+	sector_event = {}
+	pilot = Vector2(342, 420)
+	aim = Vector2.RIGHT
+	shop_refresh_cost = 15
+	shop_stock = ShopRoom.generate_stock(board, rng, wave)
+	shop_speech = "欢迎光临黑市！走近地上商品按 F 或点击购买，左侧可随时改装武器~"
+	if is_instance_valid(sfx):
+		sfx.set_bgm("shop")
+
+func buy_shop_item(index: int) -> bool:
+	if phase != "shop" or index < 0 or index >= shop_stock.size():
+		return false
+	var it: Dictionary = shop_stock[index]
+	if bool(it.sold):
+		return false
+	var price: int = int(it.price)
+	if credits < price:
+		shop_speech = "信用点还差 %d G 呢，下次实战多触发极限擦弹能赚外快哦~" % (price - credits)
+		play_sfx("deny", 1.0, 90)
+		spawn_popup(Vector2(it.pos), "信用点不足!", Display.RED, 12)
+		return false
+	credits -= price
+	it.sold = true
+	shop_buys += 1
+	var k: String = String(it.kind)
+	match k:
+		"flight_part", "gun_part":
+			var p_name: String = String(it.part)
+			board.owned[p_name] = int(board.owned.get(p_name, 0)) + 1
+		"medkit":
+			player_max_hp += float(it.max_hp)
+			player_hp = minf(player_max_hp, player_hp + float(it.heal))
+		"watts":
+			bonus_watts += int(it.watts)
+			board.bonus_watts = bonus_watts
+			for m in stored:
+				stored[m].board.bonus_watts = bonus_watts
+		"dmg":
+			damage_mult += float(it.dmg_add)
+		"rate":
+			fire_rate_bonus *= float(it.rate_mult)
+		"cd":
+			dash_cd_mult *= float(it.cd_mult)
+		"blueprint":
+			blueprints.append(it.spec.duplicate(true))
+	play_sfx("buy", 1.0, 70)
+	shop_speech = "成交！已购入「%s」，快去左侧改装台试试威力吧~" % String(it.name)
+	spawn_popup(Vector2(it.pos), "购入 %s!" % String(it.name), Display.GOLD, 13)
+	if ripples.size() < budget.effective_max_ripples():
+		ripples.append({"p": Vector2(it.pos), "life": 0.32, "max_life": 0.32, "radius": 52.0, "color": Display.GOLD})
+	return true
+
+func refresh_shop_stock() -> bool:
+	if phase != "shop":
+		return false
+	if credits < shop_refresh_cost:
+		shop_speech = "刷新货架需要 %d G，手头有点紧呀~" % shop_refresh_cost
+		play_sfx("deny", 1.0, 90)
+		return false
+	credits -= shop_refresh_cost
+	shop_refresh_cost += 5
+	shop_stock = ShopRoom.generate_stock(board, rng, wave)
+	shop_speech = "刚从星港调来一批新货，快看看有没有合眼缘的！"
+	play_sfx("buy", 1.16, 70)
+	spawn_popup(ShopRoom.REFRESH_POS, "货架已刷新!", Display.CYAN, 13)
+	return true
+
+func interact_shop() -> void:
+	var target: Dictionary = ShopRoom.nearest_interactable(pilot, shop_stock, shop_refresh_cost)
+	if target.is_empty():
+		return
+	match String(target.kind):
+		"workbench":
+			return_to_shop = true
+			enter_intermission()
+		"portal":
+			if board.can_fire():
+				start_wave(wave + 1)
+			else:
+				shop_speech = "你的武器当前电力过载了，先去左侧改装台调一下再出发吧！"
+				play_sfx("deny", 1.0, 90)
+		"item":
+			buy_shop_item(int(target.index))
+		"refresh":
+			refresh_shop_stock()
 
 func is_boss_wave(w: int) -> bool:
 	return w >= MAX_WAVES and (w % MAX_WAVES == 0)
@@ -566,6 +753,8 @@ func apply_advisor_plan() -> void:
 		undo_snapshot = tx.before
 		plan = board.compile_plan()
 		ammo = mini(ammo, plan.capacity)
+		if tutorial_mode:
+			tutorial.modified_weapon = true
 		refresh_advisor()
 		tip = "已应用 AI 战术参谋方案（功耗 %d / %d W，可随时一键撤销）。" % [board.power(), board.limit()]
 	else:
@@ -617,9 +806,30 @@ func modify(action: String) -> void:
 			"back", "tab:outer": inside = false
 			"play", "pause":
 				if board.can_fire():
+					if return_to_shop:
+						return_to_shop = false
+						phase = "shop"
+						inside = false
+						editing = false
+						if is_instance_valid(panel_node):
+							panel_node.visible = false
+						if is_instance_valid(sfx):
+							sfx.set_bgm("shop")
+						return
+					if return_to_tutorial:
+						return_to_tutorial = false
+						tutorial.bench_open = false
+						phase = "combat"
+						inside = false
+						editing = false
+						if is_instance_valid(panel_node):
+							panel_node.visible = false
+						if is_instance_valid(sfx):
+							sfx.set_bgm("combat")
+						return
 					start_wave(wave + 1)
 					return
-				tip = "当前电力过载，无法进入下一回合！"
+				tip = "当前电力过载，无法继续出发！"
 			"roll":
 				undo_snapshot = board.snapshot()
 				board.random_build(inside)
@@ -642,6 +852,8 @@ func modify(action: String) -> void:
 			"remove": board.equip(inside, slot, "")
 	plan = board.compile_plan()
 	ammo = mini(ammo, plan.capacity)
+	if tutorial_mode and (action.begins_with("part:") or action in ["predict", "roll", "upgrade", "core"]):
+		tutorial.modified_weapon = true
 	refresh_advisor()
 	if board.reason != "":
 		tip = board.reason
@@ -701,7 +913,8 @@ func build_debrief(won: bool) -> void:
 			"avg_dps": float(debrief_report.get("avg_dps", 0.0)), "kills": kills,
 			"grade": String(debrief_report.get("grade", "B")),
 			"condensed": total_condensed, "resonances": plan.get("resonances", []).size(),
-			"skills_used": skills_used, "dashes_used": dashes_used
+			"skills_used": skills_used, "dashes_used": dashes_used,
+			"grazes": graze_count, "shop_buys": shop_buys
 		})
 		newly_unlocked_achs = rec.newly_unlocked
 
@@ -857,9 +1070,12 @@ func claim_reward(index: int) -> void:
 		"capacitor":
 			fire_rate_bonus *= float(choice.rate_mult)
 			damage_mult += float(choice.dmg_add)
-	# 回合结束额外护甲恢复
+	# 回合结束额外护甲恢复；每 2 回合（Wave 2/4/6...）自动进入元气骑士风实体黑市商店！
 	player_hp = minf(player_max_hp, player_hp + float(diff_data.wave_heal))
-	enter_intermission()
+	if wave % 2 == 0:
+		enter_shop()
+	else:
+		enter_intermission()
 
 func enter_intermission() -> void:
 	phase = "intermission"
@@ -952,7 +1168,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			match event.keycode:
 				KEY_1: switch_weapon(0)
 				KEY_2: switch_weapon(1)
-				KEY_R, KEY_F: start_reload()
+				KEY_R: start_reload()
+				KEY_F:
+					if tutorial_mode and tutorial.stage == 2 and TutorialStage.BENCH_RECT.grow(24.0).has_point(pilot):
+						return_to_tutorial = true
+						tutorial.bench_open = true
+						enter_intermission()
+					else:
+						start_reload()
 				KEY_E: trigger_skill()
 				KEY_SPACE, KEY_SHIFT:
 					var mv := Vector2(
@@ -960,9 +1183,35 @@ func _unhandled_input(event: InputEvent) -> void:
 						int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))
 					)
 					trigger_dash(mv)
-				KEY_Q, KEY_TAB: announce("战斗回合中禁止改装，清空本波敌人后可自由改装！", 1.5)
+				KEY_Q, KEY_TAB:
+					if tutorial_mode and tutorial.stage == 2:
+						return_to_tutorial = true
+						tutorial.bench_open = true
+						enter_intermission()
+					else:
+						announce("战斗回合中禁止改装，清空本波敌人后可自由改装！", 1.5)
 				KEY_ESCAPE:
 					stop_beam()
+					settings_open = true
+		elif phase == "shop":
+			match event.keycode:
+				KEY_1: switch_weapon(0)
+				KEY_2: switch_weapon(1)
+				KEY_F, KEY_E: interact_shop()
+				KEY_TAB, KEY_Q:
+					return_to_shop = true
+					enter_intermission()
+				KEY_SPACE, KEY_SHIFT:
+					var mv_s := Vector2(
+						int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
+						int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))
+					)
+					if dash_cd <= 0.0 and dash_t <= 0.0:
+						dash_dir = mv_s.normalized() if mv_s.length_squared() > 0.01 else aim.normalized()
+						dash_t = 0.14
+						dash_cd = 0.75
+						play_sfx("dash")
+				KEY_ESCAPE:
 					settings_open = true
 		elif phase == "reward":
 			match event.keycode:
@@ -1008,6 +1257,31 @@ func _unhandled_input(event: InputEvent) -> void:
 				settings_open = true
 	if event is InputEventMouseButton and event.pressed:
 		var mp := get_global_mouse_position()
+		if phase == "combat" and event.button_index == MOUSE_BUTTON_LEFT and tutorial_mode and tutorial.stage == 2 and TutorialStage.BENCH_RECT.has_point(mp):
+			return_to_tutorial = true
+			tutorial.bench_open = true
+			enter_intermission()
+			return
+		if phase == "shop" and event.button_index == MOUSE_BUTTON_LEFT:
+			if ShopRoom.WORKBENCH_RECT.has_point(mp):
+				return_to_shop = true
+				enter_intermission()
+				return
+			if ShopRoom.PORTAL_RECT.has_point(mp):
+				if board.can_fire():
+					start_wave(wave + 1)
+				else:
+					shop_speech = "当前电力过载，请先到左侧改装台调整！"
+					play_sfx("deny", 1.0, 90)
+				return
+			if mp.distance_to(ShopRoom.REFRESH_POS) <= 56.0:
+				refresh_shop_stock()
+				return
+			for si in shop_stock.size():
+				if not bool(shop_stock[si].sold) and mp.distance_to(Vector2(shop_stock[si].pos)) <= 58.0:
+					buy_shop_item(si)
+					return
+			return
 		if phase == "combat" and event.button_index == MOUSE_BUTTON_RIGHT and FIELD.has_point(mp):
 			trigger_skill()
 			return
@@ -1047,6 +1321,8 @@ func _unhandled_input(event: InputEvent) -> void:
 						var res: Dictionary = board.apply_style(styles[i][0])
 						plan = board.compile_plan()
 						ammo = mini(ammo, plan.capacity)
+						if tutorial_mode:
+							tutorial.modified_weapon = true
 						refresh_advisor()
 						tip = "已套用「%s」流派（激活 %d 项回路共振，功耗 %d/%d W，Ctrl+Z 撤销）" % [styles[i][1], res.resonances.size(), res.power, res.limit]
 						return
@@ -1113,8 +1389,37 @@ func _physics_process(dt: float) -> void:
 		m.p += m.v * dt
 		if not FIELD.has_point(m.p):
 			m.p = Vector2(rng.randf_range(FIELD.position.x, FIELD.end.x), rng.randf_range(FIELD.position.y, FIELD.end.y))
+	if phase == "shop":
+		dash_cd = maxf(0.0, dash_cd - dt)
+		var smove := Vector2(
+			int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
+			int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))
+		)
+		if dash_t > 0.0:
+			dash_t = maxf(0.0, dash_t - dt)
+			pilot_moving = true
+			pilot = (pilot + dash_dir * float(char_data.move_speed) * 2.8 * dt).clamp(FIELD.position + Vector2(22, 118), FIELD.end - Vector2(22, 68))
+		else:
+			pilot_moving = smove.length_squared() > 0.01
+			pilot = (pilot + smove.normalized() * float(char_data.move_speed) * dt).clamp(FIELD.position + Vector2(22, 118), FIELD.end - Vector2(22, 68))
+		var smouse := get_global_mouse_position()
+		if FIELD.has_point(smouse) and pilot.distance_to(smouse) > 2.0:
+			aim = pilot.direction_to(smouse)
+		for i in range(ripples.size() - 1, -1, -1):
+			ripples[i].life -= dt
+			if ripples[i].life <= 0:
+				ripples.remove_at(i)
+		for i in range(popups.size() - 1, -1, -1):
+			popups[i].p.y -= 32.0 * dt
+			popups[i].life = float(popups[i].life) - dt
+			if float(popups[i].life) <= 0.0:
+				popups.remove_at(i)
+		return
 	if phase != "combat":
 		return
+	graze_cd = maxf(0.0, graze_cd - dt)
+	graze_flash = maxf(0.0, graze_flash - dt)
+	sweep_graze_cd = maxf(0.0, sweep_graze_cd - dt)
 	shake_trauma = maxf(0.0, shake_trauma - dt * 4.5)
 	if hitstop_t > 0.0:
 		hitstop_t = maxf(0.0, hitstop_t - dt)
@@ -1209,11 +1514,18 @@ func _physics_process(dt: float) -> void:
 		total_condensed += 1
 	budget.record_frame(sim_ms, shots.size(), active_beams, beam.condensed_splits)
 	high_fx = budget.high_fx_enabled()
-	# 回合清场判定（全部实体、传送门与待增援敌人都清空才算胜利）
-	if remaining_enemy_count() == 0 and phase == "combat":
+	# 回合清场判定（引导关由 TutorialStage 接管，正式战役自动吸取场上残余金币后结算）
+	if tutorial_mode and phase == "combat":
+		tutorial.step(self, dt)
+	elif remaining_enemy_count() == 0 and phase == "combat":
 		stop_beam()
+		for i in range(pickups.size() - 1, -1, -1):
+			if String(pickups[i].get("type", "")) == "coin":
+				credits += int(pickups[i].get("amount", 0))
+				pickups.remove_at(i)
 		if wave == MAX_WAVES and not endless_mode:
 			build_debrief(true)
+			play_sfx("victory", 1.0, 100)
 			phase = "victory"
 		else:
 			reward_choices = Roster.build_rewards(board, rng, wave)
@@ -1628,7 +1940,7 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> 
 		if absf(angle_difference(float(e.shield_angle), inc_ang)) <= 1.05:
 			eff_amt *= 0.40
 			shielded_hit = true
-			play_sfx("ui", 1.35, 90)
+			play_sfx("shield_block", rng.randf_range(0.95, 1.12), 75)
 	# 强盾精英吸收护盾层
 	if float(e.get("shield_hp", 0.0)) > 0.0:
 		var absorb := minf(float(e.shield_hp), eff_amt)
@@ -1676,9 +1988,31 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj") -> 
 		var spark_n: int = mini(20 if e.kind == "boss" else 10, maxi(0, budget.effective_max_sparks() - sparks.size()))
 		for _s in spark_n:
 			sparks.append({"p": hit_pt, "v": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(65, 250), "life": rng.randf_range(0.14, 0.34)})
+		spawn_coin_drop(e)
 		maybe_drop(e)
 	else:
 		play_sfx("hit", rng.randf_range(0.92, 1.12), 55)
+
+func spawn_coin_drop(e: Dictionary) -> void:
+	var lo := 5
+	var hi := 11
+	match String(e.kind):
+		"sniper": lo = 8; hi = 15
+		"warden": lo = 10; hi = 18
+		"bastion": lo = 11; hi = 20
+		"commander": lo = 38; hi = 62
+		"boss": lo = 80; hi = 120
+	if String(e.get("elite", "")) != "":
+		lo += 6
+		hi += 14
+	var total_val: int = rng.randi_range(lo, hi)
+	var pieces: int = 3 if total_val >= 35 else (2 if total_val >= 14 else 1)
+	var left_v := total_val
+	for k in pieces:
+		var part_v := left_v if k == pieces - 1 else maxi(1, int(roundf(float(total_val) / float(pieces))))
+		left_v -= part_v
+		var v_sc := Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(55.0, 125.0)
+		pickups.append({"p": Vector2(e.p), "v": v_sc, "life": 0.24, "type": "coin", "amount": part_v, "label": "+%dG" % part_v, "color": Display.GOLD})
 
 func maybe_drop(e: Dictionary) -> void:
 	if e.kind == "boss":
@@ -1844,18 +2178,30 @@ func advance_shots(dt: float) -> void:
 		if enemies[i].hp <= 0:
 			enemies.remove_at(i)
 
-func spawn_enemy_bullet(p: Vector2, v: Vector2, dmg: float, col: Color, radius := 5.5, opts := {}) -> void:
+func spawn_enemy_bullet(p: Vector2, v: Vector2, dmg: float, _col: Color, radius := 5.5, opts := {}) -> void:
 	if enemy_shots.size() >= MAX_ENEMY_SHOTS:
 		return
+	var st: String = String(opts.get("style", "orb"))
+	# 敌弹统一采用高辨识度「深红/绯红/炽红」敌对威胁色系，与玩家青/蓝/金/紫弹幕彻底区隔
+	var threat_col := Color("FF2B4E")
+	if st == "cluster":
+		threat_col = Color("FF5A2A")
+	elif st == "lance":
+		threat_col = Color("FF1F70")
+	elif st == "homing":
+		threat_col = Color("FF2688")
+	elif st == "petal":
+		threat_col = Color("FF3D5E")
 	enemy_shots.append({
-		"p": p, "v": v, "dmg": dmg * float(diff_data.enemy_dmg_mult), "color": col,
+		"p": p, "v": v, "dmg": dmg * float(diff_data.enemy_dmg_mult), "color": threat_col,
 		"r": radius, "life": float(opts.get("life", 4.4)),
 		"turn_rate": float(opts.get("turn_rate", 0.0)),
 		"accel": float(opts.get("accel", 0.0)),
 		"split_t": float(opts.get("split_t", 0.0)),
 		"split_n": int(opts.get("split_n", 0)),
 		"homing_t": float(opts.get("homing_t", 0.0)),
-		"style": String(opts.get("style", "orb")),
+		"style": st,
+		"grazed": false,
 		"trail": []
 	})
 
@@ -1931,10 +2277,14 @@ func advance_enemies(dt: float) -> void:
 				desired_v = (hover_c - e.p).limit_length(e.speed * 0.35)
 				var s_dir := Vector2.from_angle(float(e.sweep_angle))
 				var s_end := raycast_arena(Vector2(e.p), s_dir, 920.0)
-				if invuln <= 0.0:
-					var cl_p := Geometry2D.get_closest_point_to_segment(pilot, Vector2(e.p), s_end)
-					if pilot.distance_to(cl_p) <= 21.0:
-						hurt_player(16.0 * float(diff_data.enemy_dmg_mult))
+				var cpos_s := player_core_pos()
+				var cl_p := Geometry2D.get_closest_point_to_segment(cpos_s, Vector2(e.p), s_end)
+				var s_dist := cpos_s.distance_to(cl_p)
+				if invuln <= 0.0 and s_dist <= CORE_HIT_RADIUS + 7.5:
+					hurt_player(16.0 * float(diff_data.enemy_dmg_mult))
+				elif s_dist <= GRAZE_RADIUS + 8.0 and sweep_graze_cd <= 0.0:
+					sweep_graze_cd = 0.42
+					trigger_graze(cl_p)
 				if float(e.sweep_t) <= 0.0:
 					e.fire_cd = 1.45
 			elif float(e.telegraph) > 0.0:
@@ -2030,8 +2380,8 @@ func advance_enemies(dt: float) -> void:
 							spawn_enemy_bullet(e.p + d * 46, d * 235.0, 13.0, Color("FF4D88"), 7.0, {"homing_t": 0.78, "style": "homing"})
 						e.fire_cd = 1.5
 		e.p = push_out_of_obstacles(e.p + desired_v * dt, float(e.radius))
-		# 接触伤害
-		if invuln <= 0 and e.p.distance_to(pilot) < float(e.radius) + 16.0:
+		# 接触伤害（以胸口核心点精准判定）
+		if invuln <= 0 and e.p.distance_to(player_core_pos()) < float(e.radius) + CORE_HIT_RADIUS + 4.0:
 			hurt_player(14.0 * float(diff_data.enemy_dmg_mult))
 
 func advance_enemy_shots(dt: float) -> void:
@@ -2073,10 +2423,15 @@ func advance_enemy_shots(dt: float) -> void:
 		if hit_wall or float(s.life) <= 0:
 			enemy_shots.remove_at(i)
 			continue
-		if s.p.distance_to(pilot) <= float(s.r) + 14.0:
+		var cpos := player_core_pos()
+		var dist_c: float = Vector2(s.p).distance_to(cpos)
+		if dist_c <= float(s.r) + CORE_HIT_RADIUS:
 			enemy_shots.remove_at(i)
 			if invuln <= 0:
 				hurt_player(float(s.dmg))
+		elif not bool(s.get("grazed", false)) and dist_c <= float(s.r) + GRAZE_RADIUS:
+			s["grazed"] = true
+			trigger_graze(Vector2(s.p))
 	for nb in to_add:
 		spawn_enemy_bullet(nb.p, nb.v, nb.dmg, nb.col, nb.r, nb.opts)
 
@@ -2098,17 +2453,28 @@ func hurt_player(dmg: float) -> void:
 func collect_drops(dt: float) -> void:
 	for i in range(pickups.size() - 1, -1, -1):
 		var loot: Dictionary = pickups[i]
+		if loot.has("v") and float(loot.life) > 0.0:
+			loot.p = (Vector2(loot.p) + Vector2(loot.v) * dt).clamp(FIELD.position + Vector2(18, 18), FIELD.end - Vector2(18, 18))
+			loot.v = Vector2(loot.v) * maxf(0.0, 1.0 - dt * 5.5)
 		loot.life -= dt
 		if loot.life > 0:
 			continue
-		loot.p = loot.p.move_toward(pilot, dt * 620.0)
-		if loot.p.distance_to(pilot) < 20.0:
-			if loot.type == "heal":
+		var spd := 720.0 if String(loot.type) == "coin" else 620.0
+		loot.p = Vector2(loot.p).move_toward(pilot, dt * spd)
+		if Vector2(loot.p).distance_to(pilot) < 22.0:
+			if loot.type == "coin":
+				var amt: int = int(loot.get("amount", 5))
+				credits += amt
+				spawn_popup(pilot + Vector2(0, -10), "+%dG" % amt, Display.GOLD, 12)
+				play_sfx("coin", rng.randf_range(0.95, 1.18), 45)
+			elif loot.type == "heal":
 				player_hp = minf(player_max_hp, player_hp + 18.0)
 				announce("拾取修复包 · 护甲 +18", 1.4)
+				play_sfx("ui", 1.25, 60)
 			else:
 				board.owned[loot.kind] = board.owned.get(loot.kind, 0) + 1
 				announce("回收模块 · %s ×1 已入库（回合后可装配）" % loot.kind, 1.6)
+				play_sfx("buy", 1.12, 60)
 			pickups.remove_at(i)
 
 func _process(_dt: float) -> void:
@@ -2322,14 +2688,17 @@ func draw_combat_hud() -> void:
 	draw_rect(m_bar, Display.GRID)
 	var m_prog: float = 1.0 - reload_left / maxf(0.01, reload_duration) if reload_left > 0 else (ammo - fuel_used / Circuit.SECONDS_PER_ROUND) / maxf(1.0, float(plan.capacity))
 	draw_rect(Rect2(m_bar.position, Vector2(m_bar.size.x * clampf(m_prog, 0.0, 1.0), m_bar.size.y)), Display.CYAN if reload_left > 0 else Display.GOLD)
-	# 中央波次进度胶囊（含无尽波次与待增援计数）
-	Display.pill(self, Rect2(560, 10, 236, 36), Color("111D2D"), Color(Display.GOLD if endless_mode else diff_data.color, 0.65))
-	var wave_lbl := ("无尽 WAVE %d · 余敌 %d" % [wave, remaining_enemy_count()]) if endless_mode else ("WAVE  %d / %d   ·   余敌 %d" % [wave, MAX_WAVES, remaining_enemy_count()])
-	label(Vector2(560, 33), wave_lbl, 14 if endless_mode else 15, Display.GOLD if endless_mode else Display.TEXT, 236)
+	# 中央波次进度胶囊 + 信用点/擦弹统计胶囊 + 右侧难度
+	Display.pill(self, Rect2(552, 10, 214, 36), Color("111D2D"), Color(Display.GOLD if (endless_mode or phase == "shop") else diff_data.color, 0.65))
+	var wave_lbl := "黑市商店 · 第 %d 波后" % wave if phase == "shop" else ("🎓 新兵实战引导" if tutorial_mode else (("无尽 WAVE %d · 敌%d" % [wave, remaining_enemy_count()]) if endless_mode else ("WAVE %d/%d · 余敌 %d" % [wave, MAX_WAVES, remaining_enemy_count()])))
+	label(Vector2(552, 33), wave_lbl, 14, Display.GOLD if (endless_mode or phase == "shop") else Display.TEXT, 214)
+	# 金币与极限擦弹计数器
+	Display.pill(self, Rect2(776, 12, 146, 32), Color("1A1610"), Color(Display.GOLD, 0.65))
+	label(Vector2(776, 33), "🪙 %dG · ⚡%d" % [credits, graze_count], 13, Display.GOLD, 146)
 	# 右侧难度与快捷提示
-	Display.pill(self, Rect2(816, 12, 152, 32), Color("0E1824"), Color(diff_data.color, 0.45))
-	label(Vector2(816, 33), diff_data.name, 13, diff_data.color, 152)
-	label(Vector2(978, 33), "Space冲刺 · E/右键技能 · R换弹 · Esc设置", 12, Display.DIM)
+	Display.pill(self, Rect2(932, 12, 134, 32), Color("0E1824"), Color(diff_data.color, 0.45))
+	label(Vector2(932, 33), diff_data.name, 12, diff_data.color, 134)
+	label(Vector2(1076, 33), "Space冲 · E技 · R换 · Esc", 12, Display.DIM)
 	# 左下角专属主动技冷却/就绪卡片
 	if phase == "combat":
 		var sk_r := Rect2(36, FIELD.end.y - 44, 214, 34)
@@ -2512,7 +2881,8 @@ func draw_intermission_left() -> void:
 	var can_go: bool = board.can_fire()
 	var nhov := nb.has_point(mp) and can_go
 	Display.rounded_box(self, nb, Display.MINT if nhov else (Color("185A51") if can_go else Color("2A1B20")), Display.MINT if can_go else Display.RED, 10, 1.6, true)
-	label(Vector2(nb.position.x, nb.position.y + 33), ("进入第 %d 回合  →" % (wave + 1)) if can_go else "电力过载 · 请先减负", 17, Display.BASE if nhov else Display.TEXT, nb.size.x)
+	var go_lbl := "返回黑市商店  ←" if return_to_shop else ("返回引导战区  ←" if return_to_tutorial else ("进入第 %d 回合  →" % (wave + 1)))
+	label(Vector2(nb.position.x, nb.position.y + 33), go_lbl if can_go else "电力过载 · 请先减负", 17, Display.BASE if nhov else Display.TEXT, nb.size.x)
 
 func draw_end_overlay() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("050911", 0.88))
@@ -2640,6 +3010,17 @@ func _draw() -> void:
 	if phase == "intermission":
 		draw_intermission_left()
 		return
+	if phase == "shop":
+		ShopRoom.draw_room(self, self, elapsed)
+		for rip in ripples:
+			var f: float = 1.0 - float(rip.life) / float(rip.max_life)
+			draw_arc(rip.p, lerpf(8.0, float(rip.radius), f), 0, TAU, 24, Color(rip.color, (1.0 - f) * 0.85), 2.0, true)
+		Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, 0.0, pilot_moving, Color.WHITE, false)
+		for pop in popups:
+			var pa := clampf(float(pop.life) / maxf(0.01, float(pop.max_life)), 0.0, 1.0)
+			draw_string(font, pop.p, String(pop.text), HORIZONTAL_ALIGNMENT_LEFT, -1, int(pop.get("size", 12)), Color(pop.color, pa))
+		draw_combat_hud()
+		return
 	var shake_off := Vector2.ZERO
 	if shake_enabled and shake_trauma > 0.005:
 		var mag := shake_trauma * shake_trauma * 7.5
@@ -2689,14 +3070,21 @@ func _draw() -> void:
 		label(Vector2(pp.x - 28.0, pp.y + pr_r + 13.0), "⚡引爆" if is_cry else "✦充能", 10, pcol, 56)
 	for loot in pickups:
 		var lc: Color = loot.color
-		Display.glow(self, loot.p, 11.0, lc)
-		var dia := PackedVector2Array()
-		for k in 4:
-			dia.append(loot.p + Vector2.from_angle(elapsed * 3.6 + k * PI * 0.5) * 11.0)
-		draw_colored_polygon(dia, Color("101824"))
-		dia.append(dia[0])
-		draw_polyline(dia, lc, 2.0, true)
-		label(Vector2(loot.p.x - 40, loot.p.y - 16), loot.label, 12, lc, 80)
+		if String(loot.type) == "coin":
+			var pulse_c := 1.0 + 0.14 * sin(elapsed * 10.0 + Vector2(loot.p).x * 0.1)
+			Display.glow(self, loot.p, 9.0, Display.GOLD)
+			draw_circle(loot.p, 7.2 * pulse_c, Color("3A2406"))
+			draw_circle(loot.p, 5.8 * pulse_c, Display.GOLD)
+			draw_circle(loot.p, 2.6 * pulse_c, Color("FFF4C4"))
+		else:
+			Display.glow(self, loot.p, 11.0, lc)
+			var dia := PackedVector2Array()
+			for k in 4:
+				dia.append(loot.p + Vector2.from_angle(elapsed * 3.6 + k * PI * 0.5) * 11.0)
+			draw_colored_polygon(dia, Color("101824"))
+			dia.append(dia[0])
+			draw_polyline(dia, lc, 2.0, true)
+			label(Vector2(loot.p.x - 40, loot.p.y - 16), loot.label, 12, lc, 80)
 	# 爆炸波、光束、收束余辉、枪口发射聚能环、涟漪
 	for burst in bursts:
 		var t: float = float(burst.time) / 0.25
@@ -2768,41 +3156,55 @@ func _draw() -> void:
 				Display.glow(self, b.p, rad, color)
 			draw_circle(b.p, rad, color)
 			draw_circle(b.p, rad * 0.45, Color.WHITE)
-	# 敌方花式弹幕绘制（普通弹 / 裂变子母球 / 狙击长枪 / 弧线花瓣 / 追踪导弹）
+	# 敌方花式弹幕绘制（统一高对比深色外描边 + 醒目红色擦弹区圆环，彻底区分于玩家弹幕！）
 	var dense_es := enemy_shots.size() > 36
 	for s in enemy_shots:
 		var scol: Color = s.color
 		var sr: float = float(s.r)
 		var st: String = String(s.style)
+		var grazed: bool = bool(s.get("grazed", false))
+		var graze_r := sr + 16.0
+		# 红色擦弹区域视觉标示（未擦弹时鲜明红色警戒环，已擦弹后转柔和暗红）
+		if not grazed:
+			if not dense_es:
+				draw_circle(s.p, graze_r, Color("FF2046", 0.08))
+			draw_arc(s.p, graze_r, 0.0, TAU, 14 if dense_es else 20, Color("FF3358", 0.42 if dense_es else 0.58), 1.3, not dense_es)
+		else:
+			draw_arc(s.p, graze_r, 0.0, TAU, 12, Color("FF8866", 0.16), 1.0, false)
 		if dense_es:
 			if s.trail.size() >= 2:
 				var epts := PackedVector2Array(s.trail)
 				epts.append(s.p)
-				draw_polyline(epts, Color(scol, 0.42), maxf(1.6, sr * 0.65), false)
+				draw_polyline(epts, Color("FF2D55", 0.44), maxf(1.6, sr * 0.65), false)
 		else:
 			var last_p: Vector2 = s.p
 			for k in range(s.trail.size() - 1, -1, -1):
 				var f: float = float(k + 1) / maxf(1.0, float(s.trail.size()))
-				draw_line(last_p, s.trail[k], Color(scol, f * (0.65 if st in ["lance", "homing"] else 0.32)), sr * f * 0.9, true)
+				draw_line(last_p, s.trail[k], Color(scol, f * (0.68 if st in ["lance", "homing"] else 0.36)), sr * f * 0.9, true)
 				last_p = s.trail[k]
 		if not dense_es or st == "cluster":
-			Display.glow(self, s.p, sr * (1.45 if st == "cluster" else 1.05), scol)
+			Display.glow(self, s.p, sr * (1.45 if st == "cluster" else 1.15), scol)
+		# 深色高对比描边基底，防止叠加在玩家亮青/金色激光上时被吞色
 		if st == "cluster":
 			var pulse_r := sr * (1.0 + 0.16 * sin(elapsed * 22.0))
+			draw_circle(s.p, pulse_r + 2.4, Color("26040A", 0.92))
 			draw_circle(s.p, pulse_r, scol)
-			draw_arc(s.p, pulse_r + 3.5, elapsed * 5.0, elapsed * 5.0 + PI * 1.4, 20, Display.HOT, 1.8, true)
-			draw_circle(s.p, sr * 0.45, Color.WHITE)
+			draw_arc(s.p, pulse_r + 3.5, elapsed * 5.0, elapsed * 5.0 + PI * 1.4, 20, Color("FFD4D8"), 1.8, true)
+			draw_circle(s.p, sr * 0.45, Color("FFF2F5"))
 		elif st in ["lance", "homing", "petal"]:
 			var fwd: Vector2 = s.v.normalized() if s.v.length_squared() > 0.1 else Vector2.LEFT
 			var side := fwd.orthogonal()
 			var len_f := 2.4 if st == "lance" else (1.85 if st == "homing" else 1.55)
 			var wid_f := 0.55 if st == "lance" else 0.82
 			var poly := PackedVector2Array([s.p + fwd * (sr * len_f), s.p + side * (sr * wid_f), s.p - fwd * (sr * 1.15), s.p - side * (sr * wid_f)])
+			var rim := poly.duplicate(); rim.append(poly[0])
 			draw_colored_polygon(poly, scol)
-			draw_circle(s.p + fwd * (sr * 0.35), sr * 0.38, Color.WHITE)
+			draw_polyline(rim, Color("24040C", 0.92), 2.0, true)
+			draw_circle(s.p + fwd * (sr * 0.35), sr * 0.38, Color("FFF2F5"))
 		else:
+			draw_circle(s.p, sr + 2.2, Color("26040A", 0.92))
 			draw_circle(s.p, sr, scol)
-			draw_circle(s.p, sr * 0.42, Color.WHITE)
+			draw_circle(s.p, sr * 0.42, Color("FFF2F5"))
 	# 火花与战斗伤害飘字
 	for s in sparks:
 		var a := clampf(float(s.life) / 0.34, 0.0, 1.0)
@@ -2843,7 +3245,25 @@ func _draw() -> void:
 		if int(elapsed * 20.0) % 2 == 1:
 			inv_tint = Color(0.85, 0.96, 1.0, 0.58)
 		draw_arc(pilot, 30.0, 0, TAU, 24, Color(Display.CYAN, 0.42), 1.6, true)
+	if tutorial_mode:
+		tutorial.draw_world(self, self, elapsed)
 	Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown, pilot_moving, inv_tint)
+	# 胸口核心源判定点（清晰标示真实受击范围 7.5px + 外围擦弹感应环）
+	var cpos_d := player_core_pos()
+	var near_threat := graze_flash > 0.0
+	if not near_threat:
+		for es_d in enemy_shots:
+			if Vector2(es_d.p).distance_squared_to(cpos_d) <= 145.0 * 145.0:
+				near_threat = true
+				break
+	if near_threat or tutorial_mode:
+		var gcol := Display.GOLD if graze_flash > 0.0 else Color(Display.CYAN, 0.36)
+		draw_arc(cpos_d, GRAZE_RADIUS, elapsed * 2.4, elapsed * 2.4 + TAU * 0.82, 24, gcol, 1.8 if graze_flash > 0.0 else 1.1, true)
+	var core_pulse := 1.0 + 0.12 * sin(elapsed * 9.0)
+	draw_circle(cpos_d, CORE_HIT_RADIUS + 1.8, Color("050C16", 0.88))
+	draw_arc(cpos_d, CORE_HIT_RADIUS * core_pulse, 0.0, TAU, 18, Display.GOLD if graze_flash > 0.0 else Color("7AFBFF"), 1.9, true)
+	var cdia := PackedVector2Array([cpos_d + Vector2(0, -4.8), cpos_d + Vector2(4.8, 0), cpos_d + Vector2(0, 4.8), cpos_d + Vector2(-4.8, 0)])
+	draw_colored_polygon(cdia, Color.WHITE)
 	if dash_cd > 0.0:
 		var prog := 1.0 - clampf(dash_cd / dash_cooldown_max(), 0.0, 1.0)
 		var bar_r := Rect2(pilot.x - 18.0, pilot.y + 30.0, 36.0, 3.5)
@@ -2857,6 +3277,8 @@ func _draw() -> void:
 		draw_arc(mouse, 10.0, 0, TAU, 20, Color(char_data.accent, 0.6), 1.2, true)
 		draw_circle(mouse, 2.0, Color.WHITE)
 	draw_combat_hud()
+	if tutorial_mode and phase == "combat":
+		tutorial.draw_hud(self, self)
 	if show_telemetry and phase == "combat":
 		budget.draw_hud(self, font, Vector2(FIELD.end.x - 304, FIELD.end.y - 34))
 	if phase == "reward":
