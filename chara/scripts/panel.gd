@@ -26,10 +26,15 @@ func shelf(i: int) -> Rect2:
 func power_box() -> Rect2:
 	return Rect2(1095, 10, 155, 46)
 
+func is_campaign_bench() -> bool:
+	return lab.get("phase") == "intermission"
+
 func layer_tab(inner: bool) -> Rect2:
-	return Rect2(954 if inner else 827, 14, 120, 36)
+	return Rect2(960 if inner else 827, 14, 128, 36)
 
 func button(i: int) -> Rect2:
+	if is_campaign_bench():
+		return Rect2(831 + i * 145, 480, 138, 38)
 	return Rect2(835+i%2*212,481+(i/2)*48,200,40)
 
 func parts() -> Array:
@@ -41,24 +46,23 @@ func predict_is_open() -> bool:
 	return true
 
 func actions() -> Dictionary:
+	if is_campaign_bench():
+		var part_sel: String = lab.board.gun[lab.selected_gun] if lab.inside else lab.board.grid[lab.selected]
+		var can_up: bool = lab.board.EXTRA.has(part_sel) and not (part_sel == "索敌" and lab.plan.laser)
+		var up_lbl := "升级芯片 U"
+		if can_up:
+			var plus: int = lab.board.EXTRA[part_sel]
+			up_lbl = ("降级 -%dW" if lab.board.upgraded(lab.inside, lab.selected_gun if lab.inside else lab.selected) else "升级 +%dW") % plus
+		return {"upgrade": up_lbl, "remove": "拆下芯片 X", "clear": "清空重搭"}
 	var pred_lbl := "G   智能预测"
 	if predict_is_open() and lab.has_method("current_predict_goal"):
 		pred_lbl = "G " + lab.board.goal_label(String(lab.current_predict_goal()))
 	elif not predict_is_open():
 		var cnt: int = int(lab.unlocked_module_count()) if lab.has_method("unlocked_module_count") else 0
 		pred_lbl = "🔒 预测 (%d/14)" % cnt
-	var in_campaign: bool = (lab.get("phase") == "intermission")
-	var go_txt := "Tab   开始下波"
-	if in_campaign:
-		if lab.get("return_to_shop") == true:
-			go_txt = "Tab   返回黑市"
-		elif lab.get("return_to_hub") == true:
-			go_txt = "Tab   返回安全屋"
-		elif lab.get("return_to_tutorial") == true:
-			go_txt = "Tab   返回引导"
 	if lab.inside:
-		return {"remove":"X   快拆","predict":pred_lbl,"back":"Q   返回弹道板","play":go_txt if in_campaign else "Tab   继续试射"}
-	return {"remove":"X   快拆","rotate":"R   旋转输出","predict":pred_lbl,"pause":go_txt if in_campaign else ("Tab   继续试射" if lab.editing else "Tab   暂停改装")}
+		return {"remove":"X   快拆","predict":pred_lbl,"back":"Q   返回弹道板","play":"Tab   继续试射"}
+	return {"remove":"X   快拆","rotate":"R   旋转输出","predict":pred_lbl,"pause":"Tab   继续试射" if lab.editing else "Tab   暂停改装"}
 
 func action_at(p: Vector2) -> String:
 	for index in 2:
@@ -68,23 +72,24 @@ func action_at(p: Vector2) -> String:
 		return "tab:outer"
 	if layer_tab(true).has_point(p):
 		return "tab:inner"
-	if power_box().has_point(p):
+	if not is_campaign_bench() and power_box().has_point(p):
 		return "power"
 	if lab.inside:
 		for i in 3:
 			if core_box(i).has_point(p):
 				return "core:"+str(i)
-	if upgrade_box().has_point(p):
+	if not is_campaign_bench() and upgrade_box().has_point(p):
 		return "upgrade"
 	for i in 12:
 		if cell_box(i).has_point(p):
 			return "slot:"+str(i)
 	for i in parts().size():
 		if shelf(i).has_point(p):
-			return ("gpart:" if lab.inside else "part:") + parts()[i]
-	for i in 4:
+			return ("gpart:" if lab.inside else "fpart:") + parts()[i]
+	var act_keys := actions().keys()
+	for i in act_keys.size():
 		if button(i).has_point(p):
-			return actions().keys()[i]
+			return act_keys[i]
 	return ""
 
 func label(p: Vector2, s: String, sz: int, color: Color, w: float=-1) -> void:
@@ -107,7 +112,7 @@ func draw_layer_tabs() -> void:
 		Display.rounded_box(self, r, Color(col, 0.20 if active else (0.10 if hov else 0.04)), col if (active or hov) else Display.BORDER, 8, 1.5 if active else 1.0, active)
 		if active:
 			draw_rect(Rect2(r.position.x + 12, r.end.y - 3, r.size.x - 24, 2.5), col)
-		label(r.position + Vector2(0, 23), "整枪改装 Q" if inner else "弹道电路", 14, col if active else (TEXT if hov else DIM), r.size.x)
+		label(r.position + Vector2(0, 23), "② 整枪改装 Q" if inner else "① 弹道电路", 13, col if active else (TEXT if hov else DIM), r.size.x)
 
 func draw_grid() -> void:
 	draw_layer_tabs()
@@ -115,15 +120,16 @@ func draw_grid() -> void:
 	var top_cond: bool = lab.plan.get("condensed", false)
 	var sep := " · " if top_cond else "  ·  "
 	if lab.plan.laser:
-		label(Vector2(839,78),"蓄能 %.1fs%s射程 %d→%dpx%s初始 %d 束" % [lab.plan.charge,sep,roundi(lab.plan.base_reach),roundi(lab.plan.reach),sep,lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1)],13,MINT)
+		label(Vector2(839,78),"专属光束 · 蓄能 %.1fs%s射程 %dpx%s初始 %d 束" % [lab.plan.charge,sep,roundi(lab.plan.reach),sep,lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1)],12,MINT)
 	else:
-		label(Vector2(839,78),"出膛 %d 发%s形变 %.1fs%s寿命 %.1fs%s射程 %dpx" % [
-		lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1),sep,lab.board.INTERVAL,sep,lab.plan.life,sep,roundi(lab.plan.reach)],13,MINT)
+		label(Vector2(839,78),"每次齐射 %d 发%s射速 %.2fs%s射程 %dpx" % [
+		lab.plan.rays.size()*(2 if lab.plan.tone=="dual" else 1),sep,lab.plan.interval,sep,roundi(lab.plan.reach)],12,MINT)
 	if top_cond:
 		Display.pill(self, Rect2(1176, 62, 82, 22), Color(GOLD, 0.16), Color(GOLD, 0.78))
 		label(Vector2(1176, 77), "⚡ 过载合束", 11, GOLD, 82)
 	Display.rounded_box(self,Rect2(827,97,435,241),DARK,Display.BORDER,8,1.2,true)
 	var board = lab.board
+	var next_open: int = board.next_open_flight_slot(lab.selected)
 	for i in 12:
 		var p := cell(i)
 		var target: int = board.next_slot(i)
@@ -160,38 +166,39 @@ func draw_grid() -> void:
 		elif k>0 and lab.shot_clock>=k*board.INTERVAL and lab.shot_clock<(k+1)*board.INTERVAL:
 			color = Display.CYAN
 		var selected: bool = i==lab.selected
-		chip_rect(box,MINT if selected and kind=="" else (color if kind!="" else Color("4E6378")),selected,6)
+		var is_next_open: bool = (kind == "" and i == next_open)
+		if kind == "" and not selected and not is_next_open:
+			# 远端未用空槽降噪淡化，让新手一眼聚焦在当前的连招路径上！
+			Display.rounded_box(self, box, Color("0A121C", 0.45), Color("293A4C", 0.38), 6, 1.0, false)
+			draw_circle(p, 2.2, Color("3A4E63", 0.55))
+			continue
+		chip_rect(box, MINT if (selected or is_next_open) and kind == "" else (color if kind != "" else Color("4E6378")), selected or is_next_open, 6)
 		if kind!="" and i>0:
 			draw_rect(Rect2(box.position.x+8,box.position.y+2,box.size.x-16,2.2),Color(color,0.65 if k>=0 else 0.25))
 			if k > 0:
 				draw_circle(box.position+Vector2(10,10),6.5,Color(color,0.20))
 				label(box.position+Vector2(4,14),str(k),10,color,12)
-		if kind=="" and not selected:
-			label(p+Vector2(-40,7),"+",21,Color("485C72"),80)
+		if kind == "":
+			label(p + Vector2(-40, -2), "+", 18, MINT, 80)
+			label(p + Vector2(-40, 19), "点下方装入" if is_next_open else "已选空槽", 10, Color(MINT, 0.85), 80)
 			continue
 		if i==0:
-			label(p+Vector2(-40,-2),"枪械",17,color,80)
-			label(p+Vector2(-40,18),"Q  编辑",12,Color(GOLD,0.85),80)
+			label(p+Vector2(-40,-2),"枪口",17,color,80)
+			label(p+Vector2(-40,18),"发射起点",11,Color(GOLD,0.82),80)
 			continue
 		var boosted: bool = board.upgraded(false,i) or (kind=="索敌" and lab.plan.laser)
 		if boosted:
 			kind += "Ⅱ"
 			draw_circle(box.position+Vector2(box.size.x-8,9),2.8,GOLD)
-		label(p+Vector2(-40,-1),kind if kind!="" else "+",14 if kind.length()>=5 else 17,color if kind!="" else MINT,80)
+		label(p+Vector2(-40,-1),kind,14 if kind.length()>=5 else 17,color,80)
 		var sub := board.ARROW[board.dirs[i]] as String
 		if k>0:
-			if lab.plan.laser:
-				var distance := 0.0
-				for stage in mini(k,lab.plan.stages.size()):
-					distance += lab.plan.stages[stage].length
-				sub = ("%.0f%% %s" % [distance*100/lab.plan.reach,sub]) if distance<lab.plan.reach else "超程"
-			else:
-				sub = "%.1fs %s" % [k*board.INTERVAL,sub]
+			sub = "第%d步 %s" % [k, sub]
 		elif k==0:
 			sub = ("满蓄 " if lab.plan.laser else "常驻 ")+sub
 		elif kind!="":
-			sub = "离线 "+sub
-		label(p+Vector2(-40,21),sub,13,Color(color,0.88),80)
+			sub = "未连通 "+sub
+		label(p+Vector2(-40,21),sub,12,Color(color,0.88),80)
 
 func core_box(i: int) -> Rect2:
 	return Rect2(128+190*i,454,178,67)
@@ -212,7 +219,7 @@ func _refresh_res_hints() -> void:
 		return
 	res_hint_sig = sig
 	res_hint_cache.clear()
-	var slot_i: int = lab.selected_gun if lab.inside else lab.selected
+	var slot_i: int = lab.selected_gun if lab.inside else lab.board.next_open_flight_slot(lab.selected)
 	for p in parts():
 		var p_s := String(p)
 		var target_s := slot_i
@@ -415,9 +422,9 @@ func _draw() -> void:
 		draw_gun()
 	else:
 		draw_grid()
-	var title := "芯片库存  ·  同款限 %d 枚  /  Shift+点自动续接" % lab.board.MAX_SAME_MODULE
+	var title := "点击芯片自动串联上板（同款限 %d 枚）" % lab.board.MAX_SAME_MODULE
 	if lab.inside:
-		title = "全 12 枚枪械配件（点击一键自动装配 / 再点卸下）"
+		title = "全 12 件枪械配件 · 点一下装 / 再点一键拆"
 	label(Vector2(835,361),title,13,DIM)
 	_refresh_res_hints()
 	var in_tut_bench: bool = (lab.get("return_to_tutorial") == true) and not lab.inside
@@ -445,13 +452,13 @@ func _draw() -> void:
 		var cat_col: Color = sec_cols_s[i / 3] if lab.inside else (GOLD if tier == 3 else (BLUE if tier == 2 else MINT))
 		var color := cat_col if (usable or (lab.inside and unlocked and left > 0)) else Color("495C6E")
 		var pulse_border := is_tut_hi or (res_new != "" and left > 0 and not at_cap and unlocked)
-		var is_hov: bool = (hover == ("gpart:" if lab.inside else "part:") + part)
+		var is_hov: bool = (hover == ("gpart:" if lab.inside else "fpart:") + part)
 		chip_rect(box, GOLD if is_tut_hi else (Display.CYAN if (res_new != "" and not at_cap and unlocked and left > 0) else color), is_hov or is_tut_hi or (lab.inside and at_cap), 6)
 		if unlocked and (usable or left > 0):
 			draw_rect(Rect2(box.position.x + 5, box.position.y + 2, box.size.x - 10, 2.2), Color(GOLD if pulse_border else cat_col, 0.85 if pulse_border else 0.72))
 		if not unlocked:
 			label(box.position + Vector2(0, 19), "🔒" + part, 12, Color("5B6E82"), box.size.x)
-			label(box.position + Vector2(0, 38), "T%d 待解锁" % tier, 10, Color("4C5D6F"), box.size.x)
+			label(box.position + Vector2(0, 38), "待解锁", 10, Color("4C5D6F"), box.size.x)
 		elif lab.inside:
 			var sec_tags := ["口", "匣", "顶", "管"]
 			label(box.position + Vector2(0, 19), ("✓" if at_cap else "") + part, 12, GOLD if at_cap else color, box.size.x)
@@ -460,7 +467,7 @@ func _draw() -> void:
 			label(box.position + Vector2(0, 38), gsub, 10, gsub_col, box.size.x)
 		else:
 			label(box.position + Vector2(0, 19), part + " ×" + str(left), 12, GOLD if is_tut_hi else color, box.size.x)
-			var sub_txt := "T%d·%dW" % [tier, lab.board.COST[part]]
+			var sub_txt := "%dW" % lab.board.COST[part]
 			var sub_col := DIM if usable else Color("495A6B")
 			if is_tut_hi:
 				sub_txt = "★ 点我装!"
@@ -469,87 +476,129 @@ func _draw() -> void:
 				sub_txt = "✦ 触发共振"
 				sub_col = Display.CYAN
 			elif at_cap:
-				sub_txt = "上限%d/%d" % [equipped, cap_n]
+				sub_txt = "已满 3/3"
 				sub_col = Color(GOLD, 0.72)
-			elif equipped > 0:
-				sub_txt = "%dW·%d/%d" % [lab.board.COST[part], equipped, cap_n]
+			elif left <= 0:
+				sub_txt = "无库存"
 			label(box.position + Vector2(0, 38), sub_txt, 10, sub_col, box.size.x)
+	# 右上角电力指示：战役整备显示清爽功耗进度条（无死按钮），自由靶场保留 P 无限电力切换！
 	var toggle := power_box()
-	var accent := GOLD if lab.board.unlimited else BLUE
-	chip_rect(toggle,accent,hover=="power",7)
-	label(toggle.position+Vector2(0,20),"P  电力",14,accent,toggle.size.x)
-	label(toggle.position+Vector2(0,38),"无限模式" if lab.board.unlimited else "限 %d W" % lab.board.limit(),12,TEXT,toggle.size.x)
-	# 回路共振徽章条（直观展示已激活的构筑协同，让深度可视化）
-	var res_list: Array = lab.plan.get("resonances", [])
-	if not res_list.is_empty():
-		var rx := 835.0
-		for r in res_list.slice(0, 3):
-			var rtxt: String = "✦ " + String(r.name)
-			var rw: float = float(lab.font.get_string_size(rtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 16.0
-			var rcol: Color = r.color
-			Display.pill(self, Rect2(rx, 572, rw, 19), Color(rcol, 0.16), Color(rcol, 0.72))
-			label(Vector2(rx, 585), rtxt, 11, rcol, rw)
-			rx += rw + 6.0
+	var in_camp := is_campaign_bench()
+	if in_camp:
+		var p_used: int = lab.board.power()
+		var p_lim: int = lab.board.limit()
+		var p_ok: bool = lab.board.can_fire()
+		var p_col := MINT if p_ok else Display.RED
+		Display.rounded_box(self, toggle, Color("0D1A26"), Color(p_col, 0.65), 7, 1.2, not p_ok)
+		label(toggle.position + Vector2(0, 19), "⚡ 电力 %d / %d W" % [p_used, p_lim], 13, p_col, toggle.size.x)
+		var pbar := Rect2(toggle.position.x + 12, toggle.position.y + 30, toggle.size.x - 24, 6)
+		draw_rect(pbar, Display.GRID)
+		draw_rect(Rect2(pbar.position, Vector2(pbar.size.x * clampf(float(p_used) / maxf(1.0, float(p_lim)), 0.0, 1.0), pbar.size.y)), p_col)
 	else:
-		label(Vector2(835, 586), "提示：先分裂再索敌 / 反弹+索敌 / 链雷+爆炸 / 加速+穿甲 触发共振", 11, Color("6B8096"))
+		var accent := GOLD if lab.board.unlimited else BLUE
+		chip_rect(toggle, accent, hover == "power", 7)
+		label(toggle.position + Vector2(0, 20), "P  电力", 14, accent, toggle.size.x)
+		label(toggle.position + Vector2(0, 38), "无限模式" if lab.board.unlimited else "限 %d W" % lab.board.limit(), 12, TEXT, toggle.size.x)
+
+	var res_list: Array = lab.plan.get("resonances", [])
+	var part: String = lab.board.gun[lab.selected_gun] if lab.inside else lab.board.grid[lab.selected]
+	var can_boost: bool = lab.board.EXTRA.has(part) and not (part == "索敌" and lab.plan.laser)
 	var keys := actions()
-	for i in 4:
-		var key: String = keys.keys()[i]
+	var key_arr := keys.keys()
+	for i in key_arr.size():
+		var key: String = key_arr[i]
 		var box := button(i)
 		var pred_locked := (key == "predict" and not predict_is_open())
-		var bcol := Color("4C6075") if pred_locked else (GOLD if key=="play" else (Display.IRIS if key=="predict" else (MINT if key=="pause" and lab.editing else BLUE)))
-		chip_rect(box,bcol,hover==key and not pred_locked,7)
-		label(box.position+Vector2(0,26),keys[key],14 if pred_locked else 15,DIM if pred_locked else TEXT,box.size.x)
-	draw_line(Vector2(827,593),Vector2(1262,593),Display.GRID,1.0)
-	Display.rounded_box(self,Rect2(827,631,435,73),DARK,Display.BORDER,8,1.2,true)
-	draw_circle(Vector2(839,612),4.0,GOLD if lab.board.can_fire() else Display.RED)
-	label(Vector2(850,618),"ECHO   ·   本地诊断",15,GOLD)
-	var part: String = lab.board.gun[lab.selected_gun] if lab.inside else lab.board.grid[lab.selected]
-	var up := "U   升降级"
-	var can_boost: bool = lab.board.EXTRA.has(part)
-	if part=="索敌" and lab.plan.laser:
-		can_boost = false
-		up = "激光自动索敌Ⅱ"
-	if can_boost:
-		var plus: int = lab.board.EXTRA[part]
-		up = ("U   降级  −%d W" if lab.board.upgraded(lab.inside,lab.selected_gun if lab.inside else lab.selected) else "U   升级  +%d W") % plus
-	chip_rect(upgrade_box(),GOLD if can_boost else Color("56687A"),hover=="upgrade",7)
-	label(upgrade_box().position+Vector2(0,24),up,14,TEXT if can_boost else DIM,196)
-	var hint: String = lab.tip if lab.tip!="" else lab.board.HELP.get(part,"选中空槽后，从库存安装一枚芯片。")
+		var bcol := Color("4C6075") if pred_locked else (GOLD if (key == "play" or (key == "upgrade" and can_boost)) else (Display.IRIS if key == "predict" else (Display.RED if key == "clear" else (MINT if key == "pause" and lab.editing else BLUE))))
+		if key == "upgrade" and not can_boost:
+			bcol = Color("4A5D70")
+		chip_rect(box, bcol, hover == key and not pred_locked, 7)
+		label(box.position + Vector2(0, 24 if in_camp else 26), keys[key], 13 if in_camp else (14 if pred_locked else 15), DIM if (pred_locked or (key == "upgrade" and not can_boost)) else TEXT, box.size.x)
+
+	if not in_camp:
+		# 自由靶场保留紧凑共振条与升级按钮（战役整备页共振已在左栏集中显示，彻底去重！）
+		if not res_list.is_empty():
+			var rx := 835.0
+			for r in res_list.slice(0, 3):
+				var rtxt: String = "✦ " + String(r.name)
+				var rw: float = float(lab.font.get_string_size(rtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 16.0
+				var rcol: Color = r.color
+				Display.pill(self, Rect2(rx, 572, rw, 19), Color(rcol, 0.16), Color(rcol, 0.72))
+				label(Vector2(rx, 585), rtxt, 11, rcol, rw)
+				rx += rw + 6.0
+		else:
+			label(Vector2(835, 586), "提示：先分裂再索敌 / 反弹+索敌 / 链雷+爆炸 触发共振", 11, Color("6B8096"))
+		draw_line(Vector2(827,593),Vector2(1262,593),Display.GRID,1.0)
+		draw_circle(Vector2(839,612),4.0,GOLD if lab.board.can_fire() else Display.RED)
+		label(Vector2(850,618),"芯片说明",15,GOLD)
+		var up := "U   升降级"
+		if part == "索敌" and lab.plan.laser:
+			up = "激光自动索敌Ⅱ"
+		elif can_boost:
+			var plus: int = lab.board.EXTRA[part]
+			up = ("U   降级  −%d W" if lab.board.upgraded(lab.inside, lab.selected_gun if lab.inside else lab.selected) else "U   升级  +%d W") % plus
+		chip_rect(upgrade_box(), GOLD if can_boost else Color("56687A"), hover == "upgrade", 7)
+		label(upgrade_box().position + Vector2(0, 24), up, 14, TEXT if can_boost else DIM, 196)
+
+	var hint_y := 536.0 if in_camp else 631.0
+	var hint_h := 166.0 if in_camp else 73.0
+	Display.rounded_box(self, Rect2(827, hint_y, 435, hint_h), DARK, Display.BORDER, 8, 1.2, true)
+	var hint: String = lab.tip if lab.tip!="" else lab.board.HELP.get(part,"直接点击下方库存里的任意芯片，就会自动按顺序串联上板！")
 	if part==lab.board.CUSTOM:
 		var once_tag := " · 💎单次限定(实战1波熔毁)" if preload("res://scripts/roster.gd").is_single_use_blueprint(lab.board.design) else ""
 		hint = "试制件 %s  ·  %d W  ·  %d 动作%s" % [lab.board.design.name,lab.board.design.watts,lab.board.design.steps.size(),once_tag]
-	if hover.begins_with("part:") or hover.begins_with("gpart:"):
+	if hover.begins_with("part:") or hover.begins_with("fpart:") or hover.begins_with("gpart:"):
 		var hp_part := hover.get_slice(":",1)
 		if not lab.board.is_unlocked(hp_part):
-			hint = "「%s」(T%d) 尚未解锁：通关波次/黑市采购逐步解锁，或主界面输入作弊码 chara 全开！" % [hp_part, int(lab.board.MODULE_TIER.get(hp_part, 2))]
+			hint = "「%s」尚未解锁：通关波次或黑市购买逐步解锁，主界面输入作弊码 chara 可全开。" % hp_part
 		else:
 			var r_hit: String = String(res_hint_cache.get(hp_part, ""))
-			hint = ("★ 装入可立即激活「%s」回路共振！ " % r_hit if r_hit != "" else "") + lab.board.HELP[hp_part]
+			hint = ("★ 装入可立刻触发「%s」共振！ " % r_hit if r_hit != "" else "") + lab.board.HELP[hp_part]
 			var hp_eq: int = lab.board.gun.count(hp_part) if lab.inside else lab.board.grid.count(hp_part)
 			if lab.inside and hp_eq >= 1:
 				hint = "已装配「%s」：再次点击可一键卸下。" % hp_part
 			elif not lab.inside and hp_eq >= lab.board.MAX_SAME_MODULE:
-				hint = "同种模块每把枪最多添加 %d 个，已达上限。" % lab.board.MAX_SAME_MODULE
+				hint = "同种模块每把枪最多装 %d 个，已达上限。" % lab.board.MAX_SAME_MODULE
 		if lab.board.reason!="":
 			hint = lab.board.reason
 	elif hover == "predict" and not predict_is_open():
-		hint = "解锁满 14 枚模块后自动开放 AI 智能预测（先享受亲手拼装乐趣，或输入 chara 全解）！"
-	if lab.plan.laser and (hover=="part:索敌" or (part=="索敌" and hover=="")):
-		hint = "光束成型后自动弯向最近目标，无需升级。"
-	if hover=="power":
-		hint = "切换电力上限。两层已安装模块共同耗电。"
+		hint = "解锁满 14 枚模块后自动开放 AI 智能预测（主界面输入 chara 可一键全开）。"
+	if lab.plan.laser and (hover in ["part:索敌", "fpart:索敌"] or (part=="索敌" and hover=="")):
+		hint = "星织专属光束成型后自动弯向最近目标，无需升级。"
+	if hover=="power" and not in_camp:
+		hint = "切换电力上限（仅靶场可开无限电力）。"
 	if not lab.board.can_fire():
-		hint = "电力过载，暂停开火。请卸下组件或按 P。"
-	draw_string(lab.font, Vector2(842,658), hint, HORIZONTAL_ALIGNMENT_LEFT, 412, 12, TEXT if lab.board.can_fire() else GOLD)
-	var footer := "光头沿回路实时推进，分裂支路 1.3× 速射。" if lab.plan.laser else "悬停按 X 快拆。右键旋转，金色属性常驻。"
+		hint = "当前电力过载，请拆下 1 枚芯片或切换到「② 整枪改装」换增压核心。"
+
+	var footer := "点下方芯片自动串联 · 右键格子可微调方向" if not lab.inside else "点下方任意枪械件一键装卸 · 换下方核心可提电力"
 	var is_condensed: bool = lab.plan.get("condensed", false)
 	if not res_list.is_empty():
-		footer = "已激活共振：" + String(res_list[0].name) + "（" + String(res_list[0].short) + "）" + (" · ⚡超额合束" if is_condensed else "")
+		footer = "已激活共振：" + String(res_list[0].name) + "（" + String(res_list[0].short) + "）"
 	elif is_condensed:
-		footer = "⚡ 超过 2 层/分支上限时自动合束增伤，稳帧不亏输出。"
-	elif lab.inside:
-		footer = "点击任意配件即可一键装卸，再按 Q 返回弹道板。"
-	elif lab.plan.idle>0:
-		footer = "%d 枚芯片离线。检查箭头与空槽。" % lab.plan.idle
-	draw_string(lab.font, Vector2(842,686), footer, HORIZONTAL_ALIGNMENT_LEFT, 412, 12, GOLD if is_condensed and res_list.is_empty() else DIM)
+		footer = "⚡ 超过 2 层分裂上限自动合束增伤，稳帧不亏输出"
+	elif lab.plan.idle > 0:
+		footer = "有 %d 枚芯片未接通主路，可右键旋转前格箭头接通" % lab.plan.idle
+
+	if in_camp:
+		draw_circle(Vector2(842, hint_y + 22), 4.0, GOLD if lab.board.can_fire() else Display.RED)
+		var head_title := "当前说明 · " + (part if part != "" else "新手引导")
+		if hover.begins_with("fpart:") or hover.begins_with("gpart:"):
+			head_title = "预览芯片 · " + hover.get_slice(":", 1)
+		label(Vector2(854, hint_y + 27), head_title, 14, GOLD if lab.board.can_fire() else Display.RED)
+		draw_line(Vector2(840, hint_y + 39), Vector2(1248, hint_y + 39), Display.GRID, 1.0)
+		# 自动两行折行展示大字号说明，彻底不裁切
+		var hl1 := ""
+		var hl2 := ""
+		for ch_h in hint:
+			if hl2 == "" and lab.font.get_string_size(hl1 + ch_h, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x <= 406.0:
+				hl1 += ch_h
+			else:
+				hl2 += ch_h
+		draw_string(lab.font, Vector2(842, hint_y + 66), hl1, HORIZONTAL_ALIGNMENT_LEFT, 408, 13, TEXT if lab.board.can_fire() else GOLD)
+		if hl2 != "":
+			draw_string(lab.font, Vector2(842, hint_y + 88), hl2, HORIZONTAL_ALIGNMENT_LEFT, 408, 13, TEXT if lab.board.can_fire() else GOLD)
+		draw_line(Vector2(840, hint_y + 114), Vector2(1248, hint_y + 114), Color(Display.GRID, 0.65), 1.0)
+		draw_string(lab.font, Vector2(842, hint_y + 140), "💡 " + footer, HORIZONTAL_ALIGNMENT_LEFT, 408, 12, MINT if not res_list.is_empty() else DIM)
+	else:
+		draw_string(lab.font, Vector2(842,658), hint, HORIZONTAL_ALIGNMENT_LEFT, 412, 12, TEXT if lab.board.can_fire() else GOLD)
+		draw_string(lab.font, Vector2(842,686), footer, HORIZONTAL_ALIGNMENT_LEFT, 412, 12, GOLD if is_condensed and res_list.is_empty() else DIM)

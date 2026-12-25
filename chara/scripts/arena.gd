@@ -1114,6 +1114,20 @@ func modify(action: String) -> void:
 				tip = "已自动替换为「%s」：%s" % [gpart, board.HELP[gpart]]
 			else:
 				tip = "已自动装入%s「%s」：%s" % [board.SECTIONS[selected_gun / 3], gpart, board.HELP[gpart]]
+	elif action.begins_with("fpart:"):
+		var fpart := action.get_slice(":", 1)
+		var prev_fn: int = plan.get("resonances", []).size()
+		var placed: int = board.smart_append_flight_part(fpart, selected)
+		if placed >= 1:
+			var next_e: int = board.next_open_flight_slot(-1)
+			selected = next_e if next_e >= 1 else placed
+			var np_f: Dictionary = board.compile_plan()
+			if np_f.get("resonances", []).size() > prev_fn:
+				var rf_new: Dictionary = np_f.resonances[-1]
+				tip = "✦ 触发回路共振：【%s】（%s）！" % [String(rf_new.name), String(rf_new.short)]
+				play_sfx("combo", 1.15, 60)
+			else:
+				tip = "已将「%s」接入第 %d 格：%s" % [fpart, placed, board.HELP[fpart]]
 	elif action.begins_with("part:"):
 		var part := action.get_slice(":", 1)
 		var prev_res_n: int = plan.get("resonances", []).size()
@@ -1198,13 +1212,19 @@ func modify(action: String) -> void:
 					tip = "已升级为 Ⅱ 级。" if board.upgraded(inside, slot) else "已还原为 Ⅰ 级。"
 			"power":
 				tip = "实战关卡中无法开启无限电力，请切换核心或调整配装。"
+			"clear":
+				undo_snapshot = board.snapshot()
+				board.clear_layer(inside)
+				if not inside:
+					selected = 1
+				tip = "已清空当前层，可自由重搭（点「↩ 撤销」可还原）。"
 			"rotate":
 				if not inside:
 					board.rotate_slot(selected)
 			"remove": board.equip(inside, slot, "")
 	plan = board.compile_plan()
 	ammo = mini(ammo, plan.capacity)
-	if tutorial_mode and (action.begins_with("part:") or action.begins_with("gpart:") or action in ["predict", "roll", "upgrade", "core"]):
+	if tutorial_mode and (action.begins_with("part:") or action.begins_with("fpart:") or action.begins_with("gpart:") or action in ["predict", "roll", "upgrade", "core"]):
 		tutorial.modified_weapon = true
 	refresh_advisor()
 	if board.reason != "":
@@ -1239,26 +1259,32 @@ func apply_predict_goal(goal_id: String) -> bool:
 func reward_card_rect(i: int) -> Rect2:
 	return Rect2(142 + i * 342, 206, 312, 318)
 
-func advisor_apply_btn() -> Rect2:
-	return Rect2(548, 338, 108, 28)
+func recommended_goal_idx_for_wave(next_w: int) -> int:
+	if is_boss_wave(next_w):
+		return 0 # 极限爆发打 Boss
+	if is_midboss_wave(next_w):
+		return 1 # 绕柱追猎克制指挥官与掩体护卫
+	if next_w == 2 or next_w == 4:
+		return 2 # 群怪清场
+	return 3 # 轻快续航
 
 func undo_btn() -> Rect2:
-	return Rect2(664, 338, 84, 28)
+	return Rect2(662, 348, 86, 26)
 
 func predict_goal_btn(i: int) -> Rect2:
-	return Rect2(60 + i * 174, 376, 166, 48)
+	return Rect2(60 + i * 174, 384, 166, 50)
 
 func next_wave_button() -> Rect2:
-	return Rect2(256, 624, 296, 50)
+	return Rect2(256, 602, 296, 50)
 
 func style_button(i: int) -> Rect2:
 	return predict_goal_btn(i)
 
 func blueprint_button(i: int) -> Rect2:
-	return Rect2(60 + (i % 3) * 230, 536 + (i / 3) * 36, 220, 30)
+	return Rect2(60 + (i % 3) * 230, 524 + (i / 3) * 30, 220, 26)
 
 func intermission_forge_btn() -> Rect2:
-	return Rect2(588, 502, 160, 26)
+	return Rect2(620, 14, 142, 34)
 
 func guide_bar_rect() -> Rect2:
 	if phase == "intermission":
@@ -1734,9 +1760,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 		elif phase == "intermission":
 			if event.button_index == MOUSE_BUTTON_LEFT and not inside:
-				if advisor_apply_btn().has_point(mp):
-					apply_advisor_plan()
-					return
 				if undo_btn().has_point(mp):
 					undo_last_build()
 					return
@@ -3479,17 +3502,21 @@ func draw_reward_overlay() -> void:
 
 func draw_intermission_left() -> void:
 	draw_rect(Rect2(0, 0, 808, 720), Display.BASE)
-	# 顶栏：双枪切换 + 电力/护甲/弹匣一目了然，全部空间服务于「核心改装与即时试射」
+	# 顶栏：双枪切换 + 护甲弹匣 + 试制工坊小胶囊（干净清爽无杂项）
+	var mp := get_global_mouse_position()
 	for index in 2:
 		var box := weapon_button(index)
 		var active: bool = (index == board.model)
 		Display.rounded_box(self, box, Color("133436") if active else Display.PANEL, Display.MINT if active else Display.BORDER, 7, 1.4 if active else 1.0, active)
 		label(box.position + Vector2(12, 22), "%d  %s · %s" % [index + 1, Circuit.GUN_NAMES[index], "专属激光" if board.innate_laser else ("重击实弹" if index == 0 else "高速实弹")], 13, Display.MINT if active else Display.DIM)
-	var pwr_col := Display.MINT if board.can_fire() else Display.RED
-	label(Vector2(386, 36), "电力 %d/%dW  ·  护甲 %d/%d  ·  弹匣 %02d/%02d" % [board.power(), board.limit(), ceili(player_hp), roundi(player_max_hp), ammo, plan.capacity], 13, pwr_col)
+	label(Vector2(384, 36), "护甲 %d/%d  ·  弹匣 %02d/%02d" % [ceili(player_hp), roundi(player_max_hp), ammo, plan.capacity], 13, Display.TEXT)
+	if not inside:
+		var fb := intermission_forge_btn()
+		var fhov := fb.has_point(mp)
+		Display.rounded_box(self, fb, Color(Display.IRIS, 0.28 if fhov else 0.14), Display.IRIS if fhov else Color(Display.IRIS, 0.65), 7, 1.2)
+		label(Vector2(fb.position.x, fb.position.y + 22), "✨ 试制工坊 N", 12, Display.TEXT if fhov else Display.IRIS, fb.size.x)
 	if inside:
 		return
-	var mp := get_global_mouse_position()
 	# 核心区 1：超大「即时试射调试舱」——右侧刚改完芯片/枪械，左侧按住左键当场开火试手感、看反弹/分裂/链雷/DPS！
 	Display.rounded_box(self, TEST_BAY, Color("08111D"), Display.MINT if TEST_BAY.has_point(mp) else Display.BORDER, 10, 1.5, true)
 	Display.grid(self, TEST_BAY.grow(-2), 32)
@@ -3564,36 +3591,33 @@ func draw_intermission_left() -> void:
 	else:
 		label(Vector2(TEST_BAY.position.x + 14, TEST_BAY.end.y - 10), "已装 %s · %s · 点右上方「整枪改装 Q」可一键配置弹型/暴击/核心" % [char_data.name, ("专属光束" if plan.laser else "实弹构型")], 11, Display.DIM)
 
-	# 核心区 2：多目标智能预测（4 种策略可选，不再固定一种！）+ 当前回路共振 + 撤销
+	# 核心区 2：极简 4 目标智能预测 + 当前共振 + 撤销（ECHO 推荐直接标在最匹配目标卡上，砍掉重复按钮与公式墙）
 	if advisor_brief.is_empty():
 		refresh_advisor()
-	var acard := Rect2(46, 330, 716, 154)
-	Display.rounded_box(self, acard, Display.PANEL, Color(Display.IRIS, 0.55), 10, 1.3, true)
+	var acard := Rect2(46, 340, 716, 144)
+	Display.rounded_box(self, acard, Display.PANEL, Color(Display.IRIS, 0.50), 10, 1.3, true)
 	var res_list: Array = plan.get("resonances", [])
 	if res_list.is_empty():
-		label(Vector2(60, 357), "当前共振：无（点击右栏闪青「✦触发共振」芯片或选下方目标方案）", 12, Display.CYAN)
+		label(Vector2(60, 366), "当前共振：无（点击右栏闪青「✦触发共振」芯片，或直接选下方一键配装）", 12, Display.CYAN)
 	else:
 		var rx := 60.0
 		for r in res_list.slice(0, 3):
 			var bonus_pct := roundi(float(r.get("dmg_bonus", 0.0)) * 100.0)
 			var txt_r := "✦ %s +%d%%" % [r.name, bonus_pct]
 			var rw := float(font.get_string_size(txt_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 14.0
-			if rx + rw > 538.0:
+			if rx + rw > 646.0:
 				break
-			Display.pill(self, Rect2(rx, 342, rw, 21), Color(r.color, 0.16), r.color)
-			label(Vector2(rx, 357), txt_r, 11, r.color, rw)
+			Display.pill(self, Rect2(rx, 350, rw, 22), Color(r.color, 0.16), r.color)
+			label(Vector2(rx, 365), txt_r, 11, r.color, rw)
 			rx += rw + 6.0
-	var abtn := advisor_apply_btn()
-	var ahov := abtn.has_point(mp)
-	var adv_open := is_predict_unlocked()
-	Display.rounded_box(self, abtn, (Display.MINT if ahov else Color(Display.MINT, 0.16)) if adv_open else Color("172330"), Display.MINT if adv_open else Display.BORDER, 6, 1.2)
-	label(Vector2(abtn.position.x, abtn.position.y + 19), "ECHO 波次推荐" if adv_open else "🔒 14模块开", 11, (Display.BASE if ahov else Display.MINT) if adv_open else Display.DIM, abtn.size.x)
 	var ubtn := undo_btn()
 	var has_undo := not undo_snapshot.is_empty()
 	var uhov := has_undo and ubtn.has_point(mp)
 	Display.rounded_box(self, ubtn, Color(Display.GOLD, 0.24 if uhov else (0.12 if has_undo else 0.04)), Display.GOLD if has_undo else Display.BORDER, 6, 1.1)
-	label(Vector2(ubtn.position.x, ubtn.position.y + 19), "撤销改装", 12, Display.GOLD if has_undo else Display.DIM, ubtn.size.x)
-	# 4 种策略目标智能预测按钮
+	label(Vector2(ubtn.position.x, ubtn.position.y + 18), "↩ 撤销", 12, Display.GOLD if has_undo else Display.DIM, ubtn.size.x)
+	# 4 种策略目标智能预测按钮（用「★推荐」贴标替代多余的第 5 个按钮）
+	var adv_open := is_predict_unlocked()
+	var rec_gi := recommended_goal_idx_for_wave(wave + 1)
 	var g_cols := [Display.GOLD, Display.CYAN, Display.IRIS, Display.MINT]
 	var g_subs := ["高伤暴击·分裂", "索敌反弹·穿甲", "链雷爆炸·命散", "快换扩容·速射"]
 	for gi in Circuit.PREDICT_GOALS.size():
@@ -3602,31 +3626,36 @@ func draw_intermission_left() -> void:
 		var gh := gr.has_point(mp) and adv_open
 		var gcol: Color = g_cols[gi] if adv_open else Display.BORDER
 		var gsel := adv_open and (gi == predict_goal_idx)
-		Display.rounded_box(self, gr, Color(gcol, 0.24 if gh else (0.14 if gsel else 0.07)) if adv_open else Color("111A26"), gcol if (gh or gsel) else Color(gcol, 0.45), 7, 1.5 if (gh or gsel) else 1.0)
-		label(Vector2(gr.position.x, gr.position.y + 20), String(gd.label), 13, (Display.TEXT if gh else gcol) if adv_open else Display.DIM, gr.size.x)
-		label(Vector2(gr.position.x, gr.position.y + 39), g_subs[gi] if adv_open else "解锁14模块开启", 10, Display.TEXT if gh else Display.DIM, gr.size.x)
-	# ECHO 透明推荐依据与下波战情
-	var next_w_lbl := ("无尽第 %d 回合" % (wave + 1)) if endless_mode else ("第 %d/%d 回合" % [wave + 1, MAX_WAVES])
-	label(Vector2(60, 446), "下波（%s）：%s" % [next_w_lbl, String(advisor_brief.get("threat", ""))], 11, Display.GOLD)
-	label(Vector2(60, 468), String(advisor_brief.get("rationale", advisor_brief.get("strategy", ""))), 11, Display.TEXT)
+		Display.rounded_box(self, gr, Color(gcol, 0.24 if gh else (0.14 if gsel else 0.07)) if adv_open else Color("111A26"), gcol if (gh or gsel) else Color(gcol, 0.45), 7, 1.6 if (gh or gsel) else 1.0)
+		if adv_open and gi == rec_gi:
+			var rtag := Rect2(gr.end.x - 46, gr.position.y - 8, 44, 15)
+			Display.pill(self, rtag, Color("0A2430", 0.96), Display.MINT)
+			label(Vector2(rtag.position.x, rtag.position.y + 11), "★推荐", 9, Display.MINT, rtag.size.x)
+		label(Vector2(gr.position.x, gr.position.y + 22), String(gd.label), 13, (Display.TEXT if gh else gcol) if adv_open else Display.DIM, gr.size.x)
+		label(Vector2(gr.position.x, gr.position.y + 41), g_subs[gi] if adv_open else "解锁14模块开启", 10, Display.TEXT if gh else Display.DIM, gr.size.x)
+	# 1 句人话下波预告（告别冗长数学公式墙）
+	var next_w_lbl := ("无尽第 %d 波" % (wave + 1)) if endless_mode else ("第 %d/%d 波" % [wave + 1, MAX_WAVES])
+	var rec_name: String = String(Circuit.PREDICT_GOALS[rec_gi].label)
+	label(Vector2(60, 464), "下波预告（%s）：%s · 推荐「%s」" % [next_w_lbl, String(advisor_brief.get("threat", "常规敌群")), rec_name], 12, Display.GOLD)
 
-	# 核心区 3：试制蓝图与离线自然语言工坊
-	var bcard := Rect2(46, 496, 716, 114)
-	Display.rounded_box(self, bcard, Display.PANEL, Display.BORDER, 10, 1.1)
-	label(Vector2(60, 520), "已解锁试制芯片蓝图" + ("（点击一键装入选中槽位）" if not blueprints.is_empty() else "（过关掉落或点右侧「离线试制工坊」中文直造）"), 12, Display.IRIS)
-	var fb := intermission_forge_btn()
-	var fhov := fb.has_point(mp)
-	Display.rounded_box(self, fb, Color(Display.IRIS, 0.28 if fhov else 0.14), Display.IRIS if fhov else Color(Display.IRIS, 0.72), 6, 1.2)
-	label(Vector2(fb.position.x, fb.position.y + 18), "✨ 离线试制工坊 N", 12, Display.TEXT if fhov else Display.IRIS, fb.size.x)
-	for i in mini(blueprints.size(), 6):
-		var bp: Dictionary = blueprints[i]
-		var br := blueprint_button(i)
-		var hov := br.has_point(mp)
-		var is_once_bp := Roster.is_single_use_blueprint(bp)
-		var bp_col := Color("D47BFF") if is_once_bp else Display.IRIS
-		Display.rounded_box(self, br, Color("25153C") if (hov or is_once_bp) else Color("121024"), bp_col if hov else Color(bp_col, 0.55), 6, 1.2 if is_once_bp else 1.1)
-		var bp_lbl := ("💎「%s」%dW·单次" % [bp.name, int(bp.watts)]) if is_once_bp else ("「%s」·%dW·%d步" % [bp.name, int(bp.watts), bp.steps.size()])
-		label(br.position + Vector2(8, 20), bp_lbl, 12, Color("F0CCFF") if is_once_bp else Display.TEXT)
+	# 核心区 3：有试制蓝图时显示紧凑一行蓝图槽；没有蓝图时自动折叠为轻量操作提示条（不留空大框！）
+	if not blueprints.is_empty():
+		var bcard := Rect2(46, 496, 716, 92)
+		Display.rounded_box(self, bcard, Display.PANEL, Color(Display.IRIS, 0.48), 10, 1.1)
+		label(Vector2(60, 516), "已持试制芯片蓝图（点击一键装入弹道板 · 💎 紫晶为实战 1 波单次限定）", 11, Display.IRIS)
+		for i in mini(blueprints.size(), 6):
+			var bp: Dictionary = blueprints[i]
+			var br := blueprint_button(i)
+			var hov := br.has_point(mp)
+			var is_once_bp := Roster.is_single_use_blueprint(bp)
+			var bp_col := Color("D47BFF") if is_once_bp else Display.IRIS
+			Display.rounded_box(self, br, Color("25153C") if (hov or is_once_bp) else Color("121024"), bp_col if hov else Color(bp_col, 0.55), 6, 1.2 if is_once_bp else 1.1)
+			var bp_lbl := ("💎「%s」%dW·单次" % [bp.name, int(bp.watts)]) if is_once_bp else ("「%s」·%dW·%d步" % [bp.name, int(bp.watts), bp.steps.size()])
+			label(br.position + Vector2(8, 18), bp_lbl, 11, Color("F0CCFF") if is_once_bp else Display.TEXT)
+	else:
+		var tip_card := Rect2(46, 514, 716, 44)
+		Display.rounded_box(self, tip_card, Color("0C1624", 0.90), Color(Display.MINT, 0.35), 9, 1.0)
+		label(Vector2(tip_card.position.x, tip_card.position.y + 27), "💡 极简三步：① 连续点击右侧芯片自动串联  →  ② 左上按住左键当场试枪  →  ③ 满意点下方返回", 12, Display.TEXT, tip_card.size.x)
 	# 底部主出击按钮
 	var nb := next_wave_button()
 	var can_go: bool = board.can_fire()

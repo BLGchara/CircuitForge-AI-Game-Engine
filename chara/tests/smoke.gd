@@ -465,7 +465,7 @@ func test_beam() -> void:
 	check(lab.ammo==7 and lab.plan.steps[0]=="分裂Ⅱ" and lab.beam.paths.is_empty(),"切枪保留弹药与改装")
 	lab.switch_weapon(1)
 	check(lab.ammo==11 and lab.plan.blast==1,"星弧弹药独立")
-	check(panel.action_at(panel.shelf(8).get_center())=="part:爆炸","爆炸与电力按钮独立（12 模块 6×2 货架）")
+	check(panel.action_at(panel.shelf(8).get_center())=="fpart:爆炸","爆炸与电力按钮独立（12 模块 6×2 货架）")
 
 func test_tracking() -> void:
 	fresh()
@@ -1166,6 +1166,24 @@ func test_campaign() -> void:
 	dash_arena.spawn_portals.clear()
 	dash_arena._physics_process(1.0 / 60.0)
 	check(dash_arena.armed_single_use_name() == "" and not dash_arena.board.grid.has(Circuit.CUSTOM) and dash_arena.blueprints.size() == 1 and String(dash_arena.blueprints[0].name) == "棱镜", "紫晶单次芯片完成 1 波实战后自动熔毁卸除并消耗，常规蓝图不受影响")
+	# 第 24 波新手极简化改装验证（v3.8）：连续单点芯片自动串联 + 清空重搭撤销 + 战役右栏 3 键去重
+	var auto_b := Circuit.new(0, 0)
+	auto_b.bonus_watts = 6
+	auto_b.clear_layer(false)
+	for fp in Circuit.FLIGHT_PARTS:
+		auto_b.owned[fp] = 3
+	var s1: int = auto_b.smart_append_flight_part("分裂", 1)
+	var s2: int = auto_b.smart_append_flight_part("索敌", s1)
+	var s3: int = auto_b.smart_append_flight_part("加速", s2)
+	var auto_p: Dictionary = auto_b.compile_plan()
+	check(s1 == 1 and s2 == 2 and s3 == 3 and auto_p.resonances.any(func(r): return r.id == "cascade"), "新手连续单点弹道芯片无需手动选槽/旋转，自动沿 1→2→3 串联并触发共振")
+	dash_arena.enter_intermission()
+	dash_arena.modify("fpart:加速")
+	check(dash_arena.panel_node.is_campaign_bench() and dash_arena.panel_node.actions().size() == 3 and not dash_arena.panel_node.actions().has("predict"), "战役整备页右栏精简为 3 键（升级/拆下/清空重搭），消除重复按钮与死电力按钮")
+	dash_arena.modify("clear")
+	check(dash_arena.board.grid.count("") == 11 and not dash_arena.undo_snapshot.is_empty(), "「清空重搭」一键清板并保留撤销快照")
+	dash_arena.undo_last_build()
+	check(dash_arena.board.grid.count("") < 11, "清空后点「↩ 撤销」无损还原原电路")
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()

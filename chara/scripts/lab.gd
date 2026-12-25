@@ -284,6 +284,20 @@ func modify(action: String) -> void:
 				tip = "已自动替换为「%s」：%s" % [gpart, board.HELP[gpart]]
 			else:
 				tip = "已自动装入%s「%s」：%s" % [board.SECTIONS[selected_gun / 3], gpart, board.HELP[gpart]]
+	elif action.begins_with("fpart:"):
+		var fpart := action.get_slice(":",1)
+		var prev_fn: int = plan.get("resonances", []).size()
+		var placed: int = board.smart_append_flight_part(fpart, selected)
+		if placed >= 1:
+			var next_e: int = board.next_open_flight_slot(-1)
+			selected = next_e if next_e >= 1 else placed
+			var np_f: Dictionary = board.compile_plan()
+			if np_f.get("resonances", []).size() > prev_fn:
+				var rf_new: Dictionary = np_f.resonances[-1]
+				tip = "✦ 回路共振激活：【%s】（%s）！" % [String(rf_new.name), String(rf_new.short)]
+				play_sfx("combo", 1.12, 60)
+			else:
+				tip = "已将「%s」接入第 %d 格：%s" % [fpart, placed, board.HELP[fpart]]
 	elif action.begins_with("part:"):
 		var part := action.get_slice(":",1)
 		var prev_res_n: int = plan.get("resonances", []).size()
@@ -333,6 +347,12 @@ func modify(action: String) -> void:
 			"power":
 				board.unlimited = not board.unlimited
 				tip = "电力不限，仍须使用已获得的组件。" if board.unlimited else "已恢复两层共用供电上限。" 
+			"clear":
+				undo_snapshot = board.snapshot()
+				board.clear_layer(inside)
+				if not inside:
+					selected = 1
+				tip = "已清空当前层，可自由重搭（Ctrl+Z 撤销）。"
 			"rotate":
 				if not inside:
 					board.rotate_slot(selected)

@@ -283,6 +283,57 @@ func upgrade(inside: bool, slot: int) -> bool:
 	flags[slot] = true
 	return true
 
+func next_open_flight_slot(preferred := -1) -> int:
+	# 优先沿着当前激活链末端顺延查找下一个空槽，让新手连续点芯片即可零操作自动串联！
+	if preferred >= 1 and preferred < grid.size() and grid[preferred] == "":
+		var cur_p: Array = compile_plan().path
+		if cur_p.is_empty():
+			return preferred
+		var tail_p: int = cur_p[-1]
+		if next_slot(tail_p) == preferred:
+			return preferred
+		var d_pref := Vector2i(preferred % 4 - tail_p % 4, preferred / 4 - tail_p / 4)
+		if STEP.find(d_pref) >= 0:
+			return preferred
+	var cur_path: Array = compile_plan().path
+	if not cur_path.is_empty():
+		var tail: int = cur_path[-1]
+		var nxt := next_slot(tail)
+		if nxt >= 1 and grid[nxt] == "":
+			return nxt
+		# 末端指向边缘或非空格时，优先找末端相邻的空槽自动拐弯续接
+		for d_vec in STEP:
+			var dv: Vector2i = d_vec
+			var nb: Vector2i = Vector2i(tail % 4, tail / 4) + dv
+			if Rect2i(0, 0, 4, 3).has_point(nb):
+				var ni: int = nb.y * 4 + nb.x
+				if ni >= 1 and grid[ni] == "":
+					return ni
+	if preferred >= 1 and preferred < grid.size() and grid[preferred] == "":
+		return preferred
+	return grid.find("", 1)
+
+func smart_append_flight_part(part: String, preferred := -1) -> int:
+	var target := next_open_flight_slot(preferred)
+	if target < 1:
+		reason = "弹道板已满，请先拆下旧芯片或点「清空重搭」。"
+		return -1
+	if equip(false, target, part):
+		return target
+	return -1
+
+func clear_layer(inner: bool) -> void:
+	if inner:
+		gun.fill("")
+		boosted[1].clear()
+	else:
+		grid.fill("")
+		grid[0] = "枪械"
+		dirs = INITIAL.duplicate()
+		boosted[0].clear()
+		design = {}
+	reason = ""
+
 func equip(inside: bool, slot: int, part: String) -> bool:
 	reason = ""
 	var slots := gun if inside else grid
