@@ -123,6 +123,7 @@ const HEAVY_PENALTY := 30.0
 const TOP_SPEED := 600.0
 const SEEK_RANGE_T1 := 220.0
 const SEEK_RANGE_T2 := 340.0
+const SEEK_RANGE_T3 := 460.0
 const NO_HOMING_TARGET := {"found": false, "pos": Vector2.ZERO, "dist": INF, "dir": Vector2.ZERO}
 const CORE_NAMES := ["标准","增压","轻量"]
 const WATTS := [18,24,14]
@@ -167,17 +168,31 @@ const HELP := {
 	"并排":"[T2] 出膛变为 3 支平行弹（总伤 +20%），适合近距叠加触发。",
 	"收束":"[T1] 收窄多发夹角/横距；搭配红蓝融合激光可直接出膛汇聚合成紫光（不装则射平行红蓝光，借反弹合超强紫光）！",
 	"加速":"[T1] 速度 ×1.5，升级后 ×2。配合重弹/爆炸激活「动能过载」。",
-	"偏折":"[T1] 弹道顺时针转 20°，可绕开前排掩体与盾牌（与索敌共存时以索敌优先）。",
+	"偏折":"[T1] 每枚顺转20°，×2折后增伤，×3折返或强化激光。",
 	"重弹":"[T1] 伤害 +3（+20%），速度 ×0.8，额外扣 30 px 射程。",
 	"延时":"[T1] 出膛即生效。寿命 +0.5 秒，控距延后触发后续形变。",
-	"减速":"[T2] 速度 ×0.7。激光只缩短芯片之后的部分。",
-	"索敌":"[T2·属性] 近距牵引（Ⅰ220/Ⅱ340px），越近吸力越强，优先锁道具且压过偏折。",
+	"减速":"[T2] 弹速×0.7，×2迟缓敌机，×3对迟缓目标增伤25%。",
+	"索敌":"[T2] 叠加牵引220/340/460px，Ⅲ阶瞬转锁并增伤24%。",
 	"反弹":"[T2] 遇掩体或战场边缘弹射 1 次（Ⅱ级 2 次），每次弹射增伤 +15%！配红蓝融合激光反弹合成超强紫光再 +15%/级！",
 	"穿甲":"[T2] 额外穿透 +1 目标（Ⅱ级 +2），且无视 50% 护盾减伤！",
 	"爆炸":"[T3] 命中在 92 px 内溅射范围伤害，多枚/分裂叠炸极强。",
-	"命散":"[T3] 命中散出三发破片副弹，配多发/速射触发「连环弹幕」。",
+	"命散":"[T3] 命中散出3/5/7发，×2继承索敌链雷，×3环爆溅射。",
 	"分裂":"[T3] 一分为三，每支 40%（总伤 +20%），升级后 47%，强力联动核心。",
 	"链雷":"[T3] 命中触发电磁链跃，自动电击 165 px 内邻近敌机（Ⅱ级 2 跳，55% 伤）！"
+}
+const STACK_MASTERIES := {
+	"索敌": {"name": "磁暴锁链", "short": "460px 感知 · 锁敌+24%伤 · 击中瞬转锁", "color": Color("55EAE0")},
+	"命散": {"name": "星爆破片", "short": "360° 7发环爆破片 · 继承特效与溅射", "color": Color("EE9AFF")},
+	"减速": {"name": "时滞重击", "short": "深霜迟缓-40% · 对迟缓目标+25%伤", "color": Color("87D6FF")},
+	"偏折": {"name": "回旋折跃", "short": "末端180°折返补扫 · 激光+22%伤", "color": Color("90ACFF")},
+	"爆炸": {"name": "核融爆心", "short": "爆炸溅射半径 ×1.25", "color": Color("FF875A")},
+	"反弹": {"name": "永动跳弹", "short": "每次弹射回复 +1 弹药", "color": Color("67EBA2")},
+	"穿甲": {"name": "裂盾重穿", "short": "破盾 2.0× · 护卫盾穿透率 85%", "color": Color("FCD870")},
+	"链雷": {"name": "高压感电", "short": "链跃 205px · 附带 0.6s 感电迟缓", "color": Color("7FACFF")},
+	"加速": {"name": "超音穿刺", "short": "额外穿透 +1 · 撞击+15%伤", "color": Color("4FEAC8")},
+	"重弹": {"name": "泰坦重锤", "short": "对精英/指挥官/主脑 +18%伤", "color": Color("FFAD68")},
+	"延时": {"name": "蓄势增幅", "short": "长距飞行/满蓄至高 +25%伤", "color": Color("C4ACFF")},
+	"分裂": {"name": "裂变超频", "short": "过载合束与分叉密度额外 +15%伤", "color": Color("F48DCA")}
 }
 const STEP := [Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT,Vector2i.UP]
 const ARROW := ["→","↓","←","↑"]
@@ -641,10 +656,13 @@ static func speed_after(speed: float, chip: Variant) -> float:
 
 static func shot_seek_level(b: Dictionary) -> int:
 	var level: int = int(b.get("seek", 0))
-	return 2 if bool(b.get("tracking", false)) or level >= 2 else level
+	return clampi(level, 2 if bool(b.get("tracking", false)) else 0, 3)
 
 static func seek_range(level: int) -> float:
-	return SEEK_RANGE_T2 if level >= 2 else SEEK_RANGE_T1
+	return SEEK_RANGE_T3 if level >= 3 else (SEEK_RANGE_T2 if level == 2 else SEEK_RANGE_T1)
+
+static func seek_damage_mult(level: int) -> float:
+	return 1.24 if level >= 3 else (1.12 if level == 2 else 1.0)
 
 static func seek_proximity(dist: float, max_range: float) -> float:
 	return clampf(1.0 - dist / maxf(1.0, max_range), 0.0, 1.0)
@@ -655,7 +673,7 @@ static func homing_hit(origin: Vector2, pos: Vector2) -> Dictionary:
 	return {"found": true, "pos": pos, "dist": dist, "dir": delta / dist if dist > 0.0 else Vector2.ZERO}
 
 # 战役与靶场只负责选靶，弧线和牵引强度共用同一条曲线。
-static func steer_shot(b: Dictionary, hit: Dictionary, level: int, dt: float) -> void:
+static func steer_shot(b: Dictionary, hit: Dictionary, level: int, dt: float, instant := false) -> void:
 	if not hit.found:
 		b["homing_active"] = false
 		b["homing_strength"] = 0.0
@@ -666,11 +684,69 @@ static func steer_shot(b: Dictionary, hit: Dictionary, level: int, dt: float) ->
 	b["homing_strength"] = prox
 	if hit.dir.is_zero_approx():
 		return
-	var rate: float = (lerpf(6.0, 16.5, pow(prox, 1.25)) if level >= 2
+	if instant:
+		b.v = hit.dir * b.v.length()
+		return
+	var rate: float = (lerpf(8.5, 22.0, pow(prox, 1.15)) if level >= 3
+		else lerpf(6.0, 16.5, pow(prox, 1.25)) if level == 2
 		else lerpf(3.2, 9.5, pow(prox, 1.35)))
 	var velocity: Vector2 = b.v
 	var diff: float = velocity.angle_to(hit.dir)
 	b.v = velocity.rotated(clampf(diff, -rate * dt, rate * dt))
+
+# 只在命中时结算，穿透、分裂或折返不改写弹丸的基础伤害。
+static func shot_impact_damage(b: Dictionary) -> float:
+	var amount: float = float(b.damage)
+	var counts: Dictionary = b.stack_counts
+	if b.homing_active:
+		# 试制件的定时 seek 只改变牵引，锁定增伤取出膛时的常驻索敌阶数。
+		amount *= seek_damage_mult(int(b.seek_damage_level))
+	if b.turn_level >= 2 and b.turned:
+		amount *= 1.18
+	if int(counts.get("加速", 0)) >= 3:
+		amount *= 1.15
+	if int(counts.get("延时", 0)) >= 3:
+		amount *= 1.0 + minf(0.25, floorf((float(b.flight_time) + 0.000001) / 0.5) * 0.10)
+	return amount
+
+static func beam_dps(plan: Dictionary, ratio: float) -> float:
+	var charged: bool = ratio >= 0.98 and int(plan.get("stack_counts", {}).get("延时", 0)) >= 3
+	return float(plan.dps) * (1.18 if charged else 1.0)
+
+# 分支预算与深度上限可能先后截断同一路，专精增幅只计一次。
+static func condense_bonus(state: Dictionary, counts: Dictionary) -> float:
+	if int(counts.get("分裂", 0)) < 3 or bool(state.get("overclocked", false)):
+		return 1.0
+	state["overclocked"] = true
+	return 1.15
+
+static func try_boomerang(b: Dictionary) -> bool:
+	if b.turn_level < 3 or b.boomerang_done:
+		return false
+	b.boomerang_done = true
+	b.v = -b.v
+	b.life = 0.55
+	b.remaining = 180.0
+	b.seen.clear()
+	b.hit_wait.clear()
+	return true
+
+static func launch_shards(launch: Callable, origin: Vector2, source: int, direction: Vector2,
+		damage: float, from_laser: bool, armed_lv: int, inherit_seek: int, inherit_chain: int) -> void:
+	var speed: float = SPEED * (1.5 if from_laser else 1.0)
+	var spec: Dictionary = {
+		"shard": from_laser, "armed": false, "armed_level": 0, "blast": int(armed_lv >= 3),
+		"seek": mini(1, inherit_seek) if armed_lv >= 2 else 0,
+		"chain_lightning": mini(1, inherit_chain) if armed_lv >= 2 else 0
+	}
+	if armed_lv >= 3:
+		for k in 7:
+			launch.call(origin, direction.rotated(k * TAU / 7.0) * speed, spec, damage * 0.50, source)
+	else:
+		var angles: Array = [-0.85, -0.42, 0.0, 0.42, 0.85] if armed_lv == 2 else [-0.52, 0.0, 0.52]
+		var ratio: float = 0.48 if armed_lv == 2 else 0.45
+		for angle in angles:
+			launch.call(origin, direction.rotated(angle) * speed, spec, damage * ratio, source)
 
 static func natural_range(steps: Array, life: float, speed:=SPEED) -> float:
 	var distance := 0.0
@@ -688,7 +764,7 @@ func compile_plan() -> Dictionary:
 	var steps := []
 	var timing := {}
 	var life := LIFETIME
-	var armed := false
+	var stack_counts: Dictionary = {}
 	var seek := 0
 	var laser := innate_laser
 	var blast := 0
@@ -708,7 +784,10 @@ func compile_plan() -> Dictionary:
 	while slot>0 and grid[slot]!="" and not path.has(slot):
 		path.append(slot)
 		timing[slot] = 0
-		match grid[slot]:
+		var part: String = grid[slot]
+		if part in FLIGHT_PARTS:
+			stack_counts[part] = mini(MAX_SAME_MODULE, int(stack_counts.get(part, 0)) + 1)
+		match part:
 			CUSTOM:
 				for action in design.steps:
 					if action.op=="trail":
@@ -736,8 +815,8 @@ func compile_plan() -> Dictionary:
 						"heavy": steps.append("重弹")
 						_: steps.append(action.duplicate())
 			"延时": life += EXTEND
-			"命散": armed = true
-			"索敌": seek = maxi(seek, 2 if (upgraded(false,slot) or laser) else 1)
+			"命散": pass # 常驻属性，按主路枚数结算。
+			"索敌": seek += 2 if upgraded(false, slot) else 1
 			"爆炸": blast += 1
 			"反弹": ricochet += 2 if upgraded(false,slot) else 1
 			"穿甲": armor_pierce += 2 if upgraded(false,slot) else 1
@@ -747,6 +826,20 @@ func compile_plan() -> Dictionary:
 				steps.append(grid[slot]+("Ⅱ" if boosted_step else ""))
 				timing[slot] = steps.size()
 		slot = next_slot(slot)
+	seek = mini(3, seek + int(laser and seek > 0))
+	var armed_level: int = int(stack_counts.get("命散", 0))
+	var armed: bool = armed_level > 0
+	var slow_level: int = int(stack_counts.get("减速", 0))
+	var turn_level: int = int(stack_counts.get("偏折", 0))
+	var pierce: int = int(gun.has("穿透")) + armor_pierce
+	if int(stack_counts.get("加速", 0)) >= 3:
+		pierce += 1
+	var masteries: Array = []
+	for part in stack_counts:
+		if int(stack_counts[part]) >= 3 or (part == "索敌" and seek >= 3):
+			var entry: Dictionary = STACK_MASTERIES[part].duplicate()
+			entry["part"] = part
+			masteries.append(entry)
 	var distance := natural_range(steps,life,muzzle_speed)
 	var limit := distance
 	var traveled := 0.0
@@ -794,6 +887,8 @@ func compile_plan() -> Dictionary:
 	var base_interval := 0.35 if model == 1 else 0.43
 	var interval: float = base_interval * (0.80 if rapid_mode else (1.30 if heavy_mode else 1.0))
 	var dps: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * 2.0 * (1.20 if rapid_mode else (0.92 if heavy_mode else 1.0)) * ray_scale
+	if laser and turn_level >= 3:
+		dps *= 1.22
 	var split_count := 0
 	var split_product := 1
 	for chip in steps:
@@ -812,7 +907,9 @@ func compile_plan() -> Dictionary:
 		"max_branches":max_branches,"split_depth":split_count,"condensed":condensed,
 		"charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":rays, "path":path, "steps":steps, "timing":timing,
 		"life":life, "armed":armed, "distance":distance, "reach":limit,
-		"laser":laser, "speed":muzzle_speed, "pierce":int(gun.has("穿透")) + armor_pierce,
+		"stack_counts":stack_counts, "masteries":masteries, "armed_level":armed_level,
+		"slow_level":slow_level, "turn_level":turn_level,
+		"laser":laser, "speed":muzzle_speed, "pierce":pierce,
 		"capacity":capacity, "reload":RELOAD[core]*(0.75 if gun.has("快换") else 1.0),
 		"interval":interval,
 		"damage":eff_damage, "first":gun.has("首击"), "last":gun.has("尾弹"),
@@ -1012,19 +1109,17 @@ const PREDICT_GOALS := [
 	{"id": "sustain", "label": "🔋 轻快续航", "desc": "优先快换、扩容、速射与低负荷稳定手感"}
 ]
 
-# 智能推荐单件合理堆叠上限：杜绝连续塞 2-3 个无收益的「索敌」「命散」「偏折」「减速」！
+# 推荐优先凑共振，再补同款第二枚，第三枚留给手动专精。
 const PREDICT_MAX_COPY := {
-	"索敌": 1, "命散": 1, "偏折": 1, "减速": 1, "延时": 1,
+	"索敌": 2, "命散": 2, "偏折": 2, "减速": 2, "延时": 2,
 	"加速": 2, "重弹": 2, "反弹": 2, "穿甲": 2, "爆炸": 2, "分裂": 2, "链雷": 2
 }
 
-static func is_non_stackable_flight(part: String) -> bool:
-	return part in ["索敌", "命散"]
+static func is_non_stackable_flight(_part: String) -> bool:
+	return false
 
 static func module_collect_cap(part: String) -> int:
-	if part in GUN_PARTS or is_non_stackable_flight(part):
-		return 1
-	return MAX_SAME_MODULE
+	return 1 if part in GUN_PARTS else MAX_SAME_MODULE
 
 static func module_gold_value(part: String) -> int:
 	var tier: int = int(MODULE_TIER.get(part, 1))
@@ -1078,12 +1173,9 @@ func evaluate_build_score(goal := "burst") -> float:
 	var split_mult := 1.0
 	var heavy_bonus := 0.0
 	var p_seek: int = int(p.get("seek", 0))
-	var seek_bonus := 1.24 if p_seek >= 2 else (1.14 if p_seek == 1 else 1.0)
+	var seek_bonus: float = [1.0, 1.14, 1.24, 1.30][p_seek]
 	var speed_bonus := 1.0
 	var has_seek := p_seek > 0
-	var seek_count := grid.count("索敌")
-	var turn_count := 0
-	var slow_count := 0
 	for step in p.steps:
 		if step is Dictionary:
 			if step.op == "split":
@@ -1093,7 +1185,6 @@ func evaluate_build_score(goal := "burst") -> float:
 			elif step.op == "seek":
 				seek_bonus = maxf(seek_bonus, 1.24)
 				has_seek = true
-				seek_count += 1
 		else:
 			match step:
 				"分裂": split_mult *= 3.0 * (6.0 / 15.0)
@@ -1102,31 +1193,22 @@ func evaluate_build_score(goal := "burst") -> float:
 				"索敌":
 					seek_bonus = maxf(seek_bonus, 1.14)
 					has_seek = true
-					seek_count += 1
 				"索敌Ⅱ":
 					seek_bonus = maxf(seek_bonus, 1.24)
 					has_seek = true
-					seek_count += 1
 				"加速": speed_bonus += 0.06
 				"加速Ⅱ": speed_bonus += 0.11
-				"偏折": turn_count += 1
-				"减速": slow_count += 1
-	# 严厉惩罚冗余无效堆叠（连续放多枚索敌/命散/偏折/减速，或将已被索敌覆盖的偏折与索敌同装）
-	var waste_pen := 1.0
-	if seek_count > 1:
-		waste_pen *= pow(0.68, float(seek_count - 1))
-	var armed_cnt := grid.count("命散")
-	if armed_cnt > 1:
-		waste_pen *= pow(0.68, float(armed_cnt - 1))
-	if turn_count > 1:
-		waste_pen *= pow(0.80, float(turn_count - 1))
-	if has_seek and turn_count > 0:
-		waste_pen *= pow(0.88, float(turn_count))
-	if slow_count > 0:
-		waste_pen *= pow(0.86, float(slow_count))
+	# 按实际连通阶数估值。索敌优先于偏折，减速首枚仍有射程代价。
+	var utility: float = 1.0 + 0.02 * float(p.masteries.size())
+	if has_seek and p.turn_level > 0:
+		utility *= 0.88
+	elif p.turn_level >= 2:
+		utility *= 1.09
+	if p.slow_level > 0:
+		utility *= 0.86 if p.slow_level == 1 else (1.04 if p.slow_level == 2 else 1.12)
 	var blast_mult: float = 1.0 + 0.24 * float(p.blast)
 	var pierce_mult: float = 1.0 + (0.28 if p.pierce > 0 or p.tone != "" else 0.0) + 0.10 * float(p.get("armor_pierce", 0))
-	var armed_mult: float = 1.24 if p.armed else 1.0
+	var armed_mult: float = [1.0, 1.24, 1.38, 1.46][p.armed_level]
 	var rico_mult: float = 1.0 + 0.14 * float(p.get("ricochet", 0))
 	var chain_mult: float = 1.0 + 0.26 * float(p.get("chain_lightning", 0))
 	var crit_mult: float = 1.0 + float(p.get("crit_chance", 0.0)) * 0.75
@@ -1174,7 +1256,7 @@ func evaluate_build_score(goal := "burst") -> float:
 			if float(p.get("crit_chance", 0.0)) > 0.0: goal_mult += 0.24
 			if split_mult > 1.1: goal_mult += 0.22
 			if gun.has("首击") or gun.has("尾弹"): goal_mult += 0.14
-	return raw_score * goal_mult * waste_pen
+	return raw_score * goal_mult * utility
 
 # AI 智能预测：支持 4 种策略目标（burst / seek / aoe / sustain），同时优化整枪配件、弹道芯片、实验性试制模块与 Ⅱ 级升级。
 func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
@@ -1204,7 +1286,7 @@ func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
 	var flight_orders := [
 		["分裂","索敌","加速","爆炸","穿甲","重弹","反弹","链雷","命散","偏折","延时"],
 		["反弹","索敌","穿甲","分裂","加速","偏折","重弹","爆炸","延时"],
-		["链雷","爆炸","命散","分裂","加速","索敌","反弹","穿甲","重弹","延时"],
+		["链雷","爆炸","命散","分裂","加速","索敌","反弹","穿甲","重弹","延时","减速"],
 		["加速","重弹","反弹","索敌","延时","穿甲","分裂","爆炸"]
 	]
 	if goal == "seek":
@@ -1263,7 +1345,7 @@ func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
 						continue
 					if cand.equip(false, route[slot_i], fp):
 						slot_i += 1
-				# 第二轮仅对真正可叠加收益的强力芯片补第 2 枚（绝不重复塞索敌/命散/偏折/减速）
+				# 第二轮按策略顺序补叠，保留供电与库存检查。
 				for fp in f_ord:
 					if slot_i >= route.size():
 						break
@@ -1291,6 +1373,8 @@ func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
 				for up_part in up_flight:
 					for s_idx in cand.grid.size():
 						if cand.grid[s_idx] == up_part:
+							if up_part == "索敌" and int(cand.compile_plan().seek) >= 3:
+								break
 							cand.upgrade(false, s_idx)
 				for s_idx in cand.gun.size():
 					if cand.gun[s_idx] == "扩容":

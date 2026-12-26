@@ -61,6 +61,7 @@ var fuel_used := 0.0
 var shot_clock := -1.0
 var elapsed := 0.0
 var ammo := 8
+var ammo_bounce_cd := 0.0
 var reload_left := 0.0
 var reload_duration := 0.0
 var cooldown := 0.0
@@ -243,6 +244,7 @@ func setup_intermission_test_bay() -> void:
 			"shield_angle": PI,
 			"radius": 19.0,
 			"speed": 0.0,
+			"slow_t": 0.0, "slow_mult": 1.0,
 			"flash": 0.0,
 			"fire_cd": 99.0,
 			"ai_t": 0.0,
@@ -375,6 +377,7 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	fuel_used = 0.0
 	reload_left = 0.0
 	cooldown = 0.0
+	ammo_bounce_cd = 0.0
 	wave = 1
 	kills = 0
 	credits = 10 + meta_gold
@@ -1010,6 +1013,7 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		"shield_angle": PI,
 		"radius": radius + (3.0 if elite_mod != "" else 0.0),
 		"speed": speed * float(diff_data.enemy_speed_mult),
+		"slow_t": 0.0, "slow_mult": 1.0,
 		"flash": 0.0,
 		"fire_cd": rng.randf_range(0.6, fire_cd),
 		"ai_t": rng.randf_range(0.0, TAU),
@@ -2491,6 +2495,7 @@ func start_reload() -> void:
 
 func advance_weapon(dt: float) -> void:
 	cooldown = maxf(0.0, cooldown - dt)
+	ammo_bounce_cd = maxf(0.0, ammo_bounce_cd - dt)
 	if reload_left > 0:
 		reload_left = maxf(0.0, reload_left - dt)
 		if reload_left < 0.00001:
@@ -2625,7 +2630,7 @@ func sustain_beam(dt: float) -> void:
 				break
 		play_sfx("fusion", 1.18 if any_super else 1.0, 120)
 	var eff_mult: float = damage_mult * float(rmod.dmg) * zone_mult * (1.0 + float(plan.get("crit_chance", 0.0)) * 0.75)
-	var dps: float = float(plan.dps) * eff_mult * fire_rate_bonus
+	var dps: float = Circuit.beam_dps(plan, beam_ratio) * eff_mult * fire_rate_bonus
 	if plan.first and ammo == plan.capacity:
 		dps *= 1.25
 	if plan.last and ammo == 1:
@@ -2648,11 +2653,12 @@ func sustain_beam(dt: float) -> void:
 			var j: int = t_idx - prop_count
 			if j < 0 or j >= enemies.size() or enemies[j].hp <= 0:
 				continue
-			damage_enemy(j, amount, contact.point, "laser", ap_lv, 0.0)
+			damage_enemy(j, amount, contact.point, "laser", ap_lv, 0.0, plan)
 			var eid: int = enemies[j].id
 			if beam_ratio >= 1.0 and float(proc_wait.get(eid, 0.0)) <= 0.000001:
 				proc_wait[eid] = 0.45
-				on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true, ch_lv)
+				on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
+					ch_lv, plan.armed_level, plan.seek, ch_lv, plan.stack_counts)
 	var op: Dictionary = plan.orbit
 	if not op.is_empty() and beam_orbit_wait <= 0.000001:
 		var ready_tips := []
@@ -2683,12 +2689,18 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 		"star": spec.get("star", false), "orbit": spec.get("orbit", {}), "shard": spec.get("shard", false),
 		"delay": Circuit.INTERVAL, "damage": damage, "source": source,
 		"armed": spec.get("armed", false), "blast": spec.get("blast", 0), "seek": sk_lv,
+		"armed_level": int(spec.get("armed_level", 1 if bool(spec.get("armed", false)) else 0)),
+		"slow_level": int(spec.get("slow_level", 0)), "turn_level": int(spec.get("turn_level", 0)),
+		"stack_counts": spec.get("stack_counts", {}), "seek_damage_level": sk_lv,
+		"boomerang_done": false, "turned": false, "flight_time": 0.0,
 		"ricochet": int(spec.get("ricochet", 0)), "armor_pierce": int(spec.get("armor_pierce", 0)),
 		"chain_lightning": int(spec.get("chain_lightning", 0)), "crit_chance": float(spec.get("crit_chance", 0.0)),
 		"life": spec.get("life", Circuit.LIFETIME), "remaining": spec.get("distance", Circuit.SPEED * Circuit.LIFETIME),
 		"homing_active": false, "homing_target_pos": Vector2.ZERO, "homing_strength": 0.0,
 		"trail": [], "effect": 0.0, "pierce": spec.get("pierce", 0), "seen": [], "tracking": sk_lv >= 2, "split_depth": 0
 	}
+	if source != -1:
+		shot_d.seen.append(source)
 	shots.append(shot_d)
 
 func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
@@ -2733,7 +2745,7 @@ func split_shot(b: Dictionary, angles: Array = [0.0, -0.25, 0.25]) -> void:
 	var skipped: int = want_extra - allowed
 	if skipped > 0:
 		total_condensed += skipped
-		b.damage *= float(ordered.size()) / float(1 + allowed)
+		b.damage *= float(ordered.size()) / float(1 + allowed) * Circuit.condense_bonus(b, b.stack_counts)
 		b.effect = 0.22
 	b.split_depth = cur_depth + 1
 	b.v = velocity.rotated(ordered[0])
@@ -2780,6 +2792,7 @@ func process_chip(b: Dictionary) -> void:
 				steer_toward_target(b, 0.06)
 			else:
 				b.v = b.v.rotated(deg_to_rad(20))
+				b.turned = true
 
 func _homing_target(b: Dictionary, max_range: float) -> Dictionary:
 	var origin: Vector2 = b.p
@@ -2815,9 +2828,9 @@ func has_live_homing_target(b: Dictionary) -> bool:
 	return _homing_target(b, INF).found
 
 func retarget(b: Dictionary) -> void:
-	var hit: Dictionary = _homing_target(b, Circuit.seek_range(Circuit.shot_seek_level(b)))
-	if hit.found and not hit.dir.is_zero_approx():
-		b.v = hit.dir * b.v.length()
+	var level: int = Circuit.shot_seek_level(b)
+	var hit: Dictionary = _homing_target(b, Circuit.seek_range(level))
+	Circuit.steer_shot(b, hit, level, 0.0, true)
 
 func steer_toward_target(b: Dictionary, dt: float) -> void:
 	var sk_lv: int = Circuit.shot_seek_level(b)
@@ -2907,13 +2920,33 @@ func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false) 
 	for _s in sp_n:
 		sparks.append({"p": hit_pt, "v": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(70, 220), "life": rng.randf_range(0.14, 0.30)})
 
-func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", armor_pierce := 0, crit_chance := 0.0) -> void:
+func apply_slow(e: Dictionary, duration: float, mult: float) -> void:
+	e["slow_t"] = maxf(float(e.get("slow_t", 0.0)), duration)
+	e["slow_mult"] = minf(float(e.get("slow_mult", 1.0)), mult)
+
+func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", armor_pierce := 0,
+		crit_chance := 0.0, spec: Dictionary = {}) -> void:
 	if index < 0 or index >= enemies.size():
 		return
 	var e: Dictionary = enemies[index]
 	if e.hp <= 0:
 		return
 	var eff_amt := amount
+	# 直击使用在途弹丸或当前光束的快照，溅射、链跃和技能不重复触发直击加成。
+	var counts: Dictionary = spec.get("stack_counts", {})
+	if spec.is_empty() and armor_pierce > 0 and src != "skill":
+		# 兼容只传穿甲等级的旧调用，升级带来的穿透次数不算额外枚数。
+		counts = plan.get("stack_counts", {})
+	var slow_lv: int = int(spec.get("slow_level", 0))
+	if slow_lv >= 3:
+		if float(e.get("slow_t", 0.0)) > 0.0:
+			eff_amt *= 1.25
+		apply_slow(e, 2.2, 0.60)
+	elif slow_lv == 2:
+		apply_slow(e, 1.6, 0.75)
+	if int(counts.get("重弹", 0)) >= 3 and (e.kind in ["heavy", "bastion", "commander", "boss"] or String(e.get("elite", "")) != ""):
+		eff_amt *= 1.18
+	var full_ap: bool = int(counts.get("穿甲", 0)) >= 3
 	var is_crit := false
 	if crit_chance > 0.0 and src != "laser" and rng.randf() < crit_chance:
 		eff_amt *= 1.75
@@ -2930,23 +2963,26 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 			play_sfx("hit", rng.randf_range(0.95, 1.15), 55)
 		return
 	var shielded_hit := false
-	# 棱镜护卫（warden）正面旋转光盾减伤 60%，装配「穿甲」无视 50% 光盾减伤！
+	# 正面光盾保留 40% / 70% / 85% 伤害。侧击与弹道已偏转只加成一次。
 	if e.kind == "warden" and hit_pt.distance_squared_to(Vector2(e.p)) > 4.0:
 		var inc_ang: float = (hit_pt - Vector2(e.p)).angle()
 		if absf(angle_difference(float(e.shield_angle), inc_ang)) <= 1.05:
-			eff_amt *= (0.70 if armor_pierce > 0 else 0.40)
+			eff_amt *= 0.85 if full_ap else (0.70 if armor_pierce > 0 else 0.40)
 			shielded_hit = true
 			play_sfx("shield_block", rng.randf_range(0.95, 1.12), 75)
 			warden_blocks += 1
 			if warden_blocks == 3 and not tutorial_mode and not echo_tips_shown.has("warden"):
 				echo_tips_shown["warden"] = true
 				announce("🤖 ECHO：棱镜护卫正面减伤 60%！试试射 45° 折射镜、穿甲弹或绕后侧击！", 2.8)
-	# 强盾精英吸收护盾层（「穿甲」对其额外造成 +50% 破盾伤）
+		elif int(spec.get("turn_level", 0)) >= 2 and not bool(spec.get("turned", false)):
+			eff_amt *= 1.18
+	# 护盾溢出时按同一倍率换回未被吸收的原始伤害。
 	if float(e.get("shield_hp", 0.0)) > 0.0:
-		var sh_dmg := eff_amt * (1.50 if armor_pierce > 0 else 1.0)
+		var shield_mult: float = 2.0 if full_ap else (1.50 if armor_pierce > 0 else 1.0)
+		var sh_dmg: float = eff_amt * shield_mult
 		var absorb := minf(float(e.shield_hp), sh_dmg)
 		e.shield_hp = float(e.shield_hp) - absorb
-		eff_amt = maxf(0.0, eff_amt - absorb / (1.50 if armor_pierce > 0 else 1.0))
+		eff_amt = maxf(0.0, eff_amt - absorb / shield_mult)
 		total_damage += absorb
 		if src == "laser": laser_damage += absorb
 		elif src == "skill": skill_damage += absorb
@@ -3074,7 +3110,8 @@ func maybe_drop(e: Dictionary) -> void:
 		var fp: String = fpool[rng.randi() % fpool.size()]
 		pickups.append({"p": e.p, "life": 0.35, "type": "part", "kind": fp, "label": fp, "color": Display.GOLD})
 
-func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, from_laser := false, chain_n := 0) -> void:
+func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, from_laser := false,
+		chain_n := 0, armed_lv := 0, inherit_seek := 0, inherit_chain := 0, stack_counts: Dictionary = {}) -> void:
 	if j < 0 or j >= enemies.size():
 		return
 	var ep: Vector2 = enemies[j].p
@@ -3082,6 +3119,8 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, 
 	if blast > 0:
 		var rmod: Dictionary = resonance_mods()
 		var br: float = BLAST_RADIUS * float(rmod.blast)
+		if blast >= 3:
+			br *= 1.25
 		if bursts.size() < MAX_BURSTS:
 			bursts.append({"p": ep, "time": 0.25})
 		add_blast_shake(0.08)
@@ -3091,16 +3130,18 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, 
 				var splash_ratio := 0.14 if i == j else 0.22
 				damage_enemy(i, damage * splash_ratio * blast, enemies[i].p)
 	if chain_n > 0:
-		# 电磁链雷：向 165px 内邻近敌机连续跃迁电弧（不触发递归）
+		if stack_counts.is_empty() and chain_n >= 3:
+			stack_counts = plan.get("stack_counts", {})
+		var electrified: bool = int(stack_counts.get("链雷", 0)) >= 3
 		var cur_p: Vector2 = ep
 		var visited := [eid]
 		for _hop in mini(chain_n, 3):
 			var best_idx := -1
-			var best_d := 165.0
+			var best_d: float = 205.0 if electrified else 165.0
 			for ei in enemies.size():
 				if float(enemies[ei].hp) > 0.0 and not (int(enemies[ei].id) in visited):
 					var d_ch := cur_p.distance_to(Vector2(enemies[ei].p))
-					if d_ch < best_d:
+					if d_ch <= best_d:
 						best_d = d_ch
 						best_idx = ei
 			if best_idx < 0:
@@ -3109,14 +3150,19 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, 
 			visited.append(int(enemies[best_idx].id))
 			pylon_beams.append({"a": cur_p, "b": nxt_p, "life": 0.16, "max_life": 0.16})
 			damage_enemy(best_idx, damage * 0.55, nxt_p, "proj")
+			if electrified:
+				apply_slow(enemies[best_idx], 0.6, 0.55)
 			cur_p = nxt_p
 		if visited.size() > 1:
 			play_sfx("split", 1.38, 80)
-	if armed:
-		var spd := Circuit.SPEED * (1.5 if from_laser else 1.0)
-		var shard_spec := {"shard": true} if from_laser else {}
-		for angle in [-0.52, 0.0, 0.52]:
-			launch(ep, direction.rotated(angle) * spd, shard_spec, damage * 0.45, eid)
+	if armed or armed_lv > 0:
+		Circuit.launch_shards(launch, ep, eid, direction, damage, from_laser,
+			maxi(1, armed_lv), inherit_seek, inherit_chain)
+
+func refund_bounce_ammo(b: Dictionary) -> void:
+	if ammo_bounce_cd <= 0.0 and int(b.stack_counts.get("反弹", 0)) >= 3:
+		ammo = mini(plan.capacity, ammo + 1)
+		ammo_bounce_cd = 0.25
 
 func end_shot(index: int) -> void:
 	var b: Dictionary = shots[index]
@@ -3175,6 +3221,7 @@ func advance_shots(dt: float) -> void:
 		var speed: float = b.v.length()
 		var step := minf(dt, minf(b.life, b.remaining / maxf(1.0, speed)))
 		b.p += b.v * step
+		b.flight_time += step
 		b.life -= step
 		b.remaining -= speed * step
 		b.effect = maxf(0.0, b.effect - dt)
@@ -3206,6 +3253,7 @@ func advance_shots(dt: float) -> void:
 						b.v.y *= -1.0
 					b.p = prev_p + b.v * (step * 0.4)
 					b.bounces += 1
+					refund_bounce_ammo(b)
 					if b.tone == "":
 						b["ricochet"] = int(b.get("ricochet", 0)) - 1
 						b.damage = float(b.damage) * 1.15
@@ -3222,15 +3270,19 @@ func advance_shots(dt: float) -> void:
 			end_shot(i)
 			continue
 		if b.tone != "":
+			var old_bounces: int = int(b.bounces)
 			Fusion.reflect(b, cur_f)
+			if b.bounces > old_bounces:
+				refund_bounce_ammo(b)
 			for eid in b.hit_wait.keys():
 				b.hit_wait[eid] = float(b.hit_wait[eid]) - dt
 		elif not cur_f.has_point(b.p) and int(b.get("ricochet", 0)) > 0:
-			if b.p.x < cur_f.position.x or b.p.x > cur_f.end.x:
+			if b.p.x < cur_f.position.x or b.p.x >= cur_f.end.x:
 				b.v.x *= -1.0
-			if b.p.y < cur_f.position.y or b.p.y > cur_f.end.y:
+			if b.p.y < cur_f.position.y or b.p.y >= cur_f.end.y:
 				b.v.y *= -1.0
 			b.p = b.p.clamp(cur_f.position + Vector2.ONE * 2.0, cur_f.end - Vector2.ONE * 2.0)
+			refund_bounce_ammo(b)
 			b["ricochet"] = int(b.get("ricochet", 0)) - 1
 			b.damage = float(b.damage) * 1.15
 			b.effect = 0.18
@@ -3246,7 +3298,7 @@ func advance_shots(dt: float) -> void:
 		var collided := false
 		if phase in ["hub", "shop"]:
 			if b.p.distance_to(ShopRoom.DUMMY_POS) <= ShopRoom.DUMMY_RADIUS + 6.0:
-				var d_dmg: float = float(b.damage)
+				var d_dmg: float = Circuit.shot_impact_damage(b)
 				var d_crit: bool = float(b.get("crit_chance", 0.0)) > 0.0 and rng.randf() < float(b.get("crit_chance", 0.0))
 				if d_crit:
 					d_dmg *= 1.75
@@ -3263,7 +3315,7 @@ func advance_shots(dt: float) -> void:
 				else:
 					end_shot(i)
 					collided = true
-			if expired and not collided:
+			if expired and not collided and not Circuit.try_boomerang(b):
 				end_shot(i)
 			continue
 		for pi in range(props.size() - 1, -1, -1):
@@ -3273,9 +3325,11 @@ func advance_shots(dt: float) -> void:
 				continue
 			if b.p.distance_to(Vector2(pr.p)) <= float(pr.radius) + 6.0:
 				b.seen.append(pid)
-				damage_prop(pi, float(b.damage), b.p)
+				damage_prop(pi, Circuit.shot_impact_damage(b), b.p)
 				if b.pierce > 0:
 					b.pierce -= 1
+					if Circuit.shot_seek_level(b) >= 3:
+						retarget(b)
 					continue
 				end_shot(i)
 				collided = true
@@ -3287,25 +3341,30 @@ func advance_shots(dt: float) -> void:
 			if e.hp <= 0 or b.source == e.id or b.p.distance_to(e.p) > float(e.radius) + 6.0:
 				continue
 			if b.tone != "":
-				if float(b.hit_wait.get(e.id, 0.0)) <= 0.000001:
-					b.hit_wait[e.id] = 0.3
-					damage_enemy(j, b.damage, b.p, "proj", int(b.get("armor_pierce", 0)), float(b.get("crit_chance", 0.0)))
-					on_hit(j, b.v.normalized(), b.damage, b.armed, b.blast, false, int(b.get("chain_lightning", 0)))
+				if float(b.hit_wait.get(e.id, 0.0)) > 0.000001:
+					continue
+				b.hit_wait[e.id] = 0.3
+			elif e.id in b.seen:
 				continue
-			if e.id in b.seen:
-				continue
-			b.seen.append(e.id)
-			damage_enemy(j, b.damage, b.p, "proj", int(b.get("armor_pierce", 0)), float(b.get("crit_chance", 0.0)))
-			if ripples.size() < MAX_RIPPLES:
+			var sk_lv: int = Circuit.shot_seek_level(b)
+			if b.tone == "" or (sk_lv >= 3 and e.id not in b.seen):
+				b.seen.append(e.id)
+			var impact: float = Circuit.shot_impact_damage(b)
+			damage_enemy(j, impact, b.p, "proj", b.armor_pierce, b.crit_chance, b)
+			if b.tone == "" and ripples.size() < MAX_RIPPLES:
 				ripples.append({"p": b.p, "life": 0.18, "max_life": 0.18, "radius": 20.0, "color": Display.MINT})
-			on_hit(j, b.v.normalized(), b.damage, b.armed, b.blast, false, int(b.get("chain_lightning", 0)))
-			if b.pierce > 0:
-				b.pierce -= 1
+			on_hit(j, b.v.normalized(), impact, b.armed, b.blast, false, b.chain_lightning,
+				b.armed_level, sk_lv, b.chain_lightning, b.stack_counts)
+			if b.tone != "" or b.pierce > 0:
+				if b.tone == "":
+					b.pierce -= 1
+				if sk_lv >= 3:
+					retarget(b)
 				continue
 			end_shot(i)
 			collided = true
 			break
-		if expired and not collided:
+		if expired and not collided and not Circuit.try_boomerang(b):
 			end_shot(i)
 	Fusion.resolve(self)
 	for i in range(enemies.size() - 1, -1, -1):
@@ -3342,6 +3401,15 @@ func spawn_enemy_bullet(p: Vector2, v: Vector2, dmg: float, _col: Color, radius 
 func advance_enemies(dt: float) -> void:
 	var fire_rate: float = float(diff_data.enemy_fire_mult)
 	for e in enemies:
+		var slow_t: float = float(e.get("slow_t", 0.0))
+		var eff_slow_mult: float = 1.0
+		if slow_t > 0.0:
+			# 最后一帧只减慢实际处于迟缓的时段，预警与弹幕计时保持原速。
+			eff_slow_mult = lerpf(1.0, float(e.get("slow_mult", 1.0)), minf(1.0, slow_t / maxf(dt, 0.000001)))
+			e.slow_t = maxf(0.0, slow_t - dt)
+			if e.slow_t <= 0.0:
+				e.slow_mult = 1.0
+		var fire_dt: float = dt * eff_slow_mult
 		e.flash = maxf(0.0, float(e.flash) - dt)
 		e.ai_t += dt
 		var to_pilot: Vector2 = pilot - e.p
@@ -3359,7 +3427,7 @@ func advance_enemies(dt: float) -> void:
 					if d_len > 0.1 and d_len < 85.0:
 						sep += dv / d_len * ((85.0 - d_len) / 85.0) * 1.15
 			desired_v = (dir * (0.65 if dist > 230 else -0.45) + orbit_dir * 0.9 + sep).normalized() * e.speed
-			e.fire_cd -= dt * fire_rate
+			e.fire_cd -= fire_dt * fire_rate
 			if e.fire_cd <= 0:
 				e.fire_cd = rng.randf_range(1.25, 1.75)
 				var is_split_elite := String(e.get("elite", "")) == "splitter"
@@ -3389,7 +3457,7 @@ func advance_enemies(dt: float) -> void:
 			else:
 				var keep_w := dir * (0.7 if dist > 290 else (-0.4 if dist < 190 else 0.0)) + dir.orthogonal() * sin(e.ai_t * 1.1) * 0.85
 				desired_v = keep_w.normalized() * e.speed
-			e.fire_cd -= dt * fire_rate
+			e.fire_cd -= fire_dt * fire_rate
 			if e.fire_cd <= 0:
 				e.fire_cd = rng.randf_range(1.65, 2.15)
 				var arms := 3 if String(e.get("elite", "")) == "splitter" else 2
@@ -3399,7 +3467,7 @@ func advance_enemies(dt: float) -> void:
 					spawn_enemy_bullet(e.p + d * 26, d * 220.0 * float(diff_data.enemy_speed_mult), 11.0, Display.CYAN, 5.8, {"turn_rate": 0.35 if k % 2 == 0 else -0.35, "style": "petal"})
 		elif e.kind == "bastion":
 			desired_v = dir * (e.speed if dist > 260 else e.speed * 0.25)
-			e.fire_cd -= dt * fire_rate
+			e.fire_cd -= fire_dt * fire_rate
 			if e.fire_cd <= 0:
 				e.fire_cd = rng.randf_range(1.85, 2.35)
 				e.pattern = int(e.pattern) + 1
@@ -3419,7 +3487,7 @@ func advance_enemies(dt: float) -> void:
 			else:
 				var keep := -dir if dist < 340 else (dir * 0.6 if dist > 540 else dir.orthogonal() * sin(e.ai_t * 1.4))
 				desired_v = keep.normalized() * e.speed
-				e.fire_cd -= dt * fire_rate
+				e.fire_cd -= fire_dt * fire_rate
 				if e.fire_cd <= 0:
 					e.aim_dir = dir
 					e.telegraph = 0.65
@@ -3446,7 +3514,7 @@ func advance_enemies(dt: float) -> void:
 					play_sfx("laser_tick", 0.72, 60)
 			else:
 				desired_v = (hover_c - e.p).limit_length(e.speed)
-				e.fire_cd -= dt * fire_rate
+				e.fire_cd -= fire_dt * fire_rate
 				if e.fire_cd <= 0.0:
 					var cpat: int = int(e.pattern) % 2
 					e.pattern = int(e.pattern) + 1
@@ -3488,7 +3556,7 @@ func advance_enemies(dt: float) -> void:
 							spawn_enemy_bullet(e.p + d2 * (46 + k * 14), d2 * (350.0 + k * 45.0), 14.0, Display.IRIS, 6.2, {"style": "lance"})
 					e.fire_cd = 1.35
 			else:
-				e.fire_cd -= dt * b_rate
+				e.fire_cd -= fire_dt * b_rate
 				if e.fire_cd <= 0:
 					var pat_count := 6 if e.phase2 else 5
 					var pat: int = int(e.pattern) % pat_count
@@ -3536,7 +3604,7 @@ func advance_enemies(dt: float) -> void:
 							var d := dir.rotated(ang)
 							spawn_enemy_bullet(e.p + d * 46, d * 235.0, 13.0, Color("FF4D88"), 7.0, {"homing_t": 0.78, "style": "homing"})
 						e.fire_cd = 1.5
-		e.p = push_out_of_obstacles(e.p + desired_v * dt, float(e.radius))
+		e.p = push_out_of_obstacles(e.p + desired_v * dt * eff_slow_mult, float(e.radius))
 		# 接触伤害（以胸口核心点精准判定）
 		if invuln <= 0 and e.p.distance_to(player_core_pos()) < float(e.radius) + CORE_HIT_RADIUS + 4.0:
 			hurt_player(14.0 * float(diff_data.enemy_dmg_mult))
@@ -3751,6 +3819,16 @@ func draw_enemy_unit(e: Dictionary) -> void:
 	var elite_tag := String(e.get("elite", ""))
 	if elite_tag != "":
 		draw_arc(p, r + 8.5, elapsed * 2.4, elapsed * 2.4 + TAU * 0.72, 24, Color(Display.GOLD, 0.78), 2.0, true)
+	if float(e.get("slow_t", 0.0)) > 0.0:
+		var deep_frost: bool = float(e.get("slow_mult", 1.0)) <= 0.65
+		var fcol: Color = Color("8EE6FF") if deep_frost else Color("6BCBFF")
+		draw_circle(p, r + 4.0, Color(fcol, 0.14 if deep_frost else 0.09))
+		draw_arc(p, r + 5.0, -elapsed * 1.6, -elapsed * 1.6 + TAU * 0.85, 20, Color(fcol, 0.72), 1.8 if deep_frost else 1.3, true)
+		for fk in 4:
+			var fa := elapsed * 1.2 + float(fk) * PI * 0.5
+			var fp0 := p + Vector2.from_angle(fa) * (r + 2.0)
+			var fp1 := p + Vector2.from_angle(fa) * (r + 8.0)
+			draw_line(fp0, fp1, Color(fcol, 0.75), 1.5, true)
 	Display.glow(self, p, r * 0.95, col)
 	var etex := Roster.get_enemy_sprite(String(e.kind))
 	if etex != null:

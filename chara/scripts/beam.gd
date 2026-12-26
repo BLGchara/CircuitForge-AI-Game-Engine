@@ -342,7 +342,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= max_paths:
 					# 原地过载合束：免除递归与路径切分，直接浓缩能量并增粗主束
 					condensed_splits += maxi(0, cnt - 1)
-					state.scale = float(state.scale) * float(cnt)
+					state.scale = float(state.scale) * float(cnt) * Circuit.condense_bonus(state, cur_plan.get("stack_counts", {}))
 					scale = state.scale
 					continue
 				fork(state, stages, i, Pattern.offsets(cnt, op.angle))
@@ -363,7 +363,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				state.scale *= (7.0 if chip == "分裂Ⅱ" else 6.0) / 15.0
 				if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= max_paths:
 					condensed_splits += 2
-					state.scale = float(state.scale) * 3.0
+					state.scale = float(state.scale) * 3.0 * Circuit.condense_bonus(state, cur_plan.get("stack_counts", {}))
 					scale = state.scale
 					continue
 				fork(state, stages, i, [0.0, -0.25, 0.25])
@@ -391,6 +391,7 @@ func fork(state: Dictionary, stages: Array, i: int, angles: Array) -> void:
 	if skipped > 0:
 		condensed_splits += skipped
 		condense_mult = float(ordered.size()) / float(1 + extra_allowed)
+		condense_mult *= Circuit.condense_bonus(state, cur_plan.get("stack_counts", {}))
 	branches += extra_allowed
 	var total := 1 + extra_allowed
 	for k in total:
@@ -498,6 +499,7 @@ func bend(state: Dictionary, step: float) -> void:
 	var limit_sq: float = seek_range * seek_range
 	var origin: Vector2 = state.p
 	var best_idx: int = int(state.lock_idx)
+	var relock: bool = seek_lv >= 3 and int(state.lock_seen) >= 0 and int(state.lock_seen) != state.seen.size()
 	var need_pick: bool = (best_idx < 0 or best_idx >= targets.size() or float(hp[best_idx]) <= 0.0
 		or best_idx in state.seen or int(state.lock_seen) != state.seen.size()
 		or origin.distance_squared_to(targets[best_idx]) > limit_sq)
@@ -539,15 +541,20 @@ func bend(state: Dictionary, step: float) -> void:
 	var prox: float = Circuit.seek_proximity(origin.distance_to(tgt_p), seek_range)
 	if not bool(state.get("pull_recorded", false)):
 		# 中央分支沿用父分支 ID，穿透换靶时也只记录首次入圈的位置。
-		pull_links.append({"from": origin, "to": tgt_p, "strength": prox, "tone": state.tone, "branch_id": state.branch_id})
+		pull_links.append({"from": origin, "to": tgt_p, "strength": prox, "tone": state.tone,
+			"branch_id": state.branch_id, "seek_level": seek_lv})
 		state["pull_recorded"] = true
 	var desired: Vector2 = _steer_dir(state.p, tgt_p)
 	var key := "%s:%d" % [state.root_key, state.seen.size()]
 	var swept: Vector2 = state.seek_dir
 	var sweep_off: float = float(state.get("seek_sweep_off", 0.0))
+	# 磁暴锁链只在穿透换靶时跳过帧间扫射，仍沿逐段曲率绕障。
+	if relock:
+		seek_headings.erase(key)
+		active_seek_keys.erase(key)
 	if not active_seek_keys.has(key):
 		active_seek_keys[key] = true
-		if is_full:
+		if is_full or relock:
 			swept = desired
 			sweep_off = 0.0
 		else:
@@ -567,7 +574,8 @@ func bend(state: Dictionary, step: float) -> void:
 	# 切靶摆动期间沿 swept 匀速扫射（绝不一帧瞬移）；一旦扫射到位（|sweep_off| < 0.14）即每段实时跟踪最新 desired + 绕柱 + 近距自适应收口！
 	var locked_in := (is_full or absf(sweep_off) < 0.14)
 	var goal_dir: Vector2 = desired if locked_in else swept
-	var eff_curve: float = (lerpf(0.032, 0.175, pow(prox, 1.20)) if seek_lv >= 2
+	var eff_curve: float = (lerpf(0.042, 0.215, pow(prox, 1.15)) if seek_lv >= 3
+		else lerpf(0.032, 0.175, pow(prox, 1.20)) if seek_lv == 2
 		else lerpf(0.024, 0.135, pow(prox, 1.25)))
 	var angle: float = state.dir.angle_to(goal_dir)
 	state.dir = state.dir.rotated(clampf(angle, -step * eff_curve, step * eff_curve))
@@ -694,10 +702,14 @@ func segment(state: Dictionary, distance: float, head_speed: float) -> void:
 			hit_count += 1
 	var hit_stopped := false
 	var inv_spd := 1.0 / maxf(20.0, head_speed)
+	# 只给当前发生牵引的光段加成，未起弯的红蓝前束及反弹缓冲段不享受锁定增伤。
+	var hit_scale: float = float(state.scale)
+	if hit_count > 0 and state.seek and int(state.lock_idx) >= 0 and float(state.bounce_grace) <= 0.0:
+		hit_scale *= Circuit.seek_damage_mult(int(cur_plan.get("seek", 0)))
 	if hit_count == 1:
 		var pt := Vector2(px + dx * first_at, py + dy * first_at)
 		contacts.append({
-			"target": first_j, "point": pt, "dir": dir, "scale": state.scale,
+			"target": first_j, "point": pt, "dir": dir, "scale": hit_scale,
 			"branch_id": state.branch_id, "time": state.elapsed + first_at * inv_spd
 		})
 		seen_arr.append(first_j)
@@ -715,7 +727,7 @@ func segment(state: Dictionary, distance: float, head_speed: float) -> void:
 			var ex_at: float = entry.x
 			var pt := Vector2(px + dx * ex_at, py + dy * ex_at)
 			contacts.append({
-				"target": j, "point": pt, "dir": dir, "scale": state.scale,
+				"target": j, "point": pt, "dir": dir, "scale": hit_scale,
 				"branch_id": state.branch_id, "time": state.elapsed + ex_at * inv_spd
 			})
 			seen_arr.append(j)

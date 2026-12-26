@@ -641,7 +641,7 @@ func sustain_beam(dt: float) -> void:
 				any_super = true
 				break
 		play_sfx("fusion", 1.18 if any_super else 1.0, 120)
-	var dps: float = plan.dps
+	var dps: float = Circuit.beam_dps(plan, beam_ratio)
 	if plan.first and ammo==plan.capacity:
 		dps *= 1.25
 	if plan.last and ammo==1:
@@ -657,7 +657,8 @@ func sustain_beam(dt: float) -> void:
 		if beam_ratio>=1.0 and proc_wait[j]<=0.000001:
 			proc_wait[j] = 0.45
 			hits += 1
-			on_hit(j,contact.dir,dps*contact.scale*0.45,plan.armed,plan.blast,true)
+			on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
+				plan.armed_level, plan.seek, plan.chain_lightning, plan.stack_counts)
 	var op: Dictionary = plan.orbit
 	if not op.is_empty() and beam_orbit_wait<=0.000001:
 		var ready_tips := []
@@ -699,9 +700,16 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"base_range":spec.get("reach",spec.get("distance",400.0)),"hit_wait":{},
 		"star":spec.get("star",false),"orbit":spec.get("orbit",{}),"shard":spec.get("shard",false),
 		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"armed":spec.get("armed",false),"blast":spec.get("blast",0),"seek":sk_lv,
+		"armed_level": int(spec.get("armed_level", 1 if bool(spec.get("armed", false)) else 0)),
+		"slow_level": int(spec.get("slow_level", 0)), "turn_level": int(spec.get("turn_level", 0)),
+		"stack_counts": spec.get("stack_counts", {}), "seek_damage_level": sk_lv,
+		"boomerang_done": false, "turned": false, "flight_time": 0.0,
+		"chain_lightning": int(spec.get("chain_lightning", 0)),
 		"life":spec.get("life",Circuit.LIFETIME),"remaining":spec.get("distance",Circuit.SPEED*Circuit.LIFETIME),
 		"homing_active": false, "homing_target_pos": Vector2.ZERO, "homing_strength": 0.0,
 		"trail":[],"effect":0.0,"pierce":spec.get("pierce",0),"seen":[],"tracking":sk_lv >= 2,"split_depth":0}
+	if source != -1:
+		shot_d.seen.append(source)
 	shots.append(shot_d)
 
 func split_shot(b: Dictionary, angles: Array=[0.0,-0.25,0.25]) -> void:
@@ -717,7 +725,7 @@ func split_shot(b: Dictionary, angles: Array=[0.0,-0.25,0.25]) -> void:
 	var skipped: int = want_extra - allowed
 	if skipped > 0:
 		condensed_splits += skipped
-		b.damage *= float(ordered.size()) / float(1 + allowed)
+		b.damage *= float(ordered.size()) / float(1 + allowed) * Circuit.condense_bonus(b, b.stack_counts)
 		b.effect = 0.22
 	b.split_depth = cur_depth + 1
 	b.v = velocity.rotated(ordered[0])
@@ -764,6 +772,7 @@ func process_chip(b: Dictionary) -> void:
 				steer_toward_target(b, 0.06)
 			else:
 				b.v = b.v.rotated(deg_to_rad(20))
+				b.turned = true
 
 func _homing_target(b: Dictionary, max_range: float) -> Dictionary:
 	var origin: Vector2 = b.p
@@ -786,9 +795,9 @@ func has_live_homing_target(b: Dictionary) -> bool:
 	return _homing_target(b, INF).found
 
 func retarget(b: Dictionary) -> void:
-	var hit: Dictionary = _homing_target(b, Circuit.seek_range(Circuit.shot_seek_level(b)))
-	if hit.found and not hit.dir.is_zero_approx():
-		b.v = hit.dir * b.v.length()
+	var level: int = Circuit.shot_seek_level(b)
+	var hit: Dictionary = _homing_target(b, Circuit.seek_range(level))
+	Circuit.steer_shot(b, hit, level, 0.0, true)
 
 func steer_toward_target(b: Dictionary, dt: float) -> void:
 	var sk_lv: int = Circuit.shot_seek_level(b)
@@ -806,20 +815,37 @@ func apply_damage(j: int, damage: float) -> void:
 		hp[j] = 0
 		defeat(j)
 
-func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, from_laser:=false) -> void:
+func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, from_laser := false,
+		armed_lv := 0, inherit_seek := 0, inherit_chain := 0, stack_counts: Dictionary = {}) -> void:
 	if blast>0:
+		var br: float = BLAST_RADIUS * (1.25 if blast >= 3 else 1.0)
 		if bursts.size() < MAX_BURSTS:
 			bursts.append({"p":targets[j],"time":0.25})
 		for i in targets.size():
-			if targets[i].distance_to(targets[j])<=BLAST_RADIUS:
+			if targets[i].distance_to(targets[j]) <= br:
 				apply_damage(i,damage*0.22*blast)
-	if armed:
-		var spd := Circuit.SPEED * (1.5 if from_laser else 1.0)
-		var shard_spec := {"shard": true} if from_laser else {}
-		for angle in [-0.85,0.0,0.85]:
-			launch(targets[j],direction.rotated(angle)*spd,shard_spec,damage*0.40,j)
+	if inherit_chain > 0:
+		var visited: Array = [j]
+		var reach: float = 205.0 if int(stack_counts.get("链雷", 0)) >= 3 else 165.0
+		for _hop in mini(inherit_chain, 3):
+			var nearest: int = -1
+			var best_dist: float = reach
+			for i in targets.size():
+				if hp[i] <= 0 or i in visited:
+					continue
+				var dist: float = targets[visited[-1]].distance_to(targets[i])
+				if dist <= best_dist:
+					nearest = i
+					best_dist = dist
+			if nearest < 0:
+				break
+			visited.append(nearest)
+			apply_damage(nearest, damage * 0.55)
+	if armed or armed_lv > 0:
+		Circuit.launch_shards(launch, targets[j], j, direction, damage, from_laser,
+			maxi(1, armed_lv), inherit_seek, inherit_chain)
 
-func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bool, blast: int) -> void:
+func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bool, blast: int, shot: Dictionary = {}) -> void:
 	apply_damage(j,damage)
 	hits += 1
 	if not simulation:
@@ -832,7 +858,8 @@ func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bo
 			ripples.append({"p":point,"life":0.22,"max_life":0.22,"radius":38.0 if hp[j]==0 else 22.0,"color":GOLD if hp[j]==0 else MINT})
 		if popups.size() < MAX_POPUPS:
 			popups.append({"p":point+Vector2(randf_range(-10,10),-18),"text":"−%.1f" % damage,"life":0.55,"max_life":0.55,"color":GOLD if damage>=16.0 else Display.TEXT})
-	on_hit(j,direction,damage,armed,blast)
+	on_hit(j, direction, damage, armed, blast, false, int(shot.get("armed_level", 0)),
+		Circuit.shot_seek_level(shot), int(shot.get("chain_lightning", 0)), shot.get("stack_counts", {}))
 	status = "命散触发" if armed else "命中  /  伤害 %.1f" % damage
 
 func defeat(index: int) -> void:
@@ -859,7 +886,7 @@ func collect_drops(dt: float) -> void:
 		loot.p = loot.p.move_toward(pilot,dt*800)
 		if loot.p.distance_to(pilot)<14:
 			last_drop = loot.kind
-			board.owned[last_drop] += 1
+			board.owned[last_drop] = mini(Circuit.module_collect_cap(last_drop), int(board.owned[last_drop]) + 1)
 			drop_timer = 2.4
 			pickups.remove_at(i)
 
@@ -940,6 +967,7 @@ func advance_shots(dt: float) -> void:
 		var speed: float = b.v.length()
 		var step := minf(dt,minf(b.life,b.remaining/speed))
 		b.p += b.v * step
+		b.flight_time += step
 		b.life -= step
 		b.remaining -= speed*step
 		b.effect = maxf(0,b.effect-dt)
@@ -958,22 +986,25 @@ func advance_shots(dt: float) -> void:
 		for j in targets.size():
 			if hp[j]<=0 or b.source==j or b.p.distance_to(targets[j])>24:
 				continue
-			if b.tone!="":
-				if b.hit_wait.get(j,0.0)<=0.000001:
-					b.hit_wait[j] = 0.3
-					strike(j,b.p,b.v.normalized(),b.damage,b.armed,b.blast)
+			if b.tone != "":
+				if float(b.hit_wait.get(j, 0.0)) > 0.000001:
+					continue
+				b.hit_wait[j] = 0.3
+			elif j in b.seen:
 				continue
-			if j in b.seen:
-				continue
-			b.seen.append(j)
-			strike(j,b.p,b.v.normalized(),b.damage,b.armed,b.blast)
-			if b.pierce>0:
-				b.pierce -= 1
+			if b.tone == "" or (Circuit.shot_seek_level(b) >= 3 and j not in b.seen):
+				b.seen.append(j)
+			strike(j, b.p, b.v.normalized(), Circuit.shot_impact_damage(b), b.armed, b.blast, b)
+			if b.tone != "" or b.pierce > 0:
+				if b.tone == "":
+					b.pierce -= 1
+				if Circuit.shot_seek_level(b) >= 3:
+					retarget(b)
 				continue
 			end_shot(i)
 			collided = true
 			break
-		if expired and not collided:
+		if expired and not collided and not Circuit.try_boomerang(b):
 			end_shot(i)
 	Fusion.resolve(self)
 

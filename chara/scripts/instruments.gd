@@ -345,12 +345,13 @@ static func homing_pulls(c: CanvasItem, shots: Array, area: Rect2, t: float) -> 
 			continue
 		var tp: Vector2 = b.get("homing_target_pos", Vector2.ZERO)
 		var strength: float = clampf(float(b.get("homing_strength", 0.0)), 0.0, 1.0)
-		var col: Color = Fusion.COLORS.get(String(b.get("tone", "")), CYAN)
-		# 弹头磁力感应收口环（越靠近目标半径越紧凑、越明亮）
-		var halo_r := lerpf(11.5, 7.5, strength)
-		var spin := t * (5.5 + strength * 4.5)
-		c.draw_arc(bp, halo_r, spin, spin + PI * 0.65, 10, Color(col, 0.34 + 0.42 * strength), 1.4, true)
-		c.draw_arc(bp, halo_r, spin + PI, spin + PI * 1.65, 10, Color(col, 0.34 + 0.42 * strength), 1.4, true)
+		var is_t3: bool = int(b.get("seek", 0)) >= 3
+		var col: Color = Fusion.COLORS.get(String(b.get("tone", "")), GOLD if is_t3 else CYAN)
+		# 弹头磁力感应收口环（越靠近目标半径越紧凑、越明亮；3 阶「磁暴锁链」升级金青双辉！）
+		var halo_r := lerpf(12.0 if is_t3 else 11.5, 7.5, strength)
+		var spin := t * ((7.2 if is_t3 else 5.5) + strength * 4.5)
+		c.draw_arc(bp, halo_r, spin, spin + PI * 0.65, 10, Color(col, 0.40 + 0.45 * strength), 1.7 if is_t3 else 1.4, true)
+		c.draw_arc(bp, halo_r, spin + PI, spin + PI * 1.65, 10, Color(CYAN if is_t3 else col, 0.36 + 0.42 * strength), 1.5 if is_t3 else 1.4, true)
 		if not dense and link_drawn < 12 and tp != Vector2.ZERO and bp.distance_squared_to(tp) > 196.0:
 			link_drawn += 1
 			# 细腻弯曲引力弧丝（顺着弹丸当前速度自然过渡到目标）
@@ -398,10 +399,11 @@ static func beam_pulls(c: CanvasItem, pull_links: Array, t: float, offset := Vec
 		var tp: Vector2 = Vector2(pl.to) * zoom + offset
 		var st: float = maxf(0.45, clampf(float(pl.get("strength", 0.5)), 0.0, 1.0))
 		var tone: String = String(pl.get("tone", ""))
-		var col: Color = Fusion.COLORS.get(tone, CYAN)
-		# 半路入圈起弯磁力菱点 + 呼吸光环（一眼看懂激光从此处开始被目标牵引弯折）
-		var ring_r := (7.5 + 2.2 * sin(t * 9.0 + float(i))) * zoom
-		c.draw_arc(fp, ring_r, 0.0, TAU, 16, Color(col, 0.42 * st), 1.3, true)
+		var is_t3_b: bool = int(pl.get("seek_level", 2)) >= 3
+		var col: Color = Fusion.COLORS.get(tone, GOLD if is_t3_b else CYAN)
+		# 半路入圈起弯磁力菱点 + 呼吸光环（3 阶「磁暴锁链」升级金青双辉菱点！）
+		var ring_r := ((9.0 if is_t3_b else 7.5) + 2.2 * sin(t * 9.0 + float(i))) * zoom
+		c.draw_arc(fp, ring_r, 0.0, TAU, 16, Color(CYAN if is_t3_b else col, 0.50 * st), 1.6 if is_t3_b else 1.3, true)
 		var d_sz := 4.2 * zoom
 		var dia := PackedVector2Array([fp + Vector2(0, -d_sz), fp + Vector2(d_sz, 0), fp + Vector2(0, d_sz), fp + Vector2(-d_sz, 0)])
 		c.draw_colored_polygon(dia, Color(col, 0.78 * st))

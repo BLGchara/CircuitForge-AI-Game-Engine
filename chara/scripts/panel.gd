@@ -434,11 +434,18 @@ func draw_grid() -> void:
 				drop_tag = "✦共振"
 			Display.pill(self, Rect2(box.position.x + 14, box.position.y - 10, 52, 16), Color("071A26", 0.96), Display.CYAN)
 			label(Vector2(box.position.x + 14, box.position.y + 2), drop_tag, 10, Display.CYAN, 52)
+		var raw_part: String = board.grid[i]
+		var stack_n: int = int(lab.plan.get("stack_counts", {}).get(raw_part, 0))
+		var is_mastered: bool = k >= 0 and (stack_n >= 3 or (raw_part == "索敌" and int(lab.plan.get("seek", 0)) >= 3))
 		if kind!="" and i>0:
-			draw_rect(Rect2(box.position.x+8,box.position.y+2,box.size.x-16,2.2),Color(color,0.22 if is_drag_origin else (0.65 if k>=0 else 0.25)))
+			var top_bar_col: Color = GOLD if is_mastered else color
+			draw_rect(Rect2(box.position.x+8,box.position.y+2,box.size.x-16,2.6 if is_mastered else 2.2),Color(top_bar_col,0.22 if is_drag_origin else (0.92 if is_mastered else (0.65 if k>=0 else 0.25))))
 			if k > 0:
 				draw_circle(box.position+Vector2(10,10),6.5,Color(color,0.10 if is_drag_origin else 0.20))
 				label(box.position+Vector2(4,14),str(k),10,Color(color,0.35 if is_drag_origin else 1.0),12)
+			if is_mastered and not is_drag_origin:
+				Display.pill(self, Rect2(box.end.x - 24, box.position.y + 4, 21, 13), Color("291D0A", 0.94), Color(GOLD, 0.88))
+				label(Vector2(box.end.x - 24, box.position.y + 14), "★%d" % maxi(stack_n, 3 if raw_part == "索敌" else stack_n), 9, GOLD, 21)
 		if kind == "":
 			label(p + Vector2(-40, -2), "+", 18, Display.CYAN if is_drop_hover else MINT, 80)
 			label(p + Vector2(-40, 19), "松手放入" if is_drop_hover else ("点下方装入" if is_next_open else "已选空槽"), 10, Color(Display.CYAN if is_drop_hover else MINT, 0.88), 80)
@@ -450,7 +457,8 @@ func draw_grid() -> void:
 		var boosted: bool = board.upgraded(false,i) or (kind=="索敌" and lab.plan.laser)
 		if boosted:
 			kind += "Ⅱ"
-			draw_circle(box.position+Vector2(box.size.x-8,9),2.8,Color(GOLD, 0.35 if is_drag_origin else 1.0))
+			if not is_mastered:
+				draw_circle(box.position+Vector2(box.size.x-8,9),2.8,Color(GOLD, 0.35 if is_drag_origin else 1.0))
 		var t_col: Color = Color(color, 0.35) if is_drag_origin else color
 		label(p+Vector2(-40,-1),kind,14 if kind.length()>=5 else 17,t_col,80)
 		var sub := board.ARROW[board.dirs[i]] as String
@@ -760,11 +768,14 @@ func _draw() -> void:
 				sub_txt = "✦ 触发共振"
 				sub_col = Display.CYAN
 			elif at_cap:
-				sub_txt = "已满 3/3"
-				sub_col = Color(GOLD, 0.72)
-			elif lab.board.is_non_stackable_flight(part) and equipped >= 1:
-				sub_txt = "已生效·勿重"
-				sub_col = Color(GOLD, 0.78)
+				sub_txt = "★ 满叠质变"
+				sub_col = GOLD
+			elif usable and (equipped == 2 or (part == "索敌" and lab.plan.laser and equipped == 1)):
+				sub_txt = "★ 叠满质变!"
+				sub_col = GOLD
+			elif usable and equipped == 1 and part in ["索敌", "命散", "减速", "偏折"]:
+				sub_txt = "✦ 叠2强化"
+				sub_col = Display.CYAN
 			elif left <= 0:
 				sub_txt = "无库存"
 			label(box.position + Vector2(0, 38), sub_txt, 10, sub_col, box.size.x)
@@ -788,6 +799,7 @@ func _draw() -> void:
 		label(toggle.position + Vector2(0, 38), "无限模式" if lab.board.unlimited else "限 %d W" % lab.board.limit(), 12, TEXT, toggle.size.x)
 
 	var res_list: Array = lab.plan.get("resonances", [])
+	var mastery_list: Array = lab.plan.get("masteries", [])
 	var part: String = lab.board.gun[lab.selected_gun] if lab.inside else lab.board.grid[lab.selected]
 	var can_boost: bool = lab.board.EXTRA.has(part) and not (part == "索敌" and lab.plan.laser)
 	var keys := actions()
@@ -803,18 +815,25 @@ func _draw() -> void:
 		label(box.position + Vector2(0, 24 if in_camp else 26), keys[key], 13 if in_camp else (14 if pred_locked else 15), DIM if (pred_locked or (key == "upgrade" and not can_boost)) else TEXT, box.size.x)
 
 	if not in_camp:
-		# 自由靶场保留紧凑共振条与升级按钮（战役整备页共振已在左栏集中显示，彻底去重！）
-		if not res_list.is_empty():
+		# 自由靶场保留紧凑共振 + 满叠专精条与升级按钮（战役整备页共振已在左栏集中显示，彻底去重！）
+		var badges: Array = []
+		for r in res_list:
+			badges.append({"txt": "✦ " + String(r.name), "col": r.color})
+		for m in mastery_list:
+			badges.append({"txt": "★ " + String(m.name), "col": m.color})
+		if not badges.is_empty():
 			var rx := 835.0
-			for r in res_list.slice(0, 3):
-				var rtxt: String = "✦ " + String(r.name)
+			for b_it in badges:
+				var rtxt: String = String(b_it.txt)
 				var rw: float = float(lab.font.get_string_size(rtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 16.0
-				var rcol: Color = r.color
-				Display.pill(self, Rect2(rx, 572, rw, 19), Color(rcol, 0.16), Color(rcol, 0.72))
+				if rx + rw > 1258.0:
+					break
+				var rcol: Color = b_it.col
+				Display.pill(self, Rect2(rx, 572, rw, 19), Color(rcol, 0.16), Color(rcol, 0.74))
 				label(Vector2(rx, 585), rtxt, 11, rcol, rw)
 				rx += rw + 6.0
 		else:
-			label(Vector2(835, 586), "提示：分裂+索敌 / 反弹+索敌 / 链雷+爆炸 触发共振", 11, Color("6B8096"))
+			label(Vector2(835, 586), "提示：同芯叠满 3 枚触发满叠质变 · 分裂+索敌/反弹+索敌 触发共振", 11, Color("6B8096"))
 		draw_line(Vector2(827,593),Vector2(1262,593),Display.GRID,1.0)
 		draw_circle(Vector2(839,612),4.0,GOLD if lab.board.can_fire() else Display.RED)
 		label(Vector2(850,618),"芯片说明",15,GOLD)
@@ -847,15 +866,17 @@ func _draw() -> void:
 			elif lab.inside and lab.board.available(hp_part) < 1:
 				hint = "尚未获取枪械配件「%s」：可通过波次战利品、击破精英敌机或黑市商店购买获得！" % hp_part
 			elif not lab.inside and hp_eq >= lab.board.MAX_SAME_MODULE:
-				hint = "同种模块每把枪最多装 %d 个，已达上限。" % lab.board.MAX_SAME_MODULE
-			elif not lab.inside and lab.board.is_non_stackable_flight(hp_part) and hp_eq >= 1:
-				hint = "⚠️ 板上已有「%s」：连续放多枚不叠加增伤，建议改配其他芯片凑羁绊（按 H 看全部羁绊配方）！" % hp_part
+				var m_info: Dictionary = lab.board.STACK_MASTERIES.get(hp_part, {})
+				hint = "★ 已激活满叠专精【%s】：%s" % [String(m_info.get("name", hp_part)), String(m_info.get("short", "同款已满 3 枚"))]
+			elif not lab.inside and (hp_eq == 2 or (hp_part == "索敌" and lab.plan.laser and hp_eq == 1)) and lab.board.available(hp_part) >= 1:
+				var m_next: Dictionary = lab.board.STACK_MASTERIES.get(hp_part, {})
+				hint = "★ 再装 1 枚激活【%s】：%s" % [String(m_next.get("name", hp_part)), String(m_next.get("short", ""))]
 		if lab.board.reason!="":
 			hint = lab.board.reason
 	elif hover == "predict" and not predict_is_open():
 		hint = "解锁满 14 枚模块后自动开放 AI 智能预测（主界面输入 chara 可一键全开）。"
 	if lab.plan.laser and (hover in ["part:索敌", "fpart:索敌"] or (part=="索敌" and hover=="")):
-		hint = "常驻近距牵引（340px · 优先于偏折）：星织激光飞入目标 340px 感知圈即被牵引弯折，越近吸力越强，优先锁道具。"
+		hint = "常驻近距牵引：1枚340px(+12%伤)，叠2枚激活【磁暴锁链】460px(+24%伤·穿透瞬转锁)！"
 	if hover=="power" and not in_camp:
 		hint = "切换电力上限（仅靶场可开无限电力）。"
 	if not lab.board.can_fire():
@@ -863,7 +884,10 @@ func _draw() -> void:
 
 	var footer := "点芯片自动串联 · 鼠标拖动可装/换/拆 · 右键转箭头" if not lab.inside else "点击一键装卸 · 拖动可调整同部位顺序或拖出拆下"
 	var is_condensed: bool = lab.plan.get("condensed", false)
-	if not res_list.is_empty():
+	if not mastery_list.is_empty():
+		var m0: Dictionary = mastery_list[0]
+		footer = "★ 满叠专精【%s】：%s" % [String(m0.name), String(m0.short)]
+	elif not res_list.is_empty():
 		footer = "已激活共振：" + String(res_list[0].name) + "（" + String(res_list[0].short) + "）"
 	elif is_condensed:
 		footer = "⚡ 超过 2 层分裂上限自动合束增伤，稳帧不亏输出"
