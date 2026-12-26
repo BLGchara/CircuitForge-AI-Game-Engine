@@ -20,17 +20,17 @@
 ## ✨ 核心工程与玩法亮点
 
 ### 1. AI 游戏引擎控制面（`CircuitForge/`）
-- **标准 MCP（JSON-RPC 2.0 over stdio）12 工具服务端**（[CircuitForge/mcp_server.py](CircuitForge/mcp_server.py)）：零第三方依赖，直接接入 Antigravity / Desktop GPT / Claude Desktop / Cursor。
+- **标准 MCP（JSON-RPC 2.0 over stdio）15 工具服务端**（[CircuitForge/mcp_server.py](CircuitForge/mcp_server.py)）：零第三方依赖，直接接入 Antigravity / Desktop GPT / Claude Desktop / Cursor。
+- **常驻低延迟 Live Engine RPC 实时热更与原子热回滚**（[CircuitForge/live_engine_host.gd](CircuitForge/live_engine_host.gd) + [CircuitForge/live_rpc.py](CircuitForge/live_rpc.py) + MCP Tools #13–#15）：本地 `127.0.0.1` TCP NDJSON 长连接 + 256-bit Bearer Token 鉴权，消除冷启开销——实测 `validate` 由 **`1180 ms → 2.59 ms`（455.7× 提速）**、`simulate` 由 **`1542 ms → 4.24 ms`（363.8× 提速）**；支持毫秒级 `live_hot_patch`（`2.1 ms`）、违规自动事务回滚与 32 步 `live_hot_rollback`（`1.96 ms`）。
+- **OS 级 Windows Job Object + 6 层纵深安全沙盒**（[CircuitForge/sandbox.py](CircuitForge/sandbox.py) + [chara/scripts/pattern.gd](chara/scripts/pattern.gd)）：纯 `ctypes` 以 `CREATE_SUSPENDED → AssignProcessToJobObject → ResumeThread` 零竞态挂载内核级内存上限（512 MB）、进程数上限（4）、关闭即杀整树与并发槽位池（`SandboxSlotGuard`），叠加声明式 12 动作白名单、路径穿越拦截、密钥剥离与运行时帧预算熔断，实现 **10 / 10（100%）攻防拦截**。
 - **可插拔跨项目 `EngineAdapter` 抽象层**（[CircuitForge/adapter.py](CircuitForge/adapter.py)）：同一套 MCP 协议与沙盒同时驱动真实 Godot 4.8 引擎 (`overload-circuit`) 与异构验证项目 (`tower-defense-demo`)。
-- **闭环多代进化式 DSL 芯片合成器**（[CircuitForge/ai_evolver.py](CircuitForge/ai_evolver.py) + MCP Tool #11 `evolve_module`）：在真实无头 Godot 4.8 单次批量物理仿真（`batch_simulate`）中按「伤害 × 瓦特效率 × 性能预算」帕累托适应度自动变异、淘汰并产出安全高伤芯片。
-- **双人格全维度 AI 平衡审计官**（[CircuitForge/balance_auditor.py](CircuitForge/balance_auditor.py) + MCP Tool #12 `audit_game_balance`）：以 `human`（拟人反应延迟与抖动）vs `pro`（极限微操 + ECHO 最优配装）跑完 **30 场全 5 波实机战役**并联动审计 9 枚弹道芯片、8 枚试制蓝图与第 3 波黑市经济，输出 [CircuitForge/BALANCE_REPORT.md](CircuitForge/BALANCE_REPORT.md) —— 闭环调优后达到 **`verdict: HEALTHY`（0 异常）**，拟人三角色 DPS 极差由 `64.6%` 收窄至 **`18.6%`**，黑市均持由 `251.4 G` 校准至 **`162.4 G`**。
-- **6 层纵深安全沙盒**（[CircuitForge/sandbox.py](CircuitForge/sandbox.py) + [chara/scripts/pattern.gd](chara/scripts/pattern.gd)）：声明式 12 动作白名单（杜绝任意代码执行）、目录穿越隔离、环境变量密钥剥离、12s 进程熔断、事务快照原子回滚（`Circuit.apply_transaction()`）与 3 档运行时帧预算熔断（`SandboxBudget`）。
-- **零分配光学求交与 C++20 GDExtension 原型**（[chara/scripts/beam.gd](chara/scripts/beam.gd) + [CircuitForge/native_proto/beam_kernel.hpp](CircuitForge/native_proto/beam_kernel.hpp)）：过载合束能量守恒误差 **`0.0%`**，极限 3× 分裂激光 + 融合 + 4 掩体 + 8 靶 120 帧均值仅 **`~2.7 ms/帧`**。
+- **闭环多代进化合成器 & 双人格平衡审计官**（[CircuitForge/ai_evolver.py](CircuitForge/ai_evolver.py) + [CircuitForge/balance_auditor.py](CircuitForge/balance_auditor.py)）：在无头 Godot 4.8 批量物理仿真中自动变异产出帕累托最优芯片，并以 `human` vs `pro` 双人格 30 场实机战役闭环校准平衡（[CircuitForge/BALANCE_REPORT.md](CircuitForge/BALANCE_REPORT.md) —— `verdict: HEALTHY`，拟人三角色极差 `64.6% → 18.6%`）。
+- **零分配光学求交与 C++20 GDExtension 原型**（[chara/scripts/beam.gd](chara/scripts/beam.gd) + [CircuitForge/native_proto/beam_kernel.hpp](CircuitForge/native_proto/beam_kernel.hpp)）：过载合束能量守恒计入 `分裂×3` 专精后误差 **`0.000%`**，极限弹幕 120 帧均值仅 **`2.57 ms/帧`**。
 
 ### 2. 完整可玩肉鸽游戏本体（`chara/` · 零外部依赖双击即玩）
-- **美术与舒缓视听**：3 位 2D 二次元女性 Q 版机师（其中「星织·棱镜」独享**角色专属光学激光**）+ 6 款赛博机甲敌机/中 Boss/主脑 + 2D 黑市商人「露娜」；零外部音频文件实现 21 组元气骑士/杀戮尖塔风瞬态与**专属高能光棱激光灼烧命中音效** + **4 首主界面可选轻柔舒缓配乐**（星海微光 / 霓虹细雨 / 棱镜圆舞 / 港湾小憩，战斗同样保持轻缓），支持独立关闭爆炸抖动与防叠加柔化。
-- **改装重心体验 & 24 枚三阶模块与多目标 AI**：回合整备页内嵌 **`716×256` 即时试射调试舱**（改完芯片按住左键当场开火看实时 DPS）；单点芯片自动串联上板 + **整枪改装（Q）**全 12 件配件同屏一键装卸；内置 **「✦ 回路羁绊配方图鉴」（按 `H` 随时查阅全部 7 组配方与「⚡差1枚」实时指引）**；12 枚弹道芯片 + 12 枚整枪配件（自由靶场默认提供全模块满配 **×3** 弹道 / **×2** 枪械库存），满 14 模块开放 **4 目标防冗余去重 AI 智能预测（极限爆发 / 绕柱追猎 / 群怪清场 / 轻快续航）**（主界面支持输入 **`chara`** 作弊码一键全解锁）；星织专属激光支持**智能绕柱避障、近距防绕圈与穿透链锁**；**改装武器同步强化 3 位角色主动技数值（`×1.00–×2.60`）并继承暴击/穿甲/链雷/爆炸/反弹词条**；集成黑市 **`🤖 ECHO 推荐`**、工坊 **`🤖 ECHO 灵感生成`**、小队协同敌方 AI 与战后复盘。
-- **元气骑士风硬核肉鸽循环**：温柔护航 4 阶段新兵引导关、按 **`I`** 或点左上角角色卡随时查看**机师与武装实时属性面板（含武器赋能技能倍率与继承词条）**、难度 1–5 波次动态扩容（**`5 / 6 / 7 / 8 / 10` 波**）、枪械配件开局仅持角色默认件其余靠掉落/战利品/黑市搜集、**全装备/模块凑满收集上限（叠加件 3 枚 / 索敌·命散与枪械件 1 枚 / 常驻重复蓝图）再次获取自动折现金币**、胸口 `7.5px` 核心源精准判定 + 高对比绯红敌弹、45° 光学折射镜柱、双枪速切与后台换弹、可破坏过载晶簇/电容柱、打怪浮动金币；每波清场进入**可自由走动的独立整备安全屋**（每 3 波升级为带 2D 商人露娜与 5 件商品的黑市安全屋，全设施严格靠近交互）；超强「紫晶/融合」试制芯片采用**实战 1 回合单次过载熔毁限定**；无尽过载模式与 9 项成就局外加成。
+- **美术与舒缓视听**：3 位 2D 二次元女性 Q 版机师（其中「星织·棱镜」独享**角色专属光学激光**）+ 6 款赛博机甲敌机/中 Boss/主脑 + 2D 黑市商人「露娜」；零外部音频文件实现 21 组瞬态与**专属高能光棱激光灼烧命中音效** + **4 首轻柔舒缓配乐**，支持独立关闭爆炸抖动。
+- **全场景鼠标拖放电路板 + 12 枚弹道模块 ×3 满叠专精 + 近距牵引索敌**：支持**货架拖装/替换、板上互换保Ⅱ级、拖出板外拆下、整枪同部位拖排、蓝图直拖**与单点串联双模共存；全 12 枚弹道芯片均可叠满 3 枚触发专属满叠质变（如 `索敌×3 磁暴锁链`、`命散×3 星爆破片`、`减速×3 时滞重击`、`偏折×3 回旋折跃`）并配套金色 `★3` 角标与磁力/寒霜特效；实弹与星织激光均升级为**近距感知牵引（220 / 340 / 460px，半路入圈渐强拉弧）**；红蓝融合激光默认平行双光、借墙/镜反弹合成超强紫光（+35%）或装「收束」直融；「星环」升级为 2.6s 持久灼烧「星焰燃烧区」；标题/整备页提供一键无损**「✦ 切到新人 / ↩ 恢复原档」**。
+- **元气骑士风硬核肉鸽循环**：4 阶段温柔护航新兵引导关、按 `I` 随时查看机师与武器赋能主动技属性、难度 1–5 动态扩容 `5/6/7/8/10` 波、全装备满配自动折现金币、独立可走动安全屋与黑市商店（严格靠近交互）、紫晶单次过载熔毁限定、无尽过载模式与 9 项局外成就加成。
 
 ---
 
@@ -38,11 +38,11 @@
 
 | 维度 | 复现命令 | 实测结果 |
 | --- | --- | --- |
-| 极限激光 / 弹幕 120 帧模拟 | `python CircuitForge/benchmark_suite.py` | 激光均值 **`2.7 ms/帧`** · 实弹 **`1.0 ms/帧`** · 合束误差 **`0.0%`** |
-| 沙盒安全攻防拦截 | `python CircuitForge/benchmark_suite.py` | 7 类注入 / 路径穿越 / 分支炸图 **`7 / 7 (100%)` 拦截** |
-| 7 阶段实时 MCP 全链路演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B 对比 / 优化 / 进化合成 / AI 试玩 **`~3.6s` 全通过** |
+| 冷启动 vs 常驻 Live Engine RPC 延迟 | `python CircuitForge/benchmark_suite.py` | `validate` **`1180→2.59 ms (455.7×)`** · `simulate` **`1542→4.24 ms (363.8×)`** · `hot_patch` **`2.11 ms`** |
+| OS 级 Windows Job 沙盒 & 攻防拦截 | `python CircuitForge/benchmark_suite.py` | 10 类注入 / 穿越 / 未鉴权 / 并发 / OS 内存与进程配额 **`10 / 10 (100%)` 拦截**（峰值 `101.6 MB / 512 MB`） |
+| 8 阶段实时 MCP + 热更新现场演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B / 优化 / 进化 / AI 试玩 / **Live 热更与回滚**全通过 |
 | 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：拟人三角色 DPS 极差 **`18.6%`**，黑市均持 **`162.4 G`** |
-| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`623 + 206 + 8 + 11 + 4` 全部 `0` 失败** |
+| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`623 + 206 + 8 + 13 + 4 = 854` 全部 `0` 失败** |
 
 ---
 
@@ -55,7 +55,7 @@
 # 2. 启动外挂式 Circuit Forge 弹道开发工作台
 .\chara\Forge.cmd
 
-# 3. 1 键现场演示 7 阶段标准 MCP 引擎通信 + 安全攻防 + 闭环进化合成 + AI 自动试玩（约 3.6 秒）
+# 3. 1 键现场演示 8 阶段标准 MCP 引擎通信 + 安全攻防 + 进化合成 + AI 试玩 + Live RPC 实时热更与回滚
 python .\CircuitForge\demo_mcp_pipeline.py
 
 # 4. 运行双人格 30 场全维度自动化平衡性审计并更新 BALANCE_REPORT.md
@@ -63,10 +63,10 @@ python .\CircuitForge\balance_auditor.py --write-report
 ```
 
 更多技术文档：
-- 完整演进开发日志（v0.8 → v4.7）：[DEVLOG.md](DEVLOG.md)
-- 系统架构图与 6 层安全沙盒详述：[ARCHITECTURE.md](ARCHITECTURE.md)
+- 完整演进开发日志（v0.8 → v5.0）：[DEVLOG.md](DEVLOG.md)
+- 系统架构图与 6 层 + OS 级安全沙盒详述：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 3 分钟面试实机讲解与追问速答：[INTERVIEW_DEMO.md](INTERVIEW_DEMO.md)
-- MCP 接入配置指南：[CircuitForge/MCP_README.md](CircuitForge/MCP_README.md)
+- MCP 接入配置指南（15 Tools）：[CircuitForge/MCP_README.md](CircuitForge/MCP_README.md)
 - 多助手协同规范与分工实录：[AGENTS.md](AGENTS.md) ｜ [MULTI_AGENT_WORKFLOW.md](MULTI_AGENT_WORKFLOW.md) ｜ [HANDOFF.md](HANDOFF.md)
 - 自动压测与 AI 平衡报告：[CircuitForge/BENCHMARK_REPORT.md](CircuitForge/BENCHMARK_REPORT.md) ｜ [CircuitForge/BALANCE_REPORT.md](CircuitForge/BALANCE_REPORT.md)
 
@@ -75,6 +75,6 @@ python .\CircuitForge\balance_auditor.py --write-report
 ## 📄 简历项目描述参考（可直接粘贴至 TapTap AI 游戏引擎开发实习简历）
 
 > **《过载回路 / Overload Circuit》× CircuitForge · AI 原生游戏引擎与弹道构筑原型（Godot 4.8 / Python / C++20）**
-> - **引擎↔AI 标准通信与跨项目解耦**：基于零第三方依赖 Python 实现标准 MCP（JSON-RPC 2.0 over stdio）12 工具服务端及可插拔 `EngineAdapter` 抽象层，通过无头 Godot 4.8 子进程驱动实机校验、60 Hz A/B 物理试射、受约束配装优化、多代进化芯片合成（`evolve_module`）与双人格平衡审计（`audit_game_balance`），并接入第二异构塔防适配器验证跨项目复用性。
-> - **AI 沙盒安全隔离与性能熔断**：设计声明式 12 动作白名单 DSL（杜绝任意代码执行）、目录穿越隔离、密钥剥离、事务快照原子回滚与「过载合束」能量守恒限流算法（7 类安全攻防 100% 拦截；极限 3× 分裂激光 120 帧均值 2.7 ms/帧、合束能量误差 0.0%），并提供与热路径对齐的 C++20 GDExtension 核心原型。
-> - **AI 辅助开发工具链与闭环平衡验证**：实现构筑感知自然语言试制工坊、黑市 AI 导购、敌方小队协同 AI 及双人格（`human` vs `pro`）30 场全自动平衡审计官，依据实测遥测闭环修复难度断崖与经济过剩（拟人角色极差 `64.6% → 18.6%`，黑市均持 `251.4G → 162.4G`，审计评级 `IMBALANCED → HEALTHY`）。
+> - **引擎↔AI 低延迟通信与实时热更新**：基于零第三方依赖 Python 实现标准 MCP（JSON-RPC 2.0 over stdio）15 工具服务端与可插拔跨项目 `EngineAdapter`；设计 `127.0.0.1` Bearer Token 鉴权常驻 Live Engine TCP RPC 守护进程，支持运行态实时 `hot_patch`、违规自动事务回滚与 32 步 `hot_rollback`，将 `validate / simulate` 端到端延迟由 **`1.18s / 1.54s` 压降至 `2.59ms / 4.24ms`（最高提速 455×）**。
+> - **OS 级与引擎级纵深安全沙盒**：使用纯 `ctypes` 以 `CREATE_SUSPENDED → AssignProcessToJobObject → ResumeThread` 零竞态接入 Windows Job Object 内核级内存硬上限（512 MB）、进程数限制（4）、关闭即杀整树与并发槽位池，叠加声明式 12 动作白名单 DSL、路径穿越隔离与过载合束能量守恒算法（10 类安全攻防 100% 拦截，合束能量误差 0.000%），并提供与热路径对齐的 C++20 GDExtension 核心原型。
+> - **AI 辅助开发工具链与闭环验证**：实现进化式 DSL 芯片合成器（`evolve_module`）、双人格（`human` vs `pro`）30 场全自动平衡审计官（`audit_game_balance`，拟人角色极差 `64.6% → 18.6%`，审计评级 `HEALTHY`）与 854 项全自动回归门禁。

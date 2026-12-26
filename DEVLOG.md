@@ -1,4 +1,4 @@
-# 开发日志 · DEVLOG（v0.8 → v4.7 完整演进记录）
+# 开发日志 · DEVLOG（v0.8 → v5.0 完整演进记录）
 
 > **项目**：《过载回路 / Overload Circuit》（`chara/`）× **CircuitForge AI 引擎控制面**（`CircuitForge/`）  
 > **技术栈**：Godot 4.8（GDScript）· Python 3.12 · Standard MCP（JSON-RPC 2.0 over stdio）· C++20 原型  
@@ -29,11 +29,28 @@
 | **`v4.5`** | **电路板全场景鼠标直接拖放交互（货架拖装/替换 · 槽位互换保Ⅱ级 · 拖出拆下 · 整枪排序 · 蓝图直拖）** | **`444 + 206 + 8 + 11 + 4`** | **全量 673 项零失败 · 零 RID/对象泄漏** | **所见即所得拖放拼装 + 浮空共振提示，与单点串联无缝共存** |
 | `v4.5.1` | 双模型协同首轮查修闭环（GPT 巡检修复 3 项高/中危状态与存档 Bug + Gemini 审 diff/回归/写分工文档） | `467 + 206 + 8 + 11 + 4` | 全量 696 项零失败 · 零 RID/对象泄漏 | 新人切档原档零丢失 · 跨枪撤销与拖动彻底隔离 |
 | `v4.6` | 实弹与激光「近距感知牵引式索敌」（Ⅰ 220px / Ⅱ 340px · 越近吸力越强 + 磁力牵引光弧视觉） | `510 + 206 + 8 + 11 + 4` | 全量 739 项零失败 · 零 RID/对象泄漏 | 先自然散开再半路磁力拉弧锁敌 · 零出膛 180° 乱拐 |
-| **`v4.7`** | **全 12 枚弹道模块「多重堆叠阶梯强化 & ×3 满叠专精质变」（含 `索敌/命散/减速/偏折` 重做 + 满叠徽章与特效）** | **`623 + 206 + 8 + 11 + 4`** | **全量 852 项零失败 · 零 RID/对象泄漏** | **全员可叠 3 枚各有成长与质变 · 多样共振流与单芯满叠流并存** |
+| `v4.7` | 全 12 枚弹道模块「多重堆叠阶梯强化 & ×3 满叠专精质变」（含 `索敌/命散/减速/偏折` 重做 + 满叠徽章与特效） | `623 + 206 + 8 + 11 + 4` | 全量 852 项零失败 · 零 RID/对象泄漏 | 全员可叠 3 枚各有成长与质变 · 多样共振流与单芯满叠流并存 |
+| **`v5.0`** | **常驻低延迟 Live Engine RPC（455× 提速 · 2ms 热更与回滚）+ Windows Job Object OS 级沙盒隔离 + GitHub 门面整理** | **`623 + 206 + 8 + 13 + 4`** | **MCP 15 工具 · 10/10 攻防拦截 · 全量 854 项零失败** | **`chara/` 零改动完全解耦 · 8 阶段实时热更现场演示** |
 
 ---
 
 ## 二、分阶段迭代记录（按时间倒序）
+
+### v5.0 · 常驻低延迟 Live Engine RPC、OS 级 Windows Job 沙盒隔离与 GitHub 仓库整理（2026-12-26）
+- **背景与目标**：直接补齐 **TapTap AI 游戏引擎开发实习生** 二面深挖最核心的两大引擎工程拼图——将短生命周期冷启动子进程升级为**毫秒级常驻 Live RPC 实时热更**，将应用层沙盒升级为**内核级 Windows Job Object 内存/进程硬配额隔离**，并整理 GitHub 公开仓库门面。
+- **核心改动（GPT 主力实现 `CircuitForge/` 8 文件 + Gemini 审 diff、收整仓库与文档更新）**：
+  1. **常驻低延迟 Live Engine RPC 与事务热更新**（`CircuitForge/live_engine_host.gd` + `live_rpc.py` + `mcp_server.py`）：
+     - 基于 Godot 4.8 本地 `127.0.0.1` `TCPServer` + 256-bit Bearer Token 强制鉴权 + `TCP_NODELAY` NDJSON 长连接，复用 6 项无状态仿真动作并新增 `ping` / `get_live_state` / `hot_patch`（`apply_transaction` 违规整批自动回滚）/ `hot_rollback`（32 步历史栈）/ `shutdown`；
+     - 实测 5 次中位数延迟：**`validate` 由 `1180.1 ms → 2.59 ms`（455.7× 提速）**、**`simulate` 由 `1542.4 ms → 4.24 ms`（363.8× 提速）**、`hot_patch` **`2.11 ms`**、`hot_rollback` **`1.96 ms`**；
+     - MCP Server 扩展至 **15 个标准工具**（新增 `live_engine_status` / `live_hot_patch` / `live_hot_rollback`），并自动对无状态调用无缝复用常驻引擎、异常自动降级冷启。
+  2. **OS 级 Windows Job Object 硬隔离与并发槽位池**（`CircuitForge/sandbox.py`）：
+     - 纯标准库 `ctypes` 以 **`CREATE_SUSPENDED → AssignProcessToJobObject → ResumeThread`** 零竞态挂载 Windows Job Object，强制生效 **512 MB 内存硬上限**、**4 活动进程上限**、`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 关闭即杀整棵进程树，并实时采样内核态/用户态 CPU 与峰值内存（常驻实测 `101.6 MB`）；
+     - 新增 `SandboxSlotGuard` 并发槽位池（上限 4 并发），安全压测向量由 `7/7` 扩充至 **`10/10 (100%)` 拦截**（实测 64MB 配额拒绝 80MB 申请、1 进程限额拦截子进程派生、错 Token 拒绝直连）。
+  3. **8 阶段现场演示 & GitHub 门面整理**（`benchmark_suite.py` + `demo_mcp_pipeline.py` + `test_mcp.py` + `docs/legacy_screenshots/`）：
+     - `demo_mcp_pipeline.py` 扩展至 8 阶段实时演示 Live 热更与双重回滚；将 `CircuitForge/` 根目录遗留的 16 张 v0.8/v0.9 历史截图统一收纳至 `CircuitForge/docs/legacy_screenshots/` 并同步修复全部文档链接。
+- **验证**：全量 7 套件（`smoke.gd` 623/623、`verify.gd` 206/206、`test_forge.py` 8/8、`test_mcp.py` 13/13、`forge.py --check` 4/4、`benchmark_suite.py` 10/10、`demo_mcp_pipeline.py` 8/8）全部通过且退出后 **0 残留 Godot 进程**。
+
+---
 
 ### v4.7 · 全 12 枚弹道模块「多重堆叠阶梯强化 & ×3 满叠专精质变」（2026-12-26）
 - **双模型分工实施**：

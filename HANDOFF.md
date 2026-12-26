@@ -21,12 +21,15 @@
 
 - **更新日期**：2026-12-26
 - **当前更新者**：Antigravity
-- **当前版本**：`v4.7`（Gemini × GPT 混合分工完成全部 12 枚弹道模块「多重堆叠阶梯强化 & ×3 满叠专精质变」：全 12 枚放开 3 枚堆叠与收集上限，重做 `索敌/命散/减速/偏折` 1/2/3 阶质变并补齐其余 8 枚满叠红利，配套电路板 `★3` 角标、货架 `★ 叠满质变!` 指引、3 阶金青磁暴锁链与敌机寒霜冰环；全量 852 项回归零失败）
+- **当前版本**：`v5.0`（引擎岗核心硬核里程碑完成：新增 `127.0.0.1` Bearer Token 鉴权常驻 Live Engine RPC〔`validate 1180→2.59ms (455.7×)`、`simulate 1542→4.24ms (363.8×)`、2ms 事务热更与 32 步热回滚，MCP 扩至 15 工具〕；纯 `ctypes` 零竞态接入 Windows Job Object OS 级内存 512MB / 进程数 4 / 关闭即杀整树硬配额 + `SandboxSlotGuard` 并发池，10/10 安全攻防 100% 拦截；收纳 16 张历史截图整洁 GitHub 仓库并刷新全部旗舰文档；全量 854 项回归 + 8 阶段演示全通过且零残留进程）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
-- **第 34 波 · v4.7 全 12 枚弹道模块「多重堆叠阶梯强化 & ×3 满叠专精质变」（Gemini × GPT 混合分工）**：
+- **第 35 波 · v5.0 常驻低延迟 Live Engine RPC + Windows Job Object OS 级沙盒隔离 + GitHub 门面整理**：
+  - **GPT 核心实现（`CircuitForge/` 8 文件，`chara/` 零改动）**：新增 `live_engine_host.gd` / `live_rpc.py` 实现本地鉴权 TCP NDJSON 常驻 RPC 与 `hot_patch` / `hot_rollback`（`validate` 提速 **455.7×** 至 `2.59 ms`、`simulate` 提速 **363.8×** 至 `4.24 ms`）；升级 `sandbox.py` 以 `CREATE_SUSPENDED → AssignProcessToJobObject → ResumeThread` 零竞态实施 Windows Job Object 内核级内存/进程配额与 `SandboxSlotGuard` 并发池；MCP 服务端扩至 **15 工具**、`benchmark_suite.py` 达成 **10/10** 攻防拦截、`demo_mcp_pipeline.py` 扩至 **8 阶段**、`test_mcp.py` 扩至 **13/13**。
+  - **Gemini 审 diff + 仓库整理 + 全量 7 套件验收**：收纳 `CircuitForge/` 根目录 16 张历史 PNG 至 `CircuitForge/docs/legacy_screenshots/` 并同步修复全部链接，刷新 `README.md` / `MCP_README.md` / `DEVLOG.md` / `HANDOFF.md` 简历与面试展示内容，独立实跑全量回归验证零失败与零孤儿进程。
+- **第 34 波 · v4.7 全 12 枚弹道模块「多重堆叠阶梯强化 & ×3 满叠专精质变」（Gemini × GPT 混合分工）**（提交 `bac647e`）：
   - **GPT 核心逻辑与 113 项测试**（`circuit.gd` + `beam.gd` + `arena.gd` + `lab.gd` + `smoke.gd`）：统一 12 枚弹道模块 3 枚收集上限与 `STACK_MASTERIES` 表，实装 `索敌`（220/340/460px +0/+12/+24% + 瞬转锁）、`命散`（3/5/7 破片 + 继承 + 360° 溅射）、`减速`（敌机迟缓 +25% 增伤）、`偏折`（侧击 + 回旋折返）及 8 项 ×3 满叠红利。
   - **Gemini 审 diff + 满叠徽章/特效 + GPU 验收**（`panel.gd` + `instruments.gd` + `arena.gd`）：新增电路板 `★3` 满叠角标、货架 `✦ 叠2强化 / ★ 叠满质变! / ★ 满叠质变`、专精胶囊条、3 阶金青磁暴锁链牵引与寒霜迟缓冰环；全量 5 套件 **`623 + 206 + 8 + 11 + 4 = 852`** 项 0 失败 + GPU 实拍通过。
 - **第 33 波 · v4.6 实弹与星织激光「近距感知牵引式索敌」（Gemini × GPT 混合分工）**（提交 `8515f02`）：

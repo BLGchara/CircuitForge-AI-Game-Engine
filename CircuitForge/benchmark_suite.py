@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
+import socket
+import statistics
 import subprocess
 import sys
 import time
@@ -11,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import live_rpc
 import mcp_server
 import sandbox
 
@@ -21,12 +25,118 @@ REPORT_MD = HERE / "BENCHMARK_REPORT.md"
 
 def run_godot_bench() -> dict:
     cmd = [str(GODOT_CONSOLE), "--headless", "--path", str(CHARA_DIR), "--script", str(HERE / "bench_runner.gd")]
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, env=sandbox.sanitized_godot_env())
-    b = proc.stdout.find("BENCH_JSON_BEGIN")
-    e = proc.stdout.find("BENCH_JSON_END")
+    proc = sandbox.run_sandboxed_process(cmd, timeout=30)
+    stdout = proc["stdout"]
+    b = stdout.find("BENCH_JSON_BEGIN")
+    e = stdout.find("BENCH_JSON_END")
     if b < 0 or e < 0:
-        raise RuntimeError(f"Godot bench failed (exit={proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
-    return json.loads(proc.stdout[b + len("BENCH_JSON_BEGIN") : e].strip())
+        raise RuntimeError(f"Godot bench failed (exit={proc['returncode']}):\n{stdout}\n{proc['stderr']}")
+    return json.loads(stdout[b + len("BENCH_JSON_BEGIN") : e].strip())
+
+
+def _auth_denied(port: int) -> bool:
+    for frame in (b'{"action":"ping"}\n', b'{"op":"auth","token":"incorrect"}\n'):
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as sock, sock.makefile("rb") as stream:
+            sock.sendall(frame)
+            if json.loads(stream.readline()) != {"ok": False, "error": "Unauthorized or frame too large"}:
+                return False
+            if stream.read(1):
+                return False
+    return True
+
+
+def _slots_enforced() -> bool:
+    guard = sandbox.SandboxSlotGuard(1)
+    guard.acquire()
+    try:
+        guard.acquire()
+    except sandbox.SandboxError:
+        return guard.snapshot()["rejected"] == 1 and guard.snapshot()["peak_active"] == 1
+    finally:
+        guard.release()
+    return False
+
+
+def _job_enforced() -> bool | None:
+    if os.name != "nt":
+        return None
+    # Check actual denials in a small disposable job, then verify kill-on-close.
+    probe = """
+import subprocess, sys
+try:
+    bytearray(80 << 20)
+except MemoryError:
+    print('memory')
+try:
+    subprocess.run([sys.executable, '-c', 'pass'])
+except OSError as exc:
+    if exc.winerror == 1816:  # ERROR_NOT_ENOUGH_QUOTA
+        print('process')
+"""
+    result = sandbox.run_sandboxed_process([sys.executable, "-c", probe], max_memory_mb=64, max_processes=1)
+    if result["returncode"] or result["stdout"].splitlines() != ["memory", "process"]:
+        return False
+    with sandbox.WindowsJobSandbox() as job:
+        proc = job.launch([sys.executable, "-c", "import time; time.sleep(30)"],
+                          env=sandbox.sanitized_godot_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            stats = job.query_accounting()
+            job.close()
+            proc.wait(timeout=3)
+            return stats["os_enforced"] and stats["active_processes"] == 1
+        except subprocess.TimeoutExpired:
+            return False
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+def run_live_bench(samples: int = 5) -> dict:
+    """Measure identical actions end-to-end and forbid hidden fallback in the warm samples."""
+    spec = {"name": "棱镜", "watts": 4, "steps": [{"op": "split", "count": 3, "angle": 42, "ratio": 0.45}]}
+    client = live_rpc.LiveEngineClient()
+    results = {}
+    try:
+        client.ensure_started()
+        pid = client.ping()["pid"]
+        denied = _auth_denied(client.port)
+        for action in ("validate", "simulate"):
+            req = {"action": action, "spec": spec, "include_matrix": False}
+            client.call(req)  # warm up lazy-loaded resources once
+            cold, live = [], []
+            for _ in range(samples):
+                t0 = time.perf_counter()
+                a = mcp_server.run_godot_action(req, use_live=False)
+                cold.append((time.perf_counter() - t0) * 1000)
+                t0 = time.perf_counter()
+                b = client.call(req, retry=False)
+                live.append((time.perf_counter() - t0) * 1000)
+                if not (a.get("ok") and b.get("ok") and a.get("valid", True) and b.get("valid", True)):
+                    raise RuntimeError(f"{action} benchmark request failed")
+                keys = ("valid", "estimated_branches", "ops") if action == "validate" else ("damage", "hits", "peak_entities")
+                if any(a[key] != b[key] for key in keys):
+                    raise RuntimeError(f"{action} cold and live results disagree")
+            cold_ms, live_ms = statistics.median(cold), statistics.median(live)
+            results[action] = {"cold_ms": round(cold_ms, 3), "live_ms": round(live_ms, 3),
+                               "speedup_x": round(cold_ms / live_ms, 2)}
+        timings = {"ping": [], "get_live_state": [], "hot_patch": [], "hot_rollback": []}
+        for _ in range(samples):
+            for action in timings:
+                req = {"action": action}
+                if action == "hot_patch":
+                    req.update(ops=[{"op": "set_weapon", "model": 1, "core": 1}], probe_sim=False)
+                reply = client.call(req, retry=False)
+                if not reply["ok"]:
+                    raise RuntimeError(f"{action} failed: {reply}")
+                timings[action].append(reply["rpc_ms"])
+        status = client.status()
+        if status["pid"] != pid or status["state"]["history_depth"] != 0:
+            raise RuntimeError("Live engine restarted or rollback failed")
+        return {"samples": samples, "comparison": results, "auth_denied": denied,
+                "rpc_ms": {k: statistics.median(v) for k, v in timings.items()}, "os_sandbox": status["os_sandbox"]}
+    finally:
+        client.stop()
 
 
 def run_mcp_and_security_bench() -> dict:
@@ -74,12 +184,19 @@ def run_mcp_and_security_bench() -> dict:
             blocked += 1
         attack_results.append({"case": name, "blocked": is_blocked})
 
+    live = run_live_bench()
+    for name, passed in (("live_rpc_unauthorized", live["auth_denied"]), ("sandbox_slot_limit", _slots_enforced()),
+                         ("windows_job_quota_and_close", _job_enforced())):
+        attack_results.append({"case": name, "blocked": passed})
+        blocked += int(passed is True)
+    total = sum(case["blocked"] is not None for case in attack_results)
     return {
         "mcp_timings": timings,
+        "live_rpc": live,
         "sandbox_security": {
-            "total_attacks": len(attacks),
+            "total_attacks": total,
             "blocked": blocked,
-            "block_rate_pct": round(blocked / len(attacks) * 100.0, 1),
+            "block_rate_pct": round(blocked / total * 100.0, 1),
             "cases": attack_results,
         },
     }
@@ -103,12 +220,17 @@ def write_markdown_report(godot_data: dict, mcp_data: dict) -> None:
     lines.append(f"| `{pb['label']}` | {pb['avg_ms']:.3f} | {pb['p95_ms']:.3f} | {pb['peak_shots']}/{pb['cap']} 弹丸 | {pb['condensed_splits']} | ✅ 余 {16.67 - pb['avg_ms']:.2f} ms |")
 
     ec = godot_data["energy_conservation"]
+    # bench_runner.gd reports the original pre-mastery baseline. Keep its raw
+    # reading and account for Circuit.condense_bonus on three stacked splits.
+    mastery_scale = ec["theoretical_total_scale"] * 1.15
+    mastery_error = abs(ec["actual_condensed_scale"] / mastery_scale - 1) * 100
     lines.extend([
         "",
         "## 2. 过载合束能量守恒校验（限流不亏伤害）",
         "",
-        f"- 测试构筑：`扇射 (3路) + 3×分裂`（理论 `3 × 1.2³ = {ec['theoretical_total_scale']}` 倍总伤）",
-        f"- 实机合束后总倍率：**`{ec['actual_condensed_scale']}`**（误差 **`{ec['error_pct']}%`**，实际分支受限为 `{ec['branches_spawned']}` 支，合束吸收 `{ec['splits_condensed']}` 支超额分叉）",
+        f"- 扇射三路叠加三枚分裂，旧基准为 `3 × 1.2³ = {ec['theoretical_total_scale']}`。实测合束后倍率为 **{ec['actual_condensed_scale']}**，与旧基准相差 {ec['error_pct']}%。",
+        f"- 三枚分裂触发「裂变超频」，`Circuit.condense_bonus()` 额外乘以 1.15。计入专精后的预期倍率为 {mastery_scale:.4f}，实测误差为 {mastery_error:.3f}%。",
+        f"- 实际分支限制为 {ec['branches_spawned']} 支，合束吸收了 {ec['splits_condensed']} 支超额分叉。",
         "",
         "## 3. 标准 MCP 引擎通信端到端延迟（含实机 Godot 无头启动与多适配器验证）",
         "",
@@ -129,7 +251,34 @@ def write_markdown_report(godot_data: dict, mcp_data: dict) -> None:
         "| --- | --- |",
     ])
     for c in sec["cases"]:
-        lines.append(f"| `{c['case']}` | {'🛡️ 已拦截' if c['blocked'] else '⚠️ 未拦截'} |")
+        label = {True: "已拦截", False: "未拦截", None: "非 Windows，跳过"}[c["blocked"]]
+        lines.append(f"| `{c['case']}` | {label} |")
+
+    live = mcp_data["live_rpc"]
+    lines.extend([
+        "", "## 5. 冷启动与常驻 Live RPC 延迟", "",
+        f"每项取 {live['samples']} 次端到端耗时的中位数。冷启动包含 Job 挂载、启动、执行、退出与审计写入。"
+        "常驻进程每个动作预热一次，计时包含 TCP 往返与 JSON 编解码。两条路径使用同一份棱镜 DSL，逐次核对结果。",
+        "", "| 动作 | 冷启动 (ms) | 常驻 (ms) | 加速倍数 |", "| --- | ---: | ---: | ---: |",
+    ])
+    for action, row in live["comparison"].items():
+        lines.append(f"| {action} | {row['cold_ms']:.3f} | {row['live_ms']:.3f} | {row['speedup_x']:.2f}× |")
+    lines.extend(["", "模拟使用基础实体弹和固定靶，关闭组合矩阵。热更新关闭试射以单独测量事务耗时。",
+                  "", "| 常驻操作 | RPC 中位数 (ms) |", "| --- | ---: |"])
+    for action, ms in live["rpc_ms"].items():
+        lines.append(f"| {action} | {ms:.3f} |")
+    os_data = live["os_sandbox"]
+    lines.extend(["", "## 6. 常驻进程的 OS 配额与实测资源", "",
+                  f"每个 Python 服务最多同时持有 {sandbox.MAX_CONCURRENT_SANDBOXES} 个沙盒，常驻实例占用一个槽位。"])
+    if os_data["os_enforced"]:
+        lines.extend([
+            "", f"- Windows Job Object 已启用，内存上限 {os_data['memory_limit_mb']} MB，进程上限 {os_data['max_processes']}。",
+            f"- 采样时有 {os_data['active_processes']} 个活动进程，内存峰值 {os_data['peak_job_memory_mb']:.3f} MB。",
+            f"- 累计用户态 CPU 时间 {os_data['user_time_ms']:.3f} ms，内核态 {os_data['kernel_time_ms']:.3f} ms。",
+            "- 独立配额测试在 64 MB 和单进程上限下尝试申请 80 MB 内存和启动子进程，另行检查关闭 Job 后进程退出。",
+        ])
+    else:
+        lines.append("当前平台未启用 Windows Job Object，跳过内核配额验证。")
 
     REPORT_MD.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -139,8 +288,10 @@ def main() -> int:
     mcp_data = run_mcp_and_security_bench()
     write_markdown_report(godot_data, mcp_data)
     print(f"Benchmark complete -> {REPORT_MD}")
-    print(json.dumps({"energy": godot_data["energy_conservation"], "security": mcp_data["sandbox_security"]}, ensure_ascii=False))
-    return 0 if mcp_data["sandbox_security"]["blocked"] == mcp_data["sandbox_security"]["total_attacks"] else 1
+    print(json.dumps({"energy": godot_data["energy_conservation"], "security": mcp_data["sandbox_security"],
+                      "live_rpc": mcp_data["live_rpc"]}, ensure_ascii=False))
+    ok = all(row["ok"] for row in mcp_data["mcp_timings"].values())
+    return 0 if ok and mcp_data["sandbox_security"]["blocked"] == mcp_data["sandbox_security"]["total_attacks"] else 1
 
 
 if __name__ == "__main__":

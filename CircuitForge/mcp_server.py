@@ -6,7 +6,6 @@ Godot 4.8 engine in a dynamically isolated, budget-monitored sandbox without cou
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import tempfile
 import time
@@ -21,7 +20,7 @@ import adapter
 import ai_evolver
 import ai_playtester
 import balance_auditor
-import forge
+import live_rpc
 import sandbox
 
 SERVER_NAME = "circuit-forge-mcp"
@@ -195,6 +194,45 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "live_engine_status",
+        "description": "Inspect, start or stop the session's resident Godot engine and inspect its board and OS quotas.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"action": {"type": "string", "enum": ["status", "start", "stop"], "default": "status"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "live_hot_patch",
+        "description": "Atomically edit the live board. Flight slots 1–11, gun slots 0–11. inside=true selects the gun. Optional probe runs a real simulation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ops": {"type": "array", "minItems": 1, "items": {
+                    "type": "object", "required": ["op"], "additionalProperties": False,
+                    "properties": {
+                        "op": {"type": "string", "enum": ["set_weapon", "equip_flight", "equip_gun",
+                                                            "upgrade", "move_or_swap", "install_custom", "clear_layer"]},
+                        "model": {"type": "integer", "enum": [0, 1]}, "laser": {"type": "boolean"},
+                        "core": {"type": "integer", "enum": [0, 1, 2]},
+                        "bonus_watts": {"type": "integer", "minimum": 0, "maximum": 12},
+                        "slot": {"type": "integer", "minimum": 0, "maximum": 11},
+                        "from_slot": {"type": "integer", "minimum": 0, "maximum": 11},
+                        "to_slot": {"type": "integer", "minimum": 0, "maximum": 11},
+                        "part": {"type": "string"}, "inside": {"type": "boolean"}, "spec": {"type": "object"},
+                    },
+                }},
+                "probe_sim": {"type": "boolean", "default": True},
+            },
+            "required": ["ops"], "additionalProperties": False,
+        },
+    },
+    {
+        "name": "live_hot_rollback",
+        "description": "Restore the previous live board snapshot (up to 32 edits).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 RESOURCES: list[dict[str, Any]] = [
@@ -219,21 +257,32 @@ RESOURCES: list[dict[str, Any]] = [
 ]
 
 
-def run_godot_action(payload: dict[str, Any], timeout: float = sandbox.MAX_SIM_TIMEOUT_SEC) -> dict[str, Any]:
-    """Execute a sandboxed headless Godot call and parse delimited JSON output."""
-    if not GODOT_CONSOLE.exists():
-        raise sandbox.SandboxError(f"未找到 Godot 控制台可执行文件：{GODOT_CONSOLE}")
-    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+def run_godot_action(payload: dict[str, Any], timeout: float = sandbox.MAX_SIM_TIMEOUT_SEC,
+                     *, use_live: bool | None = None) -> dict[str, Any]:
+    """Auto-reuse a live host for stateless work. Explicit False forces a cold run."""
+    encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
     if len(encoded) > sandbox.MAX_JSON_BYTES * 2:
         raise sandbox.SandboxError("引擎请求体超出沙盒上限。")
+    action = payload.get("action")
+    if not isinstance(action, str) or action not in live_rpc.STATELESS:
+        return {"ok": False, "error": f"Unknown engine action: {action}"}
+    client = live_rpc.get_live_client()
+    if use_live is None:
+        use_live = payload["use_live"] if "use_live" in payload else client.running
+    if use_live:
+        start = time.perf_counter()
+        try:
+            return client.call(payload, timeout=timeout)
+        except (sandbox.SandboxError, OSError):
+            sandbox.audit_event(action, "live_fallback", (time.perf_counter() - start) * 1000)
+    if not GODOT_CONSOLE.exists():
+        raise sandbox.SandboxError(f"未找到 Godot 控制台可执行文件：{GODOT_CONSOLE}")
 
     tmp_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", prefix="mcp_req_", encoding="utf-8", delete=False
-        ) as tf:
-            tf.write(json.dumps(payload, ensure_ascii=False))
+        with tempfile.NamedTemporaryFile(suffix=".json", prefix="mcp_req_", delete=False) as tf:
             tmp_path = Path(tf.name)
+            tf.write(encoded)
 
         cmd = [
             str(GODOT_CONSOLE),
@@ -246,24 +295,16 @@ def run_godot_action(payload: dict[str, Any], timeout: float = sandbox.MAX_SIM_T
             "--req",
             str(tmp_path),
         ]
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            env=sandbox.sanitized_godot_env(),
-        )
-        stdout = proc.stdout[: sandbox.MAX_STDOUT_BYTES]
+        proc = sandbox.run_sandboxed_process(cmd, timeout=timeout, env=sandbox.sanitized_godot_env())
+        sandbox.audit_event(action, "ok" if proc["returncode"] == 0 else "error", proc["duration_ms"],
+                            {"os_sandbox": proc["os_sandbox"], "returncode": proc["returncode"]})
+        stdout = proc["stdout"]
         begin = stdout.find("MCP_RESULT_BEGIN")
-        end = stdout.find("MCP_RESULT_END")
+        end = stdout.rfind("MCP_RESULT_END")
         if begin < 0 or end < 0 or end <= begin:
-            raise sandbox.SandboxError(f"引擎沙盒未返回合法结果（exit={proc.returncode}）。")
+            raise sandbox.SandboxError(f"引擎沙盒未返回合法结果（exit={proc['returncode']}）。")
         raw_json = stdout[begin + len("MCP_RESULT_BEGIN") : end].strip()
         return json.loads(raw_json)
-    except subprocess.TimeoutExpired as exc:
-        raise sandbox.SandboxError(f"引擎沙盒执行超时（>{timeout:.0f}s），已自动熔断终止。") from exc
     finally:
         if tmp_path is not None:
             try:
@@ -288,11 +329,32 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(arguments, dict):
             raise sandbox.SandboxError("工具参数必须为 JSON 对象。")
 
-        if name == "list_adapters":
+        if name == "live_engine_status":
+            action = arguments.get("action", "status")
+            if set(arguments) - {"action"} or action not in ("status", "start", "stop"):
+                raise sandbox.SandboxError("action 仅允许 status、start 或 stop。")
+            client = live_rpc.get_live_client()
+            if action == "start":
+                client.ensure_started()
+            elif action == "stop":
+                client.stop()
+            data = client.status()
+        elif name == "live_hot_patch":
+            if set(arguments) - {"ops", "probe_sim"} or not isinstance(arguments.get("ops"), list):
+                raise sandbox.SandboxError("需要热更新操作数组 ops。")
+            data = live_rpc.get_live_client().hot_patch(arguments["ops"], arguments.get("probe_sim", True))
+        elif name == "live_hot_rollback":
+            if arguments:
+                raise sandbox.SandboxError("热回滚无需参数。")
+            data = live_rpc.get_live_client().hot_rollback()
+        elif name == "list_adapters":
             data = {"ok": True, "adapters": [a.describe() for a in ADAPTER_REGISTRY.values()]}
         elif name == "get_engine_schema":
             data = _select_adapter(arguments).get_schema()
         elif name == "parse_module_prompt":
+            # Only the legacy prompt bridge imports the vendored WebSocket server.
+            import forge
+
             prompt = str(arguments.get("prompt", "")).strip()
             followup = str(arguments.get("followup", "")).strip()
             if not (1 <= len(prompt) <= sandbox.MAX_PROMPT_CHARS):
@@ -420,7 +482,7 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             "structuredContent": data,
             "isError": not bool(data.get("ok", True)),
         }
-    except (sandbox.SandboxError, ValueError, TypeError) as exc:
+    except (ValueError, TypeError, OSError) as exc:
         ms = (time.perf_counter() - t0) * 1000.0
         err_payload = {"ok": False, "error": str(exc)}
         sandbox.audit_event(name, "error", ms, {"error": str(exc)[:120]})
@@ -542,13 +604,16 @@ def serve_stdio() -> int:
 
 
 def main() -> int:
-    if "--self-test" in sys.argv:
-        init_res = handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-        schema_res = call_tool("get_engine_schema", {})
-        ok = bool(init_res and not schema_res.get("isError"))
-        print("MCP self-test:", "PASS" if ok else "FAIL")
-        return 0 if ok else 1
-    return serve_stdio()
+    try:
+        if "--self-test" in sys.argv:
+            init_res = handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+            schema_res = call_tool("get_engine_schema", {})
+            ok = bool(init_res and not schema_res.get("isError"))
+            print("MCP self-test:", "PASS" if ok else "FAIL")
+            return 0 if ok else 1
+        return serve_stdio()
+    finally:
+        live_rpc.shutdown_live_client()
 
 
 if __name__ == "__main__":

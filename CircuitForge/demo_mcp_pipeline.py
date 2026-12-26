@@ -1,6 +1,6 @@
 """1-Click Live MCP End-to-End Demo Script for TapTap AI Game Engine Interviews.
 
-Spawns `CircuitForge/mcp_server.py` over real JSON-RPC 2.0 stdio and runs 7 live stages:
+Spawns `CircuitForge/mcp_server.py` over real JSON-RPC 2.0 stdio and runs 8 live stages:
   1. Protocol Handshake + Pluggable Multi-Project Adapter Discovery (`list_adapters`)
   2. Natural-Language Prompt -> Declarative DSL Compilation (`parse_module_prompt`)
   3. Live Sandbox Defense Demo (blocks code injection & path traversal)
@@ -8,6 +8,7 @@ Spawns `CircuitForge/mcp_server.py` over real JSON-RPC 2.0 stdio and runs 7 live
   5. Constrained Loadout Optimization under Max-3 & Power Limits (`optimize_loadout`)
   6. Closed-Loop Evolutionary DSL Synthesizer (`evolve_module`, MCP Tool #11)
   7. Autonomous Headless AI Playtest Bot & Balance Telemetry (`run_balance_playtest`)
+  8. Persistent Live Engine RPC Hot-Patch + Atomic Auto-Rollback + Instant Hot-Rollback + OS Sandbox Quota Telemetry
 
 Usage:
   python F:/godot/CircuitForge/demo_mcp_pipeline.py
@@ -68,10 +69,58 @@ class StdioMcpClient:
             self._proc.wait(timeout=5)
         except Exception:
             self._proc.kill()
+            self._proc.wait()
+        finally:
+            for stream in (self._proc.stdout, self._proc.stderr):
+                if stream:
+                    stream.close()
 
 
 def banner(step: int, title: str) -> None:
-    print(f"\n[{step}/7] === {title} ===")
+    print(f"\n[{step}/8] === {title} ===")
+
+
+def live_stage(client: StdioMcpClient, spec: dict) -> None:
+    banner(8, "Persistent Live Engine RPC Hot-Patch + Atomic Auto-Rollback + Instant Hot-Rollback + OS Sandbox Quota Telemetry")
+    try:
+        start, ms = client.call_tool("live_engine_status", {"action": "start"})
+        info = start["structuredContent"]
+        if not info.get("running"):
+            raise RuntimeError(info)
+        print(f"  Godot PID {info['pid']} started in {ms:.1f} ms | ping {info['rpc_ms']:.3f} ms")
+        ops = [{"op": "set_weapon", "model": 1, "laser": True, "core": 1, "bonus_watts": 4},
+               {"op": "install_custom", "slot": 1, "spec": spec},
+               {"op": "equip_gun", "slot": 0, "part": "扇射"}]
+        patch, elapsed = client.call_tool("live_hot_patch", {"ops": ops})
+        edit = patch["structuredContent"]
+        if not edit["ok"] or edit["state"]["design"] != spec:
+            raise RuntimeError(edit)
+        print(f"  Patch rev {edit['live_rev']} | DPS {edit['before_dps']} -> {edit['after_dps']} | "
+              f"probe damage {edit['probe_damage']:.2f}, peak {edit['probe_peak']} ({elapsed:.1f} ms with probe)")
+
+        invalid = [{"op": "set_weapon", "core": 2, "bonus_watts": 0},
+                   {"op": "equip_flight", "slot": 7, "part": "链雷"}]
+        failed, ms = client.call_tool("live_hot_patch", {"ops": invalid})
+        reject = failed["structuredContent"]
+        if not failed["isError"] or not reject.get("rolled_back") or reject["state"] != edit["state"]:
+            raise RuntimeError("Failed to preserve the entire live board after overload")
+        print(f"  Auto-rollback | {reject['error']} | rev {edit['live_rev']} unchanged ({ms:.2f} ms)")
+
+        rollback, ms = client.call_tool("live_hot_rollback", {})
+        undo = rollback["structuredContent"]
+        if not undo["ok"] or undo["state"] != {**info["state"], "live_rev": 2}:
+            raise RuntimeError("Hot rollback failed")
+        print(f"  Hot rollback | original board restored, rev {undo['live_rev']} ({ms:.2f} ms)")
+        status, _ = client.call_tool("live_engine_status", {})
+        stats = status["structuredContent"]["os_sandbox"]
+        print(f"  Job enforced={stats['os_enforced']} | peak {stats['peak_job_memory_mb']:.2f}/{stats['memory_limit_mb']} MB | "
+              f"processes {stats['active_processes']}/{stats['max_processes']} | "
+              f"CPU user {stats['user_time_ms']:.1f} ms, kernel {stats['kernel_time_ms']:.1f} ms")
+    finally:
+        stopped, _ = client.call_tool("live_engine_status", {"action": "stop"})
+        if stopped["isError"] or stopped["structuredContent"]["running"]:
+            raise RuntimeError("Live engine did not stop")
+        print("  Live engine stopped")
 
 
 def main() -> int:
@@ -144,8 +193,9 @@ def main() -> int:
         print(f"  Bot Run : {r0['char_name']} @ {r0['diff_name']} | won={r0['won']} | wave={r0['wave_reached']}/{r0['max_waves']} | kills={r0['kills']} | DPS={r0['avg_dps']} | skills={r0['skills_used']}")
         print(f"  Insight : {pt['balance_findings'][0]} (wall {ms6:.1f} ms)")
 
+        live_stage(client, spec_b)
         total_s = time.perf_counter() - t_start
-        print(f"\nALL 7 LIVE MCP STAGES PASSED in {total_s:.2f}s!")
+        print(f"\nALL 8 LIVE MCP STAGES PASSED in {total_s:.2f}s!")
         return 0
     finally:
         client.close()

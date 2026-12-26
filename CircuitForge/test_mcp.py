@@ -1,14 +1,21 @@
 """Unit & end-to-end integration tests for CircuitForge MCP Server + Sandbox isolation."""
 import json
+import os
+import socket
+import statistics
 import subprocess
 import sys
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import live_rpc
 import mcp_server
 import sandbox
 
@@ -21,6 +28,8 @@ class McpServerTest(unittest.TestCase):
 
         tools = mcp_server.handle_rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
         names = {t["name"] for t in tools}
+        self.assertEqual(len(tools), 15)
+        self.assertTrue({"live_engine_status", "live_hot_patch", "live_hot_rollback"} <= names)
         self.assertTrue({"get_engine_schema", "parse_module_prompt", "validate_module_spec", "simulate_module", "optimize_loadout", "save_sandbox_preset", "list_sandbox_presets"}.issubset(names))
 
         resources = mcp_server.handle_rpc({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})["result"]["resources"]
@@ -120,7 +129,147 @@ class McpServerTest(unittest.TestCase):
         lines = [json.loads(line) for line in proc.stdout.strip().splitlines() if line.strip()]
         self.assertEqual([m["id"] for m in lines], [10, 11, 12])
         self.assertEqual(lines[1]["result"], {})
-        self.assertGreaterEqual(len(lines[2]["result"]["tools"]), 8)
+        self.assertEqual(len(lines[2]["result"]["tools"]), 15)
+
+    def test_os_sandbox_job_and_concurrency_guard(self):
+        guard = sandbox.SandboxSlotGuard(max_slots=1)
+        guard.acquire()
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                for future in [pool.submit(guard.acquire, wait) for wait in (0, 0.02)]:
+                    with self.assertRaisesRegex(sandbox.SandboxError, "沙盒并发槽位已满"):
+                        future.result(timeout=1)
+        finally:
+            guard.release()
+        self.assertEqual(guard.snapshot(), {"max_slots": 1, "active": 0, "peak_active": 1,
+                                            "total_acquired": 1, "rejected": 2})
+        command = [sys.executable, "-c", "print(len(bytearray(4 << 20)))"]
+        result = sandbox.run_sandboxed_process(command, slot_guard=guard)
+        self.assertEqual(result["returncode"], 0, result["stderr"])
+        self.assertEqual(result["stdout"].strip(), str(4 << 20))
+        stats = result["os_sandbox"]
+        self.assertEqual(stats["os_enforced"], os.name == "nt")
+        self.assertEqual((stats["memory_limit_mb"], stats["max_processes"]), (512, 4))
+        if os.name == "nt":
+            self.assertGreater(stats["peak_job_memory_mb"], 0)
+            self.assertGreaterEqual(stats["user_time_ms"] + stats["kernel_time_ms"], 0)
+        with self.assertRaisesRegex(sandbox.SandboxError, "标准输出"):
+            sandbox.run_sandboxed_process(command, max_stdout_bytes=2, slot_guard=guard)
+        with self.assertRaises(OSError):
+            sandbox.run_sandboxed_process([str(HERE / "missing_engine.exe")], slot_guard=guard)
+        tree = ("import subprocess,sys,time; "
+                "subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)']); time.sleep(20)")
+        start = time.monotonic()
+        with self.assertRaisesRegex(sandbox.SandboxError, "超时"):
+            sandbox.run_sandboxed_process([sys.executable, "-c", tree], timeout=1, slot_guard=guard)
+        self.assertLess(time.monotonic() - start, 8)
+        self.assertEqual(guard.snapshot()["active"], 0)
+        with sandbox.WindowsJobSandbox(128, 2) as job:
+            self.assertEqual(job.os_enforced, os.name == "nt")
+            if os.name == "nt":
+                proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+                try:
+                    self.assertTrue(job.attach_pid(proc.pid))
+                    self.assertEqual(job.query_accounting()["active_processes"], 1)
+                    job.close()
+                    # KILL_ON_JOB_CLOSE can report exit code 0 on Windows.
+                    self.assertIsNotNone(proc.wait(timeout=3))
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+
+    def test_live_rpc_auth_latency_and_hot_rollback(self):
+        client = live_rpc.get_live_client()
+        status = "live_engine_status"
+        self.assertFalse(mcp_server.call_tool(status, {})["structuredContent"]["running"])
+        spec = {"name": "试制", "watts": 3, "steps": [{"op": "heavy"}]}
+        request = {"action": "validate", "spec": spec}
+        start = time.perf_counter()
+        self.assertTrue(mcp_server.run_godot_action(request, use_live=False)["valid"])
+        cold_ms = (time.perf_counter() - start) * 1000
+        try:
+            ready = mcp_server.call_tool(status, {"action": "start"})["structuredContent"]
+            self.assertTrue(ready["ok"], ready)
+            self.assertEqual(ready["os_sandbox"]["os_enforced"], os.name == "nt")
+            proc = client._proc
+            address = ("127.0.0.1", ready["port"])
+            for frame in (b'{"op":"auth","token":"wrong"}\n', b'{"action":"shutdown"}\n',
+                          b"x" * 65537, b"x" * 65537 + b"\n"):
+                with socket.create_connection(address, timeout=3) as sock, sock.makefile("rb") as reader:
+                    sock.sendall(frame)
+                    self.assertEqual(json.loads(reader.readline()),
+                                     {"ok": False, "error": "Unauthorized or frame too large"})
+                    self.assertEqual(reader.read(1), b"")
+            # Pipelined auth + split multibyte JSON + another complete request.
+            with socket.create_connection(address, timeout=3) as sock, sock.makefile("rb") as reader:
+                auth = json.dumps({"op": "auth", "token": client._token}).encode() + b"\n"
+                raw = json.dumps(request, ensure_ascii=False).encode()
+                cut = raw.index("试".encode()) + 1
+                sock.sendall(auth + raw[:cut])
+                self.assertTrue(json.loads(reader.readline())["authenticated"])
+                sock.sendall(raw[cut:] + b'\n{"op":"ping"}\n')
+                self.assertTrue(json.loads(reader.readline())["valid"])
+                self.assertEqual(json.loads(reader.readline())["pid"], ready["pid"])
+            for op in (client.ping, client.get_live_state):
+                self.assertLess(statistics.median(op()["rpc_ms"] for _ in range(7)), cold_ms / 4)
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                replies = list(pool.map(lambda _: client.ping(), range(16)))
+                self.assertEqual({r["pid"] for r in replies}, {ready["pid"]})
+                self.assertEqual(len({r["handled_requests"] for r in replies}), 16)
+            self.assertFalse(client.call({"action": "simulate", "extra_chips": "bad"})["ok"])
+            self.assertIn("rpc_ms", mcp_server.run_godot_action(request))
+            with patch.object(client, "call", side_effect=live_rpc.LiveRPCError("disconnect")):
+                fallback = mcp_server.run_godot_action(request, use_live=True)
+                self.assertTrue(fallback["valid"])
+                self.assertNotIn("rpc_ms", fallback)
+
+            ops = [{"op": "set_weapon", "model": 1, "core": 1, "laser": True, "bonus_watts": 4},
+                   {"op": "equip_flight", "slot": 1, "part": "分裂"},
+                   {"op": "equip_gun", "slot": 0, "part": "扇射"},
+                   {"op": "upgrade", "inside": False, "slot": 1},
+                   {"op": "move_or_swap", "inside": False, "from_slot": 1, "to_slot": 2}]
+            edited = mcp_server.call_tool("live_hot_patch", {"ops": ops})["structuredContent"]
+            self.assertTrue(edited["ok"], edited)
+            self.assertEqual(edited["live_rev"], 1)
+            self.assertEqual(edited["state"]["gun"][0], "扇射")
+            self.assertTrue(edited["state"]["boosted"][0]["2"])
+            self.assertGreater(edited["probe_damage"], 0)
+            self.assertGreater(edited["probe_peak"], 0)
+            self.assertNotEqual(edited["before_dps"], edited["after_dps"])
+            for bad in ({"op": "equip_flight", "slot": 7, "part": "链雷"}, {"op": "unknown"},
+                        {"op": "install_custom", "slot": 1, "spec": {**spec, "steps": [{"op": "exec"}]}},
+                        {"op": "upgrade", "inside": False, "slot": 12},
+                        {"op": "move_or_swap", "inside": False, "from_slot": -1, "to_slot": -1}):
+                batch = [{"op": "set_weapon", "core": 2, "bonus_watts": 0}, bad, {"op": "clear_layer", "inside": False}]
+                rejected = mcp_server.call_tool("live_hot_patch", {"ops": batch})
+                self.assertTrue(rejected["isError"])
+                self.assertTrue(rejected["structuredContent"]["rolled_back"])
+                self.assertEqual(rejected["structuredContent"]["state"], edited["state"])
+            client._sock.shutdown(socket.SHUT_RDWR)
+            self.assertEqual(client.ping()["live_rev"], 1)
+            restored = mcp_server.call_tool("live_hot_rollback", {})["structuredContent"]
+            self.assertTrue(restored["ok"], restored)
+            self.assertLess(restored["rpc_ms"], cold_ms / 4)
+            self.assertEqual(restored["state"], {**ready["state"], "live_rev": 2})
+            self.assertFalse(client.hot_rollback()["ok"])
+            custom = client.hot_patch([{"op": "clear_layer", "inside": False},
+                                       {"op": "install_custom", "slot": 1, "spec": spec}], probe_sim=False)
+            self.assertEqual(custom["state"]["design"], spec)
+            self.assertNotIn("probe_damage", custom)
+            for i in range(33):
+                current = client.hot_patch([{"op": "set_weapon", "model": i % 2}], probe_sim=False)
+            self.assertEqual(current["history_depth"], 32)
+            self.assertEqual(client.ping()["pid"], ready["pid"])
+            with patch.object(client, "_exchange", side_effect=ConnectionError) as exchange:
+                with self.assertRaises(live_rpc.LiveRPCError):
+                    client.hot_rollback()
+                self.assertEqual(exchange.call_count, 1)
+            self.assertFalse(mcp_server.call_tool(status, {"action": "stop"})["structuredContent"]["running"])
+            self.assertIsNotNone(proc.poll())
+        finally:
+            live_rpc.shutdown_live_client()
+        self.assertEqual(sandbox.DEFAULT_SLOT_GUARD.snapshot()["active"], 0)
 
     def test_universal_adapter_cross_project(self):
         listed = mcp_server.call_tool("list_adapters", {})

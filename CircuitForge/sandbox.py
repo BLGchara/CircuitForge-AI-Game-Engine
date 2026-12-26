@@ -1,9 +1,14 @@
 """Dynamic resource isolation, path guard, payload validation, and audit logging for CircuitForge MCP."""
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import re
+import signal
+import subprocess
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -11,8 +16,11 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 CHARA_DIR = REPO_ROOT / "chara"
-SANDBOX_PRESETS_DIR = HERE / "sandbox_presets"
-SANDBOX_LOGS_DIR = HERE / "sandbox_logs"
+# Optional isolated storage for self-checks (including child stdio servers).
+_scratch = tempfile.TemporaryDirectory(prefix="forge_check_") if os.getenv("CIRCUITFORGE_EPHEMERAL") == "1" else None
+_storage = Path(_scratch.name) if _scratch else HERE
+SANDBOX_PRESETS_DIR = _storage / "sandbox_presets"
+SANDBOX_LOGS_DIR = _storage / "sandbox_logs"
 AUDIT_LOG_PATH = SANDBOX_LOGS_DIR / "mcp_audit.jsonl"
 
 MAX_JSON_BYTES = 16384
@@ -20,6 +28,9 @@ MAX_PROMPT_CHARS = 800
 MAX_SIM_TIMEOUT_SEC = 12.0
 MAX_STDOUT_BYTES = 512 * 1024
 MAX_AUDIT_LINES = 500
+MAX_CONCURRENT_SANDBOXES = 4
+DEFAULT_MEMORY_LIMIT_MB = 512
+DEFAULT_MAX_PROCESSES = 4
 
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_\-\u4e00-\u9fff]{1,32}$")
 ALLOWED_OPS = frozenset(
@@ -86,7 +97,9 @@ def sanitized_godot_env() -> dict[str, str]:
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith("ANTHROPIC_") and not k.startswith("OPENAI_") and not k.startswith("GEMINI_")
+        if not k.upper().startswith(("ANTHROPIC_", "OPENAI_", "GEMINI_", "DEEPSEEK_"))
+        and not k.upper().endswith(("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD"))
+        and k.upper() != "FORGE_SESSION"
     }
     env["FORGE_DIR"] = HERE.as_posix()
     return env
@@ -111,3 +124,271 @@ def audit_event(tool: str, status: str, duration_ms: float, detail: dict[str, An
             AUDIT_LOG_PATH.write_text("\n".join(lines[-MAX_AUDIT_LINES:]) + "\n", encoding="utf-8")
     except OSError:
         pass
+
+
+class SandboxSlotGuard:
+    """One admission pool per Python host, shared by cold and resident engines."""
+
+    def __init__(self, max_slots: int = MAX_CONCURRENT_SANDBOXES):
+        if type(max_slots) is not int or max_slots < 1:
+            raise ValueError("max_slots must be a positive integer")
+        self.max_slots = max_slots
+        self._available = threading.Condition(threading.Lock())
+        self._active = self._peak = self._total = self._rejected = 0
+
+    def acquire(self, timeout: float = 0.0) -> bool:
+        with self._available:
+            if not self._available.wait_for(lambda: self._active < self.max_slots, timeout):
+                self._rejected += 1
+                raise SandboxError(f"沙盒并发槽位已满（上限 {self.max_slots}）。")
+            self._active += 1
+            self._peak = max(self._peak, self._active)
+            self._total += 1
+            return True
+
+    def release(self) -> None:
+        with self._available:
+            if not self._active:
+                raise RuntimeError("未持有沙盒槽位。")
+            self._active -= 1
+            self._available.notify()
+
+    def snapshot(self) -> dict:
+        with self._available:
+            return {"max_slots": self.max_slots, "active": self._active, "peak_active": self._peak,
+                    "total_acquired": self._total, "rejected": self._rejected}
+
+
+DEFAULT_SLOT_GUARD = SandboxSlotGuard()
+
+# Win32 uses LLP64. Only SIZE_T / ULONG_PTR follow pointer width.
+DWORD, LARGE_INTEGER, SIZE_T = ctypes.c_uint32, ctypes.c_int64, ctypes.c_size_t
+HANDLE = ctypes.c_void_p
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+JOB_OBJECT_LIMIT_JOB_MEMORY = 0x0200
+JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x0008
+JOB_FLAGS = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+JobObjectBasicAccountingInformation = 1
+JobObjectExtendedLimitInformation = 9
+PROCESS_SET_QUOTA, PROCESS_TERMINATE = 0x0100, 0x0001
+
+
+class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", LARGE_INTEGER), ("PerJobUserTimeLimit", LARGE_INTEGER),
+        ("LimitFlags", DWORD), ("MinimumWorkingSetSize", SIZE_T), ("MaximumWorkingSetSize", SIZE_T),
+        ("ActiveProcessLimit", DWORD), ("Affinity", SIZE_T), ("PriorityClass", DWORD),
+        ("SchedulingClass", DWORD),
+    ]
+
+
+class IO_COUNTERS(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_uint64) for name in (
+        "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+        "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+
+class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION), ("IoInfo", IO_COUNTERS),
+        ("ProcessMemoryLimit", SIZE_T), ("JobMemoryLimit", SIZE_T),
+        ("PeakProcessMemoryUsed", SIZE_T), ("PeakJobMemoryUsed", SIZE_T),
+    ]
+
+
+class JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("TotalUserTime", LARGE_INTEGER), ("TotalKernelTime", LARGE_INTEGER),
+        ("ThisPeriodTotalUserTime", LARGE_INTEGER), ("ThisPeriodTotalKernelTime", LARGE_INTEGER),
+        ("TotalPageFaultCount", DWORD), ("TotalProcesses", DWORD), ("ActiveProcesses", DWORD),
+        ("TotalTerminatedProcesses", DWORD),
+    ]
+
+
+if os.name == "nt":
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    def _bind(name, result, *args):
+        fn = getattr(_kernel, name)
+        fn.restype, fn.argtypes = result, args
+
+    _bind("CreateJobObjectW", HANDLE, HANDLE, HANDLE, ctypes.c_wchar_p)
+    _bind("SetInformationJobObject", ctypes.c_int, HANDLE, DWORD, HANDLE, DWORD)
+    _bind("QueryInformationJobObject", ctypes.c_int, HANDLE, DWORD, HANDLE, DWORD, ctypes.POINTER(DWORD))
+    _bind("AssignProcessToJobObject", ctypes.c_int, HANDLE, HANDLE)
+    _bind("TerminateJobObject", ctypes.c_int, HANDLE, DWORD)
+    _bind("OpenProcess", HANDLE, DWORD, ctypes.c_int, DWORD)
+    _bind("CloseHandle", ctypes.c_int, HANDLE)
+
+    class _ThreadEntry(ctypes.Structure):
+        _fields_ = [(name, DWORD) for name in ("size", "usage", "tid", "pid", "base", "delta", "flags")]
+
+    _bind("CreateToolhelp32Snapshot", HANDLE, DWORD, DWORD)
+    _bind("Thread32First", ctypes.c_int, HANDLE, ctypes.POINTER(_ThreadEntry))
+    _bind("Thread32Next", ctypes.c_int, HANDLE, ctypes.POINTER(_ThreadEntry))
+    _bind("OpenThread", HANDLE, DWORD, ctypes.c_int, DWORD)
+    _bind("ResumeThread", DWORD, HANDLE)
+
+
+def _win_check(success, operation: str) -> None:
+    if not success:
+        raise SandboxError(f"{operation} 失败，WinError {ctypes.get_last_error()}。")
+
+
+def _resume_child(pid: int) -> None:
+    # Popen closes the primary thread handle. Reopen only our suspended child's
+    # initial thread so even the console launcher cannot spawn before assignment.
+    snapshot = _kernel.CreateToolhelp32Snapshot(0x4, 0)  # TH32CS_SNAPTHREAD
+    _win_check(snapshot != HANDLE(-1).value, "CreateToolhelp32Snapshot")
+    try:
+        entry = _ThreadEntry(ctypes.sizeof(_ThreadEntry))
+        found = _kernel.Thread32First(snapshot, ctypes.byref(entry))
+        while found and entry.pid != pid:
+            entry.size = ctypes.sizeof(entry)
+            found = _kernel.Thread32Next(snapshot, ctypes.byref(entry))
+        _win_check(found, "Thread32Next")
+        thread = _kernel.OpenThread(0x2, False, entry.tid)  # THREAD_SUSPEND_RESUME
+        _win_check(thread, "OpenThread")
+        try:
+            _win_check(_kernel.ResumeThread(thread) != 0xFFFFFFFF, "ResumeThread")
+        finally:
+            _kernel.CloseHandle(thread)
+    finally:
+        _kernel.CloseHandle(snapshot)
+
+
+class WindowsJobSandbox:
+    """Fail closed on Windows. Other systems expose explicit unenforced telemetry."""
+
+    def __init__(self, memory_limit_mb: int = DEFAULT_MEMORY_LIMIT_MB, max_processes: int = DEFAULT_MAX_PROCESSES):
+        if (type(memory_limit_mb) is not int or not 0 < memory_limit_mb <= SIZE_T(-1).value >> 20
+                or type(max_processes) is not int or not 0 < max_processes <= 0xFFFFFFFF):
+            raise SandboxError("沙盒内存或进程配额无效。")
+        self.memory_limit_mb = memory_limit_mb
+        self.max_processes = max_processes
+        self._handle = None
+        if os.name != "nt":
+            return
+        sizes = tuple(map(ctypes.sizeof, (JOBOBJECT_BASIC_LIMIT_INFORMATION, IO_COUNTERS,
+                                         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION)))
+        if sizes != ((64, 48, 144, 48) if ctypes.sizeof(HANDLE) == 8 else (48, 48, 112, 48)):
+            raise SandboxError(f"Windows Job Object 结构体尺寸异常 {sizes}")
+        limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        limits.BasicLimitInformation.LimitFlags = JOB_FLAGS
+        limits.BasicLimitInformation.ActiveProcessLimit = max_processes
+        limits.JobMemoryLimit = memory_limit_mb << 20
+        self._handle = _kernel.CreateJobObjectW(None, None, None)
+        _win_check(self._handle, "CreateJobObjectW")
+        try:
+            _win_check(_kernel.SetInformationJobObject(self._handle, JobObjectExtendedLimitInformation,
+                                                       ctypes.byref(limits), ctypes.sizeof(limits)), "SetInformationJobObject")
+        except BaseException:
+            self.close()
+            raise
+
+    @property
+    def os_enforced(self) -> bool:
+        return bool(self._handle)
+
+    def attach_pid(self, pid: int) -> bool:
+        if not self._handle:
+            return False
+        process = _kernel.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid)
+        _win_check(process, "OpenProcess")
+        try:
+            _win_check(_kernel.AssignProcessToJobObject(self._handle, process), "AssignProcessToJobObject")
+            return True
+        finally:
+            _kernel.CloseHandle(process)
+
+    def _query(self, kind, info) -> None:
+        _win_check(_kernel.QueryInformationJobObject(self._handle, kind, ctypes.byref(info),
+                                                     ctypes.sizeof(info), None), "QueryInformationJobObject")
+
+    def query_accounting(self) -> dict:
+        limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        stats = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION()
+        if self._handle:
+            self._query(JobObjectExtendedLimitInformation, limits)
+            self._query(JobObjectBasicAccountingInformation, stats)
+            basic = limits.BasicLimitInformation
+            if (basic.LimitFlags & JOB_FLAGS != JOB_FLAGS or basic.ActiveProcessLimit != self.max_processes
+                    or limits.JobMemoryLimit != self.memory_limit_mb << 20):
+                raise SandboxError("Windows Job Object 配额回读不匹配。")
+        return {"os_enforced": self.os_enforced, "memory_limit_mb": self.memory_limit_mb,
+                "max_processes": self.max_processes, "peak_job_memory_mb": round(limits.PeakJobMemoryUsed / 2**20, 3),
+                "user_time_ms": stats.TotalUserTime / 10000, "kernel_time_ms": stats.TotalKernelTime / 10000,
+                "active_processes": stats.ActiveProcesses}
+
+    def terminate(self, exit_code=1) -> None:
+        if self._handle:
+            _win_check(_kernel.TerminateJobObject(self._handle, exit_code), "TerminateJobObject")
+
+    def close(self) -> None:
+        if self._handle:
+            _win_check(_kernel.CloseHandle(self._handle), "CloseHandle")
+            self._handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def launch(self, cmd, *, env, stdout, stderr) -> subprocess.Popen:
+        flags = (0x4 | subprocess.CREATE_NO_WINDOW) if os.name == "nt" else 0  # CREATE_SUSPENDED
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, env=env,
+                                creationflags=flags, start_new_session=os.name == "posix")
+        try:
+            attached = self.attach_pid(proc.pid)
+            if os.name == "nt":
+                if not attached:
+                    raise SandboxError("无法挂载 Windows Job Object。")
+                _resume_child(proc.pid)
+            return proc
+        except BaseException:
+            proc.kill()
+            proc.communicate()
+            raise
+
+    def kill_tree(self, proc: subprocess.Popen) -> None:
+        if self._handle:
+            self.terminate()
+        elif os.name == "posix":
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            proc.kill()
+
+
+def run_sandboxed_process(cmd, *, timeout=MAX_SIM_TIMEOUT_SEC, env=None, max_memory_mb=DEFAULT_MEMORY_LIMIT_MB,
+                          max_processes=DEFAULT_MAX_PROCESSES, max_stdout_bytes=MAX_STDOUT_BYTES, slot_guard=None):
+    guard = slot_guard if slot_guard is not None else DEFAULT_SLOT_GUARD
+    guard.acquire()
+    start = time.perf_counter()
+    try:
+        with WindowsJobSandbox(max_memory_mb, max_processes) as job:
+            proc = job.launch(cmd, env=env if env is not None else sanitized_godot_env(),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except BaseException as exc:
+                job.kill_tree(proc)
+                proc.communicate()
+                if isinstance(exc, subprocess.TimeoutExpired):
+                    raise SandboxError(f"引擎沙盒执行超时（>{timeout:g}s），已终止进程树。") from exc
+                raise
+            if len(stdout) > max_stdout_bytes:
+                raise SandboxError(f"沙盒标准输出超出 {max_stdout_bytes} 字节上限。")
+            return {"returncode": proc.returncode, "stdout": stdout.decode("utf-8", "replace"),
+                    "stderr": stderr.decode("utf-8", "replace"), "duration_ms": (time.perf_counter() - start) * 1000,
+                    "os_sandbox": job.query_accounting()}
+    finally:
+        guard.release()
+
+
+def get_sandbox_status() -> dict:
+    return {"slots": DEFAULT_SLOT_GUARD.snapshot(), "platform": os.name, "windows_job_supported": os.name == "nt",
+            "memory_limit_mb": DEFAULT_MEMORY_LIMIT_MB, "max_processes": DEFAULT_MAX_PROCESSES}

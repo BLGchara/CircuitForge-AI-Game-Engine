@@ -33,7 +33,7 @@ flowchart TD
 - [0.4 版设计稿](Overload-Circuit-GDD-v0.4.docx) 将整枪改装拆成四个部位，在弹道板上只占一格。
 - [0.5 版设计稿](Overload-Circuit-GDD-v0.5.docx) 记录持续激光、分裂衰减和两种起始武器。核心决定是把蓄能时间与碰撞截断距离分开计算。
 - 0.6 版新增独立的开发入口，使用 Python 与 Godot 双向通信。模型和本地规则都要经过 Godot 的定义校验与试装。
-- 0.7 版修复输入栏回车误提交。星形弹需求暴露了动作缺口，分拆为 star、ammo、orbit，分别控制外观、耗弹与消亡行为。[星环实机图](../../CircuitForge/star.png)
+- 0.7 版修复输入栏回车误提交。星形弹需求暴露了动作缺口，分拆为 star、ammo、orbit，分别控制外观、耗弹与消亡行为。[星环实机图](../../CircuitForge/docs/legacy_screenshots/star.png)
 
 ## 2026-12-22　版本 0.8
 
@@ -43,7 +43,7 @@ flowchart TD
 
 **两轮回复**　先选“拖尾交叉”，补充“射程改为 4 倍”。再写“指定弹对”。最终条件为 contact=cross、scope=pair、range_scale=4。第一轮修改保留至试射。
 
-**可查证据**　[回复窗口](../../CircuitForge/clarify.png)、[资源库](../../CircuitForge/library.png)、[内置融合预设](../../CircuitForge/fusion.png)、[融合判定代码](../scripts/fusion.gd)、[界面联调入口](../../CircuitForge/main.gd)。
+**可查证据**　[回复窗口](../../CircuitForge/docs/legacy_screenshots/clarify.png)、[资源库](../../CircuitForge/docs/legacy_screenshots/library.png)、[内置融合预设](../../CircuitForge/docs/legacy_screenshots/fusion.png)、[融合判定代码](../scripts/fusion.gd)、[界面联调入口](../../CircuitForge/main.gd)。
 
 **复测方法**　从 F:\godot\CircuitForge 打开 PowerShell。以下命令使用本地规则和模拟模型响应，不会向外部模型发出付费请求。
 
