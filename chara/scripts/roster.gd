@@ -24,7 +24,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["速射"],
 		"skill_name": "相位过载",
 		"skill_cd": 9.0,
-		"skill_desc": "瞬间满弹并齐射寻的针（随武器改装增伤并继承暴击/穿甲/链雷/爆炸），4s+ 爆发",
+		"skill_desc": "2 段基础技·满弹速射 5 针　4 段满能超载·延长速射 10 针",
 		"sprite_path": "res://assets/chars/vanguard.png",
 		"portrait_path": "res://assets/chars/vanguard.png"
 	},
@@ -48,7 +48,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["高速"],
 		"skill_name": "全息折光塔",
 		"skill_cd": 10.0,
-		"skill_desc": "部署折光棱镜塔自动锁敌并增幅友弹（威力/攻速/词条随当前改装武器同步强化）",
+		"skill_desc": "2 段基础技·单束塔增幅友弹　4 段满能超载·双束锁敌",
 		"sprite_path": "res://assets/chars/prism.png",
 		"portrait_path": "res://assets/chars/prism.png"
 	},
@@ -72,7 +72,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["速射"],
 		"skill_name": "绯红闪刃",
 		"skill_cd": 7.0,
-		"skill_desc": "无敌长距穿透斩击+落点火花（伤害与暴击/穿甲/链雷/爆炸词条同步受武器强化）",
+		"skill_desc": "2 段基础技·突斩 5 枚火花　4 段满能超载·远斩 10 枚火花",
 		"sprite_path": "res://assets/chars/striker.png",
 		"portrait_path": "res://assets/chars/striker.png"
 	}

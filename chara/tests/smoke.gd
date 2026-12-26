@@ -12,6 +12,7 @@ func check(condition: bool, message: String) -> void:
 		printerr("FAIL ",message)
 
 func _initialize() -> void:
+	call_deferred("test_v52_four_segment_skill")
 	call_deferred("run")
 
 func run() -> void:
@@ -2557,7 +2558,7 @@ func _test_v51_skill_ready(arena: Node2D) -> void:
 	arena.skill_cd = 0.01
 	arena._physics_process(0.02)
 	check(arena.skill_cd == 0.0 and arena.skill_ready_flash > 1.5, "技能冷却归零触发就绪闪光")
-	check(arena.popups.size() == 1 and arena.popups[0].text == "⚡ 技能就绪 [E]!" and arena.ripples.size() == 1, "技能就绪触发提示与光环")
+	check(arena.popups.size() == 1 and arena.popups[0].text == "★ 满能超载 [E] (4/4)!" and arena.ripples.size() == 1, "满能超载触发提示与光环")
 	arena._physics_process(0.02)
 	check(is_equal_approx(arena.skill_ready_flash, 1.78) and arena.popups.size() == 1 and arena.ripples.size() == 1, "就绪状态自然衰减，不重复触发")
 	check(arena.trigger_skill() and arena.skill_ready_flash == 0.0, "立即使用技能后结束就绪闪光")
@@ -2573,3 +2574,180 @@ func _test_v51_skill_ready(arena: Node2D) -> void:
 	arena.skill_cd = 0.01
 	arena._physics_process(0.02)
 	check(arena.ripples.size() == ripple_cap and arena.skill_ready_flash > 1.5, "光环预算用尽时仍提示就绪且不超额生成光环")
+
+func test_v52_four_segment_skill() -> void:
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	arena.bot_control = true
+	root.add_child(arena)
+	arena.set_physics_process(false)
+	arena.setup_run(0, 1, 5200)
+	# 延后敌机入场，单独测量自然回复。
+	arena.pending_spawns.clear()
+	arena.spawn_portals.clear()
+	arena.queue_portal("scout", Vector2(900, 300), 30.0)
+	var mx: float = arena.skill_cooldown_max()
+	arena.skill_cd = mx * 0.75
+	check(is_equal_approx(arena.skill_energy, 1.0) and is_equal_approx(arena.skill_cd, mx * 0.75), "写入旧冷却秒数同步换算为技能能量")
+	arena.skill_energy = 2.65
+	check(is_equal_approx(arena.skill_cd, mx * 1.35 / 4.0), "剩余小数能量同步换算为距满能秒数")
+	arena.skill_cd = -1.0
+	check(arena.skill_energy == 4.0 and arena.skill_cd == 0.0, "负冷却钳制为满能")
+	arena.skill_cd = mx + 1.0
+	check(arena.skill_energy == 0.0 and arena.skill_cd == mx, "超过最大冷却时能量归零")
+	for segment in range(1, 5):
+		for _tick in 16:
+			arena._physics_process(mx / 64.0)
+		check(is_equal_approx(arena.skill_energy, float(segment)), "自然回复精确到第 %d 段" % segment)
+		if segment == 2:
+			check(arena.skill_ready_tier == 1 and arena.skill_ready_flash > 1.0, "跨过 2 段触发基础技就绪")
+			check(arena.popups.size() == 1 and arena.popups[0].text == "⚡ 技能可用 [E] (2/4)" and arena.ripples.size() == 1, "基础技仅提示一次")
+		elif segment == 4:
+			check(arena.skill_ready_tier == 2 and arena.skill_ready_flash > 1.5, "跨过 4 段触发超载就绪")
+		else:
+			check(arena.skill_ready_tier == 0 and arena.skill_ready_flash == 0.0, "第 %d 段不触发或保留就绪提示" % segment)
+	_test_v52_charge_sources(arena)
+	_test_v52_vanguard(arena)
+	_test_v52_prism(arena)
+	_test_v52_striker(arena)
+	arena.queue_free()
+
+func _test_v52_charge_sources(arena: Node2D) -> void:
+	arena.setup_run(0, 1, 5201)
+	var pos := Vector2(450, 360)
+	arena.skill_energy = 0.0
+	arena.enemies = [arena.make_enemy("boss", pos), arena.make_enemy("dummy", pos)]
+	arena.damage_enemy(0, 18.0, pos, "proj")
+	check(is_equal_approx(arena.skill_energy, 0.10), "实弹按实际伤害充能")
+	arena.damage_enemy(0, 1.0, pos, "laser")
+	check(is_equal_approx(arena.skill_energy, 0.112), "激光小额命中至少充能 0.012 段")
+	arena.damage_enemy(0, 90.0, pos, "laser")
+	check(is_equal_approx(arena.skill_energy, 0.252), "单次命中最多充能 0.14 段")
+	arena.damage_enemy(0, 0.0, pos, "proj")
+	arena.damage_enemy(1, 18.0, pos, "laser")
+	arena.damage_enemy(0, 18.0, pos, "skill")
+	arena.damage_enemy(0, 9999.0, pos, "skill")
+	check(is_equal_approx(arena.skill_energy, 0.252), "零伤害、假人、技能命中与技能击杀均不充能")
+	for kind in ["scout", "swift", "commander", "boss"]:
+		var victim: Dictionary = arena.make_enemy("scout", pos, "swift") if kind == "swift" else arena.make_enemy(kind, pos)
+		victim.hp = 9.0
+		arena.enemies = [victim]
+		arena.skill_energy = 0.0
+		arena.damage_enemy(0, 999.0, pos, "proj")
+		arena.damage_enemy(0, 999.0, pos, "proj")
+		var expected := 0.50 if kind == "scout" else 0.95
+		check(is_equal_approx(arena.skill_energy, expected), "%s 按非溢出伤害加击杀奖励，仅结算一次" % kind)
+	arena.phase = "hub"
+	arena.enemies = [arena.make_enemy("scout", pos)]
+	arena.skill_energy = 2.0
+	arena.damage_enemy(0, 999.0, pos, "laser")
+	check(not arena.trigger_skill() and arena.skill_energy == 2.0, "非战斗阶段禁止技能施放与击杀充能")
+	arena.start_wave(1)
+	arena.skill_energy = -1.0
+	arena.add_skill_energy(-1.0)
+	check(arena.skill_energy == 0.0, "能量不低于零")
+	for tier in [1, 2]:
+		arena.props = [{"kind": "capacitor", "p": pos, "hp": 1.0}]
+		arena.damage_prop(0, 1.0, pos)
+		var expected := 2.4 if tier == 1 else 4.0
+		check(is_equal_approx(arena.skill_energy, expected) and arena.skill_ready_tier == tier and arena.skill_ready_flash > 0.0, "电容柱补充 2.4 段，触发第 %d 档提示" % tier)
+	arena.start_wave(1)
+	arena.skill_energy = 1.7
+	arena.props = [{"kind": "capacitor", "p": pos, "hp": 1.0}]
+	arena.damage_prop(0, 1.0, pos)
+	check(arena.skill_ready_tier == 2 and arena.popups.size() == 2 and arena.popups[0].text == "★ 满能超载 [E] (4/4)!", "单次跨两档只产生满能提示及电容柱反馈")
+	arena.skill_energy = 2.0
+	arena.hurt_player(1.0)
+	check(arena.echo_tips_shown.has("skill"), "基础技可用时受击即可触发 ECHO 提醒")
+
+func _test_v52_vanguard(arena: Node2D) -> void:
+	arena.setup_run(0, 1, 5202)
+	arena.obstacles.clear()
+	arena.skill_energy = 1.99
+	check(not arena.trigger_skill() and is_equal_approx(arena.skill_energy, 1.99) and arena.skills_used == 0, "不足两段拒绝施放且不扣费")
+	arena.add_skill_energy(0.66)
+	var snap: Dictionary = arena.get_player_stats_snapshot()
+	check(is_equal_approx(snap.skill_energy, 2.65) and snap.skill_segments == 2 and snap.skill_cd_s == 9.0, "属性快照同时保留小数能量、整段数与满充时间")
+	arena.ammo = 0
+	arena.reload_left = 0.5
+	arena.fuel_used = 0.1
+	arena.plan.chain_lightning = 1
+	var scale: float = arena.damage_mult * arena.weapon_skill_profile().dmg_scale
+	check(arena.trigger_skill() and not arena.last_skill_overcharged and is_equal_approx(arena.skill_energy, 0.65), "2.65 段施放基础技保留 0.65 段")
+	check(arena.skill_ready_tier == 0 and arena.skill_ready_flash == 0.0 and arena.skill_overcharge_count == 0, "基础技消除就绪提示且不计超载")
+	check(arena.ammo == arena.plan.capacity and arena.reload_left == 0.0 and arena.fuel_used == 0.0, "零式基础技立即装满并清空换弹与燃料计时")
+	var basic_time: float = arena.overdrive_t
+	check(arena.shots.size() == 5 and is_equal_approx(arena.shots[0].damage, 14.0 * scale), "零式基础技发射 5 枚追猎针")
+	arena.enemies = [arena.make_enemy("boss", arena.pilot + Vector2(40, 0)), arena.make_enemy("boss", arena.pilot + Vector2(160, 0))]
+	arena.advance_shots(0.01)
+	check(arena.shots.is_empty() and arena.enemies[1].hp < arena.enemies[1].max_hp and is_equal_approx(arena.skill_energy, 0.65), "追猎针及其继承的链雷命中均不回充")
+	arena.skill_energy = 5.0
+	check(arena.skill_energy == 4.0 and arena.trigger_skill() and arena.last_skill_overcharged and arena.skill_energy == 0.0, "能量上限 4 段，满能必定施放超载并耗尽")
+	check(arena.skills_used == 2 and arena.skill_overcharge_count == 1 and arena.get_player_stats_snapshot().skill_overcharge_count == 1, "两次施放中仅超载计入快照的超载次数")
+	check(arena.overdrive_t > basic_time and arena.shots.size() == 10 and is_equal_approx(arena.shots[0].damage, 20.0 * scale), "零式超载延长爆发并发射 10 枚强化追猎针")
+	arena.start_wave(2)
+	check(arena.skill_energy == 4.0 and arena.skill_ready_tier == 0 and not arena.last_skill_overcharged and arena.skill_overcharge_count == 1, "换波恢复满能并清除上次档位，保留本局超载次数")
+
+func _test_v52_prism(arena: Node2D) -> void:
+	var basic_life := 0.0
+	var basic_interval := 0.0
+	for energy in [2.0, 4.0]:
+		var oc: bool = energy == 4.0
+		arena.setup_run(1, 1, 5203)
+		arena.obstacles.clear()
+		arena.skill_energy = energy
+		check(arena.skill_overcharge_count == 0 and arena.trigger_skill() and arena.pylons.size() == 1, "新局重置超载次数，星织每次只部署一座塔")
+		var py: Dictionary = arena.pylons[0]
+		check(py.overcharged == oc and py.life == py.max_life and py.fire_cd == (0.10 if oc else 0.15), "折光塔记录档位、初始寿命与首发间隔")
+		var sp: Dictionary = arena.weapon_skill_profile()
+		var near: Dictionary = arena.make_enemy("boss", py.p + Vector2(70, 0))
+		var far: Dictionary = arena.make_enemy("boss", py.p + Vector2(140, 0))
+		arena.enemies = [far, near]
+		arena.launch(py.p, Vector2.RIGHT, {}, 10.0)
+		arena.launch(py.p + Vector2(54, 0), Vector2.RIGHT, {}, 10.0)
+		arena.advance_pylons(0.16)
+		var boost: float = (1.55 + (sp.dmg_scale - 1.0) * 0.20) if oc else (1.35 + (sp.dmg_scale - 1.0) * 0.15)
+		check(is_equal_approx(arena.shots[0].damage, 10.0 * boost) and is_equal_approx(arena.shots[1].damage, 10.0 * boost if oc else 10.0), "折光塔按档位增幅，54px 处仅超载生效")
+		var dmg: float = (19.0 if oc else 13.0) * arena.damage_mult * sp.dmg_scale
+		check(is_equal_approx(near.max_hp - near.hp, dmg) and is_equal_approx(far.max_hp - far.hp, dmg if oc else 0.0), "单束命中最近敌人，双束各命中一名不同敌人")
+		check(arena.pylon_beams.size() == (2 if oc else 1) and arena.pylon_beams[0].overcharged == oc and arena.skill_energy == 0.0, "光束标记施放档位且不回充")
+		if not oc:
+			basic_life = py.max_life
+			basic_interval = py.fire_cd
+		else:
+			check(py.max_life > basic_life and py.fire_cd < basic_interval and arena.pylon_beams[1].overcharged, "超载折光塔寿命更长且射速更快")
+	var tower: Dictionary = arena.pylons[0]
+	arena.enemies.resize(1)
+	arena.pylon_beams.clear()
+	arena.advance_pylons(0.5)
+	check(arena.pylon_beams.size() == 1, "场上仅一个目标时双束塔不重复命中")
+	arena.pylon_beams.clear()
+	var prop_pos: Vector2 = tower.p + Vector2(390, 0)
+	arena.props = [{"kind": "crystal", "hp": 1.0, "p": prop_pos}]
+	arena.advance_pylons(0.5)
+	check(arena.props.is_empty() and arena.pylon_beams.size() == 2 and arena.pylon_beams[0].b == prop_pos and arena.pylon_beams[1].b == arena.enemies[0].p, "双束优先击碎远处道具，第二束锁定剩余敌机")
+
+func _test_v52_striker(arena: Node2D) -> void:
+	var basic_dmg := 0.0
+	for energy in [2.0, 4.0]:
+		var oc: bool = energy == 4.0
+		arena.setup_run(2, 1, 5204)
+		arena.obstacles.clear()
+		arena.skill_energy = energy
+		arena.invuln = 0.0
+		var start: Vector2 = arena.pilot
+		var target: Dictionary = arena.make_enemy("boss", start + Vector2(100, 0))
+		var edge: Dictionary = arena.make_enemy("scout", start + Vector2(100, 68))
+		arena.enemies = [target, edge]
+		var scale: float = arena.damage_mult * arena.weapon_skill_profile().dmg_scale
+		check(arena.trigger_skill() and arena.slash_trails[0].overcharged == oc and arena.invuln == (0.50 if oc else 0.34), "绯刃按档位记录斩痕和无敌时间")
+		check(start.distance_to(arena.pilot) == (252.0 if oc else 196.0) and (edge.hp < edge.max_hp) == oc, "绯刃位移由 196px 增至 252px，超载命中更宽范围")
+		var dealt: float = target.max_hp - target.hp
+		check(is_equal_approx(dealt, (68.0 if oc else 42.0) * scale) and dealt > basic_dmg, "绯刃斩击按档位与武器倍率增伤")
+		if not oc:
+			basic_dmg = dealt
+		check(arena.shots.size() == (10 if oc else 5) and is_equal_approx(arena.shots[0].damage, (19.0 if oc else 14.0) * scale), "绯刃落点火花由 5 枚升级为 10 枚强化弹")
+		var before: float = arena.skill_damage
+		arena.enemies = [arena.make_enemy("boss", arena.pilot)]
+		arena.advance_shots(0.01)
+		check(arena.skill_damage > before and arena.proj_damage == 0.0 and arena.skill_energy == 0.0, "斩击、火花及其爆炸均计入技能伤害且不回充")

@@ -658,7 +658,7 @@ func draw_setup_screen() -> void:
 	Display.rounded_box(self, bio, Display.PANEL, Display.BORDER, 10, 1.2, true)
 	txt(Vector2(76, 542), "%s   /   %s" % [cdata.name, cdata.codename], 18, cdata.accent)
 	txt(Vector2(76, 568), cdata.desc, 13, Display.TEXT)
-	draw_string(font, Vector2(76, 594), "[E / 右键] 专属主动技「%s」（冷却 %.1fs）：%s" % [String(cdata.skill_name), float(cdata.skill_cd), String(cdata.skill_desc)], HORIZONTAL_ALIGNMENT_LEFT, bio.size.x - 36.0, 12, Display.CYAN)
+	draw_string(font, Vector2(76, 594), "[E / 右键] 4段充能「%s」（自然满充 %.1fs · 击破加速）：%s" % [String(cdata.skill_name), float(cdata.skill_cd), String(cdata.skill_desc)], HORIZONTAL_ALIGNMENT_LEFT, bio.size.x - 36.0, 12, Display.CYAN)
 	txt(Vector2(76, 618), "规则：当前难度共 %d 回合（终波主脑 Boss），每 3 波后进黑市安全屋，游戏中按 I 随时查看机师属性。" % int(ddata.get("max_waves", 5)), 12, Display.DIM)
 
 	# 右侧：难度选择 1–5
