@@ -147,11 +147,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(nl_modal) and nl_modal.is_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 			nl_modal.close_modal()
+			if get_viewport() != null:
+				get_viewport().set_input_as_handled()
 		return
 	if res_guide_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_H]:
 			res_guide_open = false
 			blocked_click = true
+			if event.keycode == KEY_ESCAPE and get_viewport() != null:
+				get_viewport().set_input_as_handled()
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var mp_rg := get_global_mouse_position()
 			var Pnl = preload("res://scripts/panel.gd")
@@ -171,7 +175,19 @@ func _unhandled_input(event: InputEvent) -> void:
 				if is_instance_valid(nl_modal):
 					nl_modal.open_modal()
 			KEY_TAB: modify("pause")
-			KEY_ESCAPE: modify("back" if inside else "play")
+			KEY_ESCAPE:
+				if has_node("CircuitPanel") and $CircuitPanel.is_dragging():
+					$CircuitPanel.cancel_drag()
+					blocked_click = true
+				elif inside:
+					modify("back")
+				elif editing:
+					modify("play")
+				else:
+					return
+				if get_viewport() != null:
+					get_viewport().set_input_as_handled()
+				return
 			KEY_X, KEY_U:
 				var key_action := "remove" if event.keycode==KEY_X else "upgrade"
 				shortcut(key_action,get_global_mouse_position())

@@ -423,3 +423,289 @@ static func beam_pulls(c: CanvasItem, pull_links: Array, t: float, offset := Vec
 		var a_b := -t * 3.0 + float(ti) * 1.1
 		for k in 2:
 			c.draw_arc(tp_b, r_b, a_b + k * PI, a_b + k * PI + 0.78, 12, Color(CYAN, 0.44), 1.6, true)
+
+# 24 枚弹道/整枪模块 + 枪口 + 试制蓝图专属矢量图标（抗锯齿几何徽章，任意尺寸清晰锐利）
+static func module_icon(c: CanvasItem, part: String, center: Vector2, sz: float, col: Color, alpha := 1.0) -> void:
+	var a: float = clampf(alpha, 0.0, 1.0)
+	if a <= 0.01 or sz <= 1.0:
+		return
+	var pc := Color(col, col.a * a)
+	var hi := Color(1.0, 1.0, 1.0, 0.90 * a)
+	var fill := Color(col, 0.22 * a)
+	var w := clampf(sz * 0.22, 1.35, 2.5)
+	var s := sz
+	match part:
+		"枪口", "枪械":
+			c.draw_rect(Rect2(center + Vector2(-s * 0.85, -s * 0.34), Vector2(s * 0.95, s * 0.68)), fill)
+			c.draw_rect(Rect2(center + Vector2(-s * 0.85, -s * 0.34), Vector2(s * 0.95, s * 0.68)), pc, false, w)
+			var flare := PackedVector2Array([
+				center + Vector2(s * 0.18, 0.0),
+				center + Vector2(s * 0.56, -s * 0.46),
+				center + Vector2(s * 0.92, 0.0),
+				center + Vector2(s * 0.56, s * 0.46)
+			])
+			c.draw_colored_polygon(flare, pc)
+			c.draw_circle(center + Vector2(s * 0.52, 0.0), s * 0.16, hi)
+		"试制":
+			var dia := PackedVector2Array([
+				center + Vector2(0.0, -s * 0.92), center + Vector2(s * 0.32, -s * 0.32),
+				center + Vector2(s * 0.92, 0.0), center + Vector2(s * 0.32, s * 0.32),
+				center + Vector2(0.0, s * 0.92), center + Vector2(-s * 0.32, s * 0.32),
+				center + Vector2(-s * 0.92, 0.0), center + Vector2(-s * 0.32, -s * 0.32)
+			])
+			c.draw_colored_polygon(dia, fill)
+			var rim := dia.duplicate(); rim.append(dia[0])
+			c.draw_polyline(rim, pc, w, true)
+			c.draw_circle(center, s * 0.22, hi)
+		"加速":
+			for off_x in [-s * 0.36, s * 0.24]:
+				var ox := center.x + float(off_x)
+				c.draw_polyline(PackedVector2Array([
+					Vector2(ox - s * 0.34, center.y - s * 0.56),
+					Vector2(ox + s * 0.32, center.y),
+					Vector2(ox - s * 0.34, center.y + s * 0.56)
+				]), pc, w * 1.15, true)
+		"偏折":
+			c.draw_line(center + Vector2(-s * 0.78, -s * 0.12), center + Vector2(-s * 0.05, -s * 0.12), pc, w, true)
+			c.draw_line(center + Vector2(-s * 0.05, -s * 0.12), center + Vector2(s * 0.66, s * 0.56), pc, w, true)
+			c.draw_line(center + Vector2(-s * 0.24, -s * 0.64), center + Vector2(s * 0.28, -s * 0.02), hi, w * 1.1, true)
+			c.draw_colored_polygon(PackedVector2Array([
+				center + Vector2(s * 0.80, s * 0.70),
+				center + Vector2(s * 0.32, s * 0.62),
+				center + Vector2(s * 0.68, s * 0.26)
+			]), pc)
+		"重弹":
+			var hex := PackedVector2Array()
+			for k in 6:
+				hex.append(center + Vector2.from_angle(float(k) * TAU / 6.0) * (s * 0.84))
+			c.draw_colored_polygon(hex, fill)
+			hex.append(hex[0])
+			c.draw_polyline(hex, pc, w * 1.1, true)
+			c.draw_circle(center, s * 0.36, pc)
+			c.draw_circle(center, s * 0.16, hi)
+		"延时":
+			c.draw_line(center + Vector2(-s * 0.58, -s * 0.78), center + Vector2(s * 0.58, -s * 0.78), pc, w, true)
+			c.draw_line(center + Vector2(-s * 0.58, s * 0.78), center + Vector2(s * 0.58, s * 0.78), pc, w, true)
+			c.draw_colored_polygon(PackedVector2Array([
+				center + Vector2(-s * 0.44, -s * 0.68), center + Vector2(s * 0.44, -s * 0.68), center
+			]), fill)
+			c.draw_colored_polygon(PackedVector2Array([
+				center, center + Vector2(s * 0.44, s * 0.68), center + Vector2(-s * 0.44, s * 0.68)
+			]), fill)
+			c.draw_polyline(PackedVector2Array([
+				center + Vector2(-s * 0.46, -s * 0.74), center + Vector2(s * 0.46, s * 0.74),
+				center + Vector2(-s * 0.46, s * 0.74), center + Vector2(s * 0.46, -s * 0.74)
+			]), pc, w * 0.92, true)
+			c.draw_circle(center, s * 0.14, hi)
+		"减速":
+			for k in 3:
+				var ang := float(k) * PI / 3.0
+				var d := Vector2.from_angle(ang) * (s * 0.84)
+				c.draw_line(center - d, center + d, pc, w, true)
+				var tip_a := center + d * 0.68
+				var perp := d.orthogonal().normalized() * (s * 0.24)
+				c.draw_line(tip_a, tip_a + perp, pc, w * 0.8, true)
+				c.draw_line(tip_a, tip_a - perp, pc, w * 0.8, true)
+			c.draw_circle(center, s * 0.24, hi)
+		"索敌":
+			c.draw_arc(center, s * 0.66, 0.0, TAU, 18, pc, w, true)
+			for k in 4:
+				var d := Vector2.from_angle(float(k) * PI * 0.5)
+				c.draw_line(center + d * (s * 0.44), center + d * (s * 0.94), pc, w, true)
+			c.draw_circle(center, s * 0.20, hi)
+		"反弹":
+			c.draw_line(center + Vector2(-s * 0.84, -s * 0.64), center + Vector2(s * 0.84, -s * 0.64), hi, w * 1.15, true)
+			c.draw_polyline(PackedVector2Array([
+				center + Vector2(-s * 0.68, s * 0.62),
+				center + Vector2(0.0, -s * 0.54),
+				center + Vector2(s * 0.64, s * 0.48)
+			]), pc, w, true)
+			c.draw_colored_polygon(PackedVector2Array([
+				center + Vector2(s * 0.78, s * 0.68),
+				center + Vector2(s * 0.36, s * 0.56),
+				center + Vector2(s * 0.72, s * 0.22)
+			]), pc)
+		"穿甲":
+			c.draw_arc(center + Vector2(s * 0.10, 0.0), s * 0.62, -1.15, 1.15, 12, Color(hi, 0.78 * a), w, true)
+			c.draw_line(center + Vector2(-s * 0.86, 0.0), center + Vector2(s * 0.62, 0.0), pc, w * 1.1, true)
+			c.draw_colored_polygon(PackedVector2Array([
+				center + Vector2(s * 0.94, 0.0),
+				center + Vector2(s * 0.32, -s * 0.36),
+				center + Vector2(s * 0.46, 0.0),
+				center + Vector2(s * 0.32, s * 0.36)
+			]), pc)
+		"爆炸":
+			var pts := PackedVector2Array()
+			for k in 16:
+				var r_k := (s * 0.90) if (k % 2 == 0) else (s * 0.42)
+				pts.append(center + Vector2.from_angle(float(k) * TAU / 16.0) * r_k)
+			c.draw_colored_polygon(pts, fill)
+			var rim_b := pts.duplicate(); rim_b.append(pts[0])
+			c.draw_polyline(rim_b, pc, w * 0.9, true)
+			c.draw_circle(center, s * 0.26, hi)
+		"命散":
+			c.draw_circle(center, s * 0.24, hi)
+			for k in 5:
+				var ang := -PI * 0.5 + float(k) * TAU / 5.0
+				var d := Vector2.from_angle(ang)
+				c.draw_line(center + d * (s * 0.34), center + d * (s * 0.84), pc, w, true)
+				c.draw_circle(center + d * (s * 0.86), s * 0.14, pc)
+		"分裂":
+			var j := center + Vector2(-s * 0.10, 0.0)
+			c.draw_line(center + Vector2(-s * 0.86, 0.0), j, pc, w * 1.1, true)
+			for dy in [-s * 0.66, 0.0, s * 0.66]:
+				var tip := center + Vector2(s * 0.80, float(dy))
+				c.draw_line(j, tip, pc, w, true)
+				c.draw_circle(tip, s * 0.14, hi)
+			c.draw_circle(j, s * 0.22, hi)
+		"链雷":
+			var bolt := PackedVector2Array([
+				center + Vector2(s * 0.24, -s * 0.88),
+				center + Vector2(-s * 0.46, s * 0.04),
+				center + Vector2(s * 0.06, s * 0.04),
+				center + Vector2(-s * 0.26, s * 0.88),
+				center + Vector2(s * 0.52, -s * 0.08),
+				center + Vector2(0.0, -s * 0.08)
+			])
+			c.draw_colored_polygon(bolt, pc)
+			c.draw_circle(center, s * 0.16, hi)
+		"扩容":
+			var mr := Rect2(center + Vector2(-s * 0.66, -s * 0.66), Vector2(s * 0.88, s * 1.32))
+			c.draw_rect(mr, fill)
+			c.draw_rect(mr, pc, false, w)
+			c.draw_line(center + Vector2(s * 0.30, 0.0), center + Vector2(s * 0.86, 0.0), hi, w, true)
+			c.draw_line(center + Vector2(s * 0.58, -s * 0.28), center + Vector2(s * 0.58, s * 0.28), hi, w, true)
+		"快换":
+			c.draw_arc(center, s * 0.66, -2.5, 0.55, 12, pc, w * 1.05, true)
+			c.draw_arc(center, s * 0.66, 0.75, 3.65, 12, pc, w * 1.05, true)
+			c.draw_colored_polygon(PackedVector2Array([
+				center + Vector2(s * 0.74, s * 0.36),
+				center + Vector2(s * 0.36, s * 0.46),
+				center + Vector2(s * 0.68, s * 0.02)
+			]), hi)
+			c.draw_colored_polygon(PackedVector2Array([
+				center + Vector2(-s * 0.74, -s * 0.36),
+				center + Vector2(-s * 0.36, -s * 0.46),
+				center + Vector2(-s * 0.68, -s * 0.02)
+			]), hi)
+		"尾弹":
+			var body := PackedVector2Array([
+				center + Vector2(-s * 0.72, -s * 0.34), center + Vector2(s * 0.20, -s * 0.34),
+				center + Vector2(s * 0.78, 0.0), center + Vector2(s * 0.20, s * 0.34),
+				center + Vector2(-s * 0.72, s * 0.34)
+			])
+			c.draw_colored_polygon(body, fill)
+			var br := body.duplicate(); br.append(body[0])
+			c.draw_polyline(br, pc, w, true)
+			c.draw_circle(center + Vector2(s * 0.42, 0.0), s * 0.22, hi)
+		"速射":
+			for row in [-1, 0, 1]:
+				var ry := center.y + float(row) * s * 0.46
+				var rx := center.x + (s * 0.16 if row == 0 else -s * 0.08)
+				c.draw_line(Vector2(rx - s * 0.64, ry), Vector2(rx + s * 0.46, ry), pc, w * 1.15, true)
+				c.draw_circle(Vector2(rx + s * 0.56, ry), s * 0.14, hi)
+		"慢射":
+			var shell := PackedVector2Array([
+				center + Vector2(-s * 0.78, -s * 0.48), center + Vector2(s * 0.28, -s * 0.48),
+				center + Vector2(s * 0.88, 0.0), center + Vector2(s * 0.28, s * 0.48),
+				center + Vector2(-s * 0.78, s * 0.48)
+			])
+			c.draw_colored_polygon(shell, fill)
+			var sr := shell.duplicate(); sr.append(shell[0])
+			c.draw_polyline(sr, pc, w * 1.2, true)
+			c.draw_line(center + Vector2(-s * 0.44, -s * 0.44), center + Vector2(-s * 0.44, s * 0.44), hi, w, true)
+		"首击":
+			var star := PackedVector2Array([
+				center + Vector2(0.0, -s * 0.86), center + Vector2(s * 0.24, -s * 0.24),
+				center + Vector2(s * 0.86, 0.0), center + Vector2(s * 0.24, s * 0.24),
+				center + Vector2(0.0, s * 0.86), center + Vector2(-s * 0.24, s * 0.24),
+				center + Vector2(-s * 0.86, 0.0), center + Vector2(-s * 0.24, -s * 0.24)
+			])
+			c.draw_colored_polygon(star, pc)
+			c.draw_circle(center, s * 0.22, hi)
+		"高速":
+			c.draw_line(center + Vector2(-s * 0.86, 0.0), center + Vector2(s * 0.82, 0.0), hi, w * 1.1, true)
+			c.draw_polyline(PackedVector2Array([
+				center + Vector2(-s * 0.46, -s * 0.68),
+				center + Vector2(s * 0.82, 0.0),
+				center + Vector2(-s * 0.46, s * 0.68)
+			]), pc, w * 1.05, true)
+		"穿透":
+			c.draw_line(center + Vector2(-s * 0.26, -s * 0.72), center + Vector2(-s * 0.26, s * 0.72), Color(hi, 0.75 * a), w, true)
+			c.draw_line(center + Vector2(s * 0.24, -s * 0.72), center + Vector2(s * 0.24, s * 0.72), Color(hi, 0.75 * a), w, true)
+			c.draw_line(center + Vector2(-s * 0.88, 0.0), center + Vector2(s * 0.68, 0.0), pc, w * 1.15, true)
+			c.draw_colored_polygon(PackedVector2Array([
+				center + Vector2(s * 0.92, 0.0),
+				center + Vector2(s * 0.48, -s * 0.30),
+				center + Vector2(s * 0.48, s * 0.30)
+			]), pc)
+		"暴击":
+			var crit := PackedVector2Array([
+				center + Vector2(0.0, -s * 0.90), center + Vector2(s * 0.52, 0.0),
+				center + Vector2(0.0, s * 0.90), center + Vector2(-s * 0.52, 0.0)
+			])
+			c.draw_colored_polygon(crit, fill)
+			var cr := crit.duplicate(); cr.append(crit[0])
+			c.draw_polyline(cr, pc, w * 1.1, true)
+			c.draw_line(center + Vector2(-s * 0.72, 0.0), center + Vector2(s * 0.72, 0.0), hi, w * 0.85, true)
+			c.draw_circle(center, s * 0.20, hi)
+		"扇射":
+			var o := center + Vector2(-s * 0.74, 0.0)
+			for ang in [-0.54, 0.0, 0.54]:
+				var tip := o + Vector2.from_angle(float(ang)) * (s * 1.54)
+				c.draw_line(o, tip, pc, w, true)
+				c.draw_circle(tip, s * 0.14, hi)
+			c.draw_circle(o, s * 0.18, hi)
+		"并排":
+			for dy in [-s * 0.50, 0.0, s * 0.50]:
+				c.draw_line(center + Vector2(-s * 0.74, float(dy)), center + Vector2(s * 0.64, float(dy)), pc, w * 1.1, true)
+				c.draw_circle(center + Vector2(s * 0.72, float(dy)), s * 0.14, hi)
+		"收束":
+			c.draw_polyline(PackedVector2Array([
+				center + Vector2(-s * 0.78, -s * 0.62), center + Vector2(-s * 0.24, 0.0), center + Vector2(-s * 0.78, s * 0.62)
+			]), pc, w * 1.1, true)
+			c.draw_polyline(PackedVector2Array([
+				center + Vector2(s * 0.78, -s * 0.62), center + Vector2(s * 0.24, 0.0), center + Vector2(s * 0.78, s * 0.62)
+			]), pc, w * 1.1, true)
+			c.draw_circle(center, s * 0.22, hi)
+		_:
+			c.draw_rect(Rect2(center - Vector2(s * 0.55, s * 0.55), Vector2(s * 1.1, s * 1.1)), fill)
+			c.draw_rect(Rect2(center - Vector2(s * 0.55, s * 0.55), Vector2(s * 1.1, s * 1.1)), pc, false, w)
+			c.draw_circle(center, s * 0.20, hi)
+
+# 机师专属主动技矢量徽章（用于左下技能充能仪表盘）
+static func skill_icon(c: CanvasItem, char_id: String, center: Vector2, sz: float, col: Color, t := 0.0) -> void:
+	var hi := Color(1.0, 1.0, 1.0, 0.92)
+	var w := clampf(sz * 0.18, 1.6, 2.6)
+	match char_id:
+		"prism":
+			var cry := PackedVector2Array([
+				center + Vector2(0.0, -sz * 0.88), center + Vector2(sz * 0.64, 0.0),
+				center + Vector2(0.0, sz * 0.88), center + Vector2(-sz * 0.64, 0.0)
+			])
+			c.draw_colored_polygon(cry, Color(col, 0.28))
+			var rim := cry.duplicate(); rim.append(cry[0])
+			c.draw_polyline(rim, col, w, true)
+			c.draw_arc(center, sz * 0.96, t * 2.2, t * 2.2 + PI * 1.15, 16, Color(CYAN, 0.85), w * 0.85, true)
+			c.draw_circle(center, sz * 0.24, hi)
+		"striker":
+			var blade := PackedVector2Array([
+				center + Vector2(-sz * 0.78, sz * 0.68),
+				center + Vector2(sz * 0.18, -sz * 0.42),
+				center + Vector2(sz * 0.86, -sz * 0.82),
+				center + Vector2(sz * 0.42, sz * 0.14),
+				center + Vector2(-sz * 0.46, sz * 0.82)
+			])
+			c.draw_colored_polygon(blade, col)
+			c.draw_line(center + Vector2(-sz * 0.64, sz * 0.62), center + Vector2(sz * 0.74, -sz * 0.72), hi, w, true)
+		_:
+			var bolt := PackedVector2Array([
+				center + Vector2(sz * 0.22, -sz * 0.90),
+				center + Vector2(-sz * 0.56, sz * 0.08),
+				center + Vector2(sz * 0.04, sz * 0.08),
+				center + Vector2(-sz * 0.26, sz * 0.90),
+				center + Vector2(sz * 0.58, -sz * 0.10),
+				center + Vector2(-sz * 0.02, -sz * 0.10)
+			])
+			c.draw_colored_polygon(bolt, col)
+			c.draw_circle(center, sz * 0.20, hi)

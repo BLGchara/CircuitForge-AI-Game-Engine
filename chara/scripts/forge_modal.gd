@@ -192,8 +192,17 @@ func open_modal() -> void:
 	refresh_parse()
 	input.grab_focus()
 
+func _input(event: InputEvent) -> void:
+	# 在 LineEdit 处理按键之前关闭弹窗，避免同一次 Esc 传到下层菜单。
+	if is_open and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		close_modal()
+		if get_viewport() != null:
+			get_viewport().set_input_as_handled()
+
 func close_modal() -> void:
 	is_open = false
+	if is_instance_valid(input):
+		input.release_focus()
 	visible = false
 	host.editing = prev_editing
 

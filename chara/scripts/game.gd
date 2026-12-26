@@ -242,7 +242,10 @@ func _input(event: InputEvent) -> void:
 			if event.keycode == KEY_F2:
 				get_viewport().set_input_as_handled()
 				show_title()
-			elif event.keycode == KEY_ESCAPE and not active_mode.inside and not active_mode.editing:
+			elif (event.keycode == KEY_ESCAPE and not active_mode.inside and not active_mode.editing
+					and not active_mode.res_guide_open
+					and not (is_instance_valid(active_mode.nl_modal) and active_mode.nl_modal.is_open)
+					and not (active_mode.has_node("CircuitPanel") and active_mode.get_node("CircuitPanel").is_dragging())):
 				get_viewport().set_input_as_handled()
 				active_mode.stop_beam()
 				active_mode.set_physics_process(false)

@@ -19,14 +19,17 @@
 
 ## 1. 当前版本与基线状态
 
-- **更新日期**：2026-12-26
+- **更新日期**：2026-12-27
 - **当前更新者**：Antigravity
-- **当前版本**：`v5.0`（引擎岗核心硬核里程碑完成：新增 `127.0.0.1` Bearer Token 鉴权常驻 Live Engine RPC〔`validate 1180→2.59ms (455.7×)`、`simulate 1542→4.24ms (363.8×)`、2ms 事务热更与 32 步热回滚，MCP 扩至 15 工具〕；纯 `ctypes` 零竞态接入 Windows Job Object OS 级内存 512MB / 进程数 4 / 关闭即杀整树硬配额 + `SandboxSlotGuard` 并发池，10/10 安全攻防 100% 拦截；收纳 16 张历史截图整洁 GitHub 仓库并刷新全部旗舰文档；全量 854 项回归 + 8 阶段演示全通过且零残留进程）
+- **当前版本**：`v5.1`（体验、操作与视觉全面精修：全界面 `Esc` 优先级修复〔含工坊聚焦/靶场图鉴/改装台返回与过载兜底〕；每局每难度独立初始芯片开局；战斗掉落率平衡至 `12%–22%` 与每波 `≤2` 模块软上限；元气骑士风统一精简引导关 + 首次改装全局 4 步路线与局部聚光高亮；取消正式局重复 Tips 弹窗；全 24 模块专属矢量图标覆盖改装全区；角色脚底冲刺/技能双读条 + 左下 52px 矢量技能满能提示；黑市冷青全息空投舱 vs 暖金商毯地摊视觉分离；全量 1010 项回归 + 5 张 GPU 实拍全绿）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
-- **第 35 波 · v5.0 常驻低延迟 Live Engine RPC + Windows Job Object OS 级沙盒隔离 + GitHub 门面整理**：
+- **第 36 波 · v5.1 全界面 `Esc` 修复、独立芯片开局、精简引导与首次改装聚光、24 模块图标、技能读条与黑市/空投视觉区分（Gemini × GPT 混合分工）**：
+  - **GPT 核心逻辑与 156 项回归测试（7 文件白名单）**（`forge_modal.gd` + `game.gd` + `lab.gd` + `roster.gd` + `tutorial_stage.gd` + `arena.gd` + `smoke.gd`）：修复全界面 `Esc` 链路、每局每难度严格独立初始芯片与切枪零泄漏、正式局默认关闭重复 Tips、平衡掉落概率（`12%–22%` + 精英 `45%` + 每波 `≤2` 模块软上限）、精简引导关芯片池（`加速/分裂/索敌/速射`）并暴露 `tutorial_spotlight_step()` 与 `skill_ready_flash` 状态。
+  - **Gemini 审 diff + 4 项视觉美术升级 + GPU 验收**（`instruments.gd` + `panel.gd` + `arena.gd` + `shop_room.gd` + `tutorial_stage.gd`）：新增全 24 模块 + 枪口 + 试制 + 3 角色主动技矢量图标并接入改装台全区域；实现首次改装 4 步路线图 + 局部暗幕镂空聚光引导；升级角色脚底冲刺/技能双读条与左下 52px 矢量技能满能仪表盘；彻底分离冷青六角全息空投舱与暖金黑市木箱地摊；全 6 套件 **`779 + 206 + 8 + 13 + 4 = 1010`** 项 + 8/8 Live MCP + 5 张 GPU 实拍全通过。
+- **第 35 波 · v5.0 常驻低延迟 Live Engine RPC + Windows Job Object OS 级沙盒隔离 + GitHub 门面整理**（提交 `2ef70f7`）：
   - **GPT 核心实现（`CircuitForge/` 8 文件，`chara/` 零改动）**：新增 `live_engine_host.gd` / `live_rpc.py` 实现本地鉴权 TCP NDJSON 常驻 RPC 与 `hot_patch` / `hot_rollback`（`validate` 提速 **455.7×** 至 `2.59 ms`、`simulate` 提速 **363.8×** 至 `4.24 ms`）；升级 `sandbox.py` 以 `CREATE_SUSPENDED → AssignProcessToJobObject → ResumeThread` 零竞态实施 Windows Job Object 内核级内存/进程配额与 `SandboxSlotGuard` 并发池；MCP 服务端扩至 **15 工具**、`benchmark_suite.py` 达成 **10/10** 攻防拦截、`demo_mcp_pipeline.py` 扩至 **8 阶段**、`test_mcp.py` 扩至 **13/13**。
   - **Gemini 审 diff + 仓库整理 + 全量 7 套件验收**：收纳 `CircuitForge/` 根目录 16 张历史 PNG 至 `CircuitForge/docs/legacy_screenshots/` 并同步修复全部链接，刷新 `README.md` / `MCP_README.md` / `DEVLOG.md` / `HANDOFF.md` 简历与面试展示内容，独立实跑全量回归验证零失败与零孤儿进程。
 - **第 34 波 · v4.7 全 12 枚弹道模块「多重堆叠阶梯强化 & ×3 满叠专精质变」（Gemini × GPT 混合分工）**（提交 `bac647e`）：

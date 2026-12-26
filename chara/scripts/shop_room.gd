@@ -255,8 +255,11 @@ static func is_target_in_range(pilot: Vector2, target: Dictionary, is_shop: bool
 		return is_near_refresh(pilot)
 	return false
 
-static func _draw_loot_icon(c: CanvasItem, icon_p: Vector2, kind: String, col: Color, is_once: bool) -> void:
-	Display.glow(c, icon_p, 17.0 if is_once else 14.0, col)
+static func _draw_loot_icon(c: CanvasItem, icon_p: Vector2, kind: String, col: Color, is_once: bool, part_name := "") -> void:
+	Display.glow(c, icon_p, 16.0 if is_once else 13.0, col)
+	if part_name != "":
+		Display.module_icon(c, part_name, icon_p, 10.5, col)
+		return
 	if kind == "blueprint":
 		# 紫晶菱柱晶体图示
 		c.draw_colored_polygon(PackedVector2Array([
@@ -268,10 +271,10 @@ static func _draw_loot_icon(c: CanvasItem, icon_p: Vector2, kind: String, col: C
 			icon_p + Vector2(-8, 13), icon_p + Vector2(-11, -3), icon_p + Vector2(0, -14)
 		]), col, 2.2, true)
 		c.draw_circle(icon_p, 4.2, Color.WHITE if is_once else col)
-	elif kind in ["armor_kit", "vamp_relic"]:
+	elif kind in ["armor_kit", "vamp_relic", "medkit"]:
 		c.draw_rect(Rect2(icon_p - Vector2(10, 4), Vector2(20, 8)), col)
 		c.draw_rect(Rect2(icon_p - Vector2(4, 10), Vector2(8, 20)), col)
-	elif kind in ["overclock", "capacitor"]:
+	elif kind in ["overclock", "capacitor", "watts", "dmg", "rate", "cd"]:
 		c.draw_colored_polygon(PackedVector2Array([
 			icon_p + Vector2(2, -13), icon_p + Vector2(-8, 1), icon_p + Vector2(0, 1),
 			icon_p + Vector2(-2, 13), icon_p + Vector2(8, -1), icon_p + Vector2(0, -1)
@@ -280,6 +283,26 @@ static func _draw_loot_icon(c: CanvasItem, icon_p: Vector2, kind: String, col: C
 		c.draw_rect(Rect2(icon_p - Vector2(10, 10), Vector2(20, 20)), Color("111C2C"))
 		c.draw_rect(Rect2(icon_p - Vector2(10, 10), Vector2(20, 20)), col, false, 2.2)
 		c.draw_circle(icon_p, 4.0, col)
+
+static func _draw_hex_pod(c: CanvasItem, center: Vector2, rx: float, ry: float, col: Color, active: bool, elapsed: float) -> void:
+	var pts := PackedVector2Array()
+	for k in 6:
+		var ang := float(k) * TAU / 6.0
+		pts.append(center + Vector2(cos(ang) * rx, sin(ang) * ry))
+	# 上升全息投影光柱（冷青/稀有色），与黑市木金地摊形成强烈材质反差
+	var beam_poly := PackedVector2Array([
+		center + Vector2(-rx * 0.56, 0.0),
+		center + Vector2(rx * 0.56, 0.0),
+		center + Vector2(rx * 0.78, -ry * 1.45),
+		center + Vector2(-rx * 0.78, -ry * 1.45)
+	])
+	c.draw_colored_polygon(beam_poly, Color(col, 0.14 if active else 0.07))
+	c.draw_colored_polygon(pts, Color("091D29", 0.94))
+	var rim := pts.duplicate(); rim.append(pts[0])
+	c.draw_polyline(rim, col if active else Color(col, 0.68), 2.4 if active else 1.5, true)
+	c.draw_set_transform(center, 0.0, Vector2(1.0, ry / maxf(1.0, rx)))
+	c.draw_arc(Vector2.ZERO, rx * 0.64, elapsed * 2.0, elapsed * 2.0 + TAU * 0.72, 20, Color(Display.CYAN, 0.70 if active else 0.36), 1.6, true)
+	c.draw_set_transform(Vector2.ZERO)
 
 static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	var field: Rect2 = arena.FIELD
@@ -313,14 +336,34 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 		y += tile
 		row += 1
 
-	# 中央迎宾区地毯
-	var rug := Rect2(356, 214 if is_shop else 196, 594, 376 if is_shop else 378)
+	# 中央双分区地垫：黑市时明确分离「冷青全息空投甲板（免费战利品）」与「暖酒红金织商毯（黑市付费摊位）」！
 	if is_shop:
-		Display.rounded_box(c, rug, Color("221324", 0.88), Color("D9A34A", 0.48), 14, 1.8)
-		Display.rounded_box(c, rug.grow(-8), Color("2B172C", 0.55), Color("FFC262", 0.25), 10, 1.0)
+		# 上区：冷青色全息战利品空投停机台（仅当还有未领战利品时亮起冷青光带）
+		var drop_deck := Rect2(356, 214, 594, 106)
+		if not reward_claimed and not rewards.is_empty():
+			Display.rounded_box(c, drop_deck, Color("091926", 0.94), Color(Display.CYAN, 0.72), 12, 1.8, true)
+			for sx_d in range(372, 932, 26):
+				c.draw_line(Vector2(sx_d, drop_deck.position.y + 3), Vector2(sx_d + 10, drop_deck.position.y + 9), Color(Display.CYAN, 0.24), 1.6)
+				c.draw_line(Vector2(sx_d, drop_deck.end.y - 9), Vector2(sx_d + 10, drop_deck.end.y - 3), Color(Display.CYAN, 0.24), 1.6)
+			Display.pill(c, Rect2(492, 205, 322, 22), Color("072330", 0.98), Display.CYAN)
+			c.draw_string(font, Vector2(492, 220), "⚡ 本波空投战利品 · 免费 3 选 1（冷青全息舱）", HORIZONTAL_ALIGNMENT_CENTER, 322, 11, Display.CYAN)
+		else:
+			Display.rounded_box(c, drop_deck, Color("0E1320", 0.55), Color("283446", 0.45), 10, 1.0)
+			c.draw_string(font, Vector2(drop_deck.position.x, drop_deck.position.y + 58), "✓ 本波免费空投已拾取  ·  下方为露娜黑市付费地摊", HORIZONTAL_ALIGNMENT_CENTER, drop_deck.size.x, 12, Display.DIM)
+		# 下区：暖酒红×黄铜金边编织商毯（黑市交易摊位专属暖色调视觉语言）
+		var bazaar := Rect2(356, 330, 594, 264)
+		Display.rounded_box(c, bazaar, Color("29121C", 0.94), Color("E5A948", 0.82), 14, 2.2, true)
+		Display.rounded_box(c, bazaar.grow(-8), Color("331622", 0.68), Color("FFC262", 0.40), 10, 1.2)
+		# 地毯左右边缘金色编织流苏装饰
+		for ty in range(348, 582, 18):
+			c.draw_line(Vector2(bazaar.position.x - 6, ty), Vector2(bazaar.position.x + 1, ty), Color("D99E3D", 0.72), 2.0)
+			c.draw_line(Vector2(bazaar.end.x - 1, ty), Vector2(bazaar.end.x + 6, ty), Color("D99E3D", 0.72), 2.0)
+		Display.pill(c, Rect2(506, 320, 294, 22), Color("2B1510", 0.98), Display.GOLD)
+		c.draw_string(font, Vector2(506, 335), "🛒 露娜黑市地摊 · 信用点交易（暖金货架）", HORIZONTAL_ALIGNMENT_CENTER, 294, 11, Display.GOLD)
 	else:
-		Display.rounded_box(c, rug, Color("0E1B2A", 0.88), Color(Display.MINT, 0.40), 14, 1.6)
-		Display.rounded_box(c, rug.grow(-8), Color("112234", 0.50), Color(Display.CYAN, 0.22), 10, 1.0)
+		var rug := Rect2(356, 196, 594, 378)
+		Display.rounded_box(c, rug, Color("0B1A28", 0.92), Color(Display.CYAN, 0.55), 14, 1.8, true)
+		Display.rounded_box(c, rug.grow(-8), Color("0E2233", 0.55), Color(Display.MINT, 0.28), 10, 1.0)
 
 	# 顶部氛围灯带
 	for lx in range(int(field.position.x) + 60, int(field.end.x) - 40, 120):
@@ -332,11 +375,11 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 
 	# 2. 顶部区域：黑市商人露娜 OR 常规整备安全屋横幅
 	if is_shop:
-		var counter := Rect2(506, 178, 268, 30)
-		Display.rounded_box(c, counter, Color("261D36"), Color(Display.GOLD, 0.72), 8, 1.6, true)
-		c.draw_line(counter.position + Vector2(12, 7), Vector2(counter.end.x - 12, counter.position.y + 7), Color(Display.GOLD, 0.5), 2.0)
-		Roster.draw_merchant(c, MERCHANT_POS, elapsed, 1.12)
-		c.draw_string(font, Vector2(540, 198), "黑市军火商 · 露娜", HORIZONTAL_ALIGNMENT_CENTER, 200, 12, Display.GOLD)
+		var counter := Rect2(506, 174, 268, 25)
+		Display.rounded_box(c, counter, Color("261D36"), Color(Display.GOLD, 0.72), 7, 1.6, true)
+		c.draw_line(counter.position + Vector2(12, 5), Vector2(counter.end.x - 12, counter.position.y + 5), Color(Display.GOLD, 0.5), 1.8)
+		Roster.draw_merchant(c, MERCHANT_POS + Vector2(0, -6), elapsed, 1.08)
+		c.draw_string(font, Vector2(540, 192), "黑市军火商 · 露娜", HORIZONTAL_ALIGNMENT_CENTER, 200, 12, Display.GOLD)
 		var speech: String = String(arena.shop_speech)
 		if speech != "" and float(arena.banner_timer) <= 0.0:
 			var sw := clampf(font.get_string_size(speech, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 32.0, 220.0, 490.0)
@@ -410,10 +453,9 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	var focus_card := {}
 	if not reward_claimed and not rewards.is_empty():
 		var lspots := loot_spots(is_shop)
-		var l_title_y := 222.0 if is_shop else 232.0
 		if not is_shop:
-			Display.pill(c, Rect2(496, l_title_y, 314, 24), Color("102232", 0.94), Color(Display.GOLD, 0.72))
-			c.draw_string(font, Vector2(496, l_title_y + 16), "🎁 本波战利品（3 选 1 · 走近按 F 或点击拾取）", HORIZONTAL_ALIGNMENT_CENTER, 314, 11, Display.GOLD)
+			Display.pill(c, Rect2(486, 228, 334, 24), Color("082230", 0.96), Color(Display.CYAN, 0.82))
+			c.draw_string(font, Vector2(486, 244), "⚡ 本波空投战利品（免费 3 选 1 · 走近按 F 或点击拾取）", HORIZONTAL_ALIGNMENT_CENTER, 334, 11, Display.CYAN)
 		for li in mini(rewards.size(), lspots.size()):
 			var ch: Dictionary = rewards[li]
 			var lp: Vector2 = lspots[li]
@@ -426,32 +468,37 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			if in_r:
 				focus_card = {
 					"kind": "loot", "in_range": true, "color": col,
-					"head": "[%s] %s  ·  %s" % [String(ch.rarity), String(ch.title), String(ch.subtitle)],
+					"head": "[免费空投 · %s] %s  ·  %s" % [String(ch.rarity), String(ch.title), String(ch.subtitle)],
 					"body": String(ch.desc),
-					"cta": "[F / 点击] 拾取此项"
+					"cta": "[F / 点击] 免费拾取"
 				}
 			elif hov and focus_card.is_empty():
 				focus_card = {
 					"kind": "loot", "in_range": false, "color": col,
-					"head": "[%s] %s  ·  %s" % [String(ch.rarity), String(ch.title), String(ch.subtitle)],
+					"head": "[免费空投 · %s] %s  ·  %s" % [String(ch.rarity), String(ch.title), String(ch.subtitle)],
 					"body": String(ch.desc),
 					"cta": "需走近拾取"
 				}
-			Display.rounded_box(c, pad, Color("1E1330", 0.94) if is_once else Color("0E1B2B", 0.92), col if in_r else (Color(col, 0.78) if hov else Color(col, 0.45)), 10, 2.2 if in_r else 1.2, in_r or is_once)
+			# 独特「六角全息空投舱」造型（绝不与黑市方形木金摊位撞脸！）
+			var pod_center := lp + Vector2(0.0, 10.0 if not is_shop else 4.0)
+			_draw_hex_pod(c, pod_center, 66.0 if not is_shop else 58.0, 26.0 if not is_shop else 19.0, Display.CYAN if not is_once else col, in_r or hov, elapsed)
 			if in_r:
-				Display.brackets(c, pad, col, 9.0, 2.0)
-			var rpill := Rect2(lp.x - 42, pad.position.y - 11, 84, 18)
-			Display.pill(c, rpill, Color("241238", 0.96) if is_once else Color("0B1826", 0.96), col)
-			c.draw_string(font, Vector2(rpill.position.x, rpill.position.y + 13), String(ch.rarity), HORIZONTAL_ALIGNMENT_CENTER, rpill.size.x, 10, col)
-			var bob := sin(elapsed * 4.0 + float(li) * 1.3) * 3.0
-			var ip_icon := lp + Vector2(0, (-14.0 if not is_shop else -7.0) + bob)
-			_draw_loot_icon(c, ip_icon, String(ch.kind), col, is_once)
+				Display.brackets(c, pad, Display.CYAN, 9.0, 2.2)
+			var rpill := Rect2(lp.x - 46, pad.position.y - 4 if not is_shop else pad.position.y - 6, 92, 17)
+			Display.pill(c, rpill, Color("07202C", 0.96) if not is_once else Color("241238", 0.96), col)
+			c.draw_string(font, Vector2(rpill.position.x, rpill.position.y + 12.5), "免费 · " + String(ch.rarity), HORIZONTAL_ALIGNMENT_CENTER, rpill.size.x, 9, col)
+			var bob := sin(elapsed * 4.2 + float(li) * 1.3) * 3.0
+			var ip_icon := lp + Vector2(0, (-12.0 if not is_shop else -6.0) + bob)
+			var loot_part := String(ch.parts[0]) if (ch.has("parts") and ch.parts is Array and not ch.parts.is_empty()) else ""
+			_draw_loot_icon(c, ip_icon, String(ch.kind), col, is_once, loot_part)
 			if not is_shop:
-				c.draw_string(font, Vector2(pad.position.x + 4, lp.y + 18), String(ch.title), HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 12, Display.TEXT if in_r else col)
-				c.draw_string(font, Vector2(pad.position.x + 4, lp.y + 35), String(ch.subtitle), HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 10, Display.GOLD if is_once else Display.DIM)
-				c.draw_string(font, Vector2(pad.position.x + 4, pad.end.y - 6), "[F / 点击] 拾取" if in_r else "走近拾取", HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 10, Display.MINT if in_r else Color("6B8096"))
+				c.draw_string(font, Vector2(pad.position.x + 4, lp.y + 20), String(ch.title), HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 12, Display.TEXT if in_r else Display.CYAN)
+				c.draw_string(font, Vector2(pad.position.x + 4, lp.y + 37), String(ch.subtitle), HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 10, Display.GOLD if is_once else Display.TEXT)
+				c.draw_string(font, Vector2(pad.position.x + 4, pad.end.y - 4), "[F / 点击] 免费拾取" if in_r else "走近拾取", HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 10, Display.MINT if in_r else Color("6B8096"))
 			else:
-				c.draw_string(font, Vector2(pad.position.x + 4, pad.end.y - 9), String(ch.title) + (" · F拾取" if in_r else ""), HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 10, Display.TEXT if in_r else col)
+				var title_bar := Rect2(lp.x - 68, pad.end.y - 16, 136, 17)
+				Display.rounded_box(c, title_bar, Color("071A26", 0.92), Display.CYAN if in_r else Color(col, 0.55), 5, 1.0)
+				c.draw_string(font, Vector2(title_bar.position.x, title_bar.position.y + 13), String(ch.title) + (" · F拾" if in_r else ""), HORIZONTAL_ALIGNMENT_CENTER, title_bar.size.x, 10, Display.TEXT if in_r else Display.CYAN)
 	elif not is_shop:
 		var done_box := Rect2(438, 336, 430, 86)
 		Display.rounded_box(c, done_box, Color("0D1C2A", 0.85), Color(Display.MINT, 0.38), 10, 1.2)
@@ -490,24 +537,34 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 					"body": ("ECHO 点评：" + String(rec.get("reason", ""))) if is_rec else String(it.desc),
 					"cta": "需走近购买"
 				}
-			var pad := Rect2(ip.x - 52, ip.y - 26, 104, 52)
-			Display.rounded_box(c, pad, Color("1A1224", 0.90) if not sold else Color("12101A", 0.55), col if in_r else (Display.CYAN if is_rec else (Color(col, 0.72) if hov else (Color(col, 0.42) if not sold else Display.BORDER))), 9, 2.2 if (in_r or is_rec) else 1.1, in_r or is_rec)
+			# 暖木色×黄铜镶边黑市摊位货箱（带顶部遮阳金纹与挂牌价签，与上方冷青六角空投舱形成鲜明对比！）
+			var pad := Rect2(ip.x - 56, ip.y - 26, 112, 54)
+			var crate_bg := Color("2A1916", 0.95) if not sold else Color("171115", 0.62)
+			var crate_bd := Display.GOLD if in_r else (Display.CYAN if is_rec else (Color("E6AC4E", 0.85) if hov else (Color("B88038", 0.72) if not sold else Display.BORDER)))
+			Display.rounded_box(c, pad, crate_bg, crate_bd, 7, 2.2 if (in_r or is_rec) else 1.4, not sold)
+			if not sold:
+				# 顶部黄铜饰带与四角铆钉
+				c.draw_rect(Rect2(pad.position.x + 3, pad.position.y + 3, pad.size.x - 6, 7), Color("5C361E", 0.88))
+				c.draw_line(Vector2(pad.position.x + 3, pad.position.y + 10), Vector2(pad.end.x - 3, pad.position.y + 10), Color("E5AC4C", 0.65), 1.2)
+				for rx_n in [pad.position.x + 6, pad.end.x - 6]:
+					c.draw_circle(Vector2(rx_n, pad.end.y - 6), 1.8, Color("D99E42", 0.75))
 			if in_r:
-				Display.brackets(c, pad, col, 7.0, 1.8)
+				Display.brackets(c, pad.grow(3.0), Display.GOLD, 8.0, 2.0)
 			if is_rec:
-				var rpill := Rect2(ip.x - 46, ip.y - 45, 92, 17)
-				Display.pill(c, rpill, Color("0A2430", 0.95), Display.CYAN)
-				c.draw_string(font, Vector2(rpill.position.x, rpill.position.y + 13), "🤖 ECHO 推荐", HORIZONTAL_ALIGNMENT_CENTER, rpill.size.x, 10, Display.CYAN)
+				var rpill := Rect2(ip.x - 46, ip.y - 43, 92, 16)
+				Display.pill(c, rpill, Color("0A2430", 0.96), Display.CYAN)
+				c.draw_string(font, Vector2(rpill.position.x, rpill.position.y + 12), "🤖 ECHO 推荐", HORIZONTAL_ALIGNMENT_CENTER, rpill.size.x, 9, Display.CYAN)
 			if sold:
-				c.draw_string(font, Vector2(pad.position.x, ip.y + 5), "已售罄", HORIZONTAL_ALIGNMENT_CENTER, pad.size.x, 12, Display.DIM)
+				c.draw_string(font, Vector2(pad.position.x, ip.y + 6), "已售罄", HORIZONTAL_ALIGNMENT_CENTER, pad.size.x, 12, Display.DIM)
 				continue
-			var bob_y := sin(elapsed * 4.2 + float(i) * 1.1) * 3.0
-			var icon_p := ip + Vector2(0, -8 + bob_y)
-			_draw_loot_icon(c, icon_p, String(it.kind), col, bool(it.get("single_use", false)))
-			c.draw_string(font, Vector2(ip.x - 66, ip.y + 40), String(it.name), HORIZONTAL_ALIGNMENT_CENTER, 132, 11, Display.TEXT if in_r else col)
+			var bob_y := sin(elapsed * 4.2 + float(i) * 1.1) * 2.4
+			var icon_p := ip + Vector2(0, -1 + bob_y)
+			var shop_part := String(it.get("part", ""))
+			_draw_loot_icon(c, icon_p, String(it.kind), col, bool(it.get("single_use", false)), shop_part)
+			c.draw_string(font, Vector2(ip.x - 68, ip.y + 41), String(it.name), HORIZONTAL_ALIGNMENT_CENTER, 136, 11, Display.TEXT if in_r else Color("F4DFC0"))
 			var can_buy := credits >= int(it.price)
-			var tag_r := Rect2(ip.x - 36, ip.y + 45, 72, 19)
-			Display.pill(c, tag_r, Color(Display.GOLD if can_buy else Display.RED, 0.20), Display.GOLD if can_buy else Display.RED)
+			var tag_r := Rect2(ip.x - 38, ip.y + 46, 76, 19)
+			Display.rounded_box(c, tag_r, Color("3A240A", 0.96) if can_buy else Color("2D1219", 0.94), Display.GOLD if can_buy else Display.RED, 5, 1.3)
 			c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 14), "🪙 %d G" % int(it.price), HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 11, Display.GOLD if can_buy else Display.RED)
 
 		# 刷新货架底座
@@ -529,15 +586,16 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 				"body": "重新从星港调拨一批弹道芯片、枪械件、强化核心与传说/紫晶蓝图。",
 				"cta": "需走近刷新"
 			}
-		var rpad := Rect2(REFRESH_POS.x - 52, REFRESH_POS.y - 26, 104, 52)
-		Display.rounded_box(c, rpad, Color("1A1828", 0.90), Display.CYAN if r_in_r else Color(Display.CYAN, 0.45), 9, 2.0 if r_in_r else 1.1, r_in_r)
+		var rpad := Rect2(REFRESH_POS.x - 56, REFRESH_POS.y - 26, 112, 54)
+		Display.rounded_box(c, rpad, Color("261A16", 0.95), Display.GOLD if r_in_r else Color("C89242", 0.72), 7, 2.0 if r_in_r else 1.3, r_in_r)
+		c.draw_rect(Rect2(rpad.position.x + 3, rpad.position.y + 3, rpad.size.x - 6, 7), Color("5C361E", 0.85))
 		if r_in_r:
-			Display.brackets(c, rpad, Display.CYAN, 7.0, 1.8)
-		c.draw_arc(REFRESH_POS + Vector2(0, -6), 12.0, elapsed * 2.5, elapsed * 2.5 + TAU * 0.78, 18, Display.CYAN, 2.4, true)
-		c.draw_string(font, Vector2(REFRESH_POS.x - 60, REFRESH_POS.y + 40), "刷新货架", HORIZONTAL_ALIGNMENT_CENTER, 120, 11, Display.CYAN)
-		var rtag := Rect2(REFRESH_POS.x - 36, REFRESH_POS.y + 45, 72, 19)
+			Display.brackets(c, rpad.grow(3.0), Display.GOLD, 8.0, 2.0)
+		c.draw_arc(REFRESH_POS + Vector2(0, 1), 12.0, elapsed * 2.5, elapsed * 2.5 + TAU * 0.78, 18, Display.GOLD, 2.4, true)
+		c.draw_string(font, Vector2(REFRESH_POS.x - 60, REFRESH_POS.y + 41), "刷新黑市货架", HORIZONTAL_ALIGNMENT_CENTER, 120, 11, Display.GOLD)
+		var rtag := Rect2(REFRESH_POS.x - 38, REFRESH_POS.y + 46, 76, 19)
 		var r_ok := credits >= rcost
-		Display.pill(c, rtag, Color(Display.GOLD if r_ok else Display.RED, 0.18), Display.GOLD if r_ok else Display.RED)
+		Display.rounded_box(c, rtag, Color("3A240A", 0.96) if r_ok else Color("2D1219", 0.94), Display.GOLD if r_ok else Display.RED, 5, 1.3)
 		c.draw_string(font, Vector2(rtag.position.x, rtag.position.y + 14), "🪙 %d G" % rcost, HORIZONTAL_ALIGNMENT_CENTER, rtag.size.x, 11, Display.GOLD if r_ok else Display.RED)
 
 	# 7. 远处点击未达交互范围时的动态指引线与光圈脉冲

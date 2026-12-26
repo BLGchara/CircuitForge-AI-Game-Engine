@@ -53,6 +53,7 @@ func run() -> void:
 	test_campaign()
 	test_v451_backup()
 	test_v451_weapon_switch()
+	test_v51_ux_and_balance()
 	print("Checks: ",total,"   Failures: ",failed)
 	quit(1 if failed else 0)
 
@@ -2308,3 +2309,267 @@ func test_v451_weapon_switch() -> void:
 	arena.undo_last_build()
 	check(arena.undo_snapshot.is_empty() and arena.tip.contains("跨枪") and arena.board.snapshot() == current, "战役改装台拒绝残留的跨枪快照并提示")
 	arena.queue_free()
+
+func test_v51_ux_and_balance() -> void:
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	_test_v51_lab_escape(esc)
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	arena.bot_control = true
+	root.add_child(arena)
+	arena.set_physics_process(false)
+	_test_v51_arena_escape(arena, esc)
+	_test_v51_starters(arena)
+	_test_v51_drops(arena)
+	_test_v51_tutorial(arena, esc)
+	_test_v51_skill_ready(arena)
+	arena.queue_free()
+
+func _test_v51_lab_escape(esc: InputEventKey) -> void:
+	var game: Node2D = preload("res://scenes/main.tscn").instantiate()
+	root.add_child(game)
+	game.launch_lab()
+	var training: Node2D = game.active_mode
+	var panel: Node2D = training.get_node("CircuitPanel")
+	var modal: CanvasLayer = training.nl_modal
+	modal.open_modal()
+	check(modal.input.has_focus() and training.editing, "工坊打开时输入框持有焦点")
+	esc.echo = true
+	modal._input(esc)
+	esc.echo = false
+	check(modal.is_open, "Esc 长按重复事件不会误关工坊")
+	modal._input(esc)
+	check(not modal.is_open and not modal.input.has_focus() and not training.editing, "Esc 在输入框之前关闭工坊、释放焦点并恢复靶场")
+	modal.open_modal()
+	root.push_input(esc, true)
+	check(not modal.is_open and not game.lab_menu, "真实视口分发一次 Esc 只关闭工坊，不穿透到暂停菜单")
+
+	panel.begin_pointer(panel.cell(1))
+	panel.update_drag(panel.cell(2))
+	training.res_guide_open = true
+	game._input(esc)
+	check(not game.lab_menu and panel.is_dragging(), "靶场图鉴与拖动均优先于暂停菜单")
+	training._unhandled_input(esc)
+	check(not training.res_guide_open and panel.is_dragging(), "Esc 先关图鉴，保留下层拖动")
+	training.blocked_click = false
+	game._input(esc)
+	check(not game.lab_menu, "未暂停时拖动芯片也不弹出菜单")
+	training._unhandled_input(esc)
+	check(not panel.has_pointer() and training.blocked_click, "靶场 Esc 取消拖动并拦截误射")
+	training.res_guide_open = true
+	game._input(esc)
+	check(not game.lab_menu, "仅图鉴打开时也不弹出暂停菜单")
+	training._unhandled_input(esc)
+	training.modify("open")
+	game._input(esc)
+	training._unhandled_input(esc)
+	check(not game.lab_menu and not training.inside and training.editing, "靶场 Esc 从整枪层退到外层")
+	game._input(esc)
+	training._unhandled_input(esc)
+	check(not game.lab_menu and not training.editing, "靶场外层 Esc 结束编辑")
+	game._input(esc)
+	check(game.lab_menu and not training.is_physics_processing(), "靶场空闲时 Esc 才打开菜单并暂停模拟")
+	game._input(esc)
+	check(not game.lab_menu and training.is_physics_processing(), "再次 Esc 恢复靶场模拟")
+	game.queue_free()
+
+func _test_v51_arena_escape(arena: Node2D, esc: InputEventKey) -> void:
+	arena.enter_hub(false, false)
+	arena.execute_room_target({"kind": "workbench"})
+	arena.modify("open")
+	var panel: Node2D = arena.panel_node
+	panel.begin_pointer(panel.cell(6))
+	panel.update_drag(panel.cell(7))
+	check(panel.is_dragging(), "改装台已拖动整枪配件")
+	arena.settings_open = true
+	arena.stats_open = true
+	arena.res_guide_open = true
+	arena.nl_modal.open_modal()
+	arena._unhandled_input(esc)
+	check(not arena.nl_modal.is_open and arena.res_guide_open, "战役 Esc 优先关闭工坊")
+	arena._unhandled_input(esc)
+	check(not arena.res_guide_open and arena.stats_open, "战役 Esc 只关闭图鉴")
+	arena._unhandled_input(esc)
+	check(not arena.stats_open and arena.settings_open, "战役 Esc 只关闭属性面板")
+	arena._unhandled_input(esc)
+	check(not arena.settings_open and panel.is_dragging(), "战役 Esc 只关闭设置")
+	arena.require_fire_release = false
+	arena._unhandled_input(esc)
+	check(not panel.has_pointer() and arena.require_fire_release and arena.inside and arena.phase == "intermission", "改装台 Esc 先取消拖动，保留整枪层并等待松开左键")
+	arena._unhandled_input(esc)
+	check(not arena.inside and arena.editing and not arena.settings_open, "改装台 Esc 返回外层电路板")
+	arena._unhandled_input(esc)
+	check(arena.phase == "hub" and not arena.settings_open and not panel.visible, "改装台 Esc 返回安全屋")
+	arena.enter_hub(true, false)
+	arena.execute_room_target({"kind": "workbench"})
+	arena._unhandled_input(esc)
+	check(arena.phase == "shop" and not arena.settings_open and not panel.visible, "改装台 Esc 返回黑市")
+
+	arena.enter_hub(false, false)
+	arena.execute_room_target({"kind": "workbench"})
+	arena.undo_snapshot = arena.board.snapshot()
+	arena.board.bonus_watts = -18
+	arena._unhandled_input(esc)
+	check(arena.overload_esc_warned and not arena.settings_open and arena.tip.contains("Ctrl+Z"), "过载时首次 Esc 提示如何撤销")
+	arena._unhandled_input(esc)
+	check(not arena.overload_esc_warned and arena.settings_open and arena.phase == "intermission", "过载时第二次 Esc 允许打开设置")
+	arena._unhandled_input(esc)
+	arena._unhandled_input(esc)
+	arena.modify("slot:1")
+	check(not arena.overload_esc_warned, "改装操作重置过载警告")
+	arena._unhandled_input(esc)
+	arena.undo_last_build()
+	check(not arena.overload_esc_warned and arena.board.can_fire(), "撤销重置过载警告并恢复供电")
+	arena._unhandled_input(esc)
+	check(arena.phase == "hub", "解除过载后 Esc 可正常返回")
+	arena.enter_intermission()
+	arena._unhandled_input(esc)
+	check(arena.settings_open and arena.phase == "intermission", "无返回目的地的波间整备按 Esc 打开设置")
+	arena._unhandled_input(esc)
+	for phase in ["combat", "hub", "shop", "reward", "victory", "defeat"]:
+		arena.phase = phase
+		arena.beam_time = 0.5
+		arena._unhandled_input(esc)
+		check(arena.settings_open and arena.beam_time == 0.0, "%s 按 Esc 停止光束并打开设置" % phase)
+		arena._unhandled_input(esc)
+
+func _test_v51_starters(arena: Node2D) -> void:
+	const Roster = preload("res://scripts/roster.gd")
+	const RATES := [0.12, 0.14, 0.16, 0.19, 0.22]
+	const GOLD := [0, 12, 14, 18, 24]
+	for i in Roster.DIFFICULTIES.size():
+		var diff: Dictionary = Roster.DIFFICULTIES[i]
+		check(is_equal_approx(diff.drop_chance, RATES[i]) and diff.start_gold_bonus == GOLD[i] and diff.extra_starter_chips == 0, "难度 %d 掉落率、开局金币与零额外芯片" % (i + 1))
+		for char_index in Roster.CHARACTERS.size():
+			arena.guide_enabled = true
+			arena.setup_run(char_index, i + 1, 5100 + i * 3 + char_index)
+			var label: String = "%s 难度 %d" % [arena.char_data.name, i + 1]
+			var flight: Array = arena.char_data.starter_parts
+			var gun: Array = arena.char_data.starter_gun_parts
+			var expected: Dictionary = {}
+			for part in Circuit.all_modules():
+				expected[part] = flight.count(part) + gun.count(part)
+			check(not arena.guide_enabled and arena.credits == 10 + GOLD[i] and arena.stored.is_empty(), label + " 新局重置提示、金币与备用枪")
+			var first_model: int = arena.board.model
+			if diff.level == 5:
+				arena.apply_profile_progression({"cheat_unlocked": true, "unlocked_modules": Circuit.all_modules()})
+			# 星织默认使用第二把枪，需反向切换才能覆盖新建备用枪。
+			for model in [first_model, 1 - first_model]:
+				arena.switch_weapon(model)
+				var board: Circuit = arena.board
+				var mounted: Array = board.gun.filter(func(p: String) -> bool: return p != "")
+				var tag: String = "%s 武器 %d" % [label, model + 1]
+				check(board.model == model and board.owned == expected and board.verify_invariants() == "", tag + " 严格只持有角色初始件且无幽灵芯片")
+				check(board.grid.slice(1, 1 + flight.size()) == flight and board.grid.count("") == 11 - flight.size() and mounted == gun, tag + " 按角色顺序挂载弹道与整枪件")
+			if diff.level == 5:
+				check(arena.predict_unlocked and arena.board.owned == expected, label + " 全解锁只开放权限")
+			else:
+				arena.apply_profile_progression({"unlocked_modules": Circuit.STARTER_UNLOCKED})
+				check(not arena.predict_unlocked and arena.board.owned == expected, label + " 新人档限制预测且不发放已解锁芯片")
+			# 将已拾取的模块留在本局，下一次 setup_run 必须清空它。
+			arena.grant_module_or_gold("爆炸")
+
+func _test_v51_drops(arena: Node2D) -> void:
+	arena.setup_run(0, 5, 5125)
+	arena.rng.seed = 51
+	var elite_misses := 0
+	for i in 25:
+		var elite: bool = i % 2 == 1
+		var enemy: Dictionary = arena.make_enemy("scout", arena.pilot, "swift" if elite else "")
+		var before: int = arena.pickups.size()
+		arena.maybe_drop(enemy)
+		if elite and arena.pickups.size() == before:
+			elite_misses += 1
+	var parts := 0
+	var heals := 0
+	var coins := 0
+	var valid_coins := true
+	for loot in arena.pickups:
+		match loot.type:
+			"part": parts += 1
+			"heal": heals += 1
+			"coin":
+				coins += 1
+				valid_coins = valid_coins and loot.amount >= 4 and loot.amount <= 7
+	check(parts == 2 and arena.wave_part_drops == parts, "同波 25 台普通与精英敌机合计掉落两枚模块")
+	check(heals > 0 and coins > 0 and valid_coins and elite_misses > 0, "精英有概率空掉落，修复不占配额，超额模块转为 4–7G")
+	var count: int = arena.pickups.size()
+	arena.maybe_drop(arena.make_enemy("boss", arena.pilot))
+	check(arena.pickups.size() == count, "主脑不额外掉落模块或修复包")
+	arena.maybe_drop(arena.make_enemy("commander", arena.pilot))
+	check(arena.wave_part_drops == 3 and arena.pickups.size() == count + 2 and arena.pickups[-2].type == "heal" and arena.pickups[-1].kind in Circuit.FLIGHT_PARTS, "普通配额用尽后指挥官仍保底掉落修复与弹道芯片")
+	arena.start_wave(2)
+	check(arena.wave_part_drops == 0 and arena.pickups.is_empty(), "新波次重置掉落配额与拾取物")
+	arena.maybe_drop(arena.make_enemy("commander", arena.pilot))
+	check(arena.wave_part_drops == 1, "先击破指挥官也计入本波配额")
+
+func _test_v51_tutorial(arena: Node2D, esc: InputEventKey) -> void:
+	arena.setup_tutorial()
+	check(arena.credits == 20 and arena.wave_part_drops == 0 and arena.tutorial_spotlight_step() == 0, "教学开局重置掉落计数且不显示改装指引")
+	arena.apply_profile_progression({"unlocked_modules": Circuit.STARTER_UNLOCKED})
+	arena.switch_weapon(1)
+	arena.board.owned["重弹"] = 2
+	arena.board.owned["扩容"] = 1
+	arena.pickups.append({"type": "part", "kind": "重弹"})
+	arena.tutorial._advance_to(arena, 2)
+	arena.switch_weapon(0)
+	check(arena.board.is_unlocked("分裂") and arena.board.is_unlocked("索敌") and not arena.unlocked_modules_cache.has("分裂"), "教学前换过枪也能借用分裂索敌，不改变档案解锁池")
+	var expected: Dictionary = {}
+	for part in Circuit.all_modules():
+		expected[part] = 1 if part in ["加速", "分裂", "索敌", "速射"] else 0
+	check(arena.board.owned == expected and arena.pickups.is_empty(), "教学改装仅保留四枚指定组件，无重弹与延迟拾取")
+	check(arena.selected == 2 and arena.board.grid[1] == "加速" and arena.board.gun.has("速射") and arena.board.available("分裂") == 1 and arena.board.available("索敌") == 1, "教学仅预装加速与速射，分裂索敌各一枚待装")
+	var tab := InputEventKey.new()
+	tab.keycode = KEY_TAB
+	tab.pressed = true
+	arena._unhandled_input(tab)
+	check(arena.tutorial_spotlight_step() == 1, "教学改装第一步提示安装分裂")
+	arena.modify("open")
+	check(arena.tutorial_spotlight_step() == 0, "整枪内层隐藏教学指引")
+	arena._unhandled_input(esc)
+	arena.modify("fpart:分裂")
+	check(arena.board.grid[2] == "分裂" and arena.tutorial_spotlight_step() == 2, "分裂装入第 2 格后提示索敌")
+	arena.modify("fpart:索敌")
+	check(arena.board.grid[3] == "索敌" and arena.plan.resonances.any(func(r): return r.id == "cascade") and arena.tutorial_spotlight_step() == 3, "索敌装入第 3 格后触发聚焦裂变并提示试射")
+	arena.cooldown = 0.1
+	arena.fire()
+	check(not arena.tutorial_test_fired, "冷却中未发射不算完成试射")
+	arena.cooldown = 0.0
+	arena.fire()
+	check(not arena.shots.is_empty() and arena.tutorial_spotlight_step() == 4, "实弹试射后提示返回")
+	arena._unhandled_input(esc)
+	check(arena.phase == "combat" and not arena.settings_open and not arena.tutorial.bench_open and arena.tutorial_spotlight_step() == 0, "教学改装台 Esc 恢复实战，关闭指引")
+	arena.tutorial.step(arena, 0.016)
+	check(arena.tutorial.stage == 3 and arena.props.size() == 1, "返回后进入晶簇演练")
+
+	arena.setup_run(1, 1, 5151)
+	arena.return_to_tutorial = true
+	arena.enter_intermission()
+	arena.sustain_beam(0.02)
+	check(arena.tutorial_test_fired and not arena.beam.paths.is_empty(), "激光实际发射同样记录教学试射")
+	arena.enter_intermission()
+	check(not arena.tutorial_test_fired, "重新进入改装台清除上一次试射状态")
+
+func _test_v51_skill_ready(arena: Node2D) -> void:
+	arena.setup_run(0, 1, 5152)
+	arena.skill_cd = 0.01
+	arena._physics_process(0.02)
+	check(arena.skill_cd == 0.0 and arena.skill_ready_flash > 1.5, "技能冷却归零触发就绪闪光")
+	check(arena.popups.size() == 1 and arena.popups[0].text == "⚡ 技能就绪 [E]!" and arena.ripples.size() == 1, "技能就绪触发提示与光环")
+	arena._physics_process(0.02)
+	check(is_equal_approx(arena.skill_ready_flash, 1.78) and arena.popups.size() == 1 and arena.ripples.size() == 1, "就绪状态自然衰减，不重复触发")
+	check(arena.trigger_skill() and arena.skill_ready_flash == 0.0, "立即使用技能后结束就绪闪光")
+	arena.skill_cd = 0.5
+	arena.props = [{"kind": "capacitor", "p": arena.pilot, "hp": 1.0}]
+	arena.damage_prop(0, 1.0, arena.pilot)
+	check(arena.skill_cd == 0.0 and arena.skill_ready_flash > 1.5, "电容柱使冷却提前归零同样提示技能就绪")
+	arena.start_wave(2)
+	check(arena.skill_ready_flash == 0.0 and arena.popups.is_empty(), "新波次清除技能就绪提示")
+	var ripple_cap: int = arena.budget.effective_max_ripples()
+	for _i in ripple_cap:
+		arena.ripples.append({"p": arena.pilot, "life": 0.5, "max_life": 0.5, "radius": 52.0, "color": arena.char_data.accent})
+	arena.skill_cd = 0.01
+	arena._physics_process(0.02)
+	check(arena.ripples.size() == ripple_cap and arena.skill_ready_flash > 1.5, "光环预算用尽时仍提示就绪且不超额生成光环")

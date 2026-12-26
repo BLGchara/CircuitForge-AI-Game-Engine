@@ -73,6 +73,7 @@ var status := ""
 # 关卡与战斗状态
 var phase := "combat" # combat / reward / shop / intermission / victory / defeat
 var wave := 1
+var wave_part_drops := 0
 var credits := 10
 var shop_stock: Array = []
 var shop_advisor: Dictionary = {}
@@ -99,6 +100,7 @@ var interact_ping_pos := Vector2.ZERO
 var interact_ping_t := 0.0
 var tutorial_mode := false
 var return_to_tutorial := false
+var tutorial_test_fired := false
 var tutorial := TutorialStage.new()
 var quick_swap_t := 0.0
 var quick_swap_icd := 0.0
@@ -166,6 +168,7 @@ var motes: Array = []
 var settings_open := false
 var stats_open := false
 var res_guide_open := false
+var overload_esc_warned := false
 var show_aim_guide := true
 var high_fx := true
 var budget := SandboxBudget.new()
@@ -184,6 +187,7 @@ var dash_ghost_tick := 0.0
 var dash_ghosts: Array = []
 var pilot_moving := false
 var skill_cd := 0.0
+var skill_ready_flash := 0.0
 var overdrive_t := 0.0
 var pylons: Array = []
 var pylon_beams: Array = []
@@ -192,7 +196,7 @@ var sfx: Node
 var nl_modal: CanvasLayer
 var undo_snapshot := {}
 var advisor_brief := {}
-var guide_enabled := true
+var guide_enabled := false
 var guide_done := {"combat": false, "intermission": false, "gun": false}
 var combat_guide_t := 0.0
 
@@ -294,6 +298,20 @@ func _unlock_runtime_module(part: String) -> void:
 	if not skip_profile_save and DisplayServer.get_name() != "headless":
 		Profile.unlock_modules([part])
 
+# 双枪共用本局库存，各自从空板挂载角色初始件。切枪不发放库存。
+func _mount_starter_parts(target: Circuit) -> void:
+	target.grid.fill("")
+	target.grid[0] = "枪械"
+	target.gun.fill("")
+	var slot := 1
+	for part in char_data.starter_parts:
+		if target.available(part) > 0:
+			target.grid[slot] = part
+			slot += 1
+	for gp in char_data.starter_gun_parts:
+		if target.available(gp) > 0:
+			target.smart_toggle_gun_part(gp)
+
 func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	char_data = Roster.CHARACTERS[clampi(char_index, 0, Roster.CHARACTERS.size() - 1)]
 	diff_data = Roster.DIFFICULTIES[clampi(diff_level - 1, 0, Roster.DIFFICULTIES.size() - 1)]
@@ -327,6 +345,8 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	player_max_hp = maxf(50.0, float(char_data.max_hp) + float(diff_data.player_hp_bonus))
 	player_hp = player_max_hp
 	stored.clear()
+	standby_world = {}
+	undo_snapshot = {}
 	blueprints.clear()
 	var starter_model: int = int(char_data.default_gun)
 	var is_laser_char: int = 1 if bool(char_data.get("laser_exclusive", false)) else 0
@@ -334,44 +354,16 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	board.bonus_watts = bonus_watts
 	if use_prog:
 		board.set_unlocked_list(unlocked_modules_cache)
-		# 渐进解锁模式下，弹道模块开局仅含已解锁基础件，让玩家逐步收集成长！
-		for part in Circuit.FLIGHT_PARTS:
-			board.owned[part] = 1 if board.is_unlocked(part) else 0
-		board.grid.fill("")
-		board.grid[0] = "枪械"
-		board.grid[1] = "偏折" if is_laser_char == 1 else "加速"
-		board.grid[2] = "加速" if is_laser_char == 1 else "重弹"
-		if bool(prof_data.get("cheat_unlocked", false)):
-			for part in Circuit.FLIGHT_PARTS:
-				board.owned[part] = mini(2, Circuit.module_collect_cap(part))
-	# 枪械配件严格遵循肉鸽收集：每局开局仅持有角色自带的默认枪械配件，其余 11 件需通过掉落/战利品/黑市获取！
+	# 档案解锁（含全解锁口令）只影响可用池和预测权限，不发放局内库存。
+	for fp in Circuit.FLIGHT_PARTS:
+		board.owned[fp] = 0
 	for gp in Circuit.GUN_PARTS:
 		board.owned[gp] = 0
-	board.gun.fill("")
-	for gp in char_data.get("starter_gun_parts", []):
-		var gp_s := String(gp)
-		board.owned[gp_s] = mini(Circuit.module_collect_cap(gp_s), int(board.owned.get(gp_s, 0)) + 1)
-		if board.is_unlocked(gp_s):
-			board.smart_toggle_gun_part(gp_s)
-	for part in char_data.starter_parts:
-		if part in Circuit.FLIGHT_PARTS:
-			board.owned[part] = mini(Circuit.module_collect_cap(part), int(board.owned.get(part, 0)) + 1)
-	var extra_chips: int = int(diff_data.extra_starter_chips)
-	var unlocked_fl: Array = []
-	for fp in Circuit.FLIGHT_PARTS:
-		if board.is_unlocked(fp):
-			unlocked_fl.append(fp)
-	if unlocked_fl.is_empty():
-		unlocked_fl = Circuit.STARTER_UNLOCKED.slice(0, 4)
-	for _k in extra_chips:
-		var cand_fl: Array = []
-		for fp in unlocked_fl:
-			if int(board.owned.get(fp, 0)) < Circuit.module_collect_cap(fp):
-				cand_fl.append(fp)
-		if cand_fl.is_empty():
-			break
-		var pick: String = cand_fl[rng.randi() % cand_fl.size()]
-		board.owned[pick] = int(board.owned.get(pick, 0)) + 1
+	for part in char_data.starter_parts + char_data.starter_gun_parts:
+		board.owned[part] = mini(Circuit.module_collect_cap(part), int(board.owned.get(part, 0)) + 1)
+		if not board.unlocked_set.is_empty():
+			board.unlocked_set[part] = true
+	_mount_starter_parts(board)
 	plan = board.compile_plan()
 	ammo = plan.capacity
 	fuel_used = 0.0
@@ -379,8 +371,9 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	cooldown = 0.0
 	ammo_bounce_cd = 0.0
 	wave = 1
+	wave_part_drops = 0
 	kills = 0
-	credits = 10 + meta_gold
+	credits = 10 + meta_gold + int(diff_data.get("start_gold_bonus", 0))
 	shop_stock.clear()
 	shop_advisor.clear()
 	echo_tips_shown.clear()
@@ -392,9 +385,12 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	shop_dummy_dps = 0.0
 	shop_dummy_total = 0.0
 	shop_dummy_hits.clear()
-	return_to_shop = false
+	guide_enabled = false
+	overload_esc_warned = false
 	tutorial_mode = false
 	return_to_tutorial = false
+	tutorial_test_fired = false
+	skill_ready_flash = 0.0
 	quick_swap_t = 0.0
 	quick_swap_icd = 0.0
 	hurt_flash = 0.0
@@ -489,6 +485,8 @@ func _ready() -> void:
 			PanelScript.draw_resonance_codex(overlay_draw, font, board, get_global_mouse_position())
 		elif stats_open:
 			draw_stats_overlay(overlay_draw)
+		elif tutorial_spotlight_step() > 0 and not (is_instance_valid(nl_modal) and nl_modal.is_open):
+			draw_tutorial_spotlight(overlay_draw)
 		elif guide_enabled:
 			draw_guide_bar(overlay_draw)
 	)
@@ -498,12 +496,23 @@ func _ready() -> void:
 func setup_tutorial() -> void:
 	setup_run(0, 1, 202607)
 	tutorial_mode = true
-	guide_enabled = false
+	tutorial_test_fired = false
 	credits = 20
 	tutorial.reset(self)
 	latch_fire_release()
 	if is_instance_valid(sfx):
 		sfx.set_bgm("combat")
+
+func tutorial_spotlight_step() -> int:
+	if phase != "intermission" or not return_to_tutorial or inside:
+		return 0
+	if not board.grid.has("分裂"):
+		return 1
+	if not board.grid.has("索敌"):
+		return 2
+	if not tutorial_test_fired:
+		return 3
+	return 4
 
 func complete_tutorial() -> void:
 	if not skip_profile_save and DisplayServer.get_name() != "headless":
@@ -779,6 +788,8 @@ func is_midboss_wave(w: int) -> bool:
 
 func start_wave(w: int) -> void:
 	wave = w
+	wave_part_drops = 0
+	tutorial_test_fired = false
 	phase = "combat"
 	inside = false
 	editing = false
@@ -795,6 +806,7 @@ func start_wave(w: int) -> void:
 	dash_t = 0.0
 	dash_ghosts.clear()
 	skill_cd = 0.0
+	skill_ready_flash = 0.0
 	overdrive_t = 0.0
 	pylons.clear()
 	pylon_beams.clear()
@@ -1106,15 +1118,11 @@ func switch_weapon(index: int) -> void:
 	if not stored.has(index):
 		var is_laser_char: int = 1 if bool(char_data.get("laser_exclusive", false)) else 0
 		var other := Circuit.new(index, is_laser_char)
+		# 同局共享库存与临时解锁，教学借用的芯片在已切换过的枪上也可装配。
 		other.owned = board.owned
-		other.unlocked_set = board.unlocked_set.duplicate()
+		other.unlocked_set = board.unlocked_set
 		other.bonus_watts = bonus_watts
-		if not other.unlocked_set.is_empty():
-			other.grid.fill("")
-			other.grid[0] = "枪械"
-			var pref_f := "偏折" if is_laser_char == 1 else "加速"
-			if int(other.owned.get(pref_f, 0)) > 0:
-				other.grid[1] = pref_f
+		_mount_starter_parts(other)
 		stored[index] = {"board": other, "ammo": other.compile_plan().capacity, "fuel": 0.0, "cool": 0.0, "reload": 0.0, "duration": 0.0}
 	var state: Dictionary = stored[index]
 	standby_world = plan.rule if plan.rule.get("scope", "") == "world" else {}
@@ -1169,6 +1177,7 @@ func apply_advisor_plan() -> void:
 		tip = "参谋方案未通过沙盒校验并已自动回滚：" + tx.error
 
 func undo_last_build() -> void:
+	overload_esc_warned = false
 	if phase != "intermission":
 		return
 	if undo_snapshot.is_empty():
@@ -1187,6 +1196,7 @@ func undo_last_build() -> void:
 	tip = "已按事务快照回滚至上一次配装。"
 
 func modify(action: String) -> void:
+	overload_esc_warned = false
 	if phase != "intermission":
 		return
 	if action.begins_with("weapon:"):
@@ -1541,6 +1551,13 @@ func weapon_skill_profile() -> Dictionary:
 		"traits_label": (" · ".join(traits)) if not traits.is_empty() else "无（改装暴击/穿甲/链雷/爆炸/反弹可赋予技能）"
 	}
 
+func _notify_skill_ready() -> void:
+	skill_ready_flash = 1.8
+	play_sfx("buy", 1.32, 80)
+	if ripples.size() < budget.effective_max_ripples():
+		ripples.append({"p": pilot, "life": 0.42, "max_life": 0.42, "radius": 52.0, "color": char_data.accent})
+	spawn_popup(pilot + Vector2(0, -34), "⚡ 技能就绪 [E]!", char_data.accent, 13)
+
 func trigger_skill() -> bool:
 	if phase != "combat" or skill_cd > 0.0:
 		return false
@@ -1548,6 +1565,7 @@ func trigger_skill() -> bool:
 	var sp: Dictionary = weapon_skill_profile()
 	var s_dmg: float = float(sp.dmg_scale)
 	skill_cd = skill_cooldown_max()
+	skill_ready_flash = 0.0
 	skills_used += 1
 	if cid == "vanguard":
 		# 零式 · 相位过载：瞬间满弹 + 武器赋能持续时长与 6 发词条继承追踪针弹
@@ -1708,6 +1726,8 @@ func claim_reward(index: int) -> void:
 			refresh_shop_advisor()
 
 func enter_intermission() -> void:
+	overload_esc_warned = false
+	tutorial_test_fired = false
 	phase = "intermission"
 	inside = false
 	editing = true
@@ -1803,13 +1823,55 @@ func get_player_stats_snapshot() -> Dictionary:
 		"resonances": plan.get("resonances", [])
 	}
 
-func _unhandled_input(event: InputEvent) -> void:
+func _mark_input_handled() -> void:
+	if get_viewport() != null:
+		get_viewport().set_input_as_handled()
+
+func _handle_escape() -> void:
 	if is_instance_valid(nl_modal) and nl_modal.is_open:
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-			nl_modal.close_modal()
+		nl_modal.close_modal()
+	elif res_guide_open:
+		res_guide_open = false
+		latch_fire_release()
+	elif stats_open:
+		stats_open = false
+		latch_fire_release()
+	elif settings_open:
+		settings_open = false
+		latch_fire_release()
+	elif phase == "intermission":
+		if is_instance_valid(panel_node) and panel_node.is_dragging():
+			panel_node.cancel_drag()
+			latch_fire_release()
+		elif inside:
+			modify("back")
+		elif return_to_hub or return_to_shop or return_to_tutorial:
+			if board.can_fire():
+				modify("play")
+			elif not overload_esc_warned:
+				overload_esc_warned = true
+				tip = "电力过载无法退出改装台：请拆下1枚芯片或按 Ctrl+Z 撤销（再按 Esc 打开设置）"
+				play_sfx("deny", 1.0, 90)
+			else:
+				overload_esc_warned = false
+				settings_open = true
+		else:
+			settings_open = true
+	elif phase in ["combat", "hub", "shop", "reward", "victory", "defeat"]:
+		stop_beam()
+		settings_open = true
+	else:
+		return
+	_mark_input_handled()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		_handle_escape()
+		return
+	if is_instance_valid(nl_modal) and nl_modal.is_open:
 		return
 	if res_guide_open:
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_H]:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_H:
 			res_guide_open = false
 			latch_fire_release()
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -1819,7 +1881,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				latch_fire_release()
 		return
 	if stats_open:
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_I]:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_I:
 			stats_open = false
 			latch_fire_release()
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -1829,10 +1891,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				latch_fire_release()
 		return
 	if settings_open:
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-			settings_open = false
-			latch_fire_release()
-		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var mp := get_global_mouse_position()
 			if settings_btn(0).has_point(mp):
 				settings_open = false
@@ -1930,9 +1989,6 @@ func _unhandled_input(event: InputEvent) -> void:
 						enter_intermission()
 					else:
 						announce("战斗回合中禁止改装，清空本波敌人后可自由改装！", 1.5)
-				KEY_ESCAPE:
-					stop_beam()
-					settings_open = true
 		elif phase in ["hub", "shop"]:
 			match event.keycode:
 				KEY_1: switch_weapon(0)
@@ -1959,24 +2015,16 @@ func _unhandled_input(event: InputEvent) -> void:
 						dash_t = 0.14
 						dash_cd = 0.75
 						play_sfx("dash")
-				KEY_ESCAPE:
-					settings_open = true
 		elif phase == "reward":
 			match event.keycode:
 				KEY_1: claim_reward(0)
 				KEY_2: claim_reward(1)
 				KEY_3: claim_reward(2)
-				KEY_ESCAPE: settings_open = true
 		elif phase == "intermission":
 			match event.keycode:
 				KEY_1: switch_weapon(0)
 				KEY_2: switch_weapon(1)
 				KEY_Q: modify("back" if inside else "open")
-				KEY_ESCAPE:
-					if inside:
-						modify("back")
-					else:
-						settings_open = true
 				KEY_X, KEY_U:
 					var act := "remove" if event.keycode == KEY_X else "upgrade"
 					var hovered: String = panel_node.action_at(get_global_mouse_position())
@@ -2006,9 +2054,6 @@ func _unhandled_input(event: InputEvent) -> void:
 						modify("back")
 					else:
 						modify("play")
-		elif phase in ["victory", "defeat"]:
-			if event.keycode == KEY_ESCAPE:
-				settings_open = true
 	if phase == "intermission" and is_instance_valid(panel_node):
 		if event is InputEventMouseMotion:
 			panel_node.update_drag(get_global_mouse_position())
@@ -2273,7 +2318,11 @@ func _physics_process(dt: float) -> void:
 	wave_timer += dt
 	invuln = maxf(0.0, invuln - dt)
 	dash_cd = maxf(0.0, dash_cd - dt)
+	skill_ready_flash = maxf(0.0, skill_ready_flash - dt)
+	var prev_skill_cd: float = skill_cd
 	skill_cd = maxf(0.0, skill_cd - dt)
+	if prev_skill_cd > 0.0 and skill_cd <= 0.0:
+		_notify_skill_ready()
 	overdrive_t = maxf(0.0, overdrive_t - dt)
 	if combo_timer > 0.0:
 		combo_timer = maxf(0.0, combo_timer - dt)
@@ -2553,6 +2602,7 @@ func fire() -> void:
 	cooldown = float(plan.interval) / maxf(0.5, fire_rate_bonus * zone_mult)
 	shot_clock = 0.0
 	var cur_f := active_field()
+	var shots_before: int = shots.size()
 	for ray in plan.rays:
 		var origin: Vector2 = pilot + aim * 24.0 + aim.orthogonal() * ray.y
 		var direction := aim.rotated(ray.x)
@@ -2569,6 +2619,8 @@ func fire() -> void:
 					launch(muzzle, v * plan.speed, spec, damage)
 		elif cur_f.has_point(origin):
 			launch(origin, direction * plan.speed, plan, damage)
+	if phase == "intermission" and return_to_tutorial and shots.size() > shots_before:
+		tutorial_test_fired = true
 	play_sfx("shoot_heavy" if board.model == 0 else "shoot", rng.randf_range(0.95, 1.08), 45)
 
 func stop_beam() -> void:
@@ -2618,6 +2670,8 @@ func sustain_beam(dt: float) -> void:
 			positions.append(e.p)
 			health.append(e.hp)
 	beam.trace(plan, pilot, aim, beam_time, positions, health, active_field(), false, used, obstacles, mirrors, prop_count)
+	if phase == "intermission" and return_to_tutorial and used > 0.0 and not beam.paths.is_empty():
+		tutorial_test_fired = true
 	play_sfx("laser_tick", lerpf(0.85, 1.25, beam_ratio), 125)
 	if not beam.fused_events.is_empty() and not beam_fused_logged:
 		beam_fused_logged = true
@@ -2910,7 +2964,10 @@ func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false) 
 		play_sfx("blast", 0.92, 60)
 	else:
 		dash_cd = 0.0
+		var prev_skill_cd: float = skill_cd
 		skill_cd = maxf(0.0, skill_cd - skill_cooldown_max() * 0.60)
+		if phase == "combat" and prev_skill_cd > 0.0 and skill_cd <= 0.0:
+			_notify_skill_ready()
 		player_hp = minf(player_max_hp, player_hp + 14.0)
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": pp, "life": 0.32, "max_life": 0.32, "radius": 88.0, "color": Display.CYAN})
@@ -3076,14 +3133,23 @@ func maybe_drop(e: Dictionary) -> void:
 			cp = Circuit.FLIGHT_PARTS
 		var fp_c: String = cp[rng.randi() % cp.size()]
 		pickups.append({"p": e.p + Vector2(16, 0), "life": 0.35, "type": "part", "kind": fp_c, "label": fp_c, "color": Display.GOLD})
+		wave_part_drops += 1
 		return
 	var is_elite := String(e.get("elite", "")) != ""
-	if not is_elite and rng.randf() > float(diff_data.drop_chance):
+	var chance: float = 0.45 if is_elite else float(diff_data.drop_chance)
+	if rng.randf() > chance:
 		return
 	var roll := rng.randf()
-	if roll < 0.18:
+	if roll < 0.24:
 		pickups.append({"p": e.p, "life": 0.35, "type": "heal", "label": "修复 +18", "color": Display.MINT})
-	elif roll < 0.38:
+		return
+	# 指挥官必掉且计入本波配额，普通与精英的超额模块改发金币。
+	if wave_part_drops >= 2:
+		var amount: int = rng.randi_range(4, 7)
+		pickups.append({"p": e.p, "life": 0.35, "type": "coin", "amount": amount, "label": "+%dG" % amount, "color": Display.GOLD})
+		return
+	wave_part_drops += 1
+	if roll < 0.46:
 		var gpool := []
 		for p in Circuit.GUN_PARTS:
 			if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < Circuit.module_collect_cap(p):
@@ -3949,26 +4015,54 @@ func draw_combat_hud() -> void:
 	Display.pill(self, Rect2(920, 12, 140, 32), Color("0E1824"), Color(diff_data.color, 0.45))
 	label(Vector2(920, 33), diff_data.name, 12, diff_data.color, 140)
 	label(Vector2(1070, 33), "I属性 · E技 · R换 · Esc", 12, Display.DIM)
-	# 左下角专属主动技冷却/就绪卡片
+	# 左下角专属主动技充能仪表盘（矢量技能徽章 + 环形充能圈 + 粗能量读条 + 满能脉冲提示）
 	if phase == "combat":
-		var sk_r := Rect2(36, FIELD.end.y - 44, 214, 34)
+		var sk_r := Rect2(36, FIELD.end.y - 62, 256, 52)
 		var sk_ready := skill_cd <= 0.01
 		var sk_active := overdrive_t > 0.0 or not pylons.is_empty()
-		var sk_col: Color = Display.GOLD if sk_active else (char_data.accent if sk_ready else Display.DIM)
-		Display.rounded_box(self, sk_r, Color("0A1420", 0.90), Color(sk_col, 0.78 if (sk_ready or sk_active) else 0.35), 8, 1.3, sk_ready or sk_active)
+		var ready_pulse := 0.5 + 0.5 * sin(elapsed * 7.5)
+		var flash_boost: float = clampf(skill_ready_flash / 1.8, 0.0, 1.0)
+		var sk_col: Color = Display.GOLD if sk_active else (char_data.accent.lerp(Display.GOLD, 0.35 * ready_pulse + 0.45 * flash_boost) if sk_ready else Color("58748D"))
+		if sk_ready or sk_active or flash_boost > 0.01:
+			Display.rounded_box(self, sk_r.grow(3.0 + flash_boost * 4.0), Color(sk_col, 0.08 + 0.08 * ready_pulse + 0.16 * flash_boost), Color(sk_col, 0.45 + 0.35 * flash_boost), 11, 1.6)
+		Display.rounded_box(self, sk_r, Color("0A1524", 0.94), Color(sk_col, 0.92 if (sk_ready or sk_active) else 0.42), 9, 1.8 if (sk_ready or sk_active) else 1.1, sk_ready or sk_active)
 		var sk_prog := 1.0 if sk_ready else clampf(1.0 - skill_cd / skill_cooldown_max(), 0.0, 1.0)
-		var sk_bar := Rect2(sk_r.position.x + 10, sk_r.end.y - 6, sk_r.size.x - 20, 3)
-		draw_rect(sk_bar, Display.GRID)
-		draw_rect(Rect2(sk_bar.position, Vector2(sk_bar.size.x * sk_prog, sk_bar.size.y)), sk_col)
-		var st_str := "激活中" if sk_active else ("就绪 ✓" if sk_ready else "%.1fs" % skill_cd)
-		label(Vector2(sk_r.position.x + 10, sk_r.position.y + 21), "[E] %s" % String(char_data.get("skill_name", "主动技")), 12, Display.TEXT)
-		label(Vector2(sk_r.end.x - 66, sk_r.position.y + 21), st_str, 12, sk_col, 58)
+		# 左侧圆形技能矢量徽章 + 360° 充能环
+		var med_c := Vector2(sk_r.position.x + 27.0, sk_r.position.y + 26.0)
+		draw_circle(med_c, 19.0, Color("0E1E2E"))
+		draw_arc(med_c, 18.5, 0.0, TAU, 24, Display.GRID, 2.4, true)
+		draw_arc(med_c, 18.5, -PI * 0.5, -PI * 0.5 + TAU * sk_prog, 28, sk_col, 2.8 if sk_ready else 2.4, true)
+		if sk_ready or sk_active:
+			draw_circle(med_c, 15.0, Color(sk_col, 0.14 + 0.12 * ready_pulse))
+		Display.skill_icon(self, String(char_data.get("id", "vanguard")), med_c, 10.5, sk_col if (sk_ready or sk_active) else Color(char_data.accent, 0.55), elapsed)
+		# 右侧标题 + 满能状态胶囊 + 8px 分段充能读条
+		var kcap := Rect2(sk_r.position.x + 54.0, sk_r.position.y + 8.0, 24.0, 18.0)
+		Display.rounded_box(self, kcap, Color(sk_col, 0.28 if sk_ready else 0.12), sk_col, 4, 1.1)
+		label(Vector2(kcap.position.x, kcap.position.y + 13.0), "E", 11, Display.TEXT if sk_ready else Display.DIM, kcap.size.x)
+		label(Vector2(sk_r.position.x + 84.0, sk_r.position.y + 22.0), String(char_data.get("skill_name", "主动技")), 13, Display.TEXT)
+		var st_pill := Rect2(sk_r.end.x - 72.0, sk_r.position.y + 7.0, 62.0, 19.0)
+		var st_str := "⚡ 激活中" if sk_active else ("⚡ 就绪!" if sk_ready else "%.1fs" % skill_cd)
+		Display.pill(self, st_pill, Color(sk_col, 0.28 if (sk_ready or sk_active) else 0.10), Color(sk_col, 0.85 if (sk_ready or sk_active) else 0.45))
+		label(Vector2(st_pill.position.x, st_pill.position.y + 14.0), st_str, 10, Display.TEXT if (sk_ready or sk_active) else Display.DIM, st_pill.size.x)
+		var sk_bar := Rect2(sk_r.position.x + 54.0, sk_r.end.y - 17.0, sk_r.size.x - 64.0, 9.0)
+		Display.rounded_box(self, sk_bar, Color("0F1D2B"), Color(Display.GRID, 0.9), 4, 1.0)
+		var fill_w := (sk_bar.size.x - 2.0) * sk_prog
+		if fill_w > 1.0:
+			Display.rounded_box(self, Rect2(sk_bar.position + Vector2(1.0, 1.0), Vector2(fill_w, sk_bar.size.y - 2.0)), sk_col, Color.TRANSPARENT, 3, 0.0)
+			if sk_ready:
+				var sweep_x := sk_bar.position.x + fposmod(elapsed * 145.0, sk_bar.size.x - 18.0)
+				draw_rect(Rect2(sweep_x, sk_bar.position.y + 1.0, 16.0, sk_bar.size.y - 2.0), Color(1.0, 1.0, 1.0, 0.38))
+			else:
+				draw_rect(Rect2(sk_bar.position.x + fill_w - 1.0, sk_bar.position.y + 1.0, 2.5, sk_bar.size.y - 2.0), Color(1.0, 1.0, 1.0, 0.85))
+		for seg in range(1, 4):
+			var sx := sk_bar.position.x + sk_bar.size.x * (float(seg) / 4.0)
+			draw_line(Vector2(sx, sk_bar.position.y + 1.0), Vector2(sx, sk_bar.end.y - 1.0), Color("07101A", 0.55), 1.2)
 		# 单次紫晶芯片实战激活指示牌（紧邻主动技右侧）
 		var su_nm := armed_single_use_name()
 		if su_nm != "":
-			var su_r := Rect2(260, FIELD.end.y - 44, 246, 34)
+			var su_r := Rect2(302, FIELD.end.y - 52, 248, 42)
 			Display.rounded_box(self, su_r, Color("201032", 0.92), Color("D47BFF", 0.88), 8, 1.4, true)
-			label(Vector2(su_r.position.x + 10, su_r.position.y + 22), "💎 %s · 单次过载（战后熔毁）" % su_nm, 11, Color("E5B3FF"))
+			label(Vector2(su_r.position.x + 12, su_r.position.y + 26), "💎 %s · 单次过载（战后熔毁）" % su_nm, 11, Color("E5B3FF"))
 		# 右上角连破计数脉冲条（≥2 连破出现，≥4 连破激活 +12% 射速/蓄能飙升）
 		if combo_count >= 2 and combo_timer > 0.0:
 			var cb_r := Rect2(FIELD.end.x - 196, FIELD.position.y + 12, 182, 40)
@@ -4382,6 +4476,118 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 	Display.rounded_box(c, cb, accent if chov else Color(accent, 0.16), accent, 8, 1.4)
 	c.draw_string(font, Vector2(cb.position.x, cb.position.y + 26), "关闭面板  (I / Esc)", HORIZONTAL_ALIGNMENT_CENTER, cb.size.x, 14, Display.BASE if chov else accent)
 
+func _draw_cutout_scrim(c: CanvasItem, hole: Rect2, col: Color) -> void:
+	var x0 := clampf(hole.position.x, 0.0, 1280.0)
+	var y0 := clampf(hole.position.y, 0.0, 720.0)
+	var x1 := clampf(hole.end.x, 0.0, 1280.0)
+	var y1 := clampf(hole.end.y, 0.0, 720.0)
+	if y0 > 0.0:
+		c.draw_rect(Rect2(0.0, 0.0, 1280.0, y0), col)
+	if y1 < 720.0:
+		c.draw_rect(Rect2(0.0, y1, 1280.0, 720.0 - y1), col)
+	if x0 > 0.0 and y1 > y0:
+		c.draw_rect(Rect2(0.0, y0, x0, y1 - y0), col)
+	if x1 < 1280.0 and y1 > y0:
+		c.draw_rect(Rect2(x1, y0, 1280.0 - x1, y1 - y0), col)
+
+func _draw_spot_arrow(c: CanvasItem, from_p: Vector2, to_p: Vector2, col: Color) -> void:
+	var dir := from_p.direction_to(to_p)
+	var bob := sin(elapsed * 7.0) * 5.0
+	var tip := to_p - dir * (6.0 - bob)
+	var start := from_p
+	c.draw_dashed_line(start, tip - dir * 10.0, Color(col, 0.88), 2.6, 8.0)
+	var side := dir.orthogonal()
+	c.draw_colored_polygon(PackedVector2Array([
+		tip, tip - dir * 13.0 + side * 7.5, tip - dir * 13.0 - side * 7.5
+	]), col)
+
+# 首次改装全局方案 + 局部高亮聚光引导（仅新手引导关首次改装触发，不阻挡鼠标点击）
+func draw_tutorial_spotlight(c: CanvasItem) -> void:
+	var step: int = tutorial_spotlight_step()
+	if step <= 0 or not is_instance_valid(panel_node):
+		return
+	var scrim := Color("030710", 0.68)
+	var pulse := 0.5 + 0.5 * sin(elapsed * 6.5)
+
+	# 1. 局部镂空暗幕 + 目标高亮框
+	if step == 1 or step == 2:
+		var part_name := "分裂" if step == 1 else "索敌"
+		var shelf_idx: int = Circuit.FLIGHT_PARTS.find(part_name)
+		var chip_r: Rect2 = panel_node.shelf(shelf_idx).grow(5.0)
+		var slot_idx := 2 if step == 1 else 3
+		var slot_r: Rect2 = panel_node.cell_box(slot_idx).grow(5.0)
+		# 压暗左栏 + 右栏上下无关区域，保持右侧弹道电路板与货架清晰聚焦
+		c.draw_rect(Rect2(0.0, 56.0, 808.0, 664.0), scrim)
+		c.draw_rect(Rect2(808.0, 0.0, 472.0, 56.0), Color("030710", 0.55))
+		c.draw_rect(Rect2(808.0, 474.0, 472.0, 246.0), Color("030710", 0.58))
+		# 局部金光聚光框：待装芯片 + 目标电路槽
+		Display.rounded_box(c, chip_r.grow(3.0 * pulse), Color(Display.GOLD, 0.08 + 0.08 * pulse), Display.GOLD, 9, 2.4)
+		Display.brackets(c, chip_r.grow(4.0), Display.GOLD, 9.0, 2.4)
+		Display.rounded_box(c, slot_r, Color(Display.CYAN, 0.06 + 0.06 * pulse), Color(Display.CYAN, 0.90), 8, 2.0)
+		Display.brackets(c, slot_r.grow(3.0), Display.CYAN, 8.0, 2.0)
+		# 从货架芯片指向目标槽位的引导流光箭头
+		_draw_spot_arrow(c, Vector2(chip_r.get_center().x, chip_r.position.y - 2.0), Vector2(slot_r.get_center().x, slot_r.end.y + 4.0), Display.GOLD)
+		var tag_r := Rect2(slot_r.get_center().x - 42.0, slot_r.position.y - 22.0, 84.0, 18.0)
+		Display.pill(c, tag_r, Color("071D2B", 0.96), Display.CYAN)
+		c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 13.0), "自动接入第%d格" % slot_idx, HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 10, Display.CYAN)
+		# 左侧大卡片：清晰阐明本步作用（整体方案 + 为什么这样装）
+		var callout := Rect2(86.0, 196.0, 624.0, 174.0)
+		Display.rounded_box(c, callout, Color("0A1624", 0.96), Display.GOLD, 12, 2.0, true)
+		Display.brackets(c, callout, Display.GOLD, 12.0, 2.2)
+		var ic_box := Rect2(callout.position.x + 22.0, callout.position.y + 24.0, 58.0, 58.0)
+		Display.rounded_box(c, ic_box, Color("132234"), Display.GOLD, 10, 1.5, true)
+		Display.module_icon(c, part_name, ic_box.get_center(), 18.0, Display.GOLD)
+		var title_s := "步骤 1 / 4  ·  装入核心芯片「分裂」" if step == 1 else "步骤 2 / 4  ·  装入「索敌」激发回路共振！"
+		var body1 := "点击右侧高亮闪烁的「分裂」（或鼠标拖入第 2 格）——" if step == 1 else "继续点击右侧高亮的「索敌」（或拖入第 3 格）——"
+		var body2 := "子弹飞行后会一分为三，立刻体验「给子弹写程序」的核心乐趣！" if step == 1 else "与「分裂」串联自动激活【✦聚焦裂变】，3 枚分裂弹全自动追踪敌机！"
+		c.draw_string(font, Vector2(callout.position.x + 96.0, callout.position.y + 46.0), title_s, HORIZONTAL_ALIGNMENT_LEFT, 504.0, 19, Display.GOLD)
+		c.draw_string(font, Vector2(callout.position.x + 96.0, callout.position.y + 74.0), body1, HORIZONTAL_ALIGNMENT_LEFT, 504.0, 13, Display.TEXT)
+		c.draw_string(font, Vector2(callout.position.x + 24.0, callout.position.y + 114.0), body2, HORIZONTAL_ALIGNMENT_LEFT, 576.0, 13, Display.CYAN)
+		c.draw_string(font, Vector2(callout.position.x + 24.0, callout.position.y + 148.0), "💡 提示：引导关只保留 3 枚精简核心芯片，正式战役可逐步收集全 24 枚模块自由构筑。", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 12, Display.DIM)
+		_draw_spot_arrow(c, Vector2(callout.end.x + 8.0, callout.get_center().y + 56.0), Vector2(chip_r.position.x - 8.0, chip_r.get_center().y), Display.GOLD)
+	elif step == 3:
+		var bay_hole := TEST_BAY.grow(5.0)
+		_draw_cutout_scrim(c, bay_hole, scrim)
+		Display.rounded_box(c, bay_hole.grow(2.5 * pulse), Color.TRANSPARENT, Display.CYAN, 12, 2.4)
+		Display.brackets(c, bay_hole.grow(5.0), Display.GOLD, 14.0, 2.4)
+		var callout3 := Rect2(86.0, 366.0, 624.0, 130.0)
+		Display.rounded_box(c, callout3, Color("0A1726", 0.96), Display.CYAN, 12, 1.8, true)
+		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 38.0), "步骤 3 / 4  ·  ✦【聚焦裂变】共振已激活！快试试手感！", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 18, Display.CYAN)
+		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 70.0), "把鼠标移进上方高亮的「即时试射调试舱」，按住鼠标左键开火——", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 13, Display.TEXT)
+		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 98.0), "亲眼看看原本的直线子弹，如何先加速、再一分为三并自动拐弯锁定标靶！", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 13, Display.GOLD)
+		_draw_spot_arrow(c, Vector2(callout3.get_center().x, callout3.position.y - 6.0), Vector2(TEST_BAY.get_center().x, TEST_BAY.end.y - 24.0), Display.CYAN)
+	else:
+		var nb_hole := next_wave_button().grow(7.0)
+		_draw_cutout_scrim(c, nb_hole, scrim)
+		Display.rounded_box(c, nb_hole.grow(3.0 * pulse), Color(Display.MINT, 0.08 + 0.08 * pulse), Display.MINT, 12, 2.6)
+		Display.brackets(c, nb_hole.grow(5.0), Display.GOLD, 12.0, 2.4)
+		var callout4 := Rect2(142.0, 444.0, 524.0, 118.0)
+		Display.rounded_box(c, callout4, Color("0A1B24", 0.96), Display.MINT, 12, 1.8, true)
+		c.draw_string(font, Vector2(callout4.position.x + 22.0, callout4.position.y + 38.0), "步骤 4 / 4  ·  ★ 改装大成功！准备实战清场", HORIZONTAL_ALIGNMENT_LEFT, 480.0, 18, Display.MINT)
+		c.draw_string(font, Vector2(callout4.position.x + 22.0, callout4.position.y + 70.0), "点击下方高亮绿色按钮（或按 Esc）立刻返回引导战区，", HORIZONTAL_ALIGNMENT_LEFT, 480.0, 13, Display.TEXT)
+		c.draw_string(font, Vector2(callout4.position.x + 22.0, callout4.position.y + 96.0), "用刚编好程序的「分裂+索敌」一枪引爆金色晶簇完成毕业！", HORIZONTAL_ALIGNMENT_LEFT, 480.0, 13, Display.GOLD)
+		_draw_spot_arrow(c, Vector2(callout4.get_center().x, callout4.end.y + 4.0), Vector2(nb_hole.get_center().x, nb_hole.position.y - 6.0), Display.MINT)
+
+	# 2. 顶部全局 4 步路线图胶囊（100% 不透明底色，彻底杜绝下层文字透底）
+	var plan_bar := Rect2(44.0, 10.0, 732.0, 42.0)
+	Display.rounded_box(c, plan_bar, Color("08121E", 1.0), Color(Display.GOLD, 0.86), 10, 1.6, true)
+	c.draw_string(font, Vector2(plan_bar.position.x + 14.0, plan_bar.position.y + 26.0), "🎓 首次改装路线：", HORIZONTAL_ALIGNMENT_LEFT, 130.0, 13, Display.GOLD)
+	var step_names := ["① 装「分裂」", "② 装「索敌」", "③ 左上试射", "④ 返回清场"]
+	var sx := plan_bar.position.x + 136.0
+	for si in 4:
+		var snum := si + 1
+		var done := step > snum
+		var active := step == snum
+		var scol := Display.MINT if done else (Display.GOLD if active else Display.DIM)
+		var sw := 130.0
+		var sr := Rect2(sx, plan_bar.position.y + 8.0, sw, 26.0)
+		Display.pill(c, sr, Color(scol, 0.24 if active else (0.14 if done else 0.05)), Color(scol, 0.90 if (active or done) else 0.35))
+		var slbl: String = ("✓ " if done else "") + step_names[si]
+		c.draw_string(font, Vector2(sr.position.x, sr.position.y + 18.0), slbl, HORIZONTAL_ALIGNMENT_CENTER, sw, 11, scol)
+		sx += sw + 14.0
+		if si < 3:
+			c.draw_string(font, Vector2(sx - 12.0, plan_bar.position.y + 26.0), "→", HORIZONTAL_ALIGNMENT_LEFT, 14.0, 12, Display.DIM)
+
 func draw_settings_overlay(c: CanvasItem) -> void:
 	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.80))
 	var card := Rect2(416, 102, 448, 514)
@@ -4399,7 +4605,7 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		["沙盒性能遥测 (F3)： " + ("开启" if show_telemetry else "关闭"), Display.CYAN, false],
 		["程序化音效：" + ("静音" if Sfx.muted else "开"), Display.MINT, false],
 		["总震屏顿帧：" + ("开" if shake_enabled else "关"), Display.BLUE, false],
-		["新手引导： " + ("开启（重置提示）" if guide_enabled else "已关闭"), Display.BLUE, false],
+		["局内操作提示条： " + ("开启（可选）" if guide_enabled else "已关闭（仅新手关引导）"), Display.BLUE, false],
 		["重新开始本局", Display.GOLD, false],
 		["角色与难度", Display.DIM, false],
 		["返回主标题界面", Display.RED, false]
@@ -4703,11 +4909,29 @@ func _draw() -> void:
 	draw_arc(cpos_d, CORE_HIT_RADIUS * core_pulse, 0.0, TAU, 18, Color("7AFBFF"), 1.9, true)
 	var cdia := PackedVector2Array([cpos_d + Vector2(0, -4.8), cpos_d + Vector2(4.8, 0), cpos_d + Vector2(0, 4.8), cpos_d + Vector2(-4.8, 0)])
 	draw_colored_polygon(cdia, Color.WHITE)
-	if dash_cd > 0.0:
-		var prog := 1.0 - clampf(dash_cd / dash_cooldown_max(), 0.0, 1.0)
-		var bar_r := Rect2(pilot.x - 18.0, pilot.y + 30.0, 36.0, 3.5)
-		draw_rect(bar_r, Color("0A141E", 0.85))
-		draw_rect(Rect2(bar_r.position, Vector2(bar_r.size.x * prog, bar_r.size.y)), Display.CYAN)
+	# 角色脚底双状态读条（上：青色相位冲刺条；下：高可见专属技能读条 + 满能脉冲与 [E] 提示）
+	var dash_prog := 1.0 - clampf(dash_cd / dash_cooldown_max(), 0.0, 1.0)
+	var dbar := Rect2(pilot.x - 20.0, pilot.y + 28.0, 40.0, 3.2)
+	draw_rect(dbar, Color("071019", 0.85))
+	draw_rect(Rect2(dbar.position, Vector2(dbar.size.x * dash_prog, dbar.size.y)), Display.CYAN if dash_cd > 0.0 else Color(Display.CYAN, 0.55))
+	var sk_prog_p := 1.0 if skill_cd <= 0.01 else clampf(1.0 - skill_cd / skill_cooldown_max(), 0.0, 1.0)
+	var sk_full_p := skill_cd <= 0.01
+	var sk_act_p := overdrive_t > 0.0 or not pylons.is_empty()
+	var sk_pulse_p := 0.5 + 0.5 * sin(elapsed * 8.0)
+	var sk_bar_col: Color = Display.GOLD if sk_act_p else (char_data.accent.lerp(Display.GOLD, 0.45 * sk_pulse_p) if sk_full_p else Color(char_data.accent, 0.82))
+	var sbar := Rect2(pilot.x - 20.0, pilot.y + 33.5, 40.0, 4.8)
+	draw_rect(sbar.grow(1.0), Color("050C14", 0.90))
+	draw_rect(sbar, Color("132030"))
+	draw_rect(Rect2(sbar.position, Vector2(sbar.size.x * sk_prog_p, sbar.size.y)), sk_bar_col)
+	if sk_full_p or sk_act_p:
+		draw_rect(sbar.grow(0.8), Color(sk_bar_col, 0.75 + 0.25 * sk_pulse_p), false, 1.1)
+		var pip_r := Rect2(sbar.end.x + 4.0, sbar.position.y - 5.5, 22.0, 14.0)
+		Display.pill(self, pip_r, Color("0A1826", 0.94), sk_bar_col)
+		label(Vector2(pip_r.position.x, pip_r.position.y + 10.5), "⚡E", 9, sk_bar_col, pip_r.size.x)
+	if skill_ready_flash > 0.0:
+		var rf_s := clampf(skill_ready_flash / 1.8, 0.0, 1.0)
+		draw_arc(pilot, 30.0 + (1.0 - rf_s) * 26.0, 0.0, TAU, 28, Color(Display.GOLD, rf_s * 0.92), 2.4, true)
+		draw_arc(pilot, 24.0 + (1.0 - rf_s) * 14.0, 0.0, TAU, 24, Color(char_data.accent, rf_s * 0.85), 1.8, true)
 	draw_set_transform(Vector2.ZERO)
 	var mouse := get_global_mouse_position()
 	if phase == "combat" and not settings_open and FIELD.has_point(mouse):
