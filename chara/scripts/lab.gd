@@ -700,9 +700,8 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"star":spec.get("star",false),"orbit":spec.get("orbit",{}),"shard":spec.get("shard",false),
 		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"armed":spec.get("armed",false),"blast":spec.get("blast",0),"seek":sk_lv,
 		"life":spec.get("life",Circuit.LIFETIME),"remaining":spec.get("distance",Circuit.SPEED*Circuit.LIFETIME),
+		"homing_active": false, "homing_target_pos": Vector2.ZERO, "homing_strength": 0.0,
 		"trail":[],"effect":0.0,"pierce":spec.get("pierce",0),"seen":[],"tracking":sk_lv >= 2,"split_depth":0}
-	if sk_lv >= 1:
-		retarget(shot_d)
 	shots.append(shot_d)
 
 func split_shot(b: Dictionary, angles: Array=[0.0,-0.25,0.25]) -> void:
@@ -736,6 +735,8 @@ func process_chip(b: Dictionary) -> void:
 	b.index += 1
 	b.delay += Circuit.INTERVAL
 	b.effect = 0.16
+	if chip is Dictionary and chip.op == "seek":
+		chip = "索敌Ⅱ"
 	if chip is Dictionary:
 		match chip.op:
 			"turn": b.v = b.v.rotated(deg_to_rad(chip.degrees))
@@ -754,43 +755,47 @@ func process_chip(b: Dictionary) -> void:
 			b.damage *= (7.0 if chip=="分裂Ⅱ" else 6.0)/15.0
 			split_shot(b)
 		"索敌", "索敌Ⅱ":
-			if chip=="索敌Ⅱ":
+			b.seek = maxi(int(b.get("seek", 0)), 2 if chip == "索敌Ⅱ" else 1)
+			if chip == "索敌Ⅱ":
 				b.tracking = true
-			retarget(b)
+			steer_toward_target(b, 0.06)
 		"偏折":
-			# 索敌逻辑优先级高于偏折：开启索敌且存在有效目标时不被偏折打偏
-			if (int(b.get("seek", 0)) > 0 or b.tracking) and has_homing_target(b):
-				retarget(b)
+			if Circuit.shot_seek_level(b) > 0 and has_live_homing_target(b):
+				steer_toward_target(b, 0.06)
 			else:
 				b.v = b.v.rotated(deg_to_rad(20))
 
-func _homing_dir(b: Dictionary) -> Vector2:
-	var best := INF
-	var heading := Vector2.ZERO
+func _homing_target(b: Dictionary, max_range: float) -> Dictionary:
+	var origin: Vector2 = b.p
+	var limit_sq: float = max_range * max_range
+	var best_idx: int = -1
+	var best_sq: float = INF
 	for j in targets.size():
-		if hp[j]<=0 or j in b.seen:
+		if hp[j] <= 0 or j in b.seen:
 			continue
-		var dist: float = b.p.distance_squared_to(targets[j])
-		if dist<best and dist>0.01:
-			best = dist
-			heading = b.p.direction_to(targets[j])
-	return heading
+		var dist_sq: float = origin.distance_squared_to(targets[j])
+		if dist_sq <= limit_sq and dist_sq < best_sq:
+			best_idx = j
+			best_sq = dist_sq
+	if best_idx < 0:
+		return Circuit.NO_HOMING_TARGET
+	return Circuit.homing_hit(origin, targets[best_idx])
 
-func has_homing_target(b: Dictionary) -> bool:
-	return not _homing_dir(b).is_zero_approx()
+func has_live_homing_target(b: Dictionary) -> bool:
+	# 偏折只看场上有无可锁目标，感知圈仅约束实际转向。
+	return _homing_target(b, INF).found
 
 func retarget(b: Dictionary) -> void:
-	var heading := _homing_dir(b)
-	if not heading.is_zero_approx():
-		b.v = heading*b.v.length()
+	var hit: Dictionary = _homing_target(b, Circuit.seek_range(Circuit.shot_seek_level(b)))
+	if hit.found and not hit.dir.is_zero_approx():
+		b.v = hit.dir * b.v.length()
 
-func steer_toward_target(b: Dictionary, dt: float, turn_rate := 3.8) -> void:
-	var heading := _homing_dir(b)
-	if heading.is_zero_approx() or b.v.length_squared() < 0.01:
+func steer_toward_target(b: Dictionary, dt: float) -> void:
+	var sk_lv: int = Circuit.shot_seek_level(b)
+	if sk_lv <= 0:
 		return
-	var cur: Vector2 = Vector2(b.v).normalized()
-	var diff: float = cur.angle_to(heading)
-	b.v = cur.rotated(clampf(diff, -turn_rate * dt, turn_rate * dt)) * Vector2(b.v).length()
+	var hit: Dictionary = _homing_target(b, Circuit.seek_range(sk_lv))
+	Circuit.steer_shot(b, hit, sk_lv, dt)
 
 func apply_damage(j: int, damage: float) -> void:
 	if hp[j]<=0:
@@ -931,10 +936,7 @@ func advance_shots(dt: float) -> void:
 		if b.has("center"):
 			advance_orbit(i,b,dt)
 			continue
-		if b.tracking:
-			retarget(b)
-		elif int(b.get("seek", 0)) >= 1:
-			steer_toward_target(b, dt, 3.8)
+		steer_toward_target(b, dt)
 		var speed: float = b.v.length()
 		var step := minf(dt,minf(b.life,b.remaining/speed))
 		b.p += b.v * step
@@ -1064,6 +1066,8 @@ func _draw() -> void:
 	if fade_t > 0.0 and not fade_paths.is_empty():
 		Display.beam(self,fade_paths,[],fade_width,elapsed,Vector2.ZERO,1.0,fade_t/0.16)
 	Display.beam(self,beam.paths,beam.contacts,beam_width,beam_time,Vector2.ZERO,1.0,1.0,beam.reflections)
+	Display.beam_pulls(self,beam.pull_links,elapsed)
+	Display.homing_pulls(self,shots,FIELD,elapsed)
 	if beam_time > 0.0:
 		var emit_p: Vector2 = pilot + aim * 26.0
 		var er: float = lerpf(4.5, 11.5, beam_ratio)

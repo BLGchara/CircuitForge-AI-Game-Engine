@@ -121,6 +121,9 @@ const LIFETIME := 2.0
 const EXTEND := 0.5
 const HEAVY_PENALTY := 30.0
 const TOP_SPEED := 600.0
+const SEEK_RANGE_T1 := 220.0
+const SEEK_RANGE_T2 := 340.0
+const NO_HOMING_TARGET := {"found": false, "pos": Vector2.ZERO, "dist": INF, "dir": Vector2.ZERO}
 const CORE_NAMES := ["标准","增压","轻量"]
 const WATTS := [18,24,14]
 const GUN_NAMES := ["折线","星弧"]
@@ -168,7 +171,7 @@ const HELP := {
 	"重弹":"[T1] 伤害 +3（+20%），速度 ×0.8，额外扣 30 px 射程。",
 	"延时":"[T1] 出膛即生效。寿命 +0.5 秒，控距延后触发后续形变。",
 	"减速":"[T2] 速度 ×0.7。激光只缩短芯片之后的部分。",
-	"索敌":"[T2·属性] 常驻自动索敌（不占时序且逻辑优先级高于偏折），优先锁定场上道具与最近敌机，升级后全程紧追！",
+	"索敌":"[T2·属性] 近距牵引（Ⅰ220/Ⅱ340px），越近吸力越强，优先锁道具且压过偏折。",
 	"反弹":"[T2] 遇掩体或战场边缘弹射 1 次（Ⅱ级 2 次），每次弹射增伤 +15%！配红蓝融合激光反弹合成超强紫光再 +15%/级！",
 	"穿甲":"[T2] 额外穿透 +1 目标（Ⅱ级 +2），且无视 50% 护盾减伤！",
 	"爆炸":"[T3] 命中在 92 px 内溅射范围伤害，多枚/分裂叠炸极强。",
@@ -635,6 +638,39 @@ static func speed_after(speed: float, chip: Variant) -> float:
 		"减速": return maxf(80, speed*0.7)
 		"重弹": return maxf(80, speed*0.8)
 	return speed
+
+static func shot_seek_level(b: Dictionary) -> int:
+	var level: int = int(b.get("seek", 0))
+	return 2 if bool(b.get("tracking", false)) or level >= 2 else level
+
+static func seek_range(level: int) -> float:
+	return SEEK_RANGE_T2 if level >= 2 else SEEK_RANGE_T1
+
+static func seek_proximity(dist: float, max_range: float) -> float:
+	return clampf(1.0 - dist / maxf(1.0, max_range), 0.0, 1.0)
+
+static func homing_hit(origin: Vector2, pos: Vector2) -> Dictionary:
+	var delta: Vector2 = pos - origin
+	var dist: float = delta.length()
+	return {"found": true, "pos": pos, "dist": dist, "dir": delta / dist if dist > 0.0 else Vector2.ZERO}
+
+# 战役与靶场只负责选靶，弧线和牵引强度共用同一条曲线。
+static func steer_shot(b: Dictionary, hit: Dictionary, level: int, dt: float) -> void:
+	if not hit.found:
+		b["homing_active"] = false
+		b["homing_strength"] = 0.0
+		return
+	var prox: float = seek_proximity(float(hit.dist), seek_range(level))
+	b["homing_active"] = true
+	b["homing_target_pos"] = hit.pos
+	b["homing_strength"] = prox
+	if hit.dir.is_zero_approx():
+		return
+	var rate: float = (lerpf(6.0, 16.5, pow(prox, 1.25)) if level >= 2
+		else lerpf(3.2, 9.5, pow(prox, 1.35)))
+	var velocity: Vector2 = b.v
+	var diff: float = velocity.angle_to(hit.dir)
+	b.v = velocity.rotated(clampf(diff, -rate * dt, rate * dt))
 
 static func natural_range(steps: Array, life: float, speed:=SPEED) -> float:
 	var distance := 0.0

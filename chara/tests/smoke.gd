@@ -48,6 +48,7 @@ func run() -> void:
 	test_gun()
 	test_beam()
 	test_tracking()
+	test_v46_proximity_homing()
 	test_campaign()
 	test_v451_backup()
 	test_v451_weapon_switch()
@@ -358,7 +359,7 @@ func test_beam() -> void:
 	lab.modify("play")
 	lab.targets[0] = Vector2(430,285)
 	hold_beam(65)
-	check(int(lab.plan.seek)==2 and lab.plan.steps.is_empty() and lab.plan.timing[1]==0 and lab.hp[0]<75 and lab.beam.paths[-1].points.size()>5,"常驻属性索敌激光出膛即平滑扫射锁定目标")
+	check(int(lab.plan.seek)==2 and lab.plan.steps.is_empty() and lab.plan.timing[1]==0 and lab.hp[0]<75 and lab.beam.paths[-1].points.size()>5,"常驻属性索敌激光平滑扫射锁定圈内目标")
 	lab.targets[1] = Vector2(356,412)
 	var before_tip: Vector2 = lab.beam.paths[-1].points[-1]
 	hold_beam(1)
@@ -486,14 +487,200 @@ func test_tracking() -> void:
 	check(lab.plan.steps[1]=="加速Ⅱ" and lab.plan.reach==720 and lab.board.power()==12,"升级加速")
 	lab.shortcut("remove",panel.cell(2))
 	check(not lab.board.upgraded(false,2) and lab.board.power()==9,"拆卸退还额外功耗")
-	for active in [false,true]:
+	for level in [1, 2]:
 		lab.reset_lab()
-		var spec := {"steps":["索敌Ⅱ" if active else "索敌"]}
+		var spec: Dictionary = {"steps": ["索敌Ⅱ" if level == 2 else "索敌"]}
 		lab.launch(lab.pilot,Vector2.RIGHT*200,spec)
 		frames(12)
+		var b: Dictionary = lab.shots[0]
+		check(b.seek == level and b.tracking == (level == 2), "定时索敌生效后保留对应等级 %d" % level)
 		lab.targets[1] = Vector2(230,240)
 		frames(1)
-		check((lab.shots[0].v.y< -100)==active,"仅持续索敌切换目标")
+		check(b.homing_active and b.v.y < 0 and b.v.y > -55 and b.v.x > 0, "索敌 %d 级切靶首帧限速转向" % level)
+		frames(3)
+		check((b.v.y < -100) == (level == 2), "切靶四帧后Ⅱ级比Ⅰ级更快收口")
+		frames(45)
+		check(lab.hp[1] < 75, "定时索敌 %d 级持续牵引命中新靶" % level)
+
+func test_v46_proximity_homing() -> void:
+	check(Circuit.SEEK_RANGE_T1 == 220.0 and Circuit.SEEK_RANGE_T2 == 340.0, "Ⅰ / Ⅱ 级感知半径为 220 / 340px")
+	var dt: float = 1.0 / 60.0
+	var velocity: Vector2 = Vector2.RIGHT * 200.0
+	for level in [1, 2]:
+		fresh()
+		lab.board.clear_layer(false)
+		lab.board.equip(false, 1, "偏折")
+		lab.board.equip(false, 2, "索敌")
+		if level == 2:
+			lab.board.upgrade(false, 2)
+		lab.modify("play")
+		var muzzle: Vector2 = lab.pilot + Vector2.RIGHT * 26.0
+		lab.targets[0] = muzzle + Vector2.from_angle(-0.4) * 420.0
+		lab.hp = [75.0, 0.0, 0.0]
+		lab.fire()
+		var shot: Dictionary = lab.shots[0]
+		check(shot.seek == level and shot.v == velocity and not shot.homing_active and shot.homing_target_pos == Vector2.ZERO, "索敌 %d 级原向出膛" % level)
+		frames(16)
+		check(shot.index == 1 and shot.v == velocity and shot.p.y == muzzle.y and not shot.homing_active and shot.homing_strength == 0.0,
+			"420px 外靶尚未入圈，索敌 %d 级经过偏折仍直飞" % level)
+
+	# 斜距恰为 300px。以每帧推进前的弹心为准，逐帧核对入圈时刻。
+	fresh()
+	var target: Vector2 = lab.pilot + Vector2(240, -180)
+	lab.targets[0] = target
+	lab.launch(lab.pilot, velocity, {"seek": 1})
+	var b: Dictionary = lab.shots[0]
+	var straight: bool = true
+	for _i in 60:
+		if b.p.distance_to(target) <= 220.0:
+			break
+		frames(1)
+		straight = straight and not b.homing_active and b.v == velocity
+	var entry_dist: float = b.p.distance_to(target)
+	check(straight and entry_dist <= 220.0 and entry_dist > 216.0, "Ⅰ级实弹接近 300px 侧前方靶时保持直飞直到入圈")
+	frames(1)
+	check(b.homing_active and b.homing_target_pos == target and is_equal_approx(b.homing_strength, 1.0 - entry_dist / 220.0)
+		and b.v.y < 0.0 and b.v.y > -12.0, "入圈首帧轻微拉弧并写入目标与接近度")
+	frames(10)
+	check(b.v.y < -100.0 and is_equal_approx(b.v.length(), 200.0), "Ⅰ级持续拉弧且保持原速")
+	frames(65)
+	check(lab.hits == 1 and lab.hp[0] < 75 and lab.shots.is_empty(), "半路入圈的实弹弯折命中侧靶")
+
+	for level in [1, 2]:
+		var probe: Dictionary = {"p": lab.pilot, "v": velocity, "seen": [], "seek": level}
+		lab.targets[0] = probe.p + Vector2(224, -168)
+		lab.steer_toward_target(probe, dt)
+		check(probe.homing_active == (level == 2) and (probe.v.y < 0.0) == (level == 2), "280px 侧靶仅在Ⅱ级范围内，当前 %d 级" % level)
+		var radius: float = 340.0 if level == 2 else 220.0
+		probe.p = Vector2(200, 200)
+		lab.targets[0] = probe.p + Vector2.DOWN * radius
+		probe.v = velocity
+		lab.steer_toward_target(probe, dt)
+		var edge_rate: float = probe.v.angle() / dt
+		check(probe.homing_active and is_equal_approx(edge_rate, 6.0 if level == 2 else 3.2), "%d 级边界包含等号且角速度符合外缘值" % level)
+		lab.targets[0] = probe.p + Vector2.DOWN * (radius * 0.5)
+		probe.v = velocity
+		lab.steer_toward_target(probe, dt)
+		var mid_rate: float = probe.v.angle() / dt
+		var expected_rate: float = 10.41471 if level == 2 else 5.67144
+		check(mid_rate > edge_rate and absf(mid_rate - expected_rate) < 0.001 and is_equal_approx(probe.homing_strength, 0.5),
+			"%d 级半径减半后转向吸力按幂曲线增强" % level)
+		lab.targets[0] = probe.p + Vector2.RIGHT * (radius + 0.1)
+		var previous: Vector2 = probe.v
+		lab.steer_toward_target(probe, dt)
+		check(not probe.homing_active and probe.homing_strength == 0.0 and probe.v == previous, "%d 级离圈清空牵引并沿切线直飞" % level)
+
+	lab.targets[0] = lab.pilot + Vector2.LEFT * 100.0
+	lab.launch(lab.pilot, velocity, {"seek": 2})
+	var reverse: Dictionary = lab.shots[0]
+	check(reverse.v == velocity and not reverse.homing_active, "背后有近靶时Ⅱ级实弹也沿原方向出膛")
+	frames(1)
+	check(reverse.homing_active and reverse.v.x > 0 and absf(reverse.v.angle()) <= 16.5 * dt, "背后近靶首帧只能限速牵引，不能掉头")
+	lab.reset_lab()
+
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	root.add_child(arena)
+	arena.phase = "combat"
+	var pos: Vector2 = Vector2(500, 350)
+	arena.props = [{"id": -1, "hp": 10, "p": pos + Vector2.UP * 280.0}]
+	arena.enemies = [{"id": 1, "hp": 10, "p": pos + Vector2.DOWN * 90.0}]
+	arena.launch(pos, velocity, {"seek": 1, "steps": [{"op": "seek"}]})
+	var round_b: Dictionary = arena.shots[0]
+	arena.steer_toward_target(round_b, dt)
+	check(round_b.homing_target_pos == arena.enemies[0].p and round_b.v.y > 0, "圈外道具不能抢占圈内敌机")
+	arena.process_chip(round_b)
+	check(round_b.seek == 2 and round_b.tracking and round_b.homing_target_pos == arena.props[0].p and round_b.v.y < 0 and round_b.v.x > 0,
+		"试制 seek 立即升级Ⅱ级并限速拉向圈内优先道具")
+	round_b.seen.append(-1)
+	arena.enemies[0].hp = 0
+	arena.steer_toward_target(round_b, dt)
+	check(not round_b.homing_active and not arena.has_live_homing_target(round_b), "已穿透道具和阵亡敌机均不再参与锁定或阻止偏折")
+	arena.free()
+	test_v46_beam_pull()
+
+func test_v46_beam_pull() -> void:
+	var board: Circuit = Circuit.new(1, 1)
+	board.clear_layer(false)
+	board.equip(false, 1, "偏折")
+	board.equip(false, 2, "加速")
+	board.equip(false, 3, "索敌")
+	board.equip(true, 10, "高速")
+	var plan: Dictionary = board.compile_plan()
+	var beam: RefCounted = preload("res://scripts/beam.gd").new()
+	var area: Rect2 = Rect2(26, 66, 1228, 628)
+	var origin: Vector2 = Vector2(480, 360)
+	var behind: Vector2 = origin + Vector2.LEFT * 420.0
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [behind], [100.0], area, true)
+	var straight: bool = true
+	var previous: Vector2 = origin
+	for path in beam.paths:
+		for point in path.points:
+			straight = straight and point.y == origin.y and point.x >= previous.x
+			previous = point
+	check(plan.seek == 2 and straight and is_equal_approx(previous.x - origin.x, plan.reach) and beam.pull_links.is_empty(),
+		"星织激光背向远靶时全程直射，偏折不打偏且无牵引锚点")
+	var target: Vector2 = origin + Vector2(610, -220)
+	for _i in 12:
+		beam.trace(plan, origin, Vector2.RIGHT, 2.0, [behind, target], [100.0, 100.0], area, false, 1.0 / 60.0, [], [], 1)
+	check(beam.contacts.size() == 1 and beam.contacts[0].target == 1 and beam.pull_links.size() == 1,
+		"激光越过圈外优先道具，半路入圈弯折命中并记录唯一锚点")
+	if beam.pull_links.size() == 1:
+		var link: Dictionary = beam.pull_links[0]
+		var anchor: Vector2 = link.from
+		var dist: float = anchor.distance_to(target)
+		check(anchor.x > origin.x + 340.0 and anchor.y == origin.y and dist <= 340.0 and (anchor - Vector2.RIGHT * 14.0).distance_to(target) > 340.0,
+			"星织光头在首个进入 340px 的步进点开始牵引")
+		check(link.to == target and link.branch_id == 1 and link.tone == "" and is_equal_approx(link.strength, 1.0 - dist / 340.0),
+			"牵引锚点记录正确的终点、分支、色调与接近度")
+		var points: PackedVector2Array = beam.paths[-1].points
+		var idx: int = points.find(anchor)
+		check(idx > 0 and idx + 1 < points.size() and points[idx - 1].y == origin.y and points[idx + 1].y < origin.y,
+			"入圈前的直线段和入圈后的首段弯折在锚点衔接")
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [behind], [100.0], area)
+	check(beam.pull_links.is_empty(), "重新追迹后无残留牵引锚点")
+
+	# 定时节点后的 280px 侧靶只在Ⅱ级感知圈内。
+	plan.seek = 0
+	plan.stages = [{"length": 14.0, "chip": "索敌"}, {"length": 14.0, "chip": ""}]
+	var side: Vector2 = origin + Vector2(14, -280)
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [side], [100.0], area, true)
+	check(beam.pull_links.is_empty() and beam.paths[-1].points[-1].y == origin.y, "定时Ⅰ级激光不锁 280px 侧靶")
+	plan.stages[0].chip = "索敌Ⅱ"
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [side], [100.0], area, true)
+	check(beam.pull_links.size() == 1 and beam.paths[-1].points[-1].y < origin.y, "定时Ⅱ级激光在节点后立即牵引")
+	beam.reset()
+	check(beam.pull_links.is_empty(), "收束重置清除牵引锚点")
+
+	# 固定侧靶方向，取半径中点，直接从光路首段量取曲率（弧度 / px）。
+	plan.stages = [{"length": 14.0, "chip": ""}]
+	for level in [1, 2]:
+		plan.seek = level
+		var half_range: float = 170.0 if level == 2 else 110.0
+		var expected_curve: float = 0.094244 if level == 2 else 0.070670
+		beam.trace(plan, origin, Vector2.RIGHT, 2.0, [origin + Vector2.UP * half_range], [100.0], area, true)
+		var delta: Vector2 = beam.paths[0].points[1] - origin
+		check(absf(-delta.angle() / delta.length() - expected_curve) < 0.00001, "%d 级激光半径中点曲率符合幂曲线" % level)
+
+	# 首帧扫射角有限，背向的圈边目标在第一步后即脱离感知圈。
+	plan.seek = 2
+	plan.stages[0].length = 42.0
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [origin + Vector2(-330, -10)], [100.0], area)
+	var path_pts: PackedVector2Array = beam.paths[0].points
+	check(beam.pull_links.size() == 1 and int(beam.claimed_targets.get(0, -1)) == 0
+		and (path_pts[1] - origin).is_equal_approx(path_pts[3] - path_pts[2]), "光头离圈释放已有锁定和分靶占用，沿切线直射")
+
+	# 主束已锁定后分裂，中央束沿用原 ID，两个侧枝各自建立锚点。
+	plan.stages = [{"length": 28.0, "chip": "分裂"}, {"length": 100.0, "chip": ""}]
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [origin + Vector2(200, 20)], [100.0], area, true)
+	var ids: Array = []
+	for link in beam.pull_links:
+		ids.append(link.branch_id)
+	ids.sort()
+	check(ids == [1, 2, 3], "分裂后同一分支只留一个牵引锚点")
+	var cut: Vector2 = beam.raw_paths[0].points[1]
+	beam.truncate_branch(1, 0, 0, cut, beam.raw_paths[0].times[1])
+	check(beam.pull_links.is_empty(), "融合裁剪清除主束及被裁剪子分支的全部牵引锚点")
 
 func test_campaign() -> void:
 	var Roster = preload("res://scripts/roster.gd")
@@ -1230,7 +1417,10 @@ func test_campaign() -> void:
 	check(bool(dash_arena.shop_stock[1].sold), "点击商店底部浮窗「[F / 点击] 购买」按钮直接成交且不走火")
 	var test_b := {"p": Vector2(400, 300), "v": Vector2.RIGHT * 200.0, "seen": []}
 	dash_arena.retarget(test_b)
-	check(test_b.v.normalized().dot(Vector2(400, 300).direction_to(ShopRoomRef.DUMMY_POS)) > 0.99, "安全屋/黑市「索敌」弹道精准导向左上全息沙袋")
+	check(test_b.v == Vector2.RIGHT * 200.0, "默认Ⅰ级 retarget 不锁定 220px 外的全息沙袋")
+	test_b.p = ShopRoomRef.DUMMY_POS + Vector2(132, 176)
+	dash_arena.retarget(test_b)
+	check(test_b.v.normalized().dot(test_b.p.direction_to(ShopRoomRef.DUMMY_POS)) > 0.99, "安全屋/黑市在 220px 边界内精准导向全息沙袋")
 	for gp in Circuit.GUN_PARTS:
 		dash_arena.board.owned[gp] = 1
 	var full_stock: Array = ShopRoomRef.generate_stock(dash_arena.board, dash_arena.rng, 3, false)

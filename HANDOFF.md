@@ -21,12 +21,15 @@
 
 - **更新日期**：2026-12-26
 - **当前更新者**：Antigravity
-- **当前版本**：`v4.5.1`（Gemini 主代理 × GPT `gpt-6.3-astra/ultra` 子代理首轮协同闭环实战完成：GPT 只读巡检定位并修复 3 项高/中危 Bug——新人过引导后原档备份防覆盖保护、靶场切枪清撤销快照与跨枪防御校验、拖动期间切枪取消拖动并绑定 `board_ref`；新增 23 项专项回归断言，全量 696 项零失败；沉淀双模型分工文档 [MULTI_AGENT_WORKFLOW.md](MULTI_AGENT_WORKFLOW.md)）
+- **当前版本**：`v4.6`（Gemini × GPT 混合分工完成实弹与星织激光「近距感知牵引式索敌」：GPT 实现 `Ⅰ级 220px / Ⅱ级与激光 340px` 范围外直飞、半路入圈渐强弯折牵引核心物理与 43 项测试；Gemini 审核 diff 并亲手绘制磁力收口环、弯曲引力弧丝与激光入圈起弯菱点特效；全量 739 项回归零失败 + GPU 实拍验收通过）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
-- **第 32 波 · v4.5.1 双模型协同查修闭环（3 项高/中危 Bug 修复 + 分工文档）**：
+- **第 33 波 · v4.6 实弹与星织激光「近距感知牵引式索敌」（Gemini × GPT 混合分工）**：
+  - **GPT 核心物理与测试**（`circuit.gd` + `beam.gd` + `arena.gd` + `lab.gd` + `smoke.gd`）：新增 `SEEK_RANGE_T1 = 220px` / `SEEK_RANGE_T2 = 340px` 与渐强角速度/曲率曲线，范围外直飞杜绝出膛 180° 乱拐，入圈后越近吸力越强；保留圈内道具优先、索敌大于偏折、绕柱与穿透链锁，新增 `pull_links` / `homing_*` 视觉元数据及 43 项专项断言。
+  - **Gemini 审 diff + 审美特效 + 实机验收**（`instruments.gd` + `arena.gd` + `lab.gd` + `panel.gd`）：新增 `Display.homing_pulls()`（弹头磁力收口环 + 弯曲引力弧丝 + 去重捕获括弧）与 `Display.beam_pulls()`（激光半路入圈起弯菱点与柔光锁敌弧）；全量 5 套件 **`510 + 206 + 8 + 11 + 4 = 739`** 项 0 失败 + 2 张 GPU 实拍目视通过。
+- **第 32 波 · v4.5.1 双模型协同查修闭环（3 项高/中危 Bug 修复 + 分工文档）**（提交 `7f9c105`）：
   - **GPT 只读诊断 + 白名单编码修复**（`profile.gd` + `game.gd` + `lab.gd` + `arena.gd` + `panel.gd` + `smoke.gd`）：① 保护原档备份不被完成引导后的二次切新人覆盖，按钮存在备份时始终优先「↩ 恢复原档」；② `lab.switch_weapon()` 清空 `undo_snapshot` 且双端 `undo_last_build()` 校验 `model` 防跨枪篡改；③ 切枪立即 `cancel_drag()` 并在 `panel.gd` 绑定 `board_ref` 于 `has_pointer()` 统一拦截跨板拖放。
   - **Gemini 审 diff + 全量验收 + 协作文档**：逐行审完 6 文件 diff，全量 5 套件 **`467 + 206 + 8 + 11 + 4 = 696`** 项 0 失败，新建 [MULTI_AGENT_WORKFLOW.md](MULTI_AGENT_WORKFLOW.md) 清晰定义 Gemini（主代理/审美/QA）与 GPT（主力编码/排错）分工及本次实战全记录。
 - **第 31 波 · v4.5 电路板全场景鼠标直接拖放交互**（提交 `6b9a684`）：

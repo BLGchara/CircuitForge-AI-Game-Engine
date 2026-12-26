@@ -327,3 +327,97 @@ static func burn_zone(c: CanvasItem, center: Vector2, radius: float, life_ratio:
 	# 5) 中心炽烈星焰核心
 	c.draw_colored_polygon(Pattern.star_points(center, 8.0 * pulse, -t * 2.8), Color("FF7A2E", 0.85 * fade))
 	c.draw_circle(center, 3.4, Color("FFF8DF", 0.95 * fade))
+
+# 近距感知牵引视觉（实弹）：飞入敌人/道具感知圈时点亮青色磁力锁环与柔光引力弧丝，越近吸力越强！
+static func homing_pulls(c: CanvasItem, shots: Array, area: Rect2, t: float) -> void:
+	if shots.is_empty():
+		return
+	var Fusion = preload("res://scripts/fusion.gd")
+	var dense: bool = shots.size() > 36
+	var locked_targets: Array[Vector2] = []
+	var locked_strengths: Array[float] = []
+	var link_drawn := 0
+	for b in shots:
+		if b.get("burn_zone", false) or not bool(b.get("homing_active", false)):
+			continue
+		var bp: Vector2 = b.p
+		if not area.has_point(bp):
+			continue
+		var tp: Vector2 = b.get("homing_target_pos", Vector2.ZERO)
+		var strength: float = clampf(float(b.get("homing_strength", 0.0)), 0.0, 1.0)
+		var col: Color = Fusion.COLORS.get(String(b.get("tone", "")), CYAN)
+		# 弹头磁力感应收口环（越靠近目标半径越紧凑、越明亮）
+		var halo_r := lerpf(11.5, 7.5, strength)
+		var spin := t * (5.5 + strength * 4.5)
+		c.draw_arc(bp, halo_r, spin, spin + PI * 0.65, 10, Color(col, 0.34 + 0.42 * strength), 1.4, true)
+		c.draw_arc(bp, halo_r, spin + PI, spin + PI * 1.65, 10, Color(col, 0.34 + 0.42 * strength), 1.4, true)
+		if not dense and link_drawn < 12 and tp != Vector2.ZERO and bp.distance_squared_to(tp) > 196.0:
+			link_drawn += 1
+			# 细腻弯曲引力弧丝（顺着弹丸当前速度自然过渡到目标）
+			var vel: Vector2 = b.get("v", Vector2.RIGHT)
+			var mid: Vector2 = bp.lerp(tp, 0.48)
+			if vel.length_squared() > 1.0:
+				var ctrl_off: Vector2 = (vel.normalized() * bp.distance_to(tp) * 0.22)
+				mid = (bp + ctrl_off).lerp(tp, 0.46)
+			var arc_pts := PackedVector2Array()
+			for si in 6:
+				var u := float(si) / 5.0
+				var q := bp.lerp(mid, u).lerp(mid.lerp(tp, u), u)
+				arc_pts.append(q)
+			c.draw_polyline(arc_pts, Color(col, 0.14 + 0.24 * strength), 1.3, true)
+		if tp != Vector2.ZERO:
+			var merged := false
+			for ti in locked_targets.size():
+				if locked_targets[ti].distance_squared_to(tp) < 324.0:
+					locked_strengths[ti] = maxf(locked_strengths[ti], strength)
+					merged = true
+					break
+			if not merged and locked_targets.size() < 8:
+				locked_targets.append(tp)
+				locked_strengths.append(strength)
+	# 去重后的目标引力捕获光括弧（同一目标被多弹牵引只画 1 组清爽光弧）
+	for ti in locked_targets.size():
+		var tp_d: Vector2 = locked_targets[ti]
+		var st: float = locked_strengths[ti]
+		var r_lock := lerpf(28.0, 23.0, st)
+		var base_a := -t * 2.6 + float(ti) * 0.9
+		var a_col := Color(CYAN, 0.26 + 0.34 * st)
+		for k in 2:
+			c.draw_arc(tp_d, r_lock, base_a + k * PI, base_a + k * PI + 0.72, 12, a_col, 1.6, true)
+
+# 近距感知牵引视觉（星织激光）：在光束半路入圈起弯处点亮磁力入圈棱点与柔和引力连丝！
+static func beam_pulls(c: CanvasItem, pull_links: Array, t: float, offset := Vector2.ZERO, zoom := 1.0) -> void:
+	if pull_links.is_empty():
+		return
+	var Fusion = preload("res://scripts/fusion.gd")
+	var locked_tgts: Array[Vector2] = []
+	var drawn_n := mini(pull_links.size(), 8)
+	for i in drawn_n:
+		var pl: Dictionary = pull_links[i]
+		var fp: Vector2 = Vector2(pl.from) * zoom + offset
+		var tp: Vector2 = Vector2(pl.to) * zoom + offset
+		var st: float = maxf(0.45, clampf(float(pl.get("strength", 0.5)), 0.0, 1.0))
+		var tone: String = String(pl.get("tone", ""))
+		var col: Color = Fusion.COLORS.get(tone, CYAN)
+		# 半路入圈起弯磁力菱点 + 呼吸光环（一眼看懂激光从此处开始被目标牵引弯折）
+		var ring_r := (7.5 + 2.2 * sin(t * 9.0 + float(i))) * zoom
+		c.draw_arc(fp, ring_r, 0.0, TAU, 16, Color(col, 0.42 * st), 1.3, true)
+		var d_sz := 4.2 * zoom
+		var dia := PackedVector2Array([fp + Vector2(0, -d_sz), fp + Vector2(d_sz, 0), fp + Vector2(0, d_sz), fp + Vector2(-d_sz, 0)])
+		c.draw_colored_polygon(dia, Color(col, 0.78 * st))
+		c.draw_circle(fp, 1.7 * zoom, Color(1, 1, 1, 0.90))
+		if fp.distance_squared_to(tp) > 256.0:
+			c.draw_dashed_line(fp, tp, Color(col, 0.20 * st), 1.2, 6.0)
+		var dup := false
+		for prev in locked_tgts:
+			if prev.distance_squared_to(tp) < 324.0:
+				dup = true
+				break
+		if not dup and locked_tgts.size() < 6:
+			locked_tgts.append(tp)
+	for ti in locked_tgts.size():
+		var tp_b: Vector2 = locked_tgts[ti]
+		var r_b := 27.0 * zoom
+		var a_b := -t * 3.0 + float(ti) * 1.1
+		for k in 2:
+			c.draw_arc(tp_b, r_b, a_b + k * PI, a_b + k * PI + 0.78, 12, Color(CYAN, 0.44), 1.6, true)

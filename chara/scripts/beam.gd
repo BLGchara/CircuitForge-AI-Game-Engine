@@ -7,12 +7,12 @@ extends RefCounted
 # - 红蓝融合后的紫光束完整继承下游剩余芯片，形成全链路模块联动。
 const Pattern = preload("res://scripts/pattern.gd")
 const Fusion = preload("res://scripts/fusion.gd")
+const Circuit = preload("res://scripts/circuit.gd")
 const MAX_PATHS := 24
 const MAX_SPLIT_DEPTH := 2
 const MAX_SEGMENTS := 640
 const TURN_RATE := 0.015
-const SEEK_CURVE_RATE := 0.048
-const SEEK_CLOSE_CURVE_RATE := 0.165
+const SEEK_STEP := 14.0
 const SEEK_SWEEP_RATE := 10.5
 const SEEK_SPEED_MULT := 1.45
 const HEAD_SCALE := 1.25
@@ -24,6 +24,7 @@ var contacts := []
 var tips := []
 var fused_events := []
 var reflections := []
+var pull_links := []
 var stage_reached := 0
 var targets: Array
 var hp: Array
@@ -57,6 +58,7 @@ func reset() -> void:
 	tips.clear()
 	fused_events.clear()
 	reflections.clear()
+	pull_links.clear()
 	seek_headings.clear()
 	active_seek_keys.clear()
 	claimed_targets.clear()
@@ -100,6 +102,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 	tips.clear()
 	fused_events.clear()
 	reflections.clear()
+	pull_links.clear()
 	active_seek_keys.clear()
 	claimed_targets.clear()
 	stage_reached = 0
@@ -120,7 +123,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 	var dual_spread := 11.0 if (is_dual and is_focused) else 20.0
 	var pair_seq := 0
 	var root_idx := 0
-	var innate_seek: bool = int(plan.get("seek", 0)) > 0
+	var seek_level: int = int(plan.get("seek", 0))
 	var has_fusion_rule: bool = not plan.get("rule", {}).is_empty()
 	var rico_lv: int = int(plan.get("ricochet", 0))
 	var meet_dist := 24.0
@@ -175,7 +178,8 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 					"p": start_p, "dir": dir, "seen": [], "left": 999, "bounces": 4 + rico_lv,
 					"bounced": 0, "super_fused": false,
 					# 融合前的红蓝双光束不启用索敌，保持精准弹墙/收束可控性；合成紫光束后再激活索敌！
-					"seek": innate_seek and not has_fusion_rule, "scale": 1.0, "depth": 0, "hue": float(side),
+					"seek": seek_level > 0 and not has_fusion_rule, "seek_level": seek_level,
+					"scale": 1.0, "depth": 0, "hue": float(side),
 					"tone": "red" if side < 0 else "blue", "star": plan.get("star", false),
 					"speed_mult": 2.15 if (has_fusion_rule and not is_focused) else 1.0, "time_left": budget, "elapsed": 0.0,
 					"branch_id": next_branch_id, "parent_branch": 0, "pair": pair_seq,
@@ -195,7 +199,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 				"left": 999 if toned else 1 + int(plan.get("pierce", 0)),
 				"bounces": (4 + rico_lv) if toned else rico_lv,
 				"bounced": 0, "super_fused": false,
-				"seek": innate_seek, "scale": 1.0, "depth": 0, "hue": 0.0,
+				"seek": seek_level > 0, "seek_level": seek_level, "scale": 1.0, "depth": 0, "hue": 0.0,
 				"tone": base_tone, "star": plan.get("star", false),
 				"speed_mult": 1.0, "time_left": budget, "elapsed": 0.0,
 				"branch_id": next_branch_id, "parent_branch": 0, "pair": 0,
@@ -244,6 +248,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 		var stage: Dictionary = stages[i]
 		var distance: float = stage.length
 		var seg_speed: float = float(stage.get("speed", cur_plan.get("speed", 200.0)))
+		# 索敌光头沿用固定推进倍率，入圈、脱锁只改变曲率，不改变充能时序。
 		var seek_boost: float = SEEK_SPEED_MULT if state.seek else 1.0
 		var max_sm: float = 5.2 if state.tone == "purple" else MAX_SPEED_MULT
 		var head_speed: float = maxf(20.0, seg_speed * HEAD_SCALE * minf(state.speed_mult * seek_boost, max_sm))
@@ -258,8 +263,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				break
 			var budget_dist: float = distance if is_inf(state.time_left) else float(state.time_left) * head_speed
 			var allowed: float = minf(distance, budget_dist)
-			var seek_step := 22.0 if branches > 8 else 14.0
-			var step: float = minf(seek_step, allowed) if state.seek else allowed
+			var step: float = minf(SEEK_STEP, allowed) if state.seek else allowed
 			if step <= 0.00001:
 				reached_end = false
 				growing = true
@@ -325,8 +329,11 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 			line = PackedVector2Array([state.p])
 			times = PackedFloat32Array([state.elapsed])
 			seg_bounced = PackedByteArray()
-		if stage.chip is Dictionary:
-			var op: Dictionary = stage.chip
+		var chip: Variant = stage.chip
+		if chip is Dictionary and chip.op == "seek":
+			chip = "索敌Ⅱ"
+		if chip is Dictionary:
+			var op: Dictionary = chip
 			if op.op == "turn":
 				state.dir = state.dir.rotated(deg_to_rad(op.degrees))
 			elif op.op == "split":
@@ -342,9 +349,10 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				return
 			scale = state.scale
 			continue
-		match stage.chip:
+		match chip:
 			"索敌", "索敌Ⅱ":
 				state.seek = true
+				state.seek_level = maxi(int(state.seek_level), 2 if chip == "索敌Ⅱ" else 1)
 				state.seek_dir = Vector2.ZERO
 			"偏折":
 				# 索敌逻辑优先级高于偏折：当光束（含融合前红蓝束）具备索敌且场上有有效目标时，不被偏折打偏
@@ -352,7 +360,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 					state.dir = state.dir.rotated(deg_to_rad(20))
 			"重弹": state.scale *= 1.20
 			"分裂", "分裂Ⅱ":
-				state.scale *= (7.0 if stage.chip == "分裂Ⅱ" else 6.0) / 15.0
+				state.scale *= (7.0 if chip == "分裂Ⅱ" else 6.0) / 15.0
 				if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= max_paths:
 					condensed_splits += 2
 					state.scale = float(state.scale) * 3.0
@@ -403,6 +411,7 @@ func fork(state: Dictionary, stages: Array, i: int, angles: Array) -> void:
 			next_branch_id += 1
 			child.parent_branch = state.branch_id
 			child.branch_id = next_branch_id
+			child["pull_recorded"] = false
 		follow(child, stages, i + 1)
 
 func has_line_of_sight(from_p: Vector2, to_p: Vector2) -> bool:
@@ -484,18 +493,30 @@ func _steer_dir(from_p: Vector2, to_p: Vector2) -> Vector2:
 # 2. 保留帧间高速平滑扫射（绝不瞬移），同时每段实时跟踪目标当前方位（修复旧版陈旧 seek_dir 擦肩脱靶 Bug）；
 # 3. 障碍物智能绕柱航点 + 近距自适应收口曲率（彻底消除贴脸绕圈打不中）。
 func bend(state: Dictionary, step: float) -> void:
+	var seek_lv: int = maxi(1, int(state.get("seek_level", 2)))
+	var seek_range: float = Circuit.seek_range(seek_lv)
+	var limit_sq: float = seek_range * seek_range
+	var origin: Vector2 = state.p
 	var best_idx: int = int(state.lock_idx)
-	var need_pick: bool = (best_idx < 0 or best_idx >= targets.size() or float(hp[best_idx]) <= 0.0 or best_idx in state.seen or int(state.lock_seen) != state.seen.size())
+	var need_pick: bool = (best_idx < 0 or best_idx >= targets.size() or float(hp[best_idx]) <= 0.0
+		or best_idx in state.seen or int(state.lock_seen) != state.seen.size()
+		or origin.distance_squared_to(targets[best_idx]) > limit_sq)
 	if need_pick:
+		if best_idx >= 0:
+			# 脱离感知圈时释放分靶占用，后续分支仍可锁定它。
+			claimed_targets[best_idx] = maxi(0, int(claimed_targets.get(best_idx, 0)) - 1)
+			state.seek_dir = Vector2.ZERO
 		best_idx = -1
 		var best_score := INF
 		var is_multi := (branches > 1)
 		for i in targets.size():
 			if hp[i] <= 0 or i in state.seen:
 				continue
-			var delta: Vector2 = targets[i] - state.p
-			var dist := delta.length()
-			var score := dist
+			var delta: Vector2 = targets[i] - origin
+			var dist_sq: float = delta.length_squared()
+			if dist_sq > limit_sq:
+				continue
+			var score: float = sqrt(dist_sq)
 			if i < priority_count:
 				# 场上战术道具（充能球/电容柱、过载晶簇）优先被索敌锁定，更快触发充能与范围引爆
 				score -= 900.0
@@ -511,17 +532,21 @@ func bend(state: Dictionary, step: float) -> void:
 				best_idx = i
 		state.lock_idx = best_idx
 		state.lock_seen = state.seen.size()
-	if best_idx < 0:
-		return
+		if best_idx < 0:
+			return
+		claimed_targets[best_idx] = int(claimed_targets.get(best_idx, 0)) + 1
 	var tgt_p: Vector2 = targets[best_idx]
-	var dist_to_tgt: float = state.p.distance_to(tgt_p)
+	var prox: float = Circuit.seek_proximity(origin.distance_to(tgt_p), seek_range)
+	if not bool(state.get("pull_recorded", false)):
+		# 中央分支沿用父分支 ID，穿透换靶时也只记录首次入圈的位置。
+		pull_links.append({"from": origin, "to": tgt_p, "strength": prox, "tone": state.tone, "branch_id": state.branch_id})
+		state["pull_recorded"] = true
 	var desired: Vector2 = _steer_dir(state.p, tgt_p)
 	var key := "%s:%d" % [state.root_key, state.seen.size()]
 	var swept: Vector2 = state.seek_dir
 	var sweep_off: float = float(state.get("seek_sweep_off", 0.0))
 	if not active_seek_keys.has(key):
 		active_seek_keys[key] = true
-		claimed_targets[best_idx] = int(claimed_targets.get(best_idx, 0)) + 1
 		if is_full:
 			swept = desired
 			sweep_off = 0.0
@@ -537,12 +562,13 @@ func bend(state: Dictionary, step: float) -> void:
 	elif swept.is_zero_approx():
 		swept = seek_headings.get(key, desired)
 		state.seek_dir = swept
+		sweep_off = desired.angle_to(swept)
+		state["seek_sweep_off"] = sweep_off
 	# 切靶摆动期间沿 swept 匀速扫射（绝不一帧瞬移）；一旦扫射到位（|sweep_off| < 0.14）即每段实时跟踪最新 desired + 绕柱 + 近距自适应收口！
 	var locked_in := (is_full or absf(sweep_off) < 0.14)
 	var goal_dir: Vector2 = desired if locked_in else swept
-	var eff_curve: float = SEEK_CURVE_RATE
-	if locked_in and dist_to_tgt < 150.0:
-		eff_curve = lerpf(SEEK_CURVE_RATE, SEEK_CLOSE_CURVE_RATE, clampf(1.0 - dist_to_tgt / 150.0, 0.0, 1.0))
+	var eff_curve: float = (lerpf(0.032, 0.175, pow(prox, 1.20)) if seek_lv >= 2
+		else lerpf(0.024, 0.135, pow(prox, 1.25)))
 	var angle: float = state.dir.angle_to(goal_dir)
 	state.dir = state.dir.rotated(clampf(angle, -step * eff_curve, step * eff_curve))
 
@@ -814,6 +840,9 @@ func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2
 	for k in range(tips.size() - 1, -1, -1):
 		if dead_ids.has(int(tips[k].get("branch_id", -1))):
 			tips.remove_at(k)
+	for k in range(pull_links.size() - 1, -1, -1):
+		if dead_ids.has(int(pull_links[k].branch_id)):
+			pull_links.remove_at(k)
 	for k in range(reflections.size() - 1, -1, -1):
 		var rfbid: int = int(reflections[k].get("branch_id", -1))
 		if dead_ids.has(rfbid) and (rfbid != branch_id or float(reflections[k].get("time", 0.0)) > t_fuse + 0.0001):
@@ -943,7 +972,8 @@ func resolve_fusion(budget: float, stages: Array) -> void:
 		var pstate := {
 			"p": sp.p, "dir": sp.dir, "seen": [], "left": 999, "bounces": 6 + rico_lv,
 			"bounced": 1 if bool(sp.super_fused) else 0, "super_fused": bool(sp.super_fused),
-			"seek": int(cur_plan.get("seek", 0)) > 0, "scale": sp.scale, "depth": sp.depth, "hue": 0.0,
+			"seek": int(cur_plan.get("seek", 0)) > 0, "seek_level": int(cur_plan.get("seek", 0)),
+			"scale": sp.scale, "depth": sp.depth, "hue": 0.0,
 			"tone": "purple", "star": cur_plan.get("star", false),
 			"speed_mult": float(sp.speed_mult), "time_left": rem_time, "elapsed": sp.t,
 			"branch_id": next_branch_id, "parent_branch": 0, "pair": 0,

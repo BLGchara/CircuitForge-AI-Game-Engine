@@ -855,7 +855,7 @@ func _draw() -> void:
 	elif hover == "predict" and not predict_is_open():
 		hint = "解锁满 14 枚模块后自动开放 AI 智能预测（主界面输入 chara 可一键全开）。"
 	if lab.plan.laser and (hover in ["part:索敌", "fpart:索敌"] or (part=="索敌" and hover=="")):
-		hint = "常驻属性（优先级高于偏折）：星织专属激光出膛自动优先锁道具与最近敌机，无需升级。"
+		hint = "常驻近距牵引（340px · 优先于偏折）：星织激光飞入目标 340px 感知圈即被牵引弯折，越近吸力越强，优先锁道具。"
 	if hover=="power" and not in_camp:
 		hint = "切换电力上限（仅靶场可开无限电力）。"
 	if not lab.board.can_fire():
