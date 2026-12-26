@@ -269,6 +269,9 @@ func shortcut(action: String, mouse: Vector2) -> void:
 func switch_weapon(index: int) -> void:
 	if index==board.model:
 		return
+	if has_node("CircuitPanel"):
+		$CircuitPanel.cancel_drag()
+	undo_snapshot = {}
 	stop_beam()
 	stored[board.model] = {"board":board,"ammo":ammo,"fuel":fuel_used,
 		"cool":cooldown,"reload":reload_left,"duration":reload_duration}
@@ -292,11 +295,11 @@ func switch_weapon(index: int) -> void:
 	status = "武器已切换"
 
 func modify(action: String) -> void:
-	if is_instance_valid($CircuitPanel):
-		$CircuitPanel.cancel_drag()
 	if action.begins_with("weapon:"):
 		switch_weapon(int(action.get_slice(":",1)))
 		return
+	if is_instance_valid($CircuitPanel):
+		$CircuitPanel.cancel_drag()
 	stop_beam()
 	tip = ""
 	board.reason = ""
@@ -422,6 +425,10 @@ func unlocked_module_count() -> int:
 func undo_last_build() -> void:
 	if undo_snapshot.is_empty():
 		tip = "没有可撤销的改装快照。"
+		return
+	if undo_snapshot.get("model", board.model) != board.model:
+		undo_snapshot = {}
+		tip = "不可跨枪撤销改装。"
 		return
 	stop_beam()
 	board.restore(undo_snapshot)

@@ -42,7 +42,7 @@
 | 沙盒安全攻防拦截 | `python CircuitForge/benchmark_suite.py` | 7 类注入 / 路径穿越 / 分支炸图 **`7 / 7 (100%)` 拦截** |
 | 7 阶段实时 MCP 全链路演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B 对比 / 优化 / 进化合成 / AI 试玩 **`~3.6s` 全通过** |
 | 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：拟人三角色 DPS 极差 **`18.6%`**，黑市均持 **`162.4 G`** |
-| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`444 + 206 + 8 + 11 + 4` 全部 `0` 失败** |
+| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`467 + 206 + 8 + 11 + 4` 全部 `0` 失败** |
 
 ---
 
@@ -67,7 +67,7 @@ python .\CircuitForge\balance_auditor.py --write-report
 - 系统架构图与 6 层安全沙盒详述：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 3 分钟面试实机讲解与追问速答：[INTERVIEW_DEMO.md](INTERVIEW_DEMO.md)
 - MCP 接入配置指南：[CircuitForge/MCP_README.md](CircuitForge/MCP_README.md)
-- 多助手协同规范与交接单：[AGENTS.md](AGENTS.md) ｜ [HANDOFF.md](HANDOFF.md)
+- 多助手协同规范与分工实录：[AGENTS.md](AGENTS.md) ｜ [MULTI_AGENT_WORKFLOW.md](MULTI_AGENT_WORKFLOW.md) ｜ [HANDOFF.md](HANDOFF.md)
 - 自动压测与 AI 平衡报告：[CircuitForge/BENCHMARK_REPORT.md](CircuitForge/BENCHMARK_REPORT.md) ｜ [CircuitForge/BALANCE_REPORT.md](CircuitForge/BALANCE_REPORT.md)
 
 ---

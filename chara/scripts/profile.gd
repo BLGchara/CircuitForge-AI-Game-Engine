@@ -165,7 +165,7 @@ static func has_veteran_backup(backup_path := BACKUP_PATH) -> bool:
 
 static func switch_to_newcomer(path := DEFAULT_PATH, backup_path := BACKUP_PATH) -> Dictionary:
 	var cur := load_profile(path)
-	if not is_newcomer_state(cur):
+	if not is_newcomer_state(cur) and not has_veteran_backup(backup_path):
 		save_profile(cur, backup_path)
 	var fresh := empty_data()
 	fresh.bgm_track = String(cur.get("bgm_track", "starlight"))

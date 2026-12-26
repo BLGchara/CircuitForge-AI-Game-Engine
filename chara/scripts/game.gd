@@ -95,17 +95,16 @@ func setup_newcomer_btn() -> Rect2:
 
 func toggle_newcomer_mode() -> void:
 	profile_data = Profile.load_profile()
-	if Profile.is_newcomer_state(profile_data):
-		if Profile.has_veteran_backup():
-			var res := Profile.restore_veteran_backup()
-			profile_data = res.profile
-			if is_instance_valid(title_sfx):
-				title_sfx.play("victory")
-			show_toast("↩ 已恢复原档（%d/%d 模块 · %d 项成就）！" % [profile_data.get("unlocked_modules", []).size(), Circuit.all_modules().size(), profile_data.get("achievements", []).size()], 3.6)
-		else:
-			if is_instance_valid(title_sfx):
-				title_sfx.play("ui")
-			show_toast("✦ 当前已是全新新人档（9 枚入门芯片），点「开始行动」将直接体验新兵实战引导！", 3.4)
+	if Profile.has_veteran_backup():
+		var res: Dictionary = Profile.restore_veteran_backup()
+		profile_data = res.profile
+		if is_instance_valid(title_sfx):
+			title_sfx.play("victory")
+		show_toast("↩ 已恢复原档（%d/%d 模块 · %d 项成就）！" % [profile_data.get("unlocked_modules", []).size(), Circuit.all_modules().size(), profile_data.get("achievements", []).size()], 3.6)
+	elif Profile.is_newcomer_state(profile_data):
+		if is_instance_valid(title_sfx):
+			title_sfx.play("ui")
+		show_toast("✦ 当前已是全新新人档（9 枚入门芯片），点「开始行动」将直接体验新兵实战引导！", 3.4)
 	else:
 		profile_data = Profile.switch_to_newcomer()
 		if is_instance_valid(title_sfx):
@@ -115,10 +114,10 @@ func toggle_newcomer_mode() -> void:
 
 func draw_newcomer_button(r: Rect2, mp: Vector2) -> void:
 	var hov := r.has_point(mp)
-	var is_new := Profile.is_newcomer_state(profile_data)
-	var has_bak := Profile.has_veteran_backup()
-	var col: Color = Display.GOLD if (is_new and has_bak) else (Display.MINT if is_new else Color("7BE89A"))
-	var label := "↩ 恢复原档" if (is_new and has_bak) else ("✦ 已是新人" if is_new else "✦ 切到新人")
+	var has_bak: bool = Profile.has_veteran_backup()
+	var is_new: bool = not has_bak and Profile.is_newcomer_state(profile_data)
+	var col: Color = Display.GOLD if has_bak else (Display.MINT if is_new else Color("7BE89A"))
+	var label: String = "↩ 恢复原档" if has_bak else ("✦ 已是新人" if is_new else "✦ 切到新人")
 	Display.rounded_box(self, r, Color(col, 0.24 if hov else 0.12), Color(col, 0.86 if hov else 0.52), 9, 1.35)
 	txt(Vector2(r.position.x, r.position.y + r.size.y * 0.66), label, 12, col, r.size.x)
 

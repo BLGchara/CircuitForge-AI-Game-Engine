@@ -1095,6 +1095,8 @@ func announce(text: String, duration := 2.0) -> void:
 func switch_weapon(index: int) -> void:
 	if index == board.model:
 		return
+	if is_instance_valid(panel_node):
+		panel_node.cancel_drag()
 	stop_beam()
 	stored[board.model] = {"board": board, "ammo": ammo, "fuel": fuel_used, "cool": cooldown, "reload": reload_left, "duration": reload_duration}
 	if not stored.has(index):
@@ -1167,6 +1169,10 @@ func undo_last_build() -> void:
 		return
 	if undo_snapshot.is_empty():
 		tip = "没有可撤销的改装快照。"
+		return
+	if undo_snapshot.get("model", board.model) != board.model:
+		undo_snapshot = {}
+		tip = "不可跨枪撤销改装。"
 		return
 	stop_beam()
 	board.restore(undo_snapshot)

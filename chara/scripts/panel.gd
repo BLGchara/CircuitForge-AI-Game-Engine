@@ -23,10 +23,12 @@ func slot_at(p: Vector2) -> int:
 	return -1
 
 func has_pointer() -> bool:
+	if not drag.is_empty() and drag.get("board_ref") != lab.board:
+		drag.clear()
 	return not drag.is_empty()
 
 func is_dragging() -> bool:
-	return not drag.is_empty() and bool(drag.get("active", false))
+	return has_pointer() and bool(drag.get("active", false))
 
 func cancel_drag() -> void:
 	drag.clear()
@@ -73,6 +75,7 @@ func begin_pointer(mp: Vector2) -> bool:
 			if gp == "":
 				return false
 			drag = {
+				"board_ref": lab.board,
 				"kind": "slot", "inside": true, "from_slot": idx, "part": gp,
 				"label": gp, "upgraded": lab.board.upgraded(true, idx),
 				"color": _chip_accent(gp, true),
@@ -87,6 +90,7 @@ func begin_pointer(mp: Vector2) -> bool:
 			return false
 		var lbl: String = String(lab.board.design.get("name", fp)) if fp == lab.board.CUSTOM else fp
 		drag = {
+			"board_ref": lab.board,
 			"kind": "slot", "inside": false, "from_slot": idx, "part": fp,
 			"label": lbl, "upgraded": lab.board.upgraded(false, idx),
 			"color": _chip_accent(fp, false),
@@ -98,6 +102,7 @@ func begin_pointer(mp: Vector2) -> bool:
 		if not lab.board.is_unlocked(part_f) or lab.board.available(part_f) <= 0 or lab.board.grid.count(part_f) >= lab.board.MAX_SAME_MODULE:
 			return false
 		drag = {
+			"board_ref": lab.board,
 			"kind": "fpart", "inside": false, "from_slot": -1, "part": part_f,
 			"label": part_f, "upgraded": false,
 			"color": _chip_accent(part_f, false),
@@ -109,6 +114,7 @@ func begin_pointer(mp: Vector2) -> bool:
 		if not lab.board.is_unlocked(part_g) or lab.board.available(part_g) <= 0 or lab.board.gun.has(part_g):
 			return false
 		drag = {
+			"board_ref": lab.board,
 			"kind": "gpart", "inside": true, "from_slot": -1, "part": part_g,
 			"label": part_g, "upgraded": false,
 			"color": _chip_accent(part_g, true),
@@ -122,6 +128,7 @@ func begin_blueprint_pointer(mp: Vector2, bp_index: int, bp_spec: Dictionary) ->
 	if lab.inside or bp_spec.is_empty():
 		return false
 	drag = {
+		"board_ref": lab.board,
 		"kind": "blueprint", "inside": false, "from_slot": -1,
 		"bp_index": bp_index, "bp_spec": bp_spec.duplicate(true),
 		"part": lab.board.CUSTOM, "label": String(bp_spec.get("name", "试制")),
@@ -131,7 +138,7 @@ func begin_blueprint_pointer(mp: Vector2, bp_index: int, bp_spec: Dictionary) ->
 	return true
 
 func update_drag(mp: Vector2) -> void:
-	if drag.is_empty():
+	if not has_pointer():
 		return
 	if not visible or bool(drag.inside) != bool(lab.inside):
 		drag.clear()
@@ -164,7 +171,7 @@ func _commit_board_change(snap: Dictionary, prev_rn: int, ok_tip: String, is_rem
 			lab.play_sfx("ui", 0.88 if is_remove else 1.10, 40)
 
 func end_pointer(mp: Vector2) -> bool:
-	if drag.is_empty():
+	if not has_pointer():
 		return false
 	var d: Dictionary = drag.duplicate(true)
 	drag.clear()
@@ -890,7 +897,7 @@ func _draw() -> void:
 		draw_drag_ghost()
 
 func draw_drag_ghost() -> void:
-	if drag.is_empty() or not bool(drag.get("active", false)):
+	if not is_dragging():
 		return
 	if bool(drag.get("inside", false)) != bool(lab.inside):
 		drag.clear()

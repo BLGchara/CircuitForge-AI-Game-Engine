@@ -49,6 +49,8 @@ func run() -> void:
 	test_beam()
 	test_tracking()
 	test_campaign()
+	test_v451_backup()
+	test_v451_weapon_switch()
 	print("Checks: ",total,"   Failures: ",failed)
 	quit(1 if failed else 0)
 
@@ -1686,3 +1688,94 @@ func test_campaign() -> void:
 	dash_arena.queue_free()
 	p_lab.queue_free()
 	game.queue_free()
+
+# v4.5.1 专项回归：新人体验期间保留原档，切枪隔离撤销与拖放。
+func test_v451_backup() -> void:
+	const Profile = preload("res://scripts/profile.gd")
+	var path: String = "user://test_v451_profile_%d.json" % OS.get_process_id()
+	var backup: String = "user://test_v451_backup_%d.json" % OS.get_process_id()
+	var veteran: Dictionary = Profile.empty_data()
+	veteran.runs = 7
+	veteran.tutorial_done = true
+	veteran.achievements = ["first_boss", "shop_vip"]
+	veteran.unlocked_modules.append_array(Profile.WAVE_UNLOCK_GROUPS[1])
+	check(Profile.save_profile(veteran, path), "创建独立的老玩家测试档")
+	var newcomer: Dictionary = Profile.switch_to_newcomer(path, backup)
+	check(Profile.is_newcomer_state(newcomer) and Profile.has_veteran_backup(backup), "首次切新人时备份原档")
+	Profile.mark_tutorial_done(path)
+	var graduated: Dictionary = Profile.load_profile(path)
+	check(bool(graduated.tutorial_done) and not Profile.is_newcomer_state(graduated), "完成引导后新人档已产生进度")
+	Profile.switch_to_newcomer(path, backup)
+	check(int(Profile.load_profile(backup).runs) == veteran.runs, "完成引导后再次切新人不会覆盖原档备份")
+	Profile.unlock_for_wave(2, path)
+	Profile.record_run({"wave": 2}, path)
+	Profile.switch_to_newcomer(path, backup)
+	check(int(Profile.load_profile(backup).runs) == veteran.runs, "解锁模块并结算波次后仍保留最初的备份")
+	var result: Dictionary = Profile.restore_veteran_backup(path, backup)
+	var restored: Dictionary = Profile.load_profile(path)
+	check(bool(result.restored) and not Profile.has_veteran_backup(backup), "恢复原档后清除备份")
+	check(int(restored.runs) == veteran.runs and restored.achievements == veteran.achievements and restored.unlocked_modules == veteran.unlocked_modules, "从磁盘读回的局数、成就和解锁模块与原档一致")
+	for file_path in [path, backup]:
+		if FileAccess.file_exists(file_path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(file_path))
+
+func test_v451_weapon_switch() -> void:
+	var bench: Node2D = preload("res://scenes/lab.tscn").instantiate()
+	bench.simulation = true
+	root.add_child(bench)
+	var panel: Node2D = bench.get_node("CircuitPanel")
+	var first: Circuit = bench.board
+	check(first.equip(true, 0, "收束") and first.upgrade(false, 1), "折线带有整枪配件和已升级芯片")
+	bench.plan = first.compile_plan()
+	var before: Dictionary = first.snapshot()
+	panel.begin_pointer(panel.cell(1))
+	panel.update_drag(panel.cell(2))
+	panel.end_pointer(panel.cell(2))
+	var after: Dictionary = first.snapshot()
+	check(bench.undo_snapshot == before and after.grid != before.grid, "折线拖换芯片生成改装前快照")
+	bench.switch_weapon(0)
+	check(bench.undo_snapshot == before, "重复选择当前武器保留撤销快照")
+	bench.switch_weapon(1)
+	var second: Dictionary = bench.board.snapshot()
+	check(bench.undo_snapshot.is_empty(), "切到星弧立即清空折线的撤销快照")
+	bench.undo_last_build()
+	check(bench.board.model == 1 and bench.board.innate_laser and bench.plan.laser, "切枪后撤销仍保留星弧型号与天生激光")
+	check(first.snapshot() == after and bench.board.snapshot() == second, "切枪后撤销不改变两把枪的配装")
+	bench.undo_snapshot = before
+	bench.undo_last_build()
+	check(bench.undo_snapshot.is_empty() and bench.tip.contains("跨枪") and bench.board.snapshot() == second, "靶场拒绝残留的跨枪快照并提示")
+
+	bench.switch_weapon(0)
+	panel.begin_pointer(panel.cell(1))
+	panel.update_drag(panel.cell(2))
+	check(panel.is_dragging(), "折线第 1 格芯片已拖过阈值")
+	var stale_drag: Dictionary = panel.drag.duplicate()
+	bench.switch_weapon(1)
+	check(panel.drag.is_empty(), "靶场切枪时立即取消拖动")
+	panel.end_pointer(Vector2.ZERO)
+	check(not panel.has_pointer() and first.snapshot() == after and bench.board.snapshot() == second, "切枪后在板外松手不改变双枪芯片、配件或升级状态")
+	panel.drag = stale_drag
+	panel.end_pointer(Vector2.ZERO)
+	check(not panel.has_pointer() and bench.board.snapshot() == second, "即使残留旧拖动，松手时也不能拆下新枪芯片")
+	var blueprint: Dictionary = preload("res://scripts/roster.gd").CUSTOM_BLUEPRINTS[0].spec
+	panel.begin_blueprint_pointer(Vector2.ZERO, 0, blueprint)
+	panel.update_drag(panel.cell(1))
+	check(panel.is_dragging(), "蓝图可在源板上正常拖动")
+	bench.board = bench.board.copy_board()
+	panel.update_drag(panel.cell(2))
+	check(panel.drag.is_empty(), "同型号更换电路板后也会丢弃旧蓝图拖动")
+	bench.queue_free()
+
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	root.add_child(arena)
+	arena.enter_intermission()
+	arena.panel_node.begin_pointer(arena.panel_node.cell(1))
+	check(arena.panel_node.has_pointer(), "战役改装台已按住芯片")
+	arena.switch_weapon(1)
+	check(arena.panel_node.drag.is_empty(), "战役切枪时取消尚未过拖动阈值的按下操作")
+	var current: Dictionary = arena.board.snapshot()
+	arena.undo_snapshot = before
+	arena.undo_last_build()
+	check(arena.undo_snapshot.is_empty() and arena.tip.contains("跨枪") and arena.board.snapshot() == current, "战役改装台拒绝残留的跨枪快照并提示")
+	arena.queue_free()
