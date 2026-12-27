@@ -1725,7 +1725,7 @@ func _skill_tier(oc: bool, scale: float, reach: float, splits: int) -> Dictionar
 			data.size_text = "%d 枚追猎针" % data.count
 		"prism":
 			data.count = 2 if oc else 1
-			data.damage = (14.0 if oc else 10.0) * scale
+			data.damage = (11.5 if oc else 8.5) * scale
 			data.range_px = 360.0 * reach
 			data.aura = (62.0 if oc else 46.0) * lerpf(1.0, reach, 0.72)
 			data.size_text = "%d 束 · 光环 %dpx" % [data.count, roundi(data.aura)]
@@ -1734,7 +1734,7 @@ func _skill_tier(oc: bool, scale: float, reach: float, splits: int) -> Dictionar
 			data.damage = (52.0 if oc else 34.0) * scale
 			data.step = 28.0 * lerpf(1.0, reach, 0.85)
 			data.range_px = (9 if oc else 7) * data.step
-			data.spark_damage = (12.0 if oc else 9.5) * scale
+			data.spark_damage = (10.0 if oc else 8.0) * scale
 			data.spark_range = 180.0 * reach
 			data.size_text = "火花 %d×%.1f / %dpx" % [data.count, data.spark_damage, roundi(data.spark_range)]
 	data.text = "%.1f 伤 · %dpx · %s" % [data.damage, roundi(data.range_px), data.size_text]
@@ -1817,7 +1817,7 @@ func trigger_skill() -> bool:
 	elif cid == "prism":
 		# 星织 · 每次部署一座塔，独立保留施放时的档位。
 		var deploy_p := push_out_of_obstacles(pilot + dir * 108.0, 20.0)
-		var py_life := minf(7.2, 6.0 + (s_dmg - 1.0) * 1.40) if is_overcharged else minf(5.5, 4.5 + (s_dmg - 1.0) * 1.10)
+		var py_life := minf(6.0, 5.0 + (s_dmg - 1.0) * 1.15) if is_overcharged else minf(4.6, 3.8 + (s_dmg - 1.0) * 0.90)
 		pylons.append({"p": deploy_p, "life": py_life, "max_life": py_life,
 			"range":tier.range_px, "buff_radius":tier.aura, "profile":sp,
 			"fire_cd": 0.10 if is_overcharged else 0.15, "overcharged": is_overcharged})
@@ -1999,7 +1999,7 @@ func hud_stats_btn() -> Rect2:
 	return Rect2(26, 9, 250, 38)
 
 func stats_close_btn() -> Rect2:
-	return Rect2(546, 574, 188, 40)
+	return Rect2(546, 610, 188, 38)
 
 func get_player_stats_snapshot() -> Dictionary:
 	var rmod: Dictionary = resonance_mods()
@@ -2754,7 +2754,7 @@ func advance_pylons(dt: float) -> void:
 			else:
 				_damage_skill_target(idx, py_dmg, py_p, sp)
 		if not previous.is_empty():
-			py.fire_cd = (0.46 if py_oc else 0.58) / s_rate
+			py.fire_cd = (0.62 if py_oc else 0.72) / s_rate
 			play_sfx("laser_hit_full", 1.18, 95)
 
 func advance_sector_event(dt: float) -> void:
@@ -3899,14 +3899,52 @@ func _advance_hazards(dt: float) -> void:
 func _draw_boss_hazards() -> void:
 	for h in boss_hazards:
 		if h.has("lines"):
+			var is_warn: bool = float(h.warning) > 0.0
+			var pulse_w: float = 0.45 + 0.45 * absf(sin(elapsed * 22.0))
 			for line in h.lines:
-				draw_line(line[0], line[1], Color("FF445B", 0.72) if h.warning > 0.0 else Display.RED, 2.0 if h.warning > 0.0 else 10.0)
+				var la: Vector2 = line[0]
+				var lb: Vector2 = line[1]
+				if is_warn:
+					draw_dashed_line(la, lb, Color("FF7244", 0.78 * pulse_w), 2.4, 10.0)
+					draw_line(la, lb, Color("FF3548", 0.24 * pulse_w), 12.0, true)
+				else:
+					draw_line(la, lb, Color("FF4E1A", 0.28), 24.0, true)
+					draw_line(la, lb, Color("FF6B2B", 0.90), 10.5, true)
+					draw_line(la, lb, Color("FFF4D2", 0.96), 3.6, true)
+					Display.glow(self, lb, 13.0, Color("FF7230"))
 		else:
 			var lava: bool = h.kind == "lava_zone"
-			var col := Color("FF593C") if lava else Color("65CBFF")
-			draw_circle(h.p, h.radius, Color(col, 0.19))
-			draw_arc(h.p, h.radius, 0, TAU, 36, col, 2.0)
-			label(h.p + Vector2(-32, 5), "熔岩 −10/s" if lava else "冰域 −35%", 11, col, 64)
+			var col := Color("FF5C2E") if lava else Color("6ED4FF")
+			var hr: float = float(h.radius)
+			var hp_pos: Vector2 = h.p
+			var pulse := 1.0 + 0.04 * sin(elapsed * 8.0 + hp_pos.x * 0.04)
+			var dr := hr * pulse
+			Display.glow(self, hp_pos, dr * 1.05, Color(col, 0.45))
+			if lava:
+				draw_circle(hp_pos, dr, Color("2E0C0A", 0.52))
+				draw_circle(hp_pos, dr * 0.74, Color("FF4D1A", 0.22))
+				draw_arc(hp_pos, dr, 0.0, TAU, 32, Color("FF6832", 0.85), 2.4, true)
+				draw_arc(hp_pos, dr * 0.72, elapsed * 1.4, elapsed * 1.4 + TAU * 0.7, 24, Color("FFB84D", 0.65), 1.8, true)
+				for bk in 4:
+					var ba := elapsed * 0.9 + float(bk) * TAU * 0.25
+					var bp := hp_pos + Vector2.from_angle(ba) * (dr * 0.46)
+					draw_circle(bp, 4.0 + sin(elapsed * 9.0 + float(bk)) * 1.5, Color("FFA03A", 0.72))
+				Display.pill(self, Rect2(hp_pos.x - 42.0, hp_pos.y - 10.0, 84.0, 20.0), Color("240908", 0.84), Color("FF6832", 0.75))
+				label(Vector2(hp_pos.x - 42.0, hp_pos.y + 4.0), "🔥 熔岩 −10/s", 10, Color("FFA67A"), 84.0)
+			else:
+				var hex := PackedVector2Array()
+				for k in 6:
+					hex.append(hp_pos + Vector2.from_angle(elapsed * 0.25 + float(k) * TAU / 6.0) * dr)
+				draw_colored_polygon(hex, Color("0A263C", 0.46))
+				hex.append(hex[0])
+				draw_polyline(hex, Color("7AE2FF", 0.82), 2.2, true)
+				for k in 3:
+					var a := elapsed * 0.25 + float(k) * PI / 3.0
+					var dv := Vector2.from_angle(a) * (dr * 0.84)
+					draw_line(hp_pos - dv, hp_pos + dv, Color("9BEBFF", 0.28), 1.4, true)
+				draw_arc(hp_pos, dr * 0.56, -elapsed * 1.1, -elapsed * 1.1 + TAU * 0.75, 22, Color("C6F6FF", 0.55), 1.5, true)
+				Display.pill(self, Rect2(hp_pos.x - 40.0, hp_pos.y - 10.0, 80.0, 20.0), Color("071D2E", 0.84), Color("75D8FF", 0.75))
+				label(Vector2(hp_pos.x - 40.0, hp_pos.y + 4.0), "❄ 冰域 −35%", 10, Color("AEEBFF"), 80.0)
 
 func _boss_status(e: Dictionary) -> String:
 	if e.boss_id == "cryo_arbiter" and e.vuln_t > 0.0:
@@ -4525,9 +4563,22 @@ func draw_enemy_unit(e: Dictionary) -> void:
 			draw_line(p, p + d * 880.0, Color(Display.IRIS, a * 0.35), 7.0, true)
 			draw_line(p, p + d * 880.0, Color(Display.RED, a), 2.0, true)
 	if e.kind == "boss" and e.tp_telegraph > 0.0:
-		draw_circle(e.tp_target, r, Color(e.boss_accent, 0.25))
-		draw_arc(e.tp_target, r + e.tp_telegraph * 26.0, 0, TAU, 40, e.boss_accent, 2.0)
-		label(e.tp_target + Vector2(-30, 4), "折跃落点", 12, Display.TEXT, 60)
+		var tprog := clampf(1.0 - float(e.tp_telegraph) / 0.75, 0.0, 1.0)
+		var tr_r := lerpf(r * 1.65, r * 0.92, tprog)
+		draw_circle(e.tp_target, r * 0.9, Color(e.boss_accent, 0.16 + 0.12 * tprog))
+		draw_arc(e.tp_target, tr_r, elapsed * 4.0, elapsed * 4.0 + TAU * 0.78, 36, e.boss_accent, 2.4, true)
+		draw_arc(e.tp_target, r * 0.62, -elapsed * 5.0, -elapsed * 5.0 + TAU * 0.65, 24, Color.WHITE, 1.4, true)
+		draw_dashed_line(p, e.tp_target, Color(e.boss_accent, 0.48), 2.0, 9.0)
+		Display.pill(self, Rect2(e.tp_target.x - 36.0, e.tp_target.y - 10.0, 72.0, 20.0), Color("071E26", 0.90), e.boss_accent)
+		label(e.tp_target + Vector2(-36.0, 4.0), "✦ 折跃落点", 10, e.boss_accent, 72.0)
+	if e.kind == "boss" and String(e.get("boss_id", "")) == "prism_weaver":
+		# 棱镜织网者与伴生折光节点之间的青色减伤光链（直观告诉玩家先打节点破减伤！）
+		for nd in _prism_nodes(e):
+			var np: Vector2 = nd.p
+			draw_line(p, np, Color(Display.CYAN, 0.22), 7.5, true)
+			draw_line(p, np, Color("A8FCFF", 0.82), 2.0, true)
+			var mid_t := p.lerp(np, fposmod(elapsed * 1.6, 1.0))
+			draw_circle(mid_t, 3.2, Color.WHITE)
 	var col := Display.RED
 	if e.kind == "bastion":
 		col = Color("FF984F")
@@ -4570,10 +4621,47 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		draw_circle(Vector2.ZERO, r * 0.95, Color("04070E", 0.52))
 		draw_set_transform(Vector2.ZERO)
 		if e.kind == "boss":
+			var bid: String = String(e.get("boss_id", "overmind"))
 			var spin := elapsed * (1.8 if e.phase2 else 0.95)
 			draw_arc(draw_p, r * 1.18, spin, spin + TAU * 0.72, 32, Color(col, 0.52), 2.4, true)
 			if e.phase2:
 				draw_arc(draw_p, r * 1.34, -spin * 1.3, -spin * 1.3 + TAU * 0.55, 28, Color(Display.HOT, 0.60), 2.0, true)
+			# 主脑核心：50% 锁血 1.0s 无敌相位屏障六边形
+			if bid == "overmind" and float(e.get("phase_invuln", 0.0)) > 0.0:
+				var inv_hex := PackedVector2Array()
+				for hk in 6:
+					inv_hex.append(draw_p + Vector2.from_angle(elapsed * 2.2 + float(hk) * TAU / 6.0) * (r * 1.48))
+				draw_colored_polygon(inv_hex, Color(Display.GOLD, 0.14))
+				inv_hex.append(inv_hex[0])
+				draw_polyline(inv_hex, Display.GOLD, 3.0, true)
+				label(Vector2(draw_p.x - 54.0, draw_p.y - r * 1.56), "✦ 相位无敌转场", 11, Display.GOLD, 108.0)
+			# 深渊熔炉：物理呈现剩余 1..3 层可碎重甲盾片，破层重装期间绘制虚线充能环
+			elif bid == "abyss_forge":
+				var lay: int = int(e.get("armor_layers", 0))
+				for li in lay:
+					var base_a := elapsed * 1.1 + float(li) * TAU / 3.0
+					var has_sh := float(e.get("shield_hp", 0.0)) > 0.0
+					var acol := Color("FF9A3C") if has_sh else Color("FF6432", 0.45)
+					draw_arc(draw_p, r * 1.32, base_a - 0.65, base_a + 0.65, 16, acol, 6.0 if has_sh else 2.5, true)
+					draw_arc(draw_p, r * 1.37, base_a - 0.55, base_a + 0.55, 14, Color("FFE2A6", 0.85 if has_sh else 0.35), 1.8, true)
+				if float(e.get("armor_cd", 0.0)) > 0.0 and lay > 0:
+					draw_arc(draw_p, r * 1.44, -elapsed * 3.0, -elapsed * 3.0 + TAU * (1.0 - float(e.armor_cd) / 3.5), 24, Color("FFB84D", 0.78), 2.0, true)
+			# 霜穹仲裁者：聚能冰冠蓄力六芒环与打断进度指示
+			elif bid == "cryo_arbiter" and float(e.get("charge_t", 0.0)) > 0.0:
+				var cprog := clampf(float(e.get("charge_dmg", 0.0)) / maxf(1.0, float(e.max_hp) * 0.08), 0.0, 1.0)
+				draw_circle(draw_p, r * 1.46, Color("5AD4FF", 0.14))
+				draw_arc(draw_p, r * 1.46, -PI * 0.5, -PI * 0.5 + TAU * cprog, 32, Display.GOLD, 4.2, true)
+				for ck in 6:
+					var ca := elapsed * 2.4 + float(ck) * TAU / 6.0
+					var tip_c := draw_p + Vector2.from_angle(ca) * (r * 1.66)
+					var base_c := draw_p + Vector2.from_angle(ca) * (r * 1.24)
+					draw_line(base_c, tip_c, Color("B5F2FF", 0.92), 2.8, true)
+				label(Vector2(draw_p.x - 56.0, draw_p.y - r * 1.62), "⚡ 集火打断冰冠!", 11, Display.GOLD, 112.0)
+			# 易伤窗口高亮光环（棱镜织网者破节点 / 霜穹打断冰冠）
+			if float(e.get("vuln_t", 0.0)) > 0.0:
+				var vp := 0.55 + 0.45 * sin(elapsed * 14.0)
+				draw_arc(draw_p, r * 1.42, 0.0, TAU, 32, Color("FF7298", 0.85 * vp), 3.0, true)
+				label(Vector2(draw_p.x - 48.0, draw_p.y + r * 1.45), "✦ 破绽 +25%!", 11, Color("FFB3C6"), 96.0)
 		draw_set_transform(draw_p, sin(elapsed * 2.8 + float(e.id % 31)) * 0.04, Vector2(flip_x, 1.0))
 		draw_texture_rect(etex, Rect2(Vector2(-sz * 0.5, -sz * 0.5), Vector2(sz, sz)), false, tint)
 		draw_set_transform(Vector2.ZERO)
@@ -4598,7 +4686,17 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		draw_polyline(oct, col, 2.6, true)
 		draw_arc(p, r * 0.62, 0, TAU, 24, Color(col, 0.7), 1.8, true)
 		draw_circle(p, r * 0.26, col)
-	elif e.kind in ["sniper", "prism_node", "drone"]:
+	elif e.kind == "prism_node":
+		var spin_n := elapsed * 2.6 + float(e.id % 17)
+		var dia := PackedVector2Array()
+		for k in 4:
+			dia.append(p + Vector2.from_angle(spin_n + float(k) * PI * 0.5) * (r * (1.15 if k % 2 == 0 else 0.88)))
+		draw_colored_polygon(dia, Color("0A2D3E", 0.92))
+		dia.append(dia[0])
+		draw_polyline(dia, Color("90FAFF"), 2.4, true)
+		draw_arc(p, r + 5.5, -spin_n, -spin_n + TAU * 0.72, 18, Color(Display.CYAN, 0.72), 1.6, true)
+		draw_circle(p, 5.2, Color.WHITE)
+	elif e.kind in ["sniper", "drone"]:
 		var dia := PackedVector2Array([p + Vector2(0, -r), p + Vector2(r * 0.85, 0), p + Vector2(0, r), p + Vector2(-r * 0.85, 0)])
 		draw_colored_polygon(dia, Color("1F122B"))
 		dia.append(dia[0])
@@ -4764,20 +4862,27 @@ func draw_combat_hud() -> void:
 	# Boss / 指挥官专属顶栏血条
 	for e in enemies:
 		if e.kind == "boss":
-			var br := Rect2(340, 78, 600, 34)
-			Display.rounded_box(self, br, Color("160B1E", 0.92), Color(Display.IRIS, 0.72), 8, 1.4, true)
-			label(Vector2(354, 96), "%s · %s" % [e.boss_codename, e.boss_name], 13, e.boss_accent, 265)
-			label(Vector2(622, 96), _boss_status(e), 12, Display.TEXT, 205)
-			label(Vector2(842, 96), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 13, Display.GOLD)
-			var fill_r := Rect2(354, 102, 572, 6)
-			draw_rect(fill_r, Color("311A3D"))
-			draw_rect(Rect2(fill_r.position, Vector2(fill_r.size.x * clampf(e.hp / e.max_hp, 0.0, 1.0), 6)), Color("FF4D88") if e.phase2 else e.boss_accent)
-			var gauge := float(e.shield_hp) / maxf(1.0, e.shield_max)
-			if e.charge_t > 0.0:
-				gauge = e.charge_dmg / (e.max_hp * 0.08)
-			if gauge > 0.0 or e.charge_t > 0.0:
-				draw_rect(Rect2(354, 109, 572, 3), Display.GRID)
-				draw_rect(Rect2(354, 109, 572 * gauge, 3), Display.CYAN)
+			var br := Rect2(310, 74, 660, 42)
+			var bcol: Color = Color("FF4D88") if e.phase2 else e.boss_accent
+			Display.rounded_box(self, br, Color("110D1C", 0.94), Color(bcol, 0.82), 9, 1.5, true)
+			Display.brackets(self, br, bcol, 8.0, 1.8)
+			label(Vector2(326, 94), "%s  ·  %s" % [e.boss_codename, e.boss_name], 13, bcol, 260)
+			var st_txt := _boss_status(e)
+			var st_col := Display.GOLD if (float(e.get("charge_t", 0.0)) > 0.0 or float(e.get("phase_invuln", 0.0)) > 0.0 or float(e.get("vuln_t", 0.0)) > 0.0) else Display.CYAN
+			Display.pill(self, Rect2(592, 79, 214, 20), Color(st_col, 0.14), Color(st_col, 0.58))
+			label(Vector2(592, 93), st_txt, 11, st_col, 214)
+			label(Vector2(818, 94), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 13, Display.GOLD, 136)
+			var fill_r := Rect2(326, 102, 628, 7)
+			draw_rect(fill_r, Color("291A34"))
+			draw_rect(Rect2(fill_r.position, Vector2(fill_r.size.x * clampf(e.hp / maxf(1.0, e.max_hp), 0.0, 1.0), 7)), bcol)
+			var gauge := float(e.shield_hp) / maxf(1.0, float(e.shield_max))
+			var gcol := Display.CYAN
+			if float(e.get("charge_t", 0.0)) > 0.0:
+				gauge = clampf(float(e.charge_dmg) / maxf(1.0, float(e.max_hp) * 0.08), 0.0, 1.0)
+				gcol = Display.GOLD
+			if gauge > 0.001 or float(e.get("charge_t", 0.0)) > 0.0:
+				draw_rect(Rect2(326, 111, 628, 3), Display.GRID)
+				draw_rect(Rect2(326, 111, 628.0 * clampf(gauge, 0.0, 1.0), 3), gcol)
 		elif e.kind == "commander":
 			var cr := Rect2(410, 78, 460, 30)
 			Display.rounded_box(self, cr, Color("160E24", 0.90), Color(Display.GOLD, 0.65), 8, 1.3, true)
@@ -4905,9 +5010,7 @@ func draw_intermission_left() -> void:
 		draw_line(pb.a, pb.b, Color(1, 1, 1, ba), 1.2, true)
 	for b in shots:
 		if b.get("burn_zone", false):
-			var _merge_stacks := int(b.get("merge_stacks", 1))
-			var _merge_flash := float(b.get("merge_flash", 0.0))
-			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)))
+			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
 			continue
 		var bcol := Display.GOLD if (b.star or b.source >= 0 or b.armed) else Display.MINT
 		if b.get("shard", false): bcol = Display.CYAN
@@ -5105,20 +5208,26 @@ func draw_guide_bar(c: CanvasItem) -> void:
 	c.draw_string(font, Vector2(db.position.x, db.position.y + 18), "知道了", HORIZONTAL_ALIGNMENT_CENTER, db.size.x, 12, Display.BASE if hov else Display.MINT)
 
 func draw_stats_overlay(c: CanvasItem) -> void:
-	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.82))
-	var card := Rect2(246, 86, 788, 548)
+	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.84))
+	var card := Rect2(216, 64, 848, 594)
 	var accent: Color = char_data.accent
+	var st: Dictionary = get_player_stats_snapshot()
+	var is_tut_s3: bool = tutorial_mode and tutorial.stage == 3
+	if is_tut_s3:
+		var tbar := Rect2(268, 16, 744, 36)
+		Display.pill(c, tbar, Color("1A160B", 0.96), Display.GOLD)
+		c.draw_string(font, Vector2(tbar.position.x, tbar.position.y + 23), "🎓 引导 4/5：查看下方金框「主动技实时解析」与芯片加成，随后按 I / Esc 或点关闭继续！", HORIZONTAL_ALIGNMENT_CENTER, tbar.size.x, 12, Display.GOLD)
 	Display.rounded_box(c, card, Display.PANEL, accent, 14, 1.8, true)
 	Display.brackets(c, card, accent, 14.0, 2.2)
-	var st: Dictionary = get_player_stats_snapshot()
-	c.draw_string(font, Vector2(card.position.x, 128), "机师实时属性  &  当前武装面板", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 22, accent)
-	c.draw_string(font, Vector2(card.position.x, 154), "%s  ·  %s  ·  第 %d / %d 波  ·  🪙 %d G" % [st.char_name, st.diff_name, int(st.wave), int(st.max_waves), int(st.credits)], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 13, Display.DIM)
-	c.draw_line(Vector2(276, 170), Vector2(1004, 170), Display.GRID, 1.0)
-	# 左栏：机师基础与局内成长属性
-	var lbox := Rect2(276, 186, 354, 238)
+	c.draw_string(font, Vector2(card.position.x, 102), "机师实时属性  &  武装 / 主动技加成面板", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 21, accent)
+	var wave_desc := ("无尽第 %d 波" % int(st.wave)) if endless_mode else ("第 %d / %d 波" % [int(st.wave), int(st.max_waves)])
+	c.draw_string(font, Vector2(card.position.x, 126), "%s  ·  %s  ·  %s  ·  🪙 %d G" % [st.char_name, st.diff_name, wave_desc, int(st.credits)], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 12, Display.DIM)
+	c.draw_line(Vector2(244, 140), Vector2(1036, 140), Display.GRID, 1.0)
+	# 左栏：机师体能与局内增益
+	var lbox := Rect2(244, 154, 386, 250)
 	Display.rounded_box(c, lbox, Color("0B1420"), Color(accent, 0.45), 10, 1.2)
-	c.draw_string(font, Vector2(lbox.position.x + 16, lbox.position.y + 28), "👤 机师体能与局内增益", HORIZONTAL_ALIGNMENT_LEFT, 320, 15, accent)
-	c.draw_line(Vector2(lbox.position.x + 14, lbox.position.y + 40), Vector2(lbox.end.x - 14, lbox.position.y + 40), Display.GRID, 1.0)
+	c.draw_string(font, Vector2(lbox.position.x + 16, lbox.position.y + 26), "👤 机师体能与局内增益", HORIZONTAL_ALIGNMENT_LEFT, 350, 14, accent)
+	c.draw_line(Vector2(lbox.position.x + 14, lbox.position.y + 37), Vector2(lbox.end.x - 14, lbox.position.y + 37), Display.GRID, 1.0)
 	var left_rows := [
 		["当前 / 最大护甲", "%d / %d" % [ceili(float(st.hp)), roundi(float(st.max_hp))], Display.MINT],
 		["移动速度", "%d px/s" % roundi(float(st.move_speed)), Display.TEXT],
@@ -5131,14 +5240,14 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 		["额外核心供电", "+%d W（上限 %d W）" % [int(st.bonus_watts), int(st.limit)], Display.GOLD]
 	]
 	for ri in left_rows.size():
-		var ry := lbox.position.y + 60 + ri * 20
-		c.draw_string(font, Vector2(lbox.position.x + 18, ry), left_rows[ri][0], HORIZONTAL_ALIGNMENT_LEFT, 165, 13, Display.DIM)
-		c.draw_string(font, Vector2(lbox.position.x + 178, ry), left_rows[ri][1], HORIZONTAL_ALIGNMENT_RIGHT, 158, 13, left_rows[ri][2])
+		var ry := lbox.position.y + 58 + ri * 22
+		c.draw_string(font, Vector2(lbox.position.x + 18, ry), left_rows[ri][0], HORIZONTAL_ALIGNMENT_LEFT, 175, 12, Display.DIM)
+		c.draw_string(font, Vector2(lbox.position.x + 190, ry), left_rows[ri][1], HORIZONTAL_ALIGNMENT_RIGHT, 178, 12, left_rows[ri][2])
 	# 右栏：当前武器实测参数与词条
-	var rbox := Rect2(650, 186, 354, 238)
+	var rbox := Rect2(650, 154, 386, 250)
 	Display.rounded_box(c, rbox, Color("0B1420"), Color(Display.GOLD, 0.45), 10, 1.2)
-	c.draw_string(font, Vector2(rbox.position.x + 16, rbox.position.y + 28), "🔫 当前武装：%s" % String(st.weapon_name), HORIZONTAL_ALIGNMENT_LEFT, 320, 15, Display.GOLD)
-	c.draw_line(Vector2(rbox.position.x + 14, rbox.position.y + 40), Vector2(rbox.end.x - 14, rbox.position.y + 40), Display.GRID, 1.0)
+	c.draw_string(font, Vector2(rbox.position.x + 16, rbox.position.y + 26), "🔫 当前武装：%s" % String(st.weapon_name), HORIZONTAL_ALIGNMENT_LEFT, 350, 14, Display.GOLD)
+	c.draw_line(Vector2(rbox.position.x + 14, rbox.position.y + 37), Vector2(rbox.end.x - 14, rbox.position.y + 37), Display.GRID, 1.0)
 	var right_rows := [
 		["理论综合 DPS", "%.1f / s" % float(st.eff_dps), Display.GOLD],
 		["单发伤 / 齐射数", ("持续光束" if plan.laser else "%.1f 伤 × %d 发" % [float(st.shot_dmg), int(st.rays)]), Display.MINT],
@@ -5146,40 +5255,66 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 		["有效射程", "%d px" % int(st.reach_px), Display.CYAN],
 		["核心供电", "%d / %d W（%s核心）" % [int(st.power), int(st.limit), String(st.core_name)], Display.MINT if int(st.power) <= int(st.limit) else Display.RED],
 		["暴击率 / 穿透", "%d%% 暴击  ·  穿透 %d 次" % [int(st.crit_pct), int(st.pierce)], Display.GOLD if int(st.crit_pct) > 0 else Display.DIM],
-		["战术特效", "穿甲%d · 反弹%d · 链雷%d跳" % [int(st.armor_pierce), int(st.ricochet), int(st.chain_lightning)], Display.CYAN],
+		["战术特效", "偏折%d · 穿甲%d · 反弹%d · 链雷%d" % [int(plan.get("turn_level", 0)), int(st.armor_pierce), int(st.ricochet), int(st.chain_lightning)], Display.CYAN],
 		["已获取枪械配件", "%d / %d 件（其余靠掉落/黑市）" % [int(st.owned_gun_parts), int(st.total_gun_parts)], Display.BLUE]
 	]
 	for ri in right_rows.size():
-		var ry := rbox.position.y + 58 + ri * 18
-		c.draw_string(font, Vector2(rbox.position.x + 18, ry), right_rows[ri][0], HORIZONTAL_ALIGNMENT_LEFT, 140, 13, Display.DIM)
-		c.draw_string(font, Vector2(rbox.position.x + 150, ry), right_rows[ri][1], HORIZONTAL_ALIGNMENT_RIGHT, 186, 13, right_rows[ri][2])
-	# 共振摘要行（超 3 条自动折行，绝不裁切）
+		var ry := rbox.position.y + 58 + ri * 21
+		c.draw_string(font, Vector2(rbox.position.x + 18, ry), right_rows[ri][0], HORIZONTAL_ALIGNMENT_LEFT, 145, 12, Display.DIM)
+		c.draw_string(font, Vector2(rbox.position.x + 160, ry), right_rows[ri][1], HORIZONTAL_ALIGNMENT_RIGHT, 208, 12, right_rows[ri][2])
 	var res_arr: Array = st.resonances
 	var rnames: Array[String] = []
 	for r in res_arr:
 		rnames.append("✦" + String(r.name))
-	_stats_line(c, 667, 405, 320, "共振 · " + (" ".join(rnames) if not rnames.is_empty() else "无"), Display.MINT)
-	var detail := Rect2(276, 432, 728, 132)
-	Display.rounded_box(c, detail, Color("0B1420"), Display.GOLD, 8, 1.3)
-	_stats_line(c, 290, 454, 700, "主动技实时加成 · %s       伤害 ×%.2f    射程 ×%.2f    频率 ×%.2f" % [st.skill_name, st.skill_dmg_scale, st.skill_range_scale, st.skill_rate_scale], Display.GOLD, 15)
-	_stats_line(c, 290, 478, 345, "2 段基础 · " + st.skill_basic_text, Display.TEXT)
-	_stats_line(c, 645, 478, 345, "4 段超载 · " + st.skill_overcharge_text, Display.TEXT)
-	_stats_line(c, 290, 500, 700, "技能词条 · " + st.skill_traits_label, Display.IRIS)
-	var lines: Array[String] = ["", ""]
+	_stats_line(c, rbox.position.x + 18, rbox.end.y - 14, 350, "激活共振：" + (" ".join(rnames) if not rnames.is_empty() else "无（改装串联共振可大幅增伤）"), Display.MINT if not rnames.is_empty() else Display.DIM, 11)
+	# 下栏：主动技实时解析 & 芯片加成明细（独立宽幅卡片）
+	var detail := Rect2(244, 416, 792, 182)
+	var dpulse := 0.5 + 0.5 * sin(elapsed * 7.0)
+	if is_tut_s3:
+		Display.rounded_box(c, detail.grow(3.0 + dpulse * 2.0), Color(Display.GOLD, 0.08 + 0.08 * dpulse), Display.GOLD, 12, 2.2)
+		Display.brackets(c, detail.grow(4.0), Display.GOLD, 12.0, 2.2)
+	Display.rounded_box(c, detail, Color("0A1522"), Display.GOLD if is_tut_s3 else Color(Display.GOLD, 0.72), 10, 1.6 if is_tut_s3 else 1.3, true)
+	var ic_c := Vector2(detail.position.x + 28, detail.position.y + 24)
+	c.draw_circle(ic_c, 14.0, Color(Display.GOLD, 0.16))
+	Display.skill_icon(c, String(char_data.get("id", "vanguard")), ic_c, 9.5, Display.GOLD, elapsed)
+	_stats_line(c, detail.position.x + 50, detail.position.y + 30, 310, "主动技实时解析  ·  %s" % String(st.skill_name), Display.GOLD, 15)
+	# 右上三枚实时缩放胶囊（伤害 / 射程 / 频率）
+	var pills := [
+		["伤害 ×%.2f" % float(st.skill_dmg_scale), Display.GOLD, float(st.skill_dmg_scale) > 1.01],
+		["射程 ×%.2f" % float(st.skill_range_scale), Display.CYAN, float(st.skill_range_scale) > 1.01],
+		["频率 ×%.2f" % float(st.skill_rate_scale), Display.MINT, float(st.skill_rate_scale) > 1.01]
+	]
+	for pi in 3:
+		var pr := Rect2(detail.end.x - 366.0 + float(pi) * 118.0, detail.position.y + 12.0, 108.0, 24.0)
+		var pcol: Color = pills[pi][1] if bool(pills[pi][2]) else Display.DIM
+		Display.pill(c, pr, Color(pcol, 0.18 if bool(pills[pi][2]) else 0.06), Color(pcol, 0.78 if bool(pills[pi][2]) else 0.35))
+		c.draw_string(font, Vector2(pr.position.x, pr.position.y + 16.5), String(pills[pi][0]), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 11, pcol)
+	c.draw_line(Vector2(detail.position.x + 14, detail.position.y + 44), Vector2(detail.end.x - 14, detail.position.y + 44), Display.GRID, 1.0)
+	# 两档实算对比卡：2 段基础 vs 4 段满能超载
+	var bcard := Rect2(detail.position.x + 16, detail.position.y + 52, 372, 36)
+	var ocard := Rect2(detail.position.x + 404, detail.position.y + 52, 372, 36)
+	Display.rounded_box(c, bcard, Color("0F1D2C"), Color(accent, 0.50), 7, 1.1)
+	Display.rounded_box(c, ocard, Color("1A1710"), Color(Display.GOLD, 0.65), 7, 1.2)
+	_stats_line(c, bcard.position.x + 12, bcard.position.y + 23, bcard.size.x - 24, "⚡ 2 段基础：" + String(st.skill_basic_text), Display.TEXT, 12)
+	_stats_line(c, ocard.position.x + 12, ocard.position.y + 23, ocard.size.x - 24, "★ 4 段超载：" + String(st.skill_overcharge_text), Display.GOLD, 12)
+	# 继承词条 + 芯片加成来源明细
+	_stats_line(c, detail.position.x + 18, detail.position.y + 110, 756, "继承词条：" + String(st.skill_traits_label), Display.IRIS, 12)
+	var src_rows: Array[String] = ["", ""]
 	for source in st.skill_sources:
-		if source.begins_with("继承"):
-			continue # 上一行已逐条列出技能词条。
-		var row: int = 0 if lines[0].length() <= lines[1].length() else 1
-		lines[row] += ("    " if lines[row] != "" else "") + source
-	for i in 2:
-		_stats_line(c, 290, 524 + i * 22, 700, lines[i], Display.CYAN)
-	if tutorial_mode and tutorial.stage == 3:
-		c.draw_rect(Rect2(272, 134, 736, 30), Color("493519"))
-		_stats_line(c, 296, 155, 690, "查看下方「主动技实时解析」与芯片加成，按 I / Esc 或点关闭面板进入毕业演练。", Display.GOLD)
+		if String(source).begins_with("继承"):
+			continue
+		var ridx: int = 0 if src_rows[0].length() <= src_rows[1].length() else 1
+		var prefix := "芯片加成：" if ridx == 0 else "协同来源："
+		src_rows[ridx] += ("   ｜   " if src_rows[ridx] != "" else prefix) + String(source)
+	if src_rows[0] == "":
+		src_rows[0] = "芯片加成：尚未激活强化（装入加速/重弹/分裂/偏折/暴击/穿甲/链雷等均可实时强化技能）"
+	_stats_line(c, detail.position.x + 18, detail.position.y + 136, 756, src_rows[0], Display.CYAN, 12)
+	if src_rows[1] != "":
+		_stats_line(c, detail.position.x + 18, detail.position.y + 160, 756, src_rows[1], Display.MINT, 12)
 	var cb := stats_close_btn()
 	var chov := cb.has_point(get_global_mouse_position())
 	Display.rounded_box(c, cb, accent if chov else Color(accent, 0.16), accent, 8, 1.4)
-	c.draw_string(font, Vector2(cb.position.x, cb.position.y + 26), "关闭面板  (I / Esc)", HORIZONTAL_ALIGNMENT_CENTER, cb.size.x, 14, Display.BASE if chov else accent)
+	c.draw_string(font, Vector2(cb.position.x, cb.position.y + 25), "关闭面板  (I / Esc)", HORIZONTAL_ALIGNMENT_CENTER, cb.size.x, 14, Display.BASE if chov else accent)
 
 func _stats_line(c: CanvasItem, x: float, y: float, width: float, value: String, col: Color, size := 13) -> void:
 	while size > 9 and font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > width:
@@ -5362,9 +5497,7 @@ func _draw() -> void:
 			draw_arc(burst.p, BLAST_RADIUS * (1.0 - bt * bt), 0, TAU, 36, Color(Display.GOLD, bt * 0.85), 2.4, true)
 		for b in shots:
 			if b.get("burn_zone", false):
-				var _merge_stacks := int(b.get("merge_stacks", 1))
-				var _merge_flash := float(b.get("merge_flash", 0.0))
-				Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)))
+				Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
 				continue
 			var bcol := Display.GOLD if b.star else Display.MINT
 			if b.tone != "": bcol = Fusion.COLORS[b.tone]
@@ -5489,9 +5622,7 @@ func _draw() -> void:
 	var very_dense_shots := shots.size() > lod_cut + 20
 	for b in shots:
 		if b.get("burn_zone", false):
-			var _merge_stacks := int(b.get("merge_stacks", 1))
-			var _merge_flash := float(b.get("merge_flash", 0.0))
-			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)))
+			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
 			continue
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue

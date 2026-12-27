@@ -174,6 +174,60 @@ static func target(c:CanvasItem, p:Vector2, r:float, hp:float, flash:=false, t:=
 	if ratio > 0.02:
 		c.draw_rect(Rect2(fill.end.x - 1.5, fill.position.y, 1.5, fill.size.y), Color(1, 1, 1, 0.75))
 
+# 均匀等宽连续光带绘制（单次 GPU 三角带提交）：
+# 彻底消除 draw_polyline 在转圈/弯曲/折返时因端帽重叠发胖、外角缺口与尖刺导致的粗细不均。
+static func _draw_beam_ribbon(c: CanvasItem, pts: PackedVector2Array, col: Color, width: float) -> void:
+	var n: int = pts.size()
+	if n < 2 or width <= 0.1 or col.a <= 0.002:
+		return
+	var hw: float = width * 0.5
+	var verts := PackedVector2Array()
+	var indices := PackedInt32Array()
+	var colors := PackedColorArray()
+	var prev_dir := Vector2.RIGHT
+	for i in n:
+		var p: Vector2 = pts[i]
+		var d_prev := prev_dir
+		var d_next := prev_dir
+		if i > 0:
+			var dv: Vector2 = p - pts[i - 1]
+			if dv.length_squared() > 0.0001:
+				d_prev = dv.normalized()
+		if i + 1 < n:
+			var dn: Vector2 = pts[i + 1] - p
+			if dn.length_squared() > 0.0001:
+				d_next = dn.normalized()
+		if i == 0:
+			d_prev = d_next
+		elif i == n - 1:
+			d_next = d_prev
+		prev_dir = d_next
+		var n1 := Vector2(-d_prev.y, d_prev.x)
+		var n2 := Vector2(-d_next.y, d_next.x)
+		var cos_a: float = d_prev.dot(d_next)
+		if i > 0 and i < n - 1 and cos_a < -0.20:
+			# 急折反弹角使用倒角双顶点，既保等宽又杜绝尖针外刺
+			verts.append(p + n1 * hw)
+			verts.append(p - n1 * hw)
+			colors.append(col); colors.append(col)
+			verts.append(p + n2 * hw)
+			verts.append(p - n2 * hw)
+			colors.append(col); colors.append(col)
+		else:
+			var avg := n1 + n2
+			var norm := n1 if avg.length_squared() < 0.0001 else avg.normalized()
+			var miter := minf(1.18, 1.0 / maxf(0.45, norm.dot(n1)))
+			verts.append(p + norm * (hw * miter))
+			verts.append(p - norm * (hw * miter))
+			colors.append(col); colors.append(col)
+	var pairs: int = verts.size() / 2
+	for k in range(pairs - 1):
+		var a: int = k * 2
+		indices.append(a); indices.append(a + 1); indices.append(a + 2)
+		indices.append(a + 1); indices.append(a + 3); indices.append(a + 2)
+	if not indices.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), indices, verts, colors)
+
 static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float, origin:=Vector2.ZERO, zoom:=1.0, alpha:=1.0, reflections:Array=[]) -> void:
 	if paths.is_empty() or alpha <= 0.01:
 		return
@@ -186,8 +240,9 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 	var ends := []
 	var dense := paths.size() > 10
 	var very_dense := paths.size() > 16
-	# 高密多分支合批桶：将数十条同色相近束宽的光段合批为极少 draw_multiline 调用，彻底消除 OpenGL draw call 瓶颈
+	# 高密多分支合批桶：补齐柔光外晕桶并精细到 0.5px 档位，消除跨越 16/17 束阈值时的突然变细跳变
 	var batch_gold: Dictionary = {}
+	var batch_halo: Dictionary = {}
 	var batch_outer: Dictionary = {}
 	var batch_core: Dictionary = {}
 	for path in paths:
@@ -205,42 +260,49 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 			col = GOLD
 		elif path.depth > 0:
 			col = BLUE if path.hue < 0 else (IRIS if path.hue > 0 else CYAN)
-		var w := clampf(width * sqrt(path.scale) * pow(0.88, path.depth) * minf(zoom, 1.05) * (1.14 if is_super else 1.0), 1.2, 16.0 if is_super else 14.0) * (0.45 + 0.55 * alpha)
-		# 自适应渲染 LOD：低密全光晕抗锯齿，中密非抗锯齿，高密多分支合批 draw_multiline 零卡顿
+		# 平滑限幅 scale 波动，避免转圈擦到墙角/合束临界时整束粗细大幅闪烁跳变
+		var eff_scale: float = clampf(sqrt(float(path.scale)), 0.72, 1.24)
+		var w := clampf(width * eff_scale * pow(0.88, path.depth) * minf(zoom, 1.05) * (1.14 if is_super else 1.0), 1.4, 15.0 if is_super else 13.0) * (0.45 + 0.55 * alpha)
+		# 自适应渲染 LOD：低/中密采用统一均匀等宽三角光带，高密多分支保留完整外晕合批
 		if not dense:
 			if is_super and tone == "purple":
-				c.draw_polyline(pts, Color(GOLD, 0.14 * alpha), w * 4.4, true)
-			c.draw_polyline(pts, Color(col, 0.06 * alpha), w * 4.2, true)
-			c.draw_polyline(pts, Color(col, 0.16 * alpha), w * 2.2, true)
-			c.draw_polyline(pts, Color(col, 0.88 * alpha), w, true)
-			c.draw_polyline(pts, Color("FFF8FF" if is_super else "F6FFFF", alpha), maxf(1.2, w * (0.42 if is_super else 0.38)), true)
+				_draw_beam_ribbon(c, pts, Color(GOLD, 0.14 * alpha), w * 3.8)
+			_draw_beam_ribbon(c, pts, Color(col, 0.06 * alpha), w * 3.6)
+			_draw_beam_ribbon(c, pts, Color(col, 0.17 * alpha), w * 2.15)
+			_draw_beam_ribbon(c, pts, Color(col, 0.90 * alpha), w)
+			_draw_beam_ribbon(c, pts, Color("FFF8FF" if is_super else "F6FFFF", alpha), maxf(1.3, w * (0.42 if is_super else 0.38)))
 		elif not very_dense:
 			if is_super and tone == "purple":
-				c.draw_polyline(pts, Color(GOLD, 0.16 * alpha), w * 2.5, false)
-			c.draw_polyline(pts, Color(col, 0.22 * alpha), w * 2.1, false)
-			c.draw_polyline(pts, Color(col, 0.88 * alpha), w, false)
-			c.draw_polyline(pts, Color("FFF8FF" if is_super else "F6FFFF", alpha), maxf(1.0, w * 0.36), false)
+				_draw_beam_ribbon(c, pts, Color(GOLD, 0.16 * alpha), w * 2.5)
+			_draw_beam_ribbon(c, pts, Color(col, 0.18 * alpha), w * 2.15)
+			_draw_beam_ribbon(c, pts, Color(col, 0.90 * alpha), w)
+			_draw_beam_ribbon(c, pts, Color("FFF8FF" if is_super else "F6FFFF", alpha), maxf(1.2, w * 0.38))
 		else:
-			var wb: float = clampf(roundf(w * 0.5) * 2.0, 2.0, 16.0)
-			var ow: float = wb * 1.15
-			var cw: float = maxf(1.2, wb * 0.36)
-			var ck: String = "%s|%d" % [col.to_html(false), int(wb)]
+			var wb: float = clampf(roundf(w * 2.0) * 0.5, 1.5, 15.0)
+			var hw_halo: float = wb * 2.15
+			var ow: float = wb
+			var cw: float = maxf(1.2, wb * 0.38)
+			var w_key: int = roundi(wb * 2.0)
+			var ck: String = "%s|%d" % [col.to_html(false), w_key]
+			if not batch_halo.has(ck):
+				batch_halo[ck] = {"col": Color(col, 0.15 * alpha), "w": hw_halo, "pts": PackedVector2Array()}
+			var hpt: PackedVector2Array = batch_halo[ck].pts
 			if not batch_outer.has(ck):
-				batch_outer[ck] = {"col": Color(col, 0.86 * alpha), "w": ow, "pts": PackedVector2Array()}
+				batch_outer[ck] = {"col": Color(col, 0.88 * alpha), "w": ow, "pts": PackedVector2Array()}
 			var opt: PackedVector2Array = batch_outer[ck].pts
-			var core_k: int = int(wb)
-			if not batch_core.has(core_k):
-				batch_core[core_k] = {"col": Color("FFF8FF" if is_super else "F6FFFF", alpha), "w": cw, "pts": PackedVector2Array()}
-			var cpt: PackedVector2Array = batch_core[core_k].pts
+			if not batch_core.has(w_key):
+				batch_core[w_key] = {"col": Color("FFF8FF" if is_super else "F6FFFF", alpha), "w": cw, "pts": PackedVector2Array()}
+			var cpt: PackedVector2Array = batch_core[w_key].pts
 			var gpt: PackedVector2Array
 			var add_gold := is_super and tone == "purple"
 			if add_gold:
-				if not batch_gold.has(core_k):
-					batch_gold[core_k] = {"w": wb * 2.2, "pts": PackedVector2Array()}
-				gpt = batch_gold[core_k].pts
+				if not batch_gold.has(w_key):
+					batch_gold[w_key] = {"w": wb * 2.4, "pts": PackedVector2Array()}
+				gpt = batch_gold[w_key].pts
 			for si in range(pts.size() - 1):
 				var pa: Vector2 = pts[si]
 				var pb: Vector2 = pts[si + 1]
+				hpt.append(pa); hpt.append(pb)
 				opt.append(pa); opt.append(pb)
 				cpt.append(pa); cpt.append(pb)
 				if add_gold:
@@ -272,6 +334,9 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		for g_item in batch_gold.values():
 			if not g_item.pts.is_empty():
 				c.draw_multiline(g_item.pts, Color(GOLD, 0.18 * alpha), float(g_item.w))
+		for h_item in batch_halo.values():
+			if not h_item.pts.is_empty():
+				c.draw_multiline(h_item.pts, h_item.col, float(h_item.w))
 		for o_item in batch_outer.values():
 			if not o_item.pts.is_empty():
 				c.draw_multiline(o_item.pts, o_item.col, float(o_item.w))
@@ -432,48 +497,66 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		if not hit_lines.is_empty():
 			c.draw_multiline(hit_lines, Color(HOT, 0.78), 1.8)
 
-static func burn_zone(c: CanvasItem, center: Vector2, radius: float, life_ratio: float, phase: float, t: float, ember_count := 5) -> void:
+static func burn_zone(c: CanvasItem, center: Vector2, radius: float, life_ratio: float, phase: float, t: float, ember_count := 5, merge_stacks := 1, merge_flash := 0.0) -> void:
 	var fade: float = clampf(life_ratio * 3.2, 0.0, 1.0)
 	if fade <= 0.01 or radius <= 1.0:
 		return
 	var Pattern = preload("res://scripts/pattern.gd")
-	var pulse := 1.0 + 0.04 * sin(t * 11.0 + center.x * 0.05)
+	var stacks: int = clampi(merge_stacks, 1, 4)
+	var pulse := 1.0 + (0.04 + float(stacks - 1) * 0.012) * sin(t * (11.0 + float(stacks) * 1.4) + center.x * 0.05)
 	var r_draw := radius * pulse
-	# 1) GPU 渐变灼烧热浪底盘（单四边形柔光 + 外圈炽烤火床，零多层扇形开销）
-	var glow_r := r_draw * 1.38
-	c.draw_texture_rect(_ensure_glow_tex(), Rect2(center - Vector2(glow_r, glow_r), Vector2(glow_r * 2.0, glow_r * 2.0)), false, Color("FF5218", 0.62 * fade))
-	c.draw_texture_rect(_ensure_glow_tex(), Rect2(center - Vector2(r_draw * 0.76, r_draw * 0.76), Vector2(r_draw * 1.52, r_draw * 1.52)), false, Color("FFC84D", 0.52 * fade))
-	# 2) 外环跃动火舌群（6 簇双色火焰尖，视觉炽烈清晰且 6 区同屏零掉帧）
-	var flame_n := 6
+	# 合并层数色相进化：1层炽橙金 → 2层耀阳金 → 3层炽白星核 → 4层超新星紫金火海！
+	var outer_col := Color("C84CFF") if stacks >= 4 else (Color("FF6B22") if stacks == 3 else (Color("FF5B1A") if stacks == 2 else Color("FF5218")))
+	var inner_col := Color("FFB648") if stacks >= 4 else (Color("FFE98A") if stacks == 3 else (Color("FFD95E") if stacks == 2 else Color("FFC84D")))
+	var rim_col := Color("E07BFF") if stacks >= 4 else (Color("FF9238") if stacks >= 2 else Color("FF5A24"))
+	# 1) GPU 渐变灼烧热浪底盘（单四边形柔光 + 外圈炽烤火床）
+	var glow_r := r_draw * (1.38 + float(stacks - 1) * 0.06)
+	c.draw_texture_rect(_ensure_glow_tex(), Rect2(center - Vector2(glow_r, glow_r), Vector2(glow_r * 2.0, glow_r * 2.0)), false, Color(outer_col, (0.62 + float(stacks - 1) * 0.06) * fade))
+	c.draw_texture_rect(_ensure_glow_tex(), Rect2(center - Vector2(r_draw * 0.78, r_draw * 0.78), Vector2(r_draw * 1.56, r_draw * 1.56)), false, Color(inner_col, (0.52 + float(stacks - 1) * 0.08) * fade))
+	# 合并瞬间融合脉冲波
+	if merge_flash > 0.01:
+		var mf: float = clampf(merge_flash / 0.36, 0.0, 1.0)
+		var shock_r := r_draw * lerpf(1.42, 0.72, mf)
+		c.draw_arc(center, shock_r, 0.0, TAU, 32, Color("FFF4C8" if stacks < 4 else "F2B8FF", mf * 0.92), 3.4 * mf + 1.2, true)
+		c.draw_arc(center, shock_r * 0.85, 0.0, TAU, 24, Color(GOLD, mf * 0.65), 2.0 * mf + 0.8, true)
+	# 2) 外环跃动火舌群（随合并层数增至 6..10 簇双色火焰尖）
+	var flame_n := 5 + stacks + (1 if stacks >= 4 else 0)
 	for fi in flame_n:
 		var ang := phase * 0.35 + TAU * float(fi) / float(flame_n)
 		var flick := 0.68 + 0.32 * sin(t * 13.0 + float(fi) * 2.13)
 		var base_p := center + Vector2.from_angle(ang) * (r_draw * 0.86)
 		var out_dir := (Vector2.from_angle(ang) * 0.55 + Vector2(0.0, -0.85)).normalized()
 		var side := Vector2(-out_dir.y, out_dir.x)
-		var flen := clampf(r_draw * 0.31, 12.0, 23.0) * flick
-		var fw := clampf(r_draw * 0.14, 5.5, 9.5)
-		var sway := sin(t * 15.0 + float(fi) * 1.7) * 3.2
+		var flen := clampf(r_draw * (0.29 + float(stacks - 1) * 0.03), 12.0, 30.0) * flick
+		var fw := clampf(r_draw * 0.135, 5.5, 11.5)
+		var sway := sin(t * 15.0 + float(fi) * 1.7) * 3.4
 		var tip := base_p + out_dir * flen + side * sway
-		c.draw_colored_polygon(PackedVector2Array([base_p - side * fw, tip, base_p + side * fw]), Color("FF521B", 0.56 * fade))
+		c.draw_colored_polygon(PackedVector2Array([base_p - side * fw, tip, base_p + side * fw]), Color(outer_col, 0.58 * fade))
 		var inner_tip := base_p + out_dir * (flen * 0.68) + side * (sway * 0.6)
-		c.draw_colored_polygon(PackedVector2Array([base_p - side * (fw * 0.48), inner_tip, base_p + side * (fw * 0.48)]), Color("FFD15C", 0.74 * fade))
-	# 3) 灼烧区边界与剩余时长高亮火环
-	c.draw_arc(center, r_draw, 0.0, TAU, 20, Color("FF5A24", 0.74 * fade), 2.2, false)
-	c.draw_arc(center, r_draw * 0.91, phase, phase + TAU * clampf(life_ratio, 0.0, 1.0), 18, Color(GOLD, 0.92 * fade), 2.4, false)
+		c.draw_colored_polygon(PackedVector2Array([base_p - side * (fw * 0.48), inner_tip, base_p + side * (fw * 0.48)]), Color(inner_col, 0.78 * fade))
+	# 3) 灼烧区边界与剩余时长高亮火环（2+ 层追加内旋星环与合并层数星点）
+	c.draw_arc(center, r_draw, 0.0, TAU, 24, Color(rim_col, 0.78 * fade), 2.2 + float(stacks - 1) * 0.45, false)
+	c.draw_arc(center, r_draw * 0.91, phase, phase + TAU * clampf(life_ratio, 0.0, 1.0), 22, Color(GOLD if stacks < 4 else Color("FFE8FF"), 0.92 * fade), 2.4, false)
+	if stacks >= 2:
+		c.draw_arc(center, r_draw * 0.62, -phase * 1.2, -phase * 1.2 + TAU * (0.45 + float(stacks) * 0.12), 20, Color(inner_col, 0.52 * fade), 1.8, false)
+		for sp_i in stacks:
+			var sp_ang := -PI * 0.5 + (float(sp_i) - float(stacks - 1) * 0.5) * 0.24
+			var sp_p := center + Vector2.from_angle(sp_ang) * (r_draw + 5.0)
+			c.draw_colored_polygon(Pattern.star_points(sp_p, 4.6, t * 3.0), Color("FFF6D8" if stacks < 4 else "F6C8FF", 0.95 * fade))
 	# 4) 区域内升腾的星焰火星（保留「星环」视觉基因）
-	var n_em := clampi(ember_count, 3, 3)
+	var n_em := clampi(ember_count, 3, 4 if stacks >= 3 else 3)
 	for k in n_em:
 		var ang := phase * 0.60 + TAU * float(k) / float(n_em)
 		var ring_r := r_draw * (0.30 + 0.40 * absf(sin(t * 3.2 + float(k) * 1.37)))
 		var lift := -fposmod(t * 34.0 + float(k) * 13.0, 18.0)
 		var ep := center + Vector2.from_angle(ang) * ring_r + Vector2(sin(t * 8.0 + float(k)) * 3.0, lift)
-		var esz := 5.2 + 1.8 * sin(t * 9.0 + float(k))
-		c.draw_colored_polygon(Pattern.star_points(ep, esz, t * 4.5 + float(k)), Color("FFC95C", 0.94 * fade))
+		var esz := (5.2 + float(stacks - 1) * 0.7) + 1.8 * sin(t * 9.0 + float(k))
+		c.draw_colored_polygon(Pattern.star_points(ep, esz, t * 4.5 + float(k)), Color(inner_col, 0.94 * fade))
 		c.draw_rect(Rect2(ep - Vector2(1.8, 1.8), Vector2(3.6, 3.6)), Color("FFF8E3", 0.95 * fade))
-	# 5) 中心炽烈星焰核心
-	c.draw_colored_polygon(Pattern.star_points(center, 8.2 * pulse, -t * 2.8), Color("FF7A2E", 0.88 * fade))
-	c.draw_rect(Rect2(center - Vector2(2.8, 2.8), Vector2(5.6, 5.6)), Color("FFF8DF", 0.95 * fade))
+	# 5) 中心炽烈星焰核心（随层数放大并转白金星核）
+	var core_sz := (8.2 + float(stacks - 1) * 2.0) * pulse
+	c.draw_colored_polygon(Pattern.star_points(center, core_sz, -t * 2.8), Color(outer_col if stacks >= 4 else Color("FF7A2E"), 0.90 * fade))
+	c.draw_colored_polygon(Pattern.star_points(center, core_sz * 0.58, t * 3.8), Color("FFF8DF", 0.96 * fade))
 
 # 近距感知牵引视觉（实弹）：飞入敌人/道具感知圈时点亮青色磁力锁环与柔光引力弧丝，越近吸力越强！
 static func homing_pulls(c: CanvasItem, shots: Array, area: Rect2, t: float) -> void:

@@ -2734,7 +2734,7 @@ func _test_v52_prism(arena: Node2D) -> void:
 		arena.advance_pylons(0.16)
 		var boost: float = minf(1.38, 1.26 + (sp.dmg_scale - 1.0) * 0.16) if oc else minf(1.28, 1.18 + (sp.dmg_scale - 1.0) * 0.14)
 		check(is_equal_approx(arena.shots[0].damage, 10.0 * boost) and is_equal_approx(arena.shots[1].damage, 10.0 * boost if py.buff_radius >= 54.0 else 10.0), "折光塔按档位增幅，54px 处按当前射程结算")
-		var dmg: float = (14.0 if oc else 10.0) * arena.damage_mult * sp.dmg_scale
+		var dmg: float = (11.5 if oc else 8.5) * arena.damage_mult * sp.dmg_scale
 		check(is_equal_approx(near.max_hp - near.hp, dmg) and is_equal_approx(far.max_hp - far.hp, dmg if oc else 0.0), "单束命中最近敌人，双束各命中一名不同敌人")
 		check(arena.pylon_beams.size() == (2 if oc else 1) and arena.pylon_beams[0].overcharged == oc and arena.skill_energy == 0.0, "光束标记施放档位且不回充")
 		if not oc:
@@ -2745,12 +2745,12 @@ func _test_v52_prism(arena: Node2D) -> void:
 	var tower: Dictionary = arena.pylons[0]
 	arena.enemies.resize(1)
 	arena.pylon_beams.clear()
-	arena.advance_pylons(0.5)
+	arena.advance_pylons(0.65)
 	check(arena.pylon_beams.size() == 1, "场上仅一个目标时双束塔不重复命中")
 	arena.pylon_beams.clear()
 	var prop_pos: Vector2 = tower.p + Vector2(390, 0)
 	arena.props = [{"kind": "crystal", "hp": 1.0, "p": prop_pos}]
-	arena.advance_pylons(0.5)
+	arena.advance_pylons(0.65)
 	check(arena.props.is_empty() and arena.pylon_beams.size() == 2 and arena.pylon_beams[0].b == prop_pos and arena.pylon_beams[1].b == arena.enemies[0].p, "双束优先击碎远处道具，第二束锁定剩余敌机")
 
 func _test_v52_striker(arena: Node2D) -> void:
@@ -2772,7 +2772,7 @@ func _test_v52_striker(arena: Node2D) -> void:
 		check(is_equal_approx(dealt, (52.0 if oc else 34.0) * scale) and dealt > basic_dmg, "绯刃斩击按档位与武器倍率增伤")
 		if not oc:
 			basic_dmg = dealt
-		check(arena.shots.size() == (7 if oc else 4) and is_equal_approx(arena.shots[0].damage, (12.0 if oc else 9.5) * scale), "绯刃落点火花由 4 枚升级为 7 枚强化弹")
+		check(arena.shots.size() == (7 if oc else 4) and is_equal_approx(arena.shots[0].damage, (10.0 if oc else 8.0) * scale), "绯刃落点火花由 4 枚升级为 7 枚强化弹")
 		var before: float = arena.skill_damage
 		arena.enemies = [arena.make_enemy("boss", arena.pilot)]
 		arena.advance_shots(0.01)
@@ -3534,14 +3534,14 @@ func _test_v55_skills(arena: Node2D) -> void:
 			if pilot == 1:
 				check(arena.pylons.size() == 1 and arena.pylons[0].overcharged == oc, "重复施放替换上一座折光塔")
 				var tower: Dictionary = arena.pylons[0]
-				var life: float = 6.0 + 0.85 * 1.40 if oc else 4.5 + 0.85 * 1.10
+				var life: float = 5.0 + 0.85 * 1.15 if oc else 3.8 + 0.85 * 0.90
 				check(is_equal_approx(tower.life, life), "折光塔实际持续时间符合上限")
 				arena.enemies = [arena.make_enemy("boss", tower.p + Vector2(100, 0))]
 				arena.advance_pylons(0.16)
-				check(is_equal_approx(tower.fire_cd, (0.46 if oc else 0.58) / 1.45), "折光塔射速继承上限")
+				check(is_equal_approx(tower.fire_cd, (0.62 if oc else 0.72) / 1.45), "折光塔射速继承上限")
 			else:
 				var count: int = (10 if oc else 6) if pilot == 0 else (9 if oc else 6)
-				var base: float = (13.0 if oc else 10.0) if pilot == 0 else (12.0 if oc else 9.5)
+				var base: float = (13.0 if oc else 10.0) if pilot == 0 else (10.0 if oc else 8.0)
 				var valid: bool = arena.shots.size() == count
 				for shot in arena.shots:
 					valid = valid and is_equal_approx(shot.damage, base * arena.damage_mult * 1.85) and shot.blast == 2 and shot.chain_lightning == 2 and is_equal_approx(shot.crit_chance, 0.1625)

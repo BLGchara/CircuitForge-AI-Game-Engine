@@ -1218,9 +1218,7 @@ func _draw() -> void:
 	var very_dense_shots := shots.size() > lod_cut + 20
 	for b in shots:
 		if b.get("burn_zone", false):
-			var _merge_stacks := int(b.get("merge_stacks", 1))
-			var _merge_flash := float(b.get("merge_flash", 0.0))
-			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)))
+			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
 			continue
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue
