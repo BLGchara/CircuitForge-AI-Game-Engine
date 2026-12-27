@@ -65,6 +65,7 @@ func run() -> void:
 	test_v54_laser()
 	test_v54_burn()
 	test_v55()
+	test_v56()
 	print("Checks: ",total,"   Failures: ",failed)
 	quit(1 if failed else 0)
 
@@ -127,9 +128,9 @@ func test_flight() -> void:
 	frames(54)
 	check(lab.hits==3,"默认三发命中")
 	fresh()
-	lab.launch(lab.pilot,Vector2.RIGHT*200,{"steps":["重弹","偏折"]})
+	lab.launch(lab.pilot,Vector2.RIGHT*200,{"steps":["重弹",{"op":"turn","degrees":20}]})
 	frames(40)
-	check(is_equal_approx(lab.shots[0].damage,18.0) and lab.shots[0].v.y>0,"重弹 +20% 增伤与偏折")
+	check(is_equal_approx(lab.shots[0].damage,18.0) and lab.shots[0].v.y>0,"重弹 +20% 增伤与试制 turn")
 	fresh()
 	# 将两侧副靶放在一级命散的新扇形射线上，确保破片确实发生二次命中。
 	lab.targets[1] = lab.targets[0] + Vector2.from_angle(-0.52) * 120.0
@@ -397,7 +398,7 @@ func test_beam() -> void:
 	lab.board.equip(false,1,"偏折")
 	lab.board.equip(false,2,"减速")
 	lab.modify("play")
-	check(is_equal_approx(lab.plan.reach,228),"后置减速保留前 60 px")
+	check(is_equal_approx(lab.plan.reach,219),"偏折常驻，不延迟减速")
 	plain_laser()
 	lab.board.equip(false,1,"重弹")
 	lab.modify("play")
@@ -449,7 +450,7 @@ func test_beam() -> void:
 	for pth in lab.beam.paths:
 		if pth.node_kind != "":
 			kinds.append(pth.node_kind)
-	check("turn" in kinds and "speed_up" in kinds and "heavy" in kinds,"光束路径准确标记每个生效模块节点")
+	check("turn" not in kinds and "speed_up" in kinds and "heavy" in kinds,"光束路径准确标记每个生效模块节点")
 	# 平行红蓝激光（默认不自动融合）+ 反弹后合成超强紫光 (+35%) + 装「收束」直接出膛融合并继承下游分裂
 	plain_laser()
 	var fuse_spec := {"name":"紫光","watts":6,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.5,"range_scale":3},{"op":"wait"}]}
@@ -542,7 +543,7 @@ func test_v46_proximity_homing() -> void:
 		var shot: Dictionary = lab.shots[0]
 		check(shot.seek == level and shot.v == velocity and not shot.homing_active and shot.homing_target_pos == Vector2.ZERO, "索敌 %d 级原向出膛" % level)
 		frames(16)
-		check(shot.index == 1 and shot.v == velocity and shot.p.y == muzzle.y and not shot.homing_active and shot.homing_strength == 0.0,
+		check(shot.index == 0 and shot.v == velocity and shot.p.y == muzzle.y and not shot.homing_active and shot.homing_strength == 0.0,
 			"420px 外靶尚未入圈，索敌 %d 级经过偏折仍直飞" % level)
 
 	# 斜距恰为 300px。以每帧推进前的弹心为准，逐帧核对入圈时刻。
@@ -713,7 +714,7 @@ func _v47_board(part: String, copies: int, laser := false) -> Circuit:
 	return board
 
 func test_v47_multi_stack() -> void:
-	var names: Array = ["超音穿刺", "回旋折跃", "泰坦重锤", "蓄势增幅", "时滞重击", "磁暴锁链",
+	var names: Array = ["超音穿刺", "相位回旋", "泰坦重锤", "蓄势增幅", "时滞重击", "磁暴锁链",
 		"永动跳弹", "裂盾重穿", "核融爆心", "星爆破片", "裂变超频", "高压感电"]
 	check(Circuit.GUN_PARTS.size() == 12 and Circuit.GUN_PARTS.all(func(p): return Circuit.module_collect_cap(p) == 1),
 		"12 款枪械件库存均上限 1")
@@ -893,7 +894,7 @@ func _test_v47_control(arena: Node2D) -> void:
 	check(b.boomerang_done and b.seen.is_empty() and b.v == -velocity and b.life == 0.55 and b.remaining == 180.0,
 		"三偏折寿命终点只折返一次并重置射程与命中记录")
 	arena.advance_shots(0.18)
-	check(target.hp == target.max_hp - 10.0 and arena.shots.is_empty(), "折返弹命中身后敌机并消耗")
+	check(is_equal_approx(target.hp, target.max_hp - 12.6) and arena.shots.is_empty(), "折返弹命中身后敌机并消耗")
 	arena.launch(target.p, velocity, turn, 10.0)
 	arena.advance_shots(0.01)
 	check(arena.shots.is_empty(), "三偏折碰撞销毁不触发折返")
@@ -902,15 +903,14 @@ func _test_v47_control(arena: Node2D) -> void:
 	lab.hp.fill(0.0)
 	lab.launch(pos, velocity, turn, 10.0)
 	b = lab.shots[0]
-	lab.process_chip(b)
-	check(b.turned and is_equal_approx(Circuit.shot_impact_damage(b), 11.8), "实际偏折后获得 18% 增伤")
+	check(not b.turned and is_equal_approx(Circuit.shot_impact_damage(b), 12.6), "三偏折直射常驻 26% 增伤")
 	b.remaining = 1.0
 	lab.advance_shots(0.01)
 	check(b.boomerang_done and b.v.x < 0.0, "靶场射程耗尽也可折返")
 	frames(35)
 	check(lab.shots.is_empty(), "折返到期不再折返")
 	var laser: Dictionary = _v47_board("偏折", 3, true).compile_plan()
-	check(is_equal_approx(laser.dps, 30.0 * 1.22), "三偏折光束增伤 22%")
+	check(is_equal_approx(laser.dps, 30.0 * 1.26), "三偏折光束增伤 26%")
 
 func _test_v47_bonuses(arena: Node2D) -> void:
 	var pos: Vector2 = Vector2(510, 350)
@@ -972,11 +972,11 @@ func _test_v47_bonuses(arena: Node2D) -> void:
 	arena.enemies = [e]
 	arena.launch(pos + Vector2(25, 0), -velocity, _v47_board("偏折", 2).compile_plan(), 10.0)
 	arena.advance_shots(0.01)
-	check(is_equal_approx(e.max_hp - e.hp, 11.8), "二偏折绕开正面盾侧击增伤")
+	check(is_equal_approx(e.max_hp - e.hp, 11.8 * 1.28), "二偏折绕开正面盾侧击增伤")
 	var fast: Dictionary = _v47_board("加速", 3).compile_plan()
 	arena.launch(pos + Vector2(25, 0), -velocity, fast, 10.0)
 	arena.advance_shots(0.01)
-	check(fast.pierce == 1 and is_equal_approx(e.max_hp - e.hp, 23.3), "超音穿刺额外穿透与撞击增伤")
+	check(fast.pierce == 1 and is_equal_approx(e.max_hp - e.hp, 11.8 * 1.28 + 11.5), "超音穿刺额外穿透与撞击增伤")
 	arena.shots.clear()
 	var heavy: Dictionary = _v47_board("重弹", 3).compile_plan()
 	for kind in ["scout", "bastion", "commander", "boss"]:
@@ -984,7 +984,7 @@ func _test_v47_bonuses(arena: Node2D) -> void:
 		arena.enemies = [e]
 		arena.launch(pos, velocity, heavy, 10.0)
 		arena.advance_shots(0.01)
-		check(is_equal_approx(e.max_hp - e.hp, 11.8), "泰坦重锤增伤 " + kind)
+		check(is_equal_approx(e.max_hp - e.hp + e.shield_max - e.shield_hp, 11.8), "泰坦重锤增伤 " + kind)
 	arena.enemies.clear()
 	var delay: Dictionary = _v47_board("延时", 3).compile_plan()
 	arena.launch(pos, velocity, delay, 10.0)
@@ -1150,7 +1150,7 @@ func test_campaign() -> void:
 	for _f in 10:
 		arena.advance_enemy_shots(1.0/60.0)
 	check(arena.enemy_shots.size()==8,"裂变子母弹定时爆裂成 8 方向花式散弹")
-	arena.enemies[0].hp = arena.enemies[0].max_hp * 0.4
+	arena.damage_enemy(0, arena.enemies[0].max_hp * 0.6, arena.enemies[0].p)
 	arena.advance_enemies(1.0/60.0)
 	check(arena.enemies[0].phase2 and arena.spawn_portals.size()==2,"Boss 半血进入二阶段并通过传送门召唤护卫")
 	arena.enemies.clear()
@@ -1511,22 +1511,26 @@ func test_campaign() -> void:
 	# 强制新兵实战引导关测试（4 阶段通关解锁，无擦弹要求）
 	dash_arena.skip_profile_save = true
 	dash_arena.setup_tutorial()
-	check(dash_arena.tutorial_mode and dash_arena.tutorial.stage == 0, "强制新兵引导关正确初始化第 1/4 阶段")
+	check(dash_arena.tutorial_mode and dash_arena.tutorial.stage == 0, "强制新兵引导关正确初始化第 1/5 阶段")
 	dash_arena.tutorial.moved_dist = 120.0
 	dash_arena.dashes_used = 1
 	dash_arena.tutorial.step(dash_arena, 0.016)
-	check(dash_arena.tutorial.stage == 1 and dash_arena.enemies.size() == 2, "完成走位与相位冲刺自动推进至引导 2/4")
+	check(dash_arena.tutorial.stage == 1 and dash_arena.enemies.size() == 2, "完成走位与相位冲刺自动推进至引导 2/5")
 	dash_arena.enemies.clear()
 	dash_arena.skills_used = 1
 	dash_arena.tutorial.step(dash_arena, 0.016)
-	check(dash_arena.tutorial.stage == 2, "清空靶机与释放主动技自动推进至引导 3/4（改装台）")
+	check(dash_arena.tutorial.stage == 2, "清空靶机与释放主动技自动推进至引导 3/5（改装台）")
 	dash_arena.tutorial.modified_weapon = true
 	dash_arena.tutorial.bench_open = false
 	dash_arena.tutorial.step(dash_arena, 0.016)
-	check(dash_arena.tutorial.stage == 3 and dash_arena.props.size() == 1, "完成武器改装推进至引导 4/4（晶簇毕业演练）")
+	check(dash_arena.tutorial.stage == 3 and dash_arena.props.is_empty(), "改装后必须查看机师面板")
+	_v53_key(dash_arena, KEY_I)
+	_v53_key(dash_arena, KEY_ESCAPE)
+	check(dash_arena.tutorial.stage == 4 and dash_arena.props.size() == 1, "查看后推进至晶簇演练")
+	dash_arena.props.clear()
 	dash_arena.enemies.clear()
 	dash_arena.tutorial.step(dash_arena, 0.016)
-	check(dash_arena.tutorial.stage == 4, "清空毕业演练敌机完成全部新兵引导考核")
+	check(dash_arena.tutorial.stage == 5, "清空毕业演练敌机完成全部新兵引导考核")
 	# 第 19 波迭代验证：黑市 ECHO AI 导购推荐 + 工坊构筑感知灵感生成 + 护卫小队护航 AI + ECHO 实战提示
 	var Adv = preload("res://scripts/advisor.gd")
 	var Nlf = preload("res://scripts/nl_forge.gd")
@@ -1617,7 +1621,7 @@ func test_campaign() -> void:
 	dash_arena.enemies.clear()
 	dash_arena.skills_used = 1
 	dash_arena.tutorial.step(dash_arena, 0.016)
-	check(dash_arena.tutorial.stage == 2 and dash_arena.board.available("分裂") >= 1 and dash_arena.board.available("索敌") >= 1 and dash_arena.selected == 2, "引导 3/4 自动提供「分裂+索敌」高光试装并预选空槽")
+	check(dash_arena.tutorial.stage == 2 and dash_arena.board.available("分裂") >= 1 and dash_arena.board.available("索敌") >= 1 and dash_arena.selected == 2, "引导 3/5 自动提供「分裂+索敌」高光试装并预选空槽")
 	# 第 22 波改装重心重构验证（v3.6）：整枪一键智能装卸、4 目标智能预测、靶场满配×3库存、整备实时试枪靶位
 	var g_board := Circuit.new(0, 0)
 	g_board.gun.fill("")
@@ -1925,7 +1929,7 @@ func test_campaign() -> void:
 	dash_arena.skill_cd = 0.0
 	dash_arena.trigger_skill()
 	var dealt_mod: float = hp_mod0 - float(dash_arena.enemies[0].hp)
-	check(float(sp_bare.dmg_scale) <= 1.02 and float(sp_mod.dmg_scale) > 1.0 and sp_mod.dmg_scale <= 1.55 and float(snap_mod.skill_dmg_scale) == float(sp_mod.dmg_scale) and dealt_mod > dealt_bare and float(dash_arena.enemies[1].hp) < sc_chain0, "改装武器适度强化主动技倍率并使技能继承链雷/穿甲/暴击词条")
+	check(float(sp_bare.dmg_scale) <= 1.02 and float(sp_mod.dmg_scale) > 1.0 and sp_mod.dmg_scale <= 1.85 and float(snap_mod.skill_dmg_scale) == float(sp_mod.dmg_scale) and dealt_mod > dealt_bare and float(dash_arena.enemies[1].hp) < sc_chain0, "改装武器适度强化主动技倍率并使技能继承链雷/穿甲/暴击词条")
 	# 星织·棱镜激光改装同样同步强化「全息折光塔」的伤害、攻速与链雷词条
 	dash_arena.setup_run(1, 1, 2043)
 	for fp in Circuit.FLIGHT_PARTS:
@@ -1950,7 +1954,7 @@ func test_campaign() -> void:
 	dash_arena.skill_cd = 0.0
 	dash_arena.trigger_skill()
 	dash_arena.advance_pylons(0.20)
-	check(float(sp_prism.dmg_scale) > 1.0 and sp_prism.dmg_scale <= 1.55 and float(sp_prism.rate_scale) >= 1.20 and (p_hp0 - float(dash_arena.enemies[0].hp)) > 12.5 and float(dash_arena.enemies[1].hp) < p_sc0, "星织·棱镜专属激光改装同步强化全息折光塔伤害、射击频率与链雷传导")
+	check(float(sp_prism.dmg_scale) > 1.0 and sp_prism.dmg_scale <= 1.85 and float(sp_prism.rate_scale) >= 1.20 and (p_hp0 - float(dash_arena.enemies[0].hp)) > 12.5 and float(dash_arena.enemies[1].hp) < p_sc0, "星织·棱镜专属激光改装同步强化全息折光塔伤害、射击频率与链雷传导")
 	# 第 28 波验证（v4.1.1）：实弹索敌、激光索敌（含穿透链锁）与折光塔均优先锁定场上道具（充能球/过载晶簇）
 	dash_arena.setup_run(1, 1, 2044) # 星织·棱镜
 	dash_arena.board.clear_layer(false)
@@ -1990,14 +1994,14 @@ func test_campaign() -> void:
 	dash_arena.pylons = [{"p": Vector2(280, 360), "life": 5.0, "max_life": 5.0, "fire_cd": 0.05}]
 	dash_arena.advance_pylons(0.10)
 	check(float(dash_arena.props[0].hp) < cry_hp0 and is_equal_approx(float(dash_arena.enemies[0].hp), boss_p_hp0), "星织全息折光塔同样优先锁定场上战术道具而非近处敌机")
-	# 第 29 波验证（v4.2）：索敌常驻属性化 + 索敌逻辑优先级大于偏折（实弹与激光同验）
+	# 常驻索敌与常驻偏折协同，普通目标仍按准星或索敌方向飞行。
 	# 1) 实弹：同装「偏折 + 索敌」面对上方目标时，经过偏折节点不被顺时针打偏，依然锁向目标
 	dash_arena.setup_run(0, 1, 2045)
 	dash_arena.board.owned["偏折"] = 1; dash_arena.board.owned["索敌"] = 1
 	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
 	dash_arena.board.equip(false, 1, "偏折"); dash_arena.board.equip(false, 2, "索敌")
 	dash_arena.plan = dash_arena.board.compile_plan()
-	check(int(dash_arena.plan.seek) == 1 and dash_arena.plan.timing[2] == 0 and dash_arena.plan.steps == ["偏折"], "实弹「索敌」为常驻属性（timing==0）且不占用偏折等时序步")
+	check(int(dash_arena.plan.seek) == 1 and dash_arena.plan.timing[2] == 0 and dash_arena.plan.steps.is_empty() and dash_arena.plan.timing[1] == 0, "实弹「索敌」为常驻属性（timing==0）且与偏折均不占时序步")
 	dash_arena.start_wave(1)
 	dash_arena.obstacles.clear(); dash_arena.props.clear()
 	dash_arena.pilot = Vector2(200, 360); dash_arena.aim = Vector2.RIGHT
@@ -2007,13 +2011,13 @@ func test_campaign() -> void:
 	for _pf in 90:
 		dash_arena.advance_shots(1.0 / 60.0)
 	check(float(dash_arena.enemies[0].hp) < eb_hp0, "实弹同装偏折与索敌时，索敌逻辑大于偏折，精准命中上方敌机不被偏折打偏")
-	# 2) 无目标空场时，偏折仍照常顺时针偏转（v.y > 0）
+	# 2) 空场保持准星方向。
 	dash_arena.enemies.clear(); dash_arena.shots.clear()
 	dash_arena.cooldown = 0.0
 	dash_arena.fire()
 	for _ef2 in 16:
 		dash_arena.advance_shots(1.0 / 60.0)
-	check(not dash_arena.shots.is_empty() and dash_arena.shots[0].v.y > 10.0, "场上无任何索敌目标时，偏折仍按 +20° 正常生效")
+	check(not dash_arena.shots.is_empty() and dash_arena.shots[0].v.y == 0.0, "场上无任何索敌目标时，保持准星方向")
 	# 3) 激光：同装「偏折 + 索敌」面对上方目标，索敌压过偏折平滑锁定并命中上方目标
 	dash_arena.setup_run(1, 1, 2046)
 	dash_arena.board.owned["偏折"] = 1; dash_arena.board.owned["索敌"] = 1
@@ -2559,7 +2563,7 @@ func _test_v51_tutorial(arena: Node2D, esc: InputEventKey) -> void:
 	arena._unhandled_input(esc)
 	check(arena.phase == "combat" and not arena.settings_open and not arena.tutorial.bench_open and arena.tutorial_spotlight_step() == 0, "教学改装台 Esc 恢复实战，关闭指引")
 	arena.tutorial.step(arena, 0.016)
-	check(arena.tutorial.stage == 3 and arena.props.size() == 1, "返回后进入晶簇演练")
+	check(arena.tutorial.stage == 3 and arena.props.is_empty(), "返回后进入面板教学")
 
 	arena.setup_run(1, 1, 5151)
 	arena.tutorial._advance_to(arena, 2)
@@ -2652,6 +2656,7 @@ func _test_v52_charge_sources(arena: Node2D) -> void:
 	for kind in ["scout", "swift", "commander", "boss"]:
 		var victim: Dictionary = arena.make_enemy("scout", pos, "swift") if kind == "swift" else arena.make_enemy(kind, pos)
 		victim.hp = 9.0
+		victim.phase2 = kind == "boss"
 		arena.enemies = [victim]
 		arena.skill_energy = 0.0
 		arena.damage_enemy(0, 999.0, pos, "proj")
@@ -2698,14 +2703,14 @@ func _test_v52_vanguard(arena: Node2D) -> void:
 	check(arena.skill_ready_tier == 0 and arena.skill_ready_flash == 0.0 and arena.skill_overcharge_count == 0, "基础技消除就绪提示且不计超载")
 	check(arena.ammo == arena.plan.capacity and arena.reload_left == 0.0 and arena.fuel_used == 0.0, "零式基础技立即装满并清空换弹与燃料计时")
 	var basic_time: float = arena.overdrive_t
-	check(arena.shots.size() == 5 and is_equal_approx(arena.shots[0].damage, 9.0 * scale), "零式基础技发射 5 枚追猎针")
+	check(arena.shots.size() == 5 and is_equal_approx(arena.shots[0].damage, 10.0 * scale), "零式基础技发射 5 枚追猎针")
 	arena.enemies = [arena.make_enemy("boss", arena.pilot + Vector2(40, 0)), arena.make_enemy("boss", arena.pilot + Vector2(160, 0))]
 	arena.advance_shots(0.01)
 	check(arena.shots.is_empty() and arena.enemies[1].hp < arena.enemies[1].max_hp and is_equal_approx(arena.skill_energy, 0.65), "追猎针及其继承的链雷命中均不回充")
 	arena.skill_energy = 5.0
 	check(arena.skill_energy == 4.0 and arena.trigger_skill() and arena.last_skill_overcharged and arena.skill_energy == 0.0, "能量上限 4 段，满能必定施放超载并耗尽")
 	check(arena.skills_used == 2 and arena.skill_overcharge_count == 1 and arena.get_player_stats_snapshot().skill_overcharge_count == 1, "两次施放中仅超载计入快照的超载次数")
-	check(arena.overdrive_t > basic_time and arena.shots.size() == 8 and is_equal_approx(arena.shots[0].damage, 11.5 * scale), "零式超载延长爆发并发射 8 枚强化追猎针")
+	check(arena.overdrive_t > basic_time and arena.shots.size() == 8 and is_equal_approx(arena.shots[0].damage, 13.0 * scale), "零式超载延长爆发并发射 8 枚强化追猎针")
 	arena.start_wave(2)
 	check(arena.skill_energy == 2.0 and arena.skill_ready_tier == 0 and not arena.last_skill_overcharged and arena.skill_overcharge_count == 1, "换波设为两段并清除上次档位，保留本局超载次数")
 
@@ -2728,8 +2733,8 @@ func _test_v52_prism(arena: Node2D) -> void:
 		arena.launch(py.p + Vector2(54, 0), Vector2.RIGHT, {}, 10.0)
 		arena.advance_pylons(0.16)
 		var boost: float = minf(1.38, 1.26 + (sp.dmg_scale - 1.0) * 0.16) if oc else minf(1.28, 1.18 + (sp.dmg_scale - 1.0) * 0.14)
-		check(is_equal_approx(arena.shots[0].damage, 10.0 * boost) and is_equal_approx(arena.shots[1].damage, 10.0 * boost if oc else 10.0), "折光塔按档位增幅，54px 处仅超载生效")
-		var dmg: float = (12.5 if oc else 9.0) * arena.damage_mult * sp.dmg_scale
+		check(is_equal_approx(arena.shots[0].damage, 10.0 * boost) and is_equal_approx(arena.shots[1].damage, 10.0 * boost if py.buff_radius >= 54.0 else 10.0), "折光塔按档位增幅，54px 处按当前射程结算")
+		var dmg: float = (14.0 if oc else 10.0) * arena.damage_mult * sp.dmg_scale
 		check(is_equal_approx(near.max_hp - near.hp, dmg) and is_equal_approx(far.max_hp - far.hp, dmg if oc else 0.0), "单束命中最近敌人，双束各命中一名不同敌人")
 		check(arena.pylon_beams.size() == (2 if oc else 1) and arena.pylon_beams[0].overcharged == oc and arena.skill_energy == 0.0, "光束标记施放档位且不回充")
 		if not oc:
@@ -2764,10 +2769,10 @@ func _test_v52_striker(arena: Node2D) -> void:
 		check(arena.trigger_skill() and arena.slash_trails[0].overcharged == oc and arena.invuln == (0.44 if oc else 0.30), "绯刃按档位记录斩痕和无敌时间")
 		check(start.distance_to(arena.pilot) == (252.0 if oc else 196.0) and (edge.hp < edge.max_hp) == oc, "绯刃位移由 196px 增至 252px，超载命中更宽范围")
 		var dealt: float = target.max_hp - target.hp
-		check(is_equal_approx(dealt, (44.0 if oc else 28.0) * scale) and dealt > basic_dmg, "绯刃斩击按档位与武器倍率增伤")
+		check(is_equal_approx(dealt, (52.0 if oc else 34.0) * scale) and dealt > basic_dmg, "绯刃斩击按档位与武器倍率增伤")
 		if not oc:
 			basic_dmg = dealt
-		check(arena.shots.size() == (7 if oc else 4) and is_equal_approx(arena.shots[0].damage, (10.5 if oc else 8.5) * scale), "绯刃落点火花由 4 枚升级为 7 枚强化弹")
+		check(arena.shots.size() == (7 if oc else 4) and is_equal_approx(arena.shots[0].damage, (12.0 if oc else 9.5) * scale), "绯刃落点火花由 4 枚升级为 7 枚强化弹")
 		var before: float = arena.skill_damage
 		arena.enemies = [arena.make_enemy("boss", arena.pilot)]
 		arena.advance_shots(0.01)
@@ -2897,7 +2902,7 @@ func _v53_combat_controls(arena: Node2D, stage: int) -> void:
 	var label: String = "教学战斗阶段 %d " % stage
 	var banner: String = arena.banner_text
 	var tip: String = arena.tip
-	var allowed: bool = stage in [1, 3]
+	var allowed: bool = stage in [1, 4]
 	check(arena.tutorial.stage == stage and arena.tutorial_allows_combat_action("shoot") == allowed and arena.tutorial_allows_combat_action("skill") == allowed and arena.tutorial_allows_combat_action("reload") == allowed, label + "射击、技能和换弹权限")
 	check(not arena.tutorial_allows_combat_action("stats") and not arena.tutorial_allows_combat_action("weapon_switch") and arena.tutorial_allows_combat_action("open_bench") == (stage == 2), label + "统计、切枪和改装权限")
 	_v53_key(arena, KEY_1)
@@ -2979,8 +2984,12 @@ func test_v53_strict_tutorial_lock() -> void:
 	check(arena.tutorial_test_fired and not arena.shots.is_empty(), "试射舱内实际发射后才解锁返回")
 	_v53_check_bench_lock(arena, 4)
 	_v53_click(arena, arena.next_wave_button().get_center())
-	check(arena.phase == "combat" and not arena.tutorial.bench_open and arena.tutorial.stage == 3 and arena.props.size() == 1, "点击返回直达晶簇演练")
-	_v53_combat_controls(arena, 3)
+	check(arena.phase == "combat" and not arena.tutorial.bench_open and arena.tutorial.stage == 3 and arena.props.is_empty(), "点击返回进入强制面板教学")
+	var snapshot: Dictionary = arena.get_player_stats_snapshot()
+	check("分裂" in str(snapshot.skill_sources) and "索敌" in snapshot.skill_traits_label and "6 枚" in snapshot.skill_basic_text and "9 枚" in snapshot.skill_overcharge_text, "实际教学装配后显示两档追猎针与索敌来源")
+	_v53_key(arena, KEY_I)
+	_v53_key(arena, KEY_I)
+	_v53_combat_controls(arena, 4)
 	_v53_click(arena, arena.FIELD.get_center(), MOUSE_BUTTON_RIGHT)
 	check(arena.skills_used == 2, "毕业演练可右键施放技能")
 	_v53_key(arena, KEY_ESCAPE)
@@ -3170,7 +3179,7 @@ func test_v54_burn() -> void:
 		sim.beam_time = 3.0
 		sim.sustain_beam(1.0 / 60.0)
 		var parallel: bool = mode == "双星平行"
-		check(sim.shots.size() == (2 if parallel else 1) and sim.beam.fused_events.size() == int(mode == "双星收束"), mode + " 激光末端点燃")
+		check(sim.shots.size() == 1 and sim.beam.fused_events.size() == int(mode == "双星收束"), mode + " 激光末端点燃")
 		if sim.shots.is_empty():
 			continue
 		var zone: Dictionary = sim.shots[0]
@@ -3179,12 +3188,14 @@ func test_v54_burn() -> void:
 		var scale: float = 3.6 if mode == "双星收束" else 1.0
 		var expected: float = 24.0 * 0.72 * scale * 0.35 * float(op.count) * 1.35
 		check(zone.tick_interval == 0.25 and zone.tick_cd == 0.0 and float(zone.damage) >= 2.0
-			and is_equal_approx(zone.damage, expected / ticks), mode + " 每跳按满蓄末端威力结算")
-		# 平行红蓝落点相距 40px，单独量取其中一区，避免半径相交影响计量。
-		sim.shots.resize(1)
+			and is_equal_approx(zone.damage, expected / ticks * (1.18 if parallel else 1.0)), mode + " 每跳按满蓄末端威力结算")
+		if parallel:
+			check(zone.merge_stacks == 2, "双星平行落点合并")
+			expected *= 1.18 * 12.0 / ticks
+			ticks = 12
 		sim.targets[0] = zone.center
 		sim.hp[0] = 250.0
-		for _frame in 165:
+		for _frame in 180:
 			sim.advance_shots(1.0 / 60.0)
 		check(sim.shots.is_empty() and sim.hits == ticks and is_equal_approx(250.0 - sim.hp[0], expected), mode + " 单区跳数、总伤和消散")
 	var arena: Node2D = preload("res://scripts/arena.gd").new()
@@ -3208,15 +3219,15 @@ func test_v54_burn() -> void:
 		Circuit.advance_burn_zone(zone, 0.1)
 		var cd: float = zone.tick_cd
 		world.spawn_orbit_ring(center + Vector2.RIGHT * 24.0, 5.25, orbit)
-		check(world.shots.size() == 1 and is_equal_approx(zone.life, 2.64) and zone.tick_cd == cd
-			and is_equal_approx(zone.damage, damage * 1.15), "24px 边界刷新寿命和伤害，保留跳伤时钟")
+		check(world.shots.size() == 1 and is_equal_approx(zone.life, 3.09) and zone.tick_cd == cd
+			and is_equal_approx(zone.damage, damage * 1.18), "重叠后延长寿命和伤害，保留跳伤时钟")
 		for _i in 5:
 			world.spawn_orbit_ring(center, 5.25, orbit)
 		world.spawn_orbit_ring(center, 1.0, orbit)
-		check(world.shots.size() == 1 and is_equal_approx(zone.damage, damage * 1.45), "连续添焰有上限，弱焰不稀释强焰")
+		check(world.shots.size() == 1 and is_equal_approx(zone.damage, damage * 1.54), "连续添焰有上限，弱焰不稀释强焰")
 		for i in range(1, 7):
-			world.spawn_orbit_ring(center + Vector2.RIGHT * 25.0 * i, 5.25, orbit)
-		check(world.shots.size() == 6 and world.shots[0].center == center + Vector2.RIGHT * 25.0, "相距 25px 独立点燃，第七区替换最早一区")
+			world.spawn_orbit_ring(center + Vector2.RIGHT * 200.0 * i, 5.25, orbit)
+		check(world.shots.size() == 6 and world.shots[0].center == center + Vector2.RIGHT * 200.0, "相距 200px 独立点燃，第七区替换最早一区")
 	arena.free()
 	sim.free()
 
@@ -3322,6 +3333,8 @@ func _test_v55_mirrors(arena: Node2D) -> void:
 	arena.fire()
 	arena.modify("play")
 	check(arena.phase == "combat" and arena.tutorial.stage == 3 and arena.mirrors.is_empty(), "完成教学改装后清除试射镜")
+	_v53_key(arena, KEY_I)
+	_v53_key(arena, KEY_I)
 	# 教学默认实弹，直接注入裸激光计划复测同一路径。
 	var bare := Circuit.new(1)
 	bare.clear_layer(false)
@@ -3373,10 +3386,10 @@ func _test_v55_schedule(arena: Node2D) -> void:
 			check(arena.skill_energy == 2.0 and arena.is_boss_wave(w) == boss and arena.is_midboss_wave(w) == commander, context + " 开局两段，主脑与指挥官不重叠")
 			var info: Dictionary = Advisor.wave_profile(w, last)
 			var review: Dictionary = Advisor.debrief({}, arena.board, false, w, i + 1, last)
-			check((info.kind == "boss") == boss and ("主脑" in review.insights[0]) == boss, context + " 预告与复盘一致")
+			check((info.kind == "boss") == boss and ("首领" in review.insights[0]) == boss, context + " 预告与复盘一致")
 			if boss:
 				var enemy: Dictionary = arena.make_enemy("boss", arena.pilot)
-				var hp: float = 620.0 * arena.diff_data.enemy_hp_mult * (0.78 if w < last else 1.0)
+				var hp: float = 1450.0 * arena.diff_data.enemy_hp_mult * (1.0 + maxi(0, w - 7) * 0.12) * (0.72 if w < last else 1.0)
 				check(arena.spawn_portals[0].kind == "boss" and enemy.hp == roundf(hp) and arena.sector_event.kind == "overcharge", context + " 主脑血量及充能圈")
 			elif commander:
 				check(arena.spawn_portals[0].kind == "commander", context + " 指挥官出场")
@@ -3388,7 +3401,7 @@ func _test_v55_schedule(arena: Node2D) -> void:
 			check(arena.is_boss_wave(w) == (offset % 5 == 0) and (Advisor.wave_profile(w, last).kind == "boss") == arena.is_boss_wave(w), "无尽按各难度终波起每五波刷新主脑")
 		arena.start_wave(last + 5)
 		var endless_boss: Dictionary = arena.make_enemy("boss", arena.pilot)
-		check(endless_boss.hp == roundf(620.0 * arena.diff_data.enemy_hp_mult * 1.70), "无尽主脑耐久从终波起计算")
+		check(endless_boss.hp == roundf(1450.0 * arena.diff_data.enemy_hp_mult * (1.0 + (last - 7) * 0.12) * pow(1.15, 5)), "无尽首领耐久从终波起计算")
 	const Profile = preload("res://scripts/profile.gd")
 	var path := "user://smoke_v55_%d.json" % OS.get_process_id()
 	var loss: Dictionary = Profile.record_run({"wave": 10, "diff_level": 5}, path)
@@ -3508,30 +3521,30 @@ func _test_v55_skills(arena: Node2D) -> void:
 		arena.obstacles.clear()
 		var sp: Dictionary = arena.weapon_skill_profile()
 		check(board.verify_invariants() == "" and arena.plan.path.size() == 12 and arena.plan.crit_chance == 0.25, "满板高射速构筑合法")
-		check(sp.dmg_scale == 1.55 and sp.rate_scale == 1.30 and sp.crit_chance == 0.15 and sp.blast == 1
-			and sp.chain_lightning == 1 and sp.armor_pierce == 2 and sp.ricochet == 1 and "暴击15%" in sp.traits_label, "高输出武器继承全部封顶且与属性面板一致")
+		check(sp.dmg_scale == 1.85 and sp.rate_scale == 1.45 and is_equal_approx(sp.crit_chance, 0.1625) and sp.blast == 2
+			and sp.chain_lightning == 2 and sp.armor_pierce == 3 and sp.ricochet == 2 and "暴击16%" in sp.traits_label, "高输出武器继承全部封顶且与属性面板一致")
 		for energy in [2.0, 4.0]:
 			var oc: bool = energy == 4.0
 			arena.skill_energy = energy
 			arena.shots.clear()
 			check(arena.trigger_skill() and arena.last_skill_overcharged == oc, "按当前能量施放对应技能")
 			if pilot == 0:
-				var duration: float = 3.2 + 0.55 * 0.90 if oc else 2.2 + 0.55 * 0.70
+				var duration: float = 3.2 + 0.85 * 0.90 if oc else 2.2 + 0.85 * 0.70
 				check(is_equal_approx(arena.overdrive_t, duration), "零式爆发持续时间")
 			if pilot == 1:
 				check(arena.pylons.size() == 1 and arena.pylons[0].overcharged == oc, "重复施放替换上一座折光塔")
 				var tower: Dictionary = arena.pylons[0]
-				var life: float = 6.0 + 0.55 * 1.40 if oc else 4.5 + 0.55 * 1.10
+				var life: float = 6.0 + 0.85 * 1.40 if oc else 4.5 + 0.85 * 1.10
 				check(is_equal_approx(tower.life, life), "折光塔实际持续时间符合上限")
 				arena.enemies = [arena.make_enemy("boss", tower.p + Vector2(100, 0))]
 				arena.advance_pylons(0.16)
-				check(is_equal_approx(tower.fire_cd, (0.46 if oc else 0.58) / 1.30), "折光塔射速继承上限")
+				check(is_equal_approx(tower.fire_cd, (0.46 if oc else 0.58) / 1.45), "折光塔射速继承上限")
 			else:
-				var count: int = (8 if oc else 5) if pilot == 0 else (7 if oc else 4)
-				var base: float = (11.5 if oc else 9.0) if pilot == 0 else (10.5 if oc else 8.5)
+				var count: int = (10 if oc else 6) if pilot == 0 else (9 if oc else 6)
+				var base: float = (13.0 if oc else 10.0) if pilot == 0 else (12.0 if oc else 9.5)
 				var valid: bool = arena.shots.size() == count
 				for shot in arena.shots:
-					valid = valid and is_equal_approx(shot.damage, base * arena.damage_mult * 1.55) and shot.blast == 1 and shot.chain_lightning == 1 and shot.crit_chance == 0.15
+					valid = valid and is_equal_approx(shot.damage, base * arena.damage_mult * 1.85) and shot.blast == 2 and shot.chain_lightning == 2 and is_equal_approx(shot.crit_chance, 0.1625)
 				check(valid, "追猎针与火花的数量、伤害和继承词条封顶")
 	arena.setup_run(0, 1, 5544)
 	arena.overdrive_t = 1.0
@@ -3548,3 +3561,392 @@ func _test_v55_skills(arena: Node2D) -> void:
 	var ratio: float = 0.5 * 1.22 / arena.plan.charge
 	var damage: float = Circuit.beam_dps(arena.plan, ratio) * arena.damage_mult * 1.15 * lerpf(0.25, 1.0, ratio) * 0.5
 	check(is_equal_approx(arena.beam_ratio, ratio) and is_equal_approx(arena.laser_damage, damage), "过载激光伤害 +15%，充能 +22%")
+
+func test_v56() -> void:
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	root.add_child(arena)
+	arena.set_physics_process(false)
+	_test_v56_bosses(arena)
+	_test_v56_endless_balance(arena)
+	_test_v56_skill_scaling(arena)
+	_test_v56_burn_merge()
+	_test_v56_deflect_rework(arena)
+	_test_v56_tutorial_stats_panel(arena)
+	arena.free()
+
+func _v56_spawn(a: Node2D, id: String) -> Dictionary:
+	a.setup_run(0, 1, 5601)
+	a.campaign_boss_id = id
+	a.start_wave(7)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	return a.enemies[0]
+
+func _test_v56_bosses(a: Node2D) -> void:
+	const Roster = preload("res://scripts/roster.gd")
+	var pos := Vector2(680, 380)
+	for level in range(1, 4):
+		a.setup_run(0, level, 56 + level)
+		check(a.campaign_boss_id == "overmind" and a.vanguard_boss_id == "overmind", "普通战役固定主脑 %d" % level)
+	a.setup_run(0, 1, 561)
+	for w in [3, 6]:
+		a.wave = w
+		var cmd: Dictionary = a.make_enemy("commander", pos)
+		check(cmd.max_hp == (480.0 if w == 3 else 797.0) and cmd.shield_hp == roundf(cmd.max_hp * 0.15), "指挥官成长与外盾 %d" % w)
+	for level in [4, 5]:
+		var pairs := {}
+		for seed_val in range(1, 17):
+			a.setup_run(0, level, seed_val)
+			var pair: Array = [a.campaign_boss_id, a.vanguard_boss_id]
+			check(pair[0] != pair[1] and not "overmind" in pair and Roster.BOSS_ARCHETYPES.has(pair[0]) and Roster.BOSS_ARCHETYPES.has(pair[1]), "高难首领互斥 %d/%d" % [level, seed_val])
+			pairs[str(pair)] = true
+		check(pairs.size() >= 4, "高难种子可产生多种配对")
+		for w in [5 if level == 4 else 6, a.campaign_max_waves()]:
+			a.wave = w - 1
+			a.refresh_advisor()
+			a.start_wave(w)
+			a.advance_spawns(1.1)
+			var unit: Dictionary = a.enemies[0]
+			check(unit.boss_name in a.advisor_brief.threat and unit.boss_id == a.last_boss_id and unit.boss_id == (a.campaign_boss_id if w == a.campaign_max_waves() else a.vanguard_boss_id), "预告与传送门实际首领一致")
+	a.endless_mode = true
+	var picked := {}
+	for i in range(1, 26):
+		var last: String = a.last_boss_id
+		var w: int = a.campaign_max_waves() + 5 * i
+		var preview: String = a.boss_id_for_wave(w)
+		a.start_wave(w)
+		check(preview == a.last_boss_id and last != preview, "无尽第 %d 次首领抽签不连重" % i)
+		picked[preview] = true
+	check(picked.size() == 4, "无尽首领全池可达")
+	for mode in ["normal", "endless", "abyss"]:
+		var e := _v56_spawn(a, "overmind")
+		if mode == "endless":
+			a.endless_mode = true
+		if mode == "abyss":
+			a.diff_data = Roster.DIFFICULTIES[4]
+		a.spawn_enemy_bullet(pos, Vector2.LEFT, 5, Color.RED)
+		a.damage_enemy(0, 99999.0, e.p)
+		var shield := roundf(1450.0 * (0.18 if mode == "normal" else 0.28))
+		check(e.hp == 725.0 and e.phase2 and e.phase_invuln == 1.0 and e.shield_hp == shield and a.enemy_shots.is_empty() and a.spawn_portals.size() == 2, "主脑锁血、清弹、护卫与过载盾 " + mode)
+		a.advance_enemies(0.75)
+		a.damage_enemy(0, 99999.0, e.p, "laser")
+		check(e.hp == 725.0 and e.shield_hp == shield and a.total_damage == 725.0, "无敌不扣盾、不虚增伤害")
+		a.advance_enemies(0.25)
+		a.damage_enemy(0, 99999.0, e.p)
+		check(e.hp == 0.0, "转场后不再锁血")
+	var weaver := _v56_spawn(a, "prism_weaver")
+	a._advance_weaver(weaver, 3.0)
+	a._advance_hazards(8.0)
+	check(a.mirrors.all(func(m): return not m.has("ttl")), "临时折射镜在 8 秒后到期")
+	weaver = _v56_spawn(a, "prism_weaver")
+	check(a.enemies.size() == 3 and a.enemies[1].kind == "prism_node" and a.enemies[1].hp == 203.0, "双节点随本体出场")
+	a.damage_enemy(0, 100.0, pos)
+	check(weaver.hp == 1378.0, "双节点减伤 28%")
+	a.damage_enemy(1, 999.0, pos)
+	a.damage_enemy(0, 100.0, pos)
+	check(weaver.vuln_t == 4.0 and weaver.hp == 1270.5, "破节点后剩余减伤与易伤相乘")
+	weaver.tp_cd = 0.01
+	weaver.hazard_cd = 0.01
+	a.advance_enemies(0.02)
+	check(weaver.tp_telegraph == 0.75 and weaver.tp_target.distance_to(a.pilot) >= 210.0 and a.mirrors[-1].ttl == 8.0, "安全折跃提前预告与临时镜")
+	a.pilot = weaver.tp_target
+	a.advance_enemies(0.75)
+	check(weaver.tp_telegraph == 0.75 and a.pilot.distance_to(weaver.tp_target) >= 210.0, "预警时冲到落点必须重新预警")
+	var destination: Vector2 = weaver.tp_target
+	a.advance_enemies(0.75)
+	check(weaver.p.is_equal_approx(destination) and weaver.p.distance_to(a.pilot) >= 210.0 and weaver.tp_telegraph == 0.0, "织网者抵达预警点")
+	a.advance_enemies(12.5)
+	check(a._prism_nodes(weaver).size() == 2 and not a.mirrors[0].has("ttl"), "节点缺失约 13 秒后补足")
+	a.damage_enemy(0, 99999.0, pos)
+	a.advance_shots(0.01)
+	check(a.enemies.is_empty() and a.mirrors.all(func(m): return not m.has("ttl")) and a.boss_hazards.is_empty(), "织网者无锁血，死亡清节点和临时镜")
+	var forge := _v56_spawn(a, "abyss_forge")
+	a.damage_enemy(0, 99999.0, pos)
+	check(forge.hp == 0.0 and not forge.phase2, "熔炉满甲可被单发穿盾击杀")
+	forge = _v56_spawn(a, "abyss_forge")
+	check(forge.armor_layers == 3 and forge.shield_hp == roundf(1450.0 * 0.15), "三层熔炉外甲")
+	for layer in [2, 1, 0]:
+		var hp: float = forge.hp
+		a.damage_enemy(0, forge.shield_hp + 10.0, pos)
+		check(forge.hp == hp - 10.0 and forge.armor_layers == layer and is_equal_approx(forge.fire_boost, 1.0 + (3 - layer) * 0.12), "破盾溢出与永久狂暴")
+		a.advance_enemies(3.0)
+		check(forge.shield_hp == 0.0, "重装前裸核")
+		a.advance_enemies(0.5)
+		check((forge.shield_hp > 0) == (layer > 0), "仅有余甲时才重装")
+	a.damage_enemy(0, 99999.0, pos)
+	check(forge.hp == 0 and a.boss_hazards.is_empty(), "熔炉无锁血且死亡清场")
+	forge = _v56_spawn(a, "abyss_forge")
+	a._forge_attack(forge, 0, Vector2.LEFT)
+	a.advance_enemy_shots(4.0)
+	check(a.boss_hazards.size() == 5 and a.boss_hazards[0].kind == "lava_zone" and a.boss_hazards[0].ttl == 3.5, "重炮落地生成熔岩")
+	a.pilot = a.boss_hazards[2].p
+	a.invuln = 0.0
+	var hp0: float = a.player_hp
+	a._advance_hazards(1.0)
+	check(a.player_hp == hp0 - 10.0, "熔岩每秒伤害")
+	a.obstacles = [Rect2(810, 240, 40, 300)]
+	a._forge_attack(forge, 1, Vector2.LEFT)
+	var cross: Dictionary = a.boss_hazards[-1]
+	a._advance_hazards(0.85)
+	check(cross.lines.size() == 4 and is_equal_approx(cross.ttl, 1.8) and is_equal_approx(cross.lines[0][1].x, 850.0), "十字熔柱预警结束并被掩体挡住")
+	var old_angle: float = cross.angle
+	a._advance_hazards(0.3)
+	check(cross.angle > old_angle, "熔柱慢速旋转")
+	a._advance_hazards(1.51)
+	check(a.boss_hazards.is_empty(), "熔柱与熔岩自然到期")
+	var cryo := _v56_spawn(a, "cryo_arbiter")
+	a.damage_enemy(0, 1200.0, pos)
+	check(cryo.hp == 250.0 and cryo.cryo_marks == 2 and a.boss_hazards.size() == 4, "单击跨双阈值完整触发冰域且不锁血")
+	cryo = _v56_spawn(a, "cryo_arbiter")
+	a.damage_enemy(0, 500.0, pos)
+	check(cryo.hp == 950.0 and cryo.cryo_marks == 1 and a.boss_hazards.size() == 2, "冰域首阈值")
+	a.damage_enemy(0, 500.0, pos)
+	check(cryo.hp == 450.0 and cryo.cryo_marks == 2 and a.boss_hazards.size() == 4 and a.boss_hazards[0].ttl == 6.0, "冰域第二阈值不停伤")
+	a.pilot = a.boss_hazards[0].p
+	check(a._ice_speed() == 0.65, "冰域限速")
+	cryo.charge_cd = 0.01
+	a.advance_enemies(0.02)
+	a.damage_enemy(0, 115.0, pos)
+	check(cryo.charge_t == 2.4 and cryo.vuln_t == 0.0, "聚能不足 8% 不打断")
+	a.damage_enemy(0, 1.0, pos)
+	a.damage_enemy(0, 8.0, pos)
+	check(cryo.charge_t == 0 and cryo.vuln_t == 3.2 and cryo.hp == 324.0, "冰冠累计打断并实装增伤")
+	cryo.charge_cd = 0.0
+	a.advance_enemies(0.01)
+	a.advance_enemies(2.4)
+	check(a.enemy_shots.size() == 42, "未打断释放六芒星爆")
+	a.damage_enemy(0, 99999.0, pos)
+	check(cryo.hp == 0 and a.boss_hazards.is_empty(), "仲裁者无锁血且清理冰域")
+	for id in Roster.BOSS_ARCHETYPES:
+		for pattern in (8 if id == "overmind" else 7):
+			var unit := _v56_spawn(a, id)
+			unit.fire_cd = 0.0
+			unit.pattern = pattern
+			a.advance_enemies(0.016)
+			check(unit.pattern == pattern + 1 and (unit.telegraph > 0 or unit.tp_telegraph > 0 or not a.enemy_shots.is_empty() or not a.boss_hazards.is_empty() or a.enemies[-1].kind == "drone"), "%s 招式 %d 产生实际威胁" % [id, pattern])
+
+func _test_v56_endless_balance(a: Node2D) -> void:
+	const Roster = preload("res://scripts/roster.gd")
+	a.setup_run(0, 4, 5602)
+	a.endless_mode = true
+	for n in [1, 5, 12]:
+		a.wave = 10 + n
+		var pos := Vector2(490, 360)
+		check(a.make_enemy("scout", pos).hp == roundf(52.0 * 1.78 * 2.26 * pow(1.13, n)), "无尽普通敌机成长")
+		check(a.make_enemy("commander", pos).hp == roundf(480.0 * 1.78 * 2.54 * pow(1.14, n)), "无尽指挥官成长")
+		check(a.make_enemy("boss", pos).hp == roundf(1450.0 * 1.78 * 1.36 * pow(1.15, n)), "无尽首领成长")
+	a.wave = 300
+	check(a.eff_enemy_speed_mult() <= 1.80 and a.eff_enemy_fire_mult() <= 2.05 and a.eff_enemy_dmg_mult() <= 2.20, "无尽速度、频率与伤害软封顶")
+	a.spawn_enemy_bullet(a.pilot, Vector2.LEFT * 100, 10.0, Color.RED)
+	check(is_equal_approx(a.enemy_shots[0].v.length(), 180.0) and is_equal_approx(a.enemy_shots[0].dmg, 22.0), "高波次弹速与伤害只乘一次")
+	a.wave = 11
+	var growth := {}
+	for i in 30:
+		for it in Roster.build_rewards(a.board, a.rng, 10, false, 10):
+			check(not it.kind.begins_with("endless_"), "战役内无无尽奖励")
+		for it in Roster.build_rewards(a.board, a.rng, 11, false, 10):
+			growth[it.kind] = it
+	check(growth.has("endless_core") and growth.has("endless_reactor"), "无尽两种成长奖励可抽取")
+	for part in Circuit.all_modules():
+		a.board.owned[part] = Circuit.module_collect_cap(part)
+	a.enter_shop()
+	a.credits = 1000
+	a.damage_mult = 1.9
+	a.player_hp = 20
+	var max_hp: float = a.player_max_hp
+	check(a.shop_stock[3].kind == "endless_core" and a.buy_shop_item(3) and a.player_hp == 68 and a.player_max_hp == max_hp + 18 and is_equal_approx(a.damage_mult, 1.99), "满配黑市可消费并实际获得无尽微核")
+	a.damage_mult = 2.1
+	a.refresh_shop_stock()
+	check(a.buy_shop_item(3) and is_equal_approx(a.damage_mult, 2.15), "刷新仍有成长项且伤害边际收敛")
+	for rate in [1.0, 2.0]:
+		var watts: int = a.board.limit()
+		var cd: float = a.dash_cd_mult
+		a.fire_rate_bonus = rate
+		a.reward_claimed = false
+		a.reward_choices = [growth.endless_reactor]
+		a.claim_reward(0)
+		check(a.board.limit() == watts + 2 and is_equal_approx(a.fire_rate_bonus, rate * (1.06 if rate < 1.9 else 1.03)) and is_equal_approx(a.dash_cd_mult, cd * 0.95), "反应炉实发供电、射速和冷却")
+
+func _test_v56_skill_scaling(a: Node2D) -> void:
+	for pilot in 3:
+		a.setup_run(pilot, 1, 5603)
+		var starter: Dictionary = a.weapon_skill_profile()
+		check(starter.dmg_scale >= 1.0 and starter.dmg_scale <= 1.18, "初始主动技倍率 %d" % pilot)
+		var b: Circuit = a.board
+		b.unlimited = true
+		b.grid = ["枪械","加速","分裂","分裂","延时","延时","索敌","减速","减速","偏折","偏折","偏折"]
+		b.gun.fill("")
+		b.gun[9] = "高速"
+		b.upgrade(false, 1)
+		b.upgrade(false, 9)
+		b.upgrade(false, 10)
+		a.start_wave(1)
+		a.obstacles.clear()
+		a.props.clear()
+		var sp: Dictionary = a.weapon_skill_profile()
+		check(sp.range_scale == 1.48 and sp.split_bonus == 2 and sp.turn_boosted == 2 and sp.turn_level == 3 and sp.slow_level == 2 and sp.seek_level >= 1, "技能射程封顶并读取主路叠层")
+		check("射程" in str(sp.sources) and "聚焦裂变" in str(sp.sources) and "偏折" in str(sp.sources) and sp.skill_summary.has("overcharge"), "来源覆盖射程、共振和偏折")
+		for oc in [false, true]:
+			var tier: Dictionary = sp.skill_summary.overcharge if oc else sp.skill_summary.basic
+			a.pilot = Vector2(240, 300)
+			a.shots.clear()
+			a.enemies.clear()
+			a.skill_energy = 4.0 if oc else 2.0
+			check(a.trigger_skill(), "可施放强化技能")
+			if pilot == 1:
+				var tower: Dictionary = a.pylons[0]
+				var far: Dictionary = a.make_enemy("scout", tower.p + Vector2.RIGHT * 540)
+				a.enemies = [far]
+				a.advance_pylons(0.2)
+				check(far.hp == far.max_hp and is_equal_approx(tower.range, 360.0 * 1.48), "折光塔不会超射程锁定")
+				far.p.x -= 40.0
+				a.advance_pylons(0.2)
+				check(far.slow_t > 0 and is_equal_approx(far.max_hp - far.hp, tier.damage) and is_equal_approx(tower.buff_radius, (62.0 if oc else 46.0) * lerpf(1.0, 1.48, 0.72)), "折光塔命中 500px 外目标并继承减速与光环增幅")
+			else:
+				var shot: Dictionary = a.shots[0]
+				var count: int = (10 if oc else 6) if pilot == 0 else (9 if oc else 6)
+				check(a.shots.size() == count and tier.count == count and shot.turn_level == 3 and shot.turn_boosted == 2 and shot.slow_level == 2 and shot.seek >= 1, "追猎针/火花数量、偏折和索敌生效")
+				check(is_equal_approx(shot.remaining, (420 if pilot == 0 else 180) * 1.48) and shot.life * shot.v.length() >= shot.remaining - 0.001, "技能弹丸可飞完整射程")
+				if pilot == 2:
+					check(is_equal_approx(a.pilot.x - 240.0, (252 if oc else 196) * lerpf(1.0, 1.48, 0.85)) and shot.blast >= 1, "实算突斩位移和火花爆炸")
+	a.plan.crit_chance = 0.9
+	check(a.weapon_skill_profile().crit_chance == 0.25, "极端暴击率封顶")
+
+func _test_v56_burn_merge() -> void:
+	var zones := []
+	var op := {"radius":80.0, "seconds":1.2, "rpm":100, "count":5}
+	for x in [0.0, 200.0, 100.0]:
+		Circuit.spawn_burn_zone(zones, 2, Vector2(x, 0), 10.0, op)
+	var z: Dictionary = zones[0]
+	check(zones.size() == 1 and z.merge_stacks == 3 and z.p == z.center and z.center.is_equal_approx(Vector2(100, 0)), "满弹预算下链式吞并")
+	check(is_equal_approx(z.radius, sqrt(80.0 * 80.0 * 1.88)) and is_equal_approx(z.damage, z.base_damage * 1.36) and z.merge_flash == 0.36, "合并面积、层数和闪光")
+	for i in 120:
+		Circuit.spawn_burn_zone(zones, 2, z.center, 20.0 if i == 1 else 1.0, op)
+	check(zones.size() == 1 and z.radius == 132.0 and z.merge_stacks == 4 and is_equal_approx(z.damage, 20.0 * 5 * 1.35 / 11.0 * 1.54) and z.life == 4.6, "多次合并封顶且不复乘增伤")
+	Circuit.advance_burn_zone(z, 0.4)
+	check(z.merge_flash == 0.0 and z.max_life == 4.6, "融合脉冲到期")
+	zones.clear()
+	op.radius = 40.0
+	for i in 20:
+		Circuit.spawn_burn_zone(zones, 6, Vector2.ZERO, 5.0, op)
+	check(is_equal_approx(zones[0].radius, 40.0 * 1.88), "小星环按初始半径封顶")
+
+func _test_v56_deflect_rework(a: Node2D) -> void:
+	a.setup_run(0, 1, 5605)
+	a.obstacles.clear()
+	a.props.clear()
+	var pos := Vector2(540, 360)
+	for level in range(1, 4):
+		var b := _v47_board("偏折", level)
+		b.unlimited = true
+		var p := b.compile_plan()
+		var base: float = [1.0, 1.0, 1.18, 1.26][level]
+		var flank: float = [1.0, 1.14, 1.28, 1.40][level]
+		var shield: float = [1.0, 1.10, 1.55, 2.0][level]
+		check(p.steps.is_empty() and p.timing[level] == 0 and p.turn_level == level, "偏折常驻 %d" % level)
+		for seek in [0, 2]:
+			p.seek = seek
+			var unit: Dictionary = a.make_enemy("warden", pos)
+			a.enemies = [unit]
+			a.shots.clear()
+			a.launch(pos - Vector2(180, 0), Vector2.RIGHT * 240.0, p, 10.0)
+			var shot: Dictionary = a.shots[0]
+			var max_y := 0.0
+			for i in 100:
+				a.advance_shots(1.0 / 60.0)
+				max_y = maxf(max_y, absf(shot.p.y - pos.y))
+				if a.shots.is_empty():
+					break
+			check(shot.flanked_shield and max_y > 32.0 and a.warden_blocks == 0 and is_equal_approx(unit.max_hp - unit.hp, 10.0 * base * flank * Circuit.seek_damage_mult(seek)), "绕盾轨迹与实算侧击 %d/%d" % [level, seek])
+		for i in range(1, level + 1):
+			check(b.upgrade(false, i) == (i <= 2), "偏折Ⅱ最多两枚")
+		p = b.compile_plan()
+		var upgrades := mini(level, 2)
+		var elite: Dictionary = a.make_enemy("scout", pos, "shielded")
+		elite.shield_hp = 100.0
+		a.enemies = [elite]
+		a.launch(pos, Vector2.RIGHT * 200, p, 10.0)
+		a.advance_shots(0.01)
+		check(p.turn_boosted == upgrades and is_equal_approx(100.0 - elite.shield_hp, 10.0 * (base + 0.10 * upgrades) * (shield + 0.20 * upgrades)), "偏折Ⅱ稳定增伤与破盾 %d" % level)
+	var combo := _v47_board("偏折", 2)
+	combo.unlimited = true
+	combo.equip(false, 3, "索敌")
+	check(combo.evaluate_build_score("burst", true) > combo.evaluate_build_score(), "护盾波次提高偏折与索敌组合估值")
+	var plan := _v47_board("偏折", 3, true).compile_plan()
+	var warden: Dictionary = a.make_enemy("warden", pos)
+	a.enemies = [warden]
+	a.plan = plan
+	a.pilot = pos - Vector2(180, 0)
+	a.aim = Vector2.RIGHT
+	a.sustain_beam(2.0)
+	check(a.beam.contacts.size() == 1 and a.beam.contacts[0].flanked_shield and warden.hp < warden.max_hp and a.warden_blocks == 0, "激光绕盾逐段切入")
+	a.beam.trace(plan, a.pilot, a.aim, 2.0, [pos], [100.0], a.FIELD, true, 0.01, [Rect2(446, 260, 16, 200)], [], 0, {0:warden})
+	check(a.beam.contacts.is_empty(), "绕盾激光仍由掩体截断")
+	plan.seek = 2
+	a.beam.trace(plan, a.pilot, a.aim, 2.0, [pos], [100.0], a.FIELD, true, 0.01, [], [], 0, {0:warden})
+	check(a.beam.contacts.size() == 1 and a.beam.contacts[0].flanked_shield, "激光索敌不会覆盖偏折侧切航点")
+	var spec := _v47_board("偏折", 3).compile_plan()
+	for src in ["proj", "laser", "skill"]:
+		var shielded: Dictionary = a.make_enemy("scout", pos, "shielded")
+		var near: Dictionary = a.make_enemy("scout", pos + Vector2(66, 0))
+		var far: Dictionary = a.make_enemy("scout", pos + Vector2(72, 0))
+		a.enemies = [shielded, near, far]
+		shielded.shield_hp = 20.0
+		a.damage_enemy(0, 10.0, pos, src, 0, 0.0, spec)
+		a.damage_enemy(0, 1.0, pos, src, 0, 0.0, spec)
+		check(shielded.shield_hp == 0.0 and near.hp == near.max_hp - 18.0 and far.hp == far.max_hp, src + " 只触发一次 68px 裂盾震荡")
+	a.enemies.clear()
+	a.launch(pos, Vector2.RIGHT * 220, spec)
+	var returning: Dictionary = a.shots[0]
+	returning.remaining = 1.0
+	a.advance_shots(0.01)
+	check(returning.v.x < 0.0 and returning.boomerang_done and not Circuit.try_boomerang(returning), "满叠仅折返一次")
+	var sim: Node2D = preload("res://scenes/lab.tscn").instantiate()
+	sim.simulation = true
+	sim.targets[0] = pos
+	sim.hp = [75.0, 0.0, 0.0]
+	sim.target_shields[0] = {"shield_angle":PI, "radius":18.0}
+	sim.launch(pos - Vector2(180, 0), Vector2.RIGHT * 240, spec, 10.0)
+	for i in 90:
+		sim.advance_shots(1.0 / 60.0)
+	check(is_equal_approx(sim.hp[0], 75.0 - 10.0 * 1.26 * 1.40), "靶场绕盾与实战倍率相同")
+	sim.free()
+
+func _test_v56_tutorial_stats_panel(a: Node2D) -> void:
+	for close in ["key", "escape", "click"]:
+		a.setup_tutorial()
+		a.tutorial._advance_to(a, 2)
+		a.tutorial.modified_weapon = true
+		a.tutorial.step(a, 0.0)
+		var start: Vector2 = a.pilot
+		a.skill_energy = 4.0
+		a.bot_control = true
+		a.bot_fire = true
+		a.bot_move = Vector2.RIGHT
+		for code in [KEY_E, KEY_R, KEY_Q, KEY_2, KEY_TAB, KEY_SPACE, KEY_ESCAPE]:
+			_v53_key(a, code)
+		_v53_click(a, a.FIELD.get_center())
+		_v53_click(a, a.FIELD.get_center(), MOUSE_BUTTON_RIGHT)
+		a._physics_process(0.1)
+		a.bot_control = false
+		check(a.tutorial.stage == 3 and not a.tutorial.inspected_stats and not a.settings_open and a.shots.is_empty() and a.skills_used == 0 and a.pilot == start and a.phase == "combat", "第三阶段拦截乱点、冲刺、技能、开火与改装")
+		if close == "click":
+			_v53_click(a, a.hud_stats_btn().get_center())
+		else:
+			_v53_key(a, KEY_I)
+		_v53_click(a, Vector2(12, 603))
+		check(a.stats_open and a.tutorial.inspected_stats and a.tutorial.stage == 3, "面板打开后误点不能提前推进")
+		var snap: Dictionary = a.get_player_stats_snapshot()
+		for field in ["skill_name", "skill_range_scale", "skill_dmg_scale", "skill_rate_scale", "skill_sources", "skill_basic_text", "skill_overcharge_text", "skill_traits_label"]:
+			check(snap.has(field) and not str(snap[field]).is_empty(), "主动技快照 " + field)
+		if close == "click":
+			_v53_click(a, a.stats_close_btn().get_center())
+		else:
+			_v53_key(a, KEY_I if close == "key" else KEY_ESCAPE)
+		check(a.tutorial.stage == 4 and a.props.size() == 1 and a.enemies.size() == 3 and not a.stats_open and a.require_fire_release, "关闭面板推进且锁住残留左键 " + close)
+		a.damage_prop(0, 25.0, a.props[0].p)
+		a.advance_shots(0.01)
+		a.tutorial.step(a, 0.01)
+		check(a.tutorial.stage == 5 and a.enemies.is_empty(), "晶簇清场完成教学")

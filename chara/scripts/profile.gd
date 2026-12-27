@@ -20,9 +20,9 @@ const WAVE_UNLOCK_GROUPS := {
 }
 
 const ACHIEVEMENTS := [
-	{"id": "first_boss", "name": "初破主脑", "desc": "通关终极回合，摧毁主脑核心"},
+	{"id": "first_boss", "name": "首战告捷", "desc": "首次击破战役终波首领"},
 	{"id": "endless_push", "name": "无尽突围者", "desc": "在无尽过载模式抵达第 2 波"},
-	{"id": "abyss_clear", "name": "深渊征服者", "desc": "在难度 4 或 5 击败主脑核心"},
+	{"id": "abyss_clear", "name": "深渊征服者", "desc": "在难度 4 或 5 击败终波首领"},
 	{"id": "condense_master", "name": "过载合束大师", "desc": "单局触发过载合束 5 次以上"},
 	{"id": "triple_res", "name": "多重共鸣学者", "desc": "通关或结算时同时激活 3 项回路共振"},
 	{"id": "skill_ace", "name": "技战术王牌", "desc": "单局释放角色专属主动技 5 次以上"},
@@ -42,7 +42,7 @@ static func active_perks(data: Dictionary) -> Dictionary:
 static func perk_summary_lines(data: Dictionary) -> Array:
 	var p := active_perks(data)
 	var out: Array = []
-	if bool(p.bonus_blueprints): out.append("★ [初破主脑] 已解锁 2 枚隐藏传说试制蓝图")
+	if bool(p.bonus_blueprints): out.append("★ [首战告捷] 已解锁 2 枚隐藏传说试制蓝图")
 	if int(p.bonus_gold) > 0: out.append("★ [黑市常客] 每局开局自带 +%dG 黑市启动资金" % int(p.bonus_gold))
 	if int(p.bonus_watts) > 0: out.append("★ [深渊征服者] 全角色永久 +%dW 核心供电上限" % int(p.bonus_watts))
 	return out

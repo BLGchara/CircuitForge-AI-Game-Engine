@@ -67,6 +67,8 @@ func verify_invariants() -> String:
 			return "弹道模块「%s」超出同款 %d 枚上限。" % [fp, MAX_SAME_MODULE]
 		if available(fp) < 0:
 			return "弹道模块「%s」超出库存。" % fp
+	if _boosted_turn_count() > 2:
+		return "偏折Ⅱ最多强化两枚。"
 	if grid.count(CUSTOM) > 1:
 		return "每把枪最多安装 1 枚试制件。"
 	if grid.has(CUSTOM):
@@ -153,7 +155,7 @@ const COST := {
 	"加速":2,"偏折":1,"重弹":3,"延时":1,"减速":1,"索敌":2,
 	"反弹":2,"穿甲":3,"爆炸":3,"命散":3,"分裂":4,"链雷":4
 }
-const EXTRA := {"分裂":2,"索敌":3,"扩容":2,"加速":1,"反弹":2,"穿甲":2,"链雷":3}
+const EXTRA := {"偏折":1,"分裂":2,"索敌":3,"扩容":2,"加速":1,"反弹":2,"穿甲":2,"链雷":3}
 const HELP := {
 	"扩容":"[T1] 弹匣容量 +6。升级后改为 +12。",
 	"快换":"[T1] 装填用时缩短 25%。",
@@ -168,7 +170,7 @@ const HELP := {
 	"并排":"[T2] 出膛变为 3 支平行弹（总伤 +20%），适合近距叠加触发。",
 	"收束":"[T1] 收窄多发夹角/横距；搭配红蓝融合激光可直接出膛汇聚合成紫光（不装则射平行红蓝光，借反弹合超强紫光）！",
 	"加速":"[T1] 速度 ×1.5，升级后 ×2。配合重弹/爆炸激活「动能过载」。",
-	"偏折":"[T1] 每枚顺转20°，×2折后增伤，×3折返或强化激光。",
+	"偏折":"[T1] 常驻绕盾，叠2/3增伤18/26%，破盾+10/55/100%。Ⅱ再加伤10%、破盾20%。",
 	"重弹":"[T1] 伤害 +3（+20%），速度 ×0.8，额外扣 30 px 射程。",
 	"延时":"[T1] 出膛即生效。寿命 +0.5 秒，控距延后触发后续形变。",
 	"减速":"[T2] 弹速×0.7，×2迟缓敌机，×3对迟缓目标增伤25%。",
@@ -184,13 +186,13 @@ const STACK_MASTERIES := {
 	"索敌": {"name": "磁暴锁链", "short": "460px 感知 · 锁敌+24%伤 · 击中瞬转锁", "color": Color("55EAE0")},
 	"命散": {"name": "星爆破片", "short": "360° 7发环爆破片 · 继承特效与溅射", "color": Color("EE9AFF")},
 	"减速": {"name": "时滞重击", "short": "深霜迟缓-40% · 对迟缓目标+25%伤", "color": Color("87D6FF")},
-	"偏折": {"name": "回旋折跃", "short": "末端180°折返补扫 · 激光+22%伤", "color": Color("90ACFF")},
+	"偏折": {"name": "相位回旋", "short": "实弹折返 · 破盾×2 · 裂盾震荡", "color": Color("90ACFF")},
 	"爆炸": {"name": "核融爆心", "short": "爆炸溅射半径 ×1.25", "color": Color("FF875A")},
 	"反弹": {"name": "永动跳弹", "short": "每次弹射回复 +1 弹药", "color": Color("67EBA2")},
 	"穿甲": {"name": "裂盾重穿", "short": "破盾 2.0× · 护卫盾穿透率 85%", "color": Color("FCD870")},
 	"链雷": {"name": "高压感电", "short": "链跃 205px · 附带 0.6s 感电迟缓", "color": Color("7FACFF")},
 	"加速": {"name": "超音穿刺", "short": "额外穿透 +1 · 撞击+15%伤", "color": Color("4FEAC8")},
-	"重弹": {"name": "泰坦重锤", "short": "对精英/指挥官/主脑 +18%伤", "color": Color("FFAD68")},
+	"重弹": {"name": "泰坦重锤", "short": "对精英/指挥官/首领 +18%伤", "color": Color("FFAD68")},
 	"延时": {"name": "蓄势增幅", "short": "长距飞行/满蓄至高 +25%伤", "color": Color("C4ACFF")},
 	"分裂": {"name": "裂变超频", "short": "过载合束与分叉密度额外 +15%伤", "color": Color("F48DCA")}
 }
@@ -283,6 +285,13 @@ func power() -> int:
 func can_fire() -> bool:
 	return unlimited or power() <= limit()
 
+func _boosted_turn_count() -> int:
+	var count := 0
+	for idx in boosted[0]:
+		if grid[idx] == "偏折":
+			count += 1
+	return count
+
 func upgrade(inside: bool, slot: int) -> bool:
 	reason = ""
 	var part: String = gun[slot] if inside else grid[slot]
@@ -290,11 +299,14 @@ func upgrade(inside: bool, slot: int) -> bool:
 		reason = "角色专属激光自带索敌Ⅱ，无需额外供电。"
 		return false
 	if not EXTRA.has(part):
-		reason = "可升级扩容、分裂、加速、索敌、反弹、穿甲或链雷。"
+		reason = "可升级扩容、分裂、加速、偏折、索敌、反弹、穿甲或链雷。"
 		return false
 	var flags: Dictionary = boosted[int(inside)]
 	if flags.erase(slot):
 		return true
+	if part == "偏折" and _boosted_turn_count() >= 2:
+		reason = "偏折Ⅱ最多强化两枚。"
+		return false
 	if not unlimited and power()+EXTRA[part]>limit():
 		reason = "升级还需 %d W。请更换核心或卸下组件。" % EXTRA[part]
 		return false
@@ -694,6 +706,59 @@ static func steer_shot(b: Dictionary, hit: Dictionary, level: int, dt: float, in
 	var diff: float = velocity.angle_to(hit.dir)
 	b.v = velocity.rotated(clampf(diff, -rate * dt, rate * dt))
 
+static func turn_base_damage_mult(turn_level: int, turn_boosted := 0) -> float:
+	if turn_level <= 0:
+		return 1.0
+	return (1.26 if turn_level >= 3 else (1.18 if turn_level == 2 else 1.0)) + 0.10 * clampi(turn_boosted, 0, 2)
+
+static func turn_flank_damage_mult(turn_level: int) -> float:
+	return [1.0, 1.14, 1.28, 1.40][clampi(turn_level, 0, 3)]
+
+static func turn_shield_damage_mult(turn_level: int, turn_boosted := 0) -> float:
+	if turn_level <= 0:
+		return 1.0
+	return (2.0 if turn_level >= 3 else (1.55 if turn_level == 2 else 1.10)) + 0.20 * clampi(turn_boosted, 0, 2)
+
+# 只有正面来弹切入侧翼。沿盾面外沿取两个航点，越过盾缘后向核心收口。
+static func flank_direction(track: Dictionary, target_id: int, origin: Vector2, heading: Vector2,
+		center: Vector2, angle: float, radius: float) -> Vector2:
+	var front := Vector2.from_angle(angle)
+	var rel := origin - center
+	var side := front.orthogonal()
+	if int(track.get("flank_id", -1)) != target_id:
+		if rel.length_squared() > 152.0 * 152.0 or rel.normalized().dot(front) < cos(1.05):
+			return Vector2.ZERO
+		if rel.dot(heading) >= 0.0 or absf(rel.cross(heading)) > radius + 8.0:
+			return Vector2.ZERO
+		track.flank_id = target_id
+		track.wing = 1.0 if rel.dot(side) >= 0.0 else -1.0
+		track.flanked_shield = false
+		track.wing_reached = false
+	side *= float(track.wing)
+	var margin := radius + 20.0
+	if rel.dot(side) >= margin * 0.86:
+		track.wing_reached = true
+	if track.wing_reached:
+		# 离开正面扇区即记入侧击，不能等到跨过中心线才标记，近侧已可能命中。
+		if rel.normalized().dot(front) < cos(1.05):
+			track.flanked_shield = true
+		if rel.dot(front) <= 2.0:
+			return origin.direction_to(center)
+		var curve := smoothstep(0.0, margin * 0.62, rel.dot(front))
+		return origin.direction_to(center + side * margin * curve - front * 20.0)
+	var offset := minf(rel.dot(front), margin * 0.70)
+	return origin.direction_to(center + side * margin + front * offset)
+
+static func steer_flank(b: Dictionary, target_id: int, center: Vector2, angle: float, radius: float) -> bool:
+	if target_id in b.seen:
+		return false
+	var v: Vector2 = b.v
+	var dir := flank_direction(b, target_id, b.p, v.normalized(), center, angle, radius)
+	if dir.is_zero_approx():
+		return false
+	b.v = dir * v.length()
+	return true
+
 # 只在命中时结算，穿透、分裂或折返不改写弹丸的基础伤害。
 static func shot_impact_damage(b: Dictionary) -> float:
 	var amount: float = float(b.damage)
@@ -701,8 +766,8 @@ static func shot_impact_damage(b: Dictionary) -> float:
 	if b.homing_active:
 		# 试制件的定时 seek 只改变牵引，锁定增伤取出膛时的常驻索敌阶数。
 		amount *= seek_damage_mult(int(b.seek_damage_level))
-	if b.turn_level >= 2 and b.turned:
-		amount *= 1.18
+	if not b.get("turn_scaled", false):
+		amount *= turn_base_damage_mult(b.turn_level, int(b.get("turn_boosted", 0)))
 	if int(counts.get("加速", 0)) >= 3:
 		amount *= 1.15
 	if int(counts.get("延时", 0)) >= 3:
@@ -712,6 +777,22 @@ static func shot_impact_damage(b: Dictionary) -> float:
 # 实弹和激光共用星焰。刷新保留相位与下次结算时间，避免同帧重复命中。
 const MAX_BURN_ZONES := 6
 const BURN_INTERVAL := 0.25
+
+static func _merge_burn(zone: Dictionary, center: Vector2, radius: float, damage: float, duration: float) -> void:
+	var stacks := mini(4, int(zone.get("merge_stacks", 1)) + 1)
+	var base_r := float(zone.get("base_radius", zone.radius))
+	var old_r := float(zone.radius)
+	var base_d := maxf(float(zone.get("base_damage", zone.damage)), damage)
+	zone.base_radius = base_r
+	zone.base_damage = base_d
+	zone.merge_stacks = stacks
+	zone.center = Vector2(zone.center).lerp(center, 1.0 / stacks)
+	zone.p = zone.center
+	zone.radius = minf(minf(132.0, base_r * 1.88), sqrt(old_r * old_r + radius * radius * 0.44))
+	zone.damage = base_d * (1.0 + (stacks - 1) * 0.18)
+	zone.life = minf(4.6, maxf(float(zone.life), duration) + 0.45)
+	zone.max_life = maxf(float(zone.max_life), float(zone.life))
+	zone.merge_flash = 0.36
 
 static func spawn_burn_zone(shots: Array, shot_cap: int, center_p: Vector2, star_damage: float, op: Dictionary) -> void:
 	var dur: float = maxf(float(op.seconds) * 2.2, 2.4)
@@ -723,12 +804,18 @@ static func spawn_burn_zone(shots: Array, shot_cap: int, center_p: Vector2, star
 		var ez: Dictionary = shots[idx]
 		if not ez.get("burn_zone", false):
 			continue
-		if center_p.distance_squared_to(ez.center) <= 576.0:
-			ez.life = maxf(float(ez.life), dur)
-			ez.max_life = maxf(float(ez.max_life), dur)
-			ez.radius = maxf(float(ez.radius), float(op.radius))
-			var stronger: float = maxf(float(ez.damage), tick_dmg)
-			ez.damage = minf(stronger * 1.15, maxf(float(ez.damage), tick_dmg * 1.45))
+		if center_p.distance_to(ez.center) <= (float(op.radius) + float(ez.radius)) * 0.92:
+			_merge_burn(ez, center_p, float(op.radius), tick_dmg, dur)
+			# 每次移动圆心后重扫，最多吞并 MAX_BURN_ZONES - 1 次。
+			var i := 0
+			while i < shots.size():
+				var other: Dictionary = shots[i]
+				if not is_same(ez, other) and other.get("burn_zone", false) and Vector2(ez.center).distance_to(other.center) <= (float(ez.radius) + float(other.radius)) * 0.92:
+					_merge_burn(ez, other.center, other.radius, other.get("base_damage", other.damage), other.life)
+					shots.remove_at(i)
+					i = 0
+				else:
+					i += 1
 			return
 		burn_count += 1
 		if oldest_idx < 0:
@@ -746,6 +833,7 @@ static func spawn_burn_zone(shots: Array, shot_cap: int, center_p: Vector2, star
 		"armed": false, "blast": 0, "seek": 0,
 		"ricochet": 0, "armor_pierce": 0, "chain_lightning": 0, "crit_chance": 0.0,
 		"burn_zone": true, "center": center_p, "radius": float(op.radius),
+		"base_radius": float(op.radius), "base_damage": tick_dmg, "merge_stacks": 1, "merge_flash": 0.0,
 		"phase": 0.0, "omega": TAU * float(op.rpm) / 60.0, "count": int(op.count),
 		"tick_cd": 0.0, "tick_interval": BURN_INTERVAL,
 		"life": dur, "max_life": dur, "remaining": 9999.0,
@@ -755,6 +843,7 @@ static func spawn_burn_zone(shots: Array, shot_cap: int, center_p: Vector2, star
 static func advance_burn_zone(b: Dictionary, dt: float) -> int:
 	# 首跳在 t=0，末帧只结算寿命以内的跳数。
 	var step: float = minf(float(b.life), dt)
+	b.merge_flash = maxf(0.0, float(b.get("merge_flash", 0.0)) - dt)
 	b.phase += b.omega * step
 	b.life -= step
 	b.tick_cd -= step
@@ -779,6 +868,8 @@ static func try_boomerang(b: Dictionary) -> bool:
 	if b.turn_level < 3 or b.boomerang_done:
 		return false
 	b.boomerang_done = true
+	b.erase("flank_id")
+	b.flanked_shield = false
 	b.v = -b.v
 	b.life = 0.55
 	b.remaining = 180.0
@@ -830,6 +921,7 @@ func compile_plan() -> Dictionary:
 	var life := LIFETIME
 	var stack_counts: Dictionary = {}
 	var seek := 0
+	var turn_boosted := 0
 	var laser := innate_laser
 	var blast := 0
 	var ricochet := 0
@@ -879,6 +971,9 @@ func compile_plan() -> Dictionary:
 						_: steps.append(action.duplicate())
 			"延时": life += EXTEND
 			"命散": pass # 常驻属性，按主路枚数结算。
+			"偏折":
+				if upgraded(false, slot):
+					turn_boosted = mini(2, turn_boosted + 1)
 			"索敌": seek += 2 if upgraded(false, slot) else 1
 			"爆炸": blast += 1
 			"反弹": ricochet += 2 if upgraded(false,slot) else 1
@@ -949,8 +1044,8 @@ func compile_plan() -> Dictionary:
 	var base_interval := 0.35 if model == 1 else 0.43
 	var interval: float = base_interval * (0.80 if rapid_mode else (1.30 if heavy_mode else 1.0))
 	var dps: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * 2.0 * (1.20 if rapid_mode else (0.92 if heavy_mode else 1.0)) * ray_scale
-	if laser and turn_level >= 3:
-		dps *= 1.22
+	if laser:
+		dps *= turn_base_damage_mult(turn_level, turn_boosted)
 	var split_count := 0
 	var split_product := 1
 	for chip in steps:
@@ -970,7 +1065,7 @@ func compile_plan() -> Dictionary:
 		"charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":rays, "path":path, "steps":steps, "timing":timing,
 		"life":life, "armed":armed, "distance":distance, "reach":limit,
 		"stack_counts":stack_counts, "masteries":masteries, "armed_level":armed_level,
-		"slow_level":slow_level, "turn_level":turn_level,
+		"slow_level":slow_level, "turn_level":turn_level, "turn_boosted":turn_boosted,
 		"laser":laser, "speed":muzzle_speed, "pierce":pierce,
 		"capacity":capacity, "reload":RELOAD[core]*(0.75 if gun.has("快换") else 1.0),
 		"interval":interval,
@@ -1166,7 +1261,7 @@ func random_build(inside: bool) -> void:
 
 const PREDICT_GOALS := [
 	{"id": "burst", "label": "⚡ 极限爆发", "desc": "追求最高理论 DPS、暴击、分裂与单点重击"},
-	{"id": "seek", "label": "🎯 绕柱追猎", "desc": "优先索敌、反弹、穿甲与穿透，专克掩体与光盾"},
+	{"id": "seek", "label": "🎯 绕柱追猎", "desc": "优先索敌、偏折、反弹与穿甲，专克掩体与光盾"},
 	{"id": "aoe", "label": "⛈ 群怪清场", "desc": "优先链雷、爆炸、命散与多发齐射，清屏效率拉满"},
 	{"id": "sustain", "label": "🔋 轻快续航", "desc": "优先快换、扩容、速射与低负荷稳定手感"}
 ]
@@ -1227,7 +1322,7 @@ func smart_toggle_gun_part(part: String) -> Dictionary:
 	return {"ok": false, "action": "failed", "slot": target_s}
 
 # 估算当前完整装配（整枪 + 弹道 + 升级）的理论综合输出分，支持 4 种不同策略目标（burst / seek / aoe / sustain）。
-func evaluate_build_score(goal := "burst") -> float:
+func evaluate_build_score(goal := "burst", shield_wave := false) -> float:
 	if not can_fire() or not valid_links():
 		return -1.0
 	var p := compile_plan()
@@ -1260,12 +1355,14 @@ func evaluate_build_score(goal := "burst") -> float:
 					has_seek = true
 				"加速": speed_bonus += 0.06
 				"加速Ⅱ": speed_bonus += 0.11
-	# 按实际连通阶数估值。索敌优先于偏折，减速首枚仍有射程代价。
+	# 偏折和索敌协同，激光的常驻增伤已计入 dps。
 	var utility: float = 1.0 + 0.02 * float(p.masteries.size())
-	if has_seek and p.turn_level > 0:
-		utility *= 0.88
-	elif p.turn_level >= 2:
-		utility *= 1.09
+	if p.turn_level > 0:
+		if not p.laser:
+			utility *= turn_base_damage_mult(p.turn_level, p.turn_boosted)
+		utility *= 1.06 if has_seek else 1.03
+		if shield_wave:
+			utility *= 1.12 + 0.30 * (turn_shield_damage_mult(p.turn_level, p.turn_boosted) - 1.0)
 	if p.slow_level > 0:
 		utility *= 0.86 if p.slow_level == 1 else (1.04 if p.slow_level == 2 else 1.12)
 	var blast_mult: float = 1.0 + 0.24 * float(p.blast)
@@ -1321,7 +1418,7 @@ func evaluate_build_score(goal := "burst") -> float:
 	return raw_score * goal_mult * utility
 
 # AI 智能预测：支持 4 种策略目标（burst / seek / aoe / sustain），同时优化整枪配件、弹道芯片、实验性试制模块与 Ⅱ 级升级。
-func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
+func predict_best(extra_blueprints: Array = [], goal := "burst", shield_wave := false) -> Dictionary:
 	var candidate_specs: Array = [{}]
 	if not design.is_empty() and Pattern.validate(design) == "":
 		candidate_specs.append(design.duplicate(true))
@@ -1371,6 +1468,8 @@ func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
 			["加速","穿甲","反弹","索敌","重弹","延时","链雷","分裂"],
 			["加速","索敌","反弹","爆炸","命散","延时","穿甲","重弹"]
 		]
+	if shield_wave:
+		flight_orders.push_front(["偏折","索敌","穿甲","分裂","加速","重弹","爆炸"])
 	var fallback_gun := ["扇射","并排","暴击","穿透","速射","高速","尾弹","首击","扩容","快换","收束"]
 	if goal == "sustain":
 		fallback_gun = ["扩容","快换","速射","高速","收束","穿透","暴击","尾弹","首击","扇射"]
@@ -1433,6 +1532,8 @@ func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
 				if goal == "seek": up_flight = ["反弹","穿甲","索敌","分裂","加速"]
 				elif goal == "aoe": up_flight = ["链雷","分裂","加速","索敌"]
 				elif goal == "sustain": up_flight = ["加速","穿甲","反弹","索敌"]
+				if shield_wave:
+					up_flight.push_front("偏折")
 				# INITIAL 路径从枪口连续填充，初始无升级。仅常驻索敌计阶，定时索敌不计入。
 				var seek_level: int = cand.grid.count("索敌")
 				if cand.innate_laser and seek_level > 0:
@@ -1448,7 +1549,7 @@ func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
 				for s_idx in cand.gun.size():
 					if cand.gun[s_idx] == "扩容":
 						cand.upgrade(true, s_idx)
-				var sc: float = cand.evaluate_build_score(goal)
+				var sc: float = cand.evaluate_build_score(goal, shield_wave)
 				if sc > best_score:
 					best_score = sc
 					best_board = cand

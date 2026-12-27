@@ -148,7 +148,7 @@ const DIFFICULTIES := [
 		"name": "Ⅳ · 裂变灾域",
 		"tag": "高危 · 10波",
 		"pros": ["供电上限 +4 W，武器伤害 +18%", "开局金币 +18", "普通敌机掉落率 19%"],
-		"cons": ["关卡扩容至 10 波（第 5 波先遣主脑 / 第 10 波深渊主脑）", "敌方耐久 +78%，伤害 +40%，射频 +45%"],
+		"cons": ["10 波 · 第 5、10 波迎战两位不同的随机首领", "敌方耐久 +78%，伤害 +40%，射频 +45%"],
 		"player_hp_bonus": -5.0,
 		"player_watts_bonus": 4,
 		"player_dmg_mult": 1.18,
@@ -169,7 +169,7 @@ const DIFFICULTIES := [
 		"name": "Ⅴ · 深渊过载",
 		"tag": "深渊 · 12波",
 		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +24", "普通敌机掉落率 22%"],
-		"cons": ["关卡扩容至 12 波（第 6 波先遣主脑 / 第 12 波终极主脑）", "敌方耐久 +128%，伤害 +66%，Boss 二阶段过载盾"],
+		"cons": ["12 波 · 第 6、12 波迎战两位不同的随机首领", "敌方耐久 +128%，伤害 +66%，首领机制随机"],
 		"player_hp_bonus": -10.0,
 		"player_watts_bonus": 6,
 		"player_dmg_mult": 1.26,
@@ -213,7 +213,7 @@ const MAP_THEMES := [
 		"ambient": Color("462516")
 	},
 	{
-		"name": "SECTOR 03 · 紫晶主脑核心",
+		"name": "SECTOR 03 · 紫晶核心",
 		"floor_a": Color("100B18"),
 		"floor_b": Color("171024"),
 		"plate_line": Color("2D2044"),
@@ -235,7 +235,7 @@ const CUSTOM_BLUEPRINTS := [
 	{"name":"双星超新星","watts":8,"desc":"双星平行红蓝光，反弹交叉合成超强紫星（或装「收束」直融），末端留下高能星焰燃烧区。","spec":{"name":"双星超新星","watts":8,"steps":[{"op":"star"},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"touch","scope":"pair","gain":1.8,"range_scale":3.5},{"op":"orbit","count":4,"radius":56,"rpm":120,"seconds":1.1,"ratio":0.35}]}}
 ]
 
-# 通关「初破主脑」成就后解锁的 2 枚隐藏传说试制蓝图
+# 通关「首战告捷」成就后解锁的 2 枚隐藏传说试制蓝图
 const BONUS_BLUEPRINTS := [
 	{"name":"时空折跃","watts":6,"desc":"【成就解锁】高速星弹五分叉 + 索敌 + 范围爆裂。","spec":{"name":"时空折跃","watts":6,"steps":[{"op":"star"},{"op":"split","count":5,"angle":56,"ratio":0.36},{"op":"seek"},{"op":"blast"}]}},
 	{"name":"超星棱镜","watts":7,"desc":"【成就解锁】极速平行红蓝光，反弹交叉合成超强重击紫光（或装「收束」直融）。","spec":{"name":"超星棱镜","watts":7,"steps":[{"op":"speed","factor":1.5},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.9,"range_scale":3.8},{"op":"heavy"}]}}
@@ -312,7 +312,7 @@ static func theme_for_wave(wave: int, boss := false) -> Dictionary:
 		return MAP_THEMES[1]
 	return MAP_THEMES[0]
 
-static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false) -> Array:
+static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7) -> Array:
 	const CircuitRef = preload("res://scripts/circuit.gd")
 	var max_tier: int = max_module_tier_for_wave(wave)
 	var pool := []
@@ -364,7 +364,7 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		"color": Color("5DEAFF"),
 		"title": "纳米装甲修复",
 		"subtitle": "最大护甲 +25  ·  立即回血 55",
-		"desc": "大幅增强容错率，备战后续高危回合与主脑 Boss 战。",
+		"desc": "大幅增强容错率，备战后续高危回合与Boss 战。",
 		"max_hp": 25.0,
 		"heal": 55.0
 	})
@@ -405,6 +405,11 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		"rate_mult": 1.15,
 		"dmg_add": 0.08
 	})
+	if wave > max_waves:
+		pool.append({"kind":"endless_core", "title":"无尽过载微核", "rarity":"无尽", "color":Color("FFC262"),
+			"subtitle":"伤害 +9% · 护甲上限 +18 · 回复 48", "desc":"伤害倍率超过 2.0 倍后，每次增加 5%。"})
+		pool.append({"kind":"endless_reactor", "title":"超限反应炉", "rarity":"无尽", "color":Color("5DEAFF"),
+			"subtitle":"供电 +2W · 射速/蓄能 +6% · 冲刺/充能加快 5%", "desc":"射速倍率超过 1.9 倍后，每次增加 3%。"})
 	# 使用本局随机数，确保同种子可复现。第 4 波保底一张基础蓝图。
 	var choices: Array = []
 	for i in 3:
@@ -418,13 +423,28 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 
 static var _tex_cache := {}
 
+const BOSS_ARCHETYPES := {
+	"overmind": {"name":"主脑核心", "codename":"OVERMIND CORE", "accent":Color("B391FF"),
+		"tag":"半血相位盾", "strategy":"半血转场时躲弹换弹，随后用偏折或穿甲击碎过载盾。"},
+	"prism_weaver": {"name":"棱镜织网者", "codename":"PRISM WEAVER", "accent":Color("50E9DA"),
+		"tag":"双节点 · 空间折跃", "strategy":"击破折光节点，利用 4 秒易伤窗口集中火力。"},
+	"abyss_forge": {"name":"深渊熔炉", "codename":"ABYSS FORGE", "accent":Color("FF864D"),
+		"tag":"三层装甲 · 破甲狂暴", "strategy":"用偏折和穿甲破盾，趁装甲重装时爆发，借掩体挡熔柱。"},
+	"cryo_arbiter": {"name":"霜穹仲裁者", "codename":"CRYO ARBITER", "accent":Color("75D5FF"),
+		"tag":"冰域 · 冰冠打断", "strategy":"绕开冰域，冰冠蓄力时打掉 8% 生命即可打断并触发易伤。"}
+}
+
 const ENEMY_SPRITES := {
 	"scout": "res://assets/enemies/scout.png",
 	"bastion": "res://assets/enemies/bastion.png",
 	"sniper": "res://assets/enemies/sniper.png",
 	"warden": "res://assets/enemies/warden.png",
 	"commander": "res://assets/enemies/commander.png",
-	"boss": "res://assets/enemies/boss.png"
+	"boss": "res://assets/enemies/boss.png",
+	"boss_overmind": "res://assets/enemies/boss_overmind.png",
+	"boss_prism_weaver": "res://assets/enemies/boss_prism_weaver.png",
+	"boss_abyss_forge": "res://assets/enemies/boss_abyss_forge.png",
+	"boss_cryo_arbiter": "res://assets/enemies/boss_cryo_arbiter.png"
 }
 
 static func _load_tex(path: String) -> Texture2D:
@@ -447,7 +467,10 @@ static func get_sprite(char_data: Dictionary) -> Texture2D:
 	return _load_tex(String(char_data.get("sprite_path", "")))
 
 static func get_enemy_sprite(kind: String) -> Texture2D:
-	return _load_tex(String(ENEMY_SPRITES.get(kind, "")))
+	var tex := _load_tex(String(ENEMY_SPRITES.get(kind, "")))
+	if tex == null and kind.begins_with("boss_"):
+		return _load_tex(ENEMY_SPRITES.boss)
+	return tex
 
 static func get_merchant_sprite() -> Texture2D:
 	return _load_tex("res://assets/chars/merchant.png")

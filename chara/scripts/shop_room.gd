@@ -64,7 +64,10 @@ static func is_near_item(pilot: Vector2, it: Dictionary) -> bool:
 static func is_near_refresh(pilot: Vector2) -> bool:
 	return pilot.distance_to(REFRESH_POS) <= INTERACT_RADIUS_REFRESH
 
-static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false) -> Array:
+static func build_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7) -> Array:
+	return generate_stock(board, rng, wave, include_bonus_bps, max_waves)
+
+static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7) -> Array:
 	var items: Array = []
 	var scale := 1.0 + maxf(0.0, float(wave - 2) * 0.12)
 
@@ -149,7 +152,10 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	# 4. 永久强化芯片
 	var boost_roll := rng.randi() % 4
 	var b_item := {"id": "boost", "pos": ITEM_SPOTS[3], "sold": false, "tag": "机体强化", "color": Display.GOLD}
-	if boost_roll == 0:
+	if wave > max_waves:
+		b_item.merge({"kind":"endless_core", "name":"无尽过载微核", "price":90,
+			"desc":"伤害 +9%（超过 2 倍后 +5%），最大护甲 +18，立即回复 48。"})
+	elif boost_roll == 0:
 		b_item.merge({"kind": "watts", "watts": 2, "name": "高能增压电池", "desc": "星弧核心供电上限永久 +2 W。", "price": roundi(rng.randi_range(34, 46) * scale)})
 	elif boost_roll == 1:
 		b_item.merge({"kind": "dmg", "dmg_add": 0.12, "name": "过载增幅核心", "desc": "星弧与主动技基础伤害永久 +12%。", "price": roundi(rng.randi_range(36, 48) * scale)})
@@ -270,7 +276,7 @@ static func _draw_loot_icon(c: CanvasItem, icon_p: Vector2, kind: String, col: C
 	elif kind in ["armor_kit", "vamp_relic", "medkit", "armor_dmg"]:
 		c.draw_rect(Rect2(icon_p - Vector2(10, 4), Vector2(20, 8)), col)
 		c.draw_rect(Rect2(icon_p - Vector2(4, 10), Vector2(8, 20)), col)
-	elif kind in ["overclock", "capacitor", "watts", "dmg", "rate", "cd"]:
+	elif kind in ["endless_core", "endless_reactor", "overclock", "capacitor", "watts", "dmg", "rate", "cd"]:
 		c.draw_colored_polygon(PackedVector2Array([
 			icon_p + Vector2(2, -13), icon_p + Vector2(-8, 1), icon_p + Vector2(0, 1),
 			icon_p + Vector2(-2, 13), icon_p + Vector2(8, -1), icon_p + Vector2(0, -1)

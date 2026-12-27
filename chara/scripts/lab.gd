@@ -84,10 +84,15 @@ var blocked_click := false
 var pilot := Vector2(199,361)
 var aim := Vector2.RIGHT
 var shots: Array[Dictionary] = []
+# 弹丸倒序遍历结束后再执行星环吞并，避免删除较小下标使在途弹重复推进。
+var pending_burns: Array = []
+var advancing_shots := false
 var sparks: Array[Dictionary] = []
 var ripples: Array[Dictionary] = []
 var popups: Array[Dictionary] = []
 var hp := [MAX_HP,MAX_HP,MAX_HP]
+# 可选盾靶按靶位索引配置 shield_angle、radius、shield_hp，普通靶与外部调用保持原样。
+var target_shields: Dictionary = {}
 var reboot := [0.0,0.0,0.0]
 var flash := [0.0,0.0,0.0]
 var cooldown := 0.0
@@ -475,6 +480,7 @@ func undo_last_build() -> void:
 	tip = "已按事务快照回滚至上一次配装。"
 
 func reset_lab() -> void:
+	target_shields.clear()
 	targets = TARGETS.duplicate()
 	elapsed = 0.0
 	shot_clock = -1
@@ -667,7 +673,7 @@ func sustain_beam(dt: float) -> void:
 	beam_ratio = minf(1.0,(beam_time+0.0000001)/plan.charge)
 	beam_width = lerpf(1.5,10.0,beam_ratio)
 	beam_power = lerpf(0.25,1.0,beam_ratio)
-	beam.trace(plan,pilot,aim,beam_time,targets,hp,FIELD,false,used)
+	beam.trace(plan,pilot,aim,beam_time,targets,hp,FIELD,false,used,[],[],0,target_shields)
 	play_sfx("laser_tick", lerpf(0.85, 1.25, beam_ratio), 125)
 	if not beam.fused_events.is_empty() and not beam_fused_logged:
 		beam_fused_logged = true
@@ -689,7 +695,7 @@ func sustain_beam(dt: float) -> void:
 		if hp[j]<=0:
 			continue
 		var amount: float = dps*contact.scale*beam_power*used
-		apply_damage(j,amount)
+		apply_damage(j, _shield_hit(j, contact.point, amount, plan, contact.get("flanked_shield", false)))
 		any_beam_hit = true
 		if beam_ratio>=1.0 and proc_wait[j]<=0.000001:
 			proc_wait[j] = 0.45
@@ -741,6 +747,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"armed":spec.get("armed",false),"blast":spec.get("blast",0),"seek":sk_lv,
 		"armed_level": int(spec.get("armed_level", 1 if bool(spec.get("armed", false)) else 0)),
 		"slow_level": int(spec.get("slow_level", 0)), "turn_level": int(spec.get("turn_level", 0)),
+		"turn_boosted": int(spec.get("turn_boosted", 0)), "flanked_shield": false,
 		"stack_counts": spec.get("stack_counts", {}), "seek_damage_level": sk_lv,
 		"boomerang_done": false, "turned": false, "flight_time": 0.0,
 		"chain_lightning": int(spec.get("chain_lightning", 0)),
@@ -806,12 +813,6 @@ func process_chip(b: Dictionary) -> void:
 			if chip == "索敌Ⅱ":
 				b.tracking = true
 			steer_toward_target(b, 0.06)
-		"偏折":
-			if Circuit.shot_seek_level(b) > 0 and has_live_homing_target(b):
-				steer_toward_target(b, 0.06)
-			else:
-				b.v = b.v.rotated(deg_to_rad(20))
-				b.turned = true
 
 func _homing_target(b: Dictionary, max_range: float) -> Dictionary:
 	var origin: Vector2 = b.p
@@ -830,7 +831,7 @@ func _homing_target(b: Dictionary, max_range: float) -> Dictionary:
 	return Circuit.homing_hit(origin, targets[best_idx])
 
 func has_live_homing_target(b: Dictionary) -> bool:
-	# 偏折只看场上有无可锁目标，感知圈仅约束实际转向。
+	# 仅用于查询场上是否存在有效目标。
 	return _homing_target(b, INF).found
 
 func retarget(b: Dictionary) -> void:
@@ -884,7 +885,31 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, 
 		Circuit.launch_shards(launch, targets[j], j, direction, damage, from_laser,
 			maxi(1, armed_lv), inherit_seek, inherit_chain)
 
+func _shield_hit(j: int, point: Vector2, amount: float, spec: Dictionary, flanked: bool) -> float:
+	if not target_shields.has(j):
+		return amount
+	var sh: Dictionary = target_shields[j]
+	var lv := int(spec.get("turn_level", 0))
+	var mult := Circuit.turn_shield_damage_mult(lv, int(spec.get("turn_boosted", 0)))
+	if flanked or absf(angle_difference(sh.shield_angle, (point - Vector2(targets[j])).angle())) > 1.05:
+		amount *= Circuit.turn_flank_damage_mult(lv)
+	else:
+		amount *= 0.40 * mult
+	if float(sh.get("shield_hp", 0.0)) > 0.0:
+		var absorb := minf(sh.shield_hp, amount * mult)
+		sh.shield_hp -= absorb
+		amount = maxf(0.0, amount - absorb / mult)
+		if sh.shield_hp <= 0.0 and lv >= 3:
+			for i in targets.size():
+				if hp[i] > 0 and Vector2(targets[i]).distance_to(targets[j]) <= 68.0:
+					apply_damage(i, 18.0)
+			if not simulation:
+				ripples.append({"p":targets[j],"life":0.28,"max_life":0.28,"radius":68.0,"color":GOLD})
+				popups.append({"p":point,"text":"✦裂盾震荡!","life":0.55,"max_life":0.55,"color":MINT})
+	return amount
+
 func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bool, blast: int, shot: Dictionary = {}) -> void:
+	damage = _shield_hit(j, point, damage, shot, bool(shot.get("flanked_shield", false)) and int(shot.get("flank_id", -1)) == j)
 	apply_damage(j,damage)
 	hits += 1
 	if not simulation:
@@ -931,6 +956,9 @@ func collect_drops(dt: float) -> void:
 
 # 实体弹终结与激光末端共用「星焰燃烧区」生成逻辑：原星环位置化为持久灼烧火海，总伤平衡且持续更久！
 func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
+	if advancing_shots:
+		pending_burns.append({"p": center_p, "damage": star_damage, "op": op})
+		return
 	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
 	Circuit.spawn_burn_zone(shots, shot_cap, center_p, star_damage, op)
 
@@ -969,6 +997,7 @@ func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
 		shots.remove_at(i)
 
 func advance_shots(dt: float) -> void:
+	advancing_shots = true
 	for i in range(shots.size()-1,-1,-1):
 		var b := shots[i]
 		b.trail.append(b.p)
@@ -978,6 +1007,11 @@ func advance_shots(dt: float) -> void:
 			advance_orbit(i,b,dt)
 			continue
 		steer_toward_target(b, dt)
+		if b.turn_level > 0:
+			for j in target_shields:
+				var sh: Dictionary = target_shields[j]
+				if hp[j] > 0 and Circuit.steer_flank(b, j, targets[j], sh.shield_angle, sh.radius):
+					break
 		var speed: float = b.v.length()
 		var step := minf(dt,minf(b.life,b.remaining/speed))
 		b.p += b.v * step
@@ -1020,6 +1054,10 @@ func advance_shots(dt: float) -> void:
 			break
 		if expired and not collided and not Circuit.try_boomerang(b):
 			end_shot(i)
+	advancing_shots = false
+	for pending in pending_burns:
+		spawn_orbit_ring(pending.p, pending.damage, pending.op)
+	pending_burns.clear()
 	Fusion.resolve(self)
 
 func _panel_needs_redraw(dt: float, hovered_panel: bool, dragging: bool) -> bool:
@@ -1180,6 +1218,8 @@ func _draw() -> void:
 	var very_dense_shots := shots.size() > lod_cut + 20
 	for b in shots:
 		if b.get("burn_zone", false):
+			var _merge_stacks := int(b.get("merge_stacks", 1))
+			var _merge_flash := float(b.get("merge_flash", 0.0))
 			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)))
 			continue
 		if b.has("center") and not FIELD.has_point(b.p):

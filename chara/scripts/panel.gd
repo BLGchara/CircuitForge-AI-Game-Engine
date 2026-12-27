@@ -814,7 +814,10 @@ func _draw() -> void:
 			elif usable and (equipped == 2 or (part == "索敌" and lab.plan.laser and equipped == 1)):
 				sub_txt = "★ 叠满质变!"
 				sub_col = GOLD
-			elif usable and equipped == 1 and part in ["索敌", "命散", "减速", "偏折"]:
+			elif usable and part == "偏折" and equipped == 1:
+				sub_txt = "破盾 +55%"
+				sub_col = Display.CYAN
+			elif usable and equipped == 1 and part in ["索敌", "命散", "减速"]:
 				sub_txt = "✦ 叠2强化"
 				sub_col = Display.CYAN
 			elif left <= 0:
@@ -916,7 +919,9 @@ func _draw() -> void:
 			hint = lab.board.reason
 	elif hover == "predict" and not predict_is_open():
 		hint = "解锁满 14 枚模块后自动开放 AI 智能预测（主界面输入 chara 可一键全开）。"
-	if lab.plan.laser and (hover in ["part:索敌", "fpart:索敌"] or (part=="索敌" and hover=="")):
+	if lab.board.reason == "" and (hover in ["part:偏折", "fpart:偏折"] or (part == "偏折" and hover == "")):
+		hint = "常驻绕盾 · 侧击 +14/28/40% · 破盾 +10/55/100% · Ⅱ额外增伤10%、破盾20%（最多两枚）"
+	elif lab.plan.laser and (hover in ["part:索敌", "fpart:索敌"] or (part=="索敌" and hover=="")):
 		hint = "常驻近距牵引：1枚340px(+12%伤)，叠2枚激活【磁暴锁链】460px(+24%伤·穿透瞬转锁)！"
 	if hover=="power" and not in_camp:
 		hint = "切换电力上限（仅靶场可开无限电力）。"

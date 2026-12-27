@@ -14,13 +14,14 @@ static func _is_boss_wave(wave: int, max_waves: int) -> bool:
 		return (wave - max_waves) % 5 == 0
 	return Roster.is_campaign_boss_wave(wave, max_waves)
 
-static func wave_profile(next_wave: int, max_waves := 7) -> Dictionary:
+static func wave_profile(next_wave: int, max_waves := 7, boss_id := "overmind") -> Dictionary:
 	if _is_boss_wave(next_wave, max_waves):
+		var archetype: Dictionary = Roster.BOSS_ARCHETYPES.get(boss_id, Roster.BOSS_ARCHETYPES.overmind)
 		return {
 			"kind": "boss",
-			"title": "第 %d 回合 · 主脑核心攻坚" % next_wave,
-			"threat": "高血量单体 Boss + 6 套花式弹幕 + 四角柱掩体",
-			"strategy": "建议强化单点持续输出与穿透/索敌绕柱能力，缩短换弹空窗稳过二阶段。"
+			"title": "第 %d 回合 · %s" % [next_wave, archetype.name],
+			"threat": "%s · %s" % [archetype.name, archetype.tag],
+			"strategy": archetype.strategy
 		}
 	if next_wave >= 3:
 		return {
@@ -60,6 +61,8 @@ static func score_for_wave(board: Circuit, profile_kind: String, hp_ratio: float
 		elif st is String:
 			if st in ["索敌", "索敌Ⅱ"]: has_seek = true
 			elif st in ["分裂", "分裂Ⅱ"]: has_split = true
+	if profile_kind in ["boss", "heavy"]:
+		mult += 0.08 * float(p.turn_level) + 0.04 * float(p.turn_boosted)
 	match profile_kind:
 		"boss":
 			# Boss 战偏重单体持续火力、索敌绕柱、激光穿透与换弹流畅度
@@ -109,7 +112,7 @@ static func build_candidate(base_board: Circuit, g_order: Array, f_order: Array,
 			if not cand.equip(false, route[slot_i], fp):
 				break
 			slot_i += 1
-	for up_part in ["分裂", "链雷", "索敌", "反弹", "穿甲", "加速"]:
+	for up_part in ["分裂", "链雷", "索敌", "反弹", "穿甲", "加速", "偏折"]:
 		for s_idx in cand.grid.size():
 			if cand.grid[s_idx] == up_part:
 				cand.upgrade(false, s_idx)
@@ -143,8 +146,8 @@ static func format_summary(b: Circuit) -> String:
 	var res_str := (" · %d共振" % res_n) if res_n > 0 else ""
 	return "%s(%s) | %s%s · %d/%dW" % [head, g_str, f_str, res_str, b.power(), b.limit()]
 
-static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp_ratio := 1.0, max_waves := 7) -> Dictionary:
-	var prof := wave_profile(next_wave, max_waves)
+static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp_ratio := 1.0, max_waves := 7, boss_id := "overmind") -> Dictionary:
+	var prof := wave_profile(next_wave, max_waves, boss_id)
 	var kind: String = prof.kind
 	var cur_score := score_for_wave(board, kind, hp_ratio)
 	var best_board: Circuit = board.copy_board()
@@ -153,7 +156,7 @@ static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp
 	var candidates: Array = []
 	# 1. 全局理论高伤候选（含实验性蓝图）
 	var pred_b: Circuit = board.copy_board()
-	pred_b.predict_best(blueprints)
+	pred_b.predict_best(blueprints, "burst", kind in ["boss", "heavy"])
 	candidates.append(pred_b)
 
 	# 2. 波次特化模板候选（与已有蓝图组合评估）
@@ -174,6 +177,8 @@ static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp
 		["分裂", "爆炸", "链雷", "命散", "穿甲", "索敌", "加速", "反弹", "重弹", "延时"],
 		["加速", "爆炸", "穿甲", "重弹", "反弹", "分裂", "索敌", "链雷", "命散", "延时"]
 	]
+	if kind in ["boss", "heavy"]:
+		f_templates.append(["偏折", "穿甲", "索敌", "分裂", "反弹", "加速"])
 	for sp in specs:
 		for gt in g_templates:
 			for ft in f_templates:
@@ -201,7 +206,7 @@ static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp
 
 	var rationale_parts: Array[String] = ["理论DPS(45%爆发+55%续航)"]
 	if kind == "boss":
-		rationale_parts.append("主脑权重(索敌/穿透/低换弹)")
+		rationale_parts.append("首领攻坚（偏折/穿甲/索敌）")
 	elif kind == "heavy":
 		rationale_parts.append("重盾权重(分裂索敌/穿甲爆炸)")
 	elif kind == "swarm":
@@ -254,7 +259,7 @@ static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, dif
 
 	var insights: Array[String] = []
 	if not won and _is_boss_wave(wave, max_waves):
-		insights.append("主脑核心二阶段弹幕密集：善用 Space 无敌冲刺穿弹，并用「分裂 + 索敌」或激光穿透绕柱稳打输出。")
+		insights.append("首领弹幕密集，留好冲刺，利用掩体避开射线并抓住易伤窗口。")
 	elif not won:
 		insights.append("第 %d 回合失守：优先在整备页点击「4 目标智能预测」，并注意绕到棱镜护卫背后避开 60%% 减伤光盾。" % wave)
 	else:
@@ -301,6 +306,9 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 		var score := 10.0
 		var reason := "综合属性稳健提升。"
 		match k:
+			"endless_core":
+				score = 92.0
+				reason = "持续提升伤害和护甲上限，并立即修复 48 护甲。"
 			"armor_dmg":
 				score = 88.0 if hp_ratio < 0.80 else 76.0
 				reason = "最大护甲和当前护甲各加 18，同时提升 8% 伤害。"
@@ -332,12 +340,15 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 				if owned_n >= Circuit.MAX_SAME_MODULE:
 					score = 12.0
 					reason = "该芯片库存已达单枪上限 3/3，不建议重复购入。"
+				elif fp == "偏折" and wave >= 2:
+					score = 86.0 if owned_n == 1 else 80.0
+					reason = "偏折绕过正面盾，可与索敌合用。两枚常驻伤害 +18%，破盾 +55%。"
 				elif fp == "分裂" and has_seek:
 					score = 90.0
-					reason = "与库存「索敌」直出【聚焦裂变 +30%】回路共振，强烈推荐！"
+					reason = "与库存「索敌」直出【聚焦裂变 +28%】回路共振，强烈推荐！"
 				elif fp == "索敌" and has_split:
 					score = 89.0
-					reason = "搭配现有「分裂」可立即激活【聚焦裂变 +30%】自动分靶绕柱！"
+					reason = "搭配现有「分裂」可立即激活【聚焦裂变 +28%】自动分靶绕柱！"
 				elif fp == "爆炸" and has_speed:
 					score = 84.0
 					reason = "与「加速」触发【动能过载】爆裂范围 +35%、伤 +25%！"

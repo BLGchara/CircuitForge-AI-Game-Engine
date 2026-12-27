@@ -47,6 +47,8 @@ var has_mirrors: bool
 var target_count: int
 var live_indices: Array[int] = []
 var ray_targets: Array[int]
+var shield_targets: Dictionary = {}
+var flank_track: Dictionary = {}
 var ray_pull_recorded: bool
 var check_contacts: bool
 var target_bounds: Rect2
@@ -114,14 +116,14 @@ static func chip_visual_kind(chip: Variant) -> String:
 		return ""
 	match chip:
 		"分裂", "分裂Ⅱ": return "split"
-		"偏折": return "turn"
 		"加速", "加速Ⅱ": return "speed_up"
 		"减速": return "speed_down"
 		"重弹": return "heavy"
 		"索敌", "索敌Ⅱ": return "seek"
 	return ""
 
-func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false, dt := 1.0 / 60.0, blocks: Array = [], mirror_list: Array = [], prio_n := 0) -> void:
+func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false, dt := 1.0 / 60.0, blocks: Array = [], mirror_list: Array = [], prio_n := 0, target_shields: Dictionary = {}) -> void:
+	shield_targets = target_shields if int(plan.get("turn_level", 0)) > 0 else {}
 	targets = PackedVector2Array(positions)
 	hp = health
 	priority_count = maxi(0, prio_n)
@@ -180,7 +182,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 	var has_fusion_rule: bool = not plan.get("rule", {}).is_empty()
 	var rico_lv: int = int(plan.get("ricochet", 0))
 	var meet_dist := 24.0
-	# 收束直融模式：红蓝前束只走极短的 24px 枪口汇聚 V 束，绝不在融合前提前触发分裂/偏折导致红蓝残支泄漏；
+	# 收束直融模式：红蓝前束只走极短的 24px 枪口汇聚 V 束，绝不在融合前提前触发分裂/试制转向导致红蓝残支泄漏；
 	# 合成紫光束后再由紫光束完整执行全部弹道芯片（分裂/加速/重弹/索敌）！
 	# 未装收束模式：平行红蓝光自动延长触壁射程，借墙/掩体/折射镜反弹合成更强力的反弹超强紫光！
 	var dual_stages: Array = stages
@@ -323,6 +325,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 	var cur_stage_idx := index
 	# 只遍历尚未贯穿的活靶，锁定与碰撞共享同一有序列表。
 	ray_targets = state.eligible
+	flank_track = {}
 	ray_pull_recorded = state.get("pull_recorded", false)
 	var time_left: float = state.time_left
 	var finite_time: bool = not is_inf(time_left)
@@ -383,6 +386,9 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 					check_contacts = target_bounds.grow(step + 0.001).has_point(ray_p)
 				else:
 					step = bend(state, allowed, seek_range, seek_lv)
+			# 绕盾仍逐段求交，掩体和镜面可截断侧翼路径。
+			if check_contacts and not shield_targets.is_empty() and grace <= 0.0:
+				step = _flank_step(step)
 			# 在求交前判断上一段能否延长，保留上次的反射点；本步若撞墙，精确交点仍是新端点。
 			var merge := false
 			if line.size() >= 2 and not seg_hit_wall and not seg_hit_mirror and bounced == int(seg_bounced[-1]):
@@ -502,10 +508,6 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				seek_lv = maxi(seek_lv, 2 if chip == "索敌Ⅱ" else 1)
 				seek_range = Circuit.seek_range(seek_lv)
 				ray_seek_dir = Vector2.ZERO
-			"偏折":
-				# 索敌优先于偏折，包括尚未融合的红蓝束。
-				if (not seeking and plan_seek_lv <= 0) or ray_targets.is_empty():
-					ray_dir = ray_dir.rotated(deg_to_rad(20))
 			"重弹": scale *= 1.20
 	if line.size() > 1:
 		push_path(line, times, seg_bounced, state, scale, false, false, growing, "", cur_stage_idx)
@@ -800,6 +802,7 @@ func hit_targets(end_at: float, head_speed: float, grace: float,
 			var pt := Vector2(px + dx * at, py + dy * at)
 			contacts.append({
 				"target": j, "point": pt, "dir": ray_dir, "scale": hit_scale,
+				"flanked_shield": flank_track.get("flank_id", -1) == j and flank_track.get("flanked_shield", false),
 				"branch_id": branch_id, "time": elapsed + at / head_speed
 			})
 			ray_targets.erase(j)
@@ -810,6 +813,23 @@ func hit_targets(end_at: float, head_speed: float, grace: float,
 				seg_hit_mirror = false
 				break
 	return end_at
+
+func _flank_step(step: float) -> float:
+	for j in shield_targets:
+		if j not in ray_targets or (ray_lock >= 0 and ray_lock != j):
+			continue
+		var sh: Dictionary = shield_targets[j]
+		var center: Vector2 = targets[j]
+		var to: Vector2 = center - ray_p
+		if to.length_squared() > 152.0 * 152.0:
+			if to.dot(ray_dir) > 0.0 and absf(to.cross(ray_dir)) <= float(sh.radius) + 8.0:
+				step = minf(step, to.length() - 140.0)
+			continue
+		var dir := Circuit.flank_direction(flank_track, j, ray_p, ray_dir, center, sh.shield_angle, sh.radius)
+		if not dir.is_zero_approx():
+			ray_dir = dir
+			return minf(step, 7.0)
+	return step
 
 func clip_surfaces(px: float, py: float, dx: float, dy: float, end_at: float) -> float:
 	if has_obstacles:
@@ -1107,7 +1127,7 @@ func _follow_fused(spawned: Array, budget: float, stages: Array, rico_lv: int) -
 		branches = mini(max_paths, branches + 1)
 		next_branch_id += 1
 		var rem_time: float = INF if is_inf(budget) else maxf(0.0, budget - float(sp.t))
-		# 融合紫光束完整继承电路板上剩余的下游形变芯片（分裂/索敌/偏折/变速等）！
+		# 融合紫光束完整继承电路板上剩余的下游形变芯片（分裂/索敌/试制转向/变速等）！
 		# 同帧、同射程且从相同节点恢复的紫光共用只读时序。
 		if last_resume != sp.resume_idx or last_reach != sp.reach:
 			last_resume = sp.resume_idx
