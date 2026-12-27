@@ -249,7 +249,7 @@ static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, dif
 	if not won and wave == 5:
 		insights.append("主脑核心二阶段弹幕密集：善用 Space 无敌冲刺穿弹，并用「分裂 + 索敌」或激光穿透绕柱稳打输出。")
 	elif not won:
-		insights.append("第 %d 回合失守：优先在整备页点击「一键应用参谋」，并注意绕到棱镜护卫背后避开 60% 减伤光盾。" % wave)
+		insights.append("第 %d 回合失守：优先在整备页点击「4 目标智能预测」，并注意绕到棱镜护卫背后避开 60%% 减伤光盾。" % wave)
 	else:
 		insights.append("本局平均实战 DPS %.1f，成功突破 %d 档难度！下局可尝试更高难度或携带「双星超新星」冲击 S+。" % [avg_dps, diff_level])
 

@@ -12,6 +12,10 @@ func check(condition: bool, message: String) -> void:
 		printerr("FAIL ",message)
 
 func _initialize() -> void:
+	if "--v54-bench" in OS.get_cmdline_user_args():
+		test_v54_laser()
+		quit(1 if failed else 0)
+		return
 	call_deferred("test_v53_strict_tutorial_lock")
 	call_deferred("test_v52_four_segment_skill")
 	call_deferred("run")
@@ -56,6 +60,10 @@ func run() -> void:
 	test_v451_backup()
 	test_v451_weapon_switch()
 	test_v51_ux_and_balance()
+	test_v54_feedback()
+	test_v54_optics()
+	test_v54_laser()
+	test_v54_burn()
 	print("Checks: ",total,"   Failures: ",failed)
 	quit(1 if failed else 0)
 
@@ -365,8 +373,13 @@ func test_beam() -> void:
 	lab.board.equip(false,1,"索敌")
 	lab.modify("play")
 	lab.targets[0] = Vector2(430,285)
-	hold_beam(65)
-	check(int(lab.plan.seek)==2 and lab.plan.steps.is_empty() and lab.plan.timing[1]==0 and lab.hp[0]<75 and lab.beam.paths[-1].points.size()>5,"常驻属性索敌激光平滑扫射锁定圈内目标")
+	hold_beam(1)
+	var first_dir: Vector2 = lab.pilot.direction_to(lab.beam.paths[0].points[-1])
+	check(first_dir.y < 0.0 and absf(first_dir.angle()) <= lab.beam.SEEK_SWEEP_RATE / 60.0 + 0.00001, "圈内侧靶首帧按扫射角速度牵引")
+	hold_beam(64)
+	var locked_tip: Vector2 = lab.beam.paths[-1].points[-1]
+	check(int(lab.plan.seek)==2 and lab.plan.steps.is_empty() and lab.plan.timing[1]==0 and lab.hp[0]<75
+		and absf(locked_tip.distance_to(lab.targets[0]) - 24.0) < 0.01, "常驻属性索敌激光平滑扫射锁定圈内目标")
 	lab.targets[1] = Vector2(356,412)
 	var before_tip: Vector2 = lab.beam.paths[-1].points[-1]
 	hold_beam(1)
@@ -675,7 +688,8 @@ func test_v46_beam_pull() -> void:
 	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [origin + Vector2(-330, -10)], [100.0], area)
 	var path_pts: PackedVector2Array = beam.paths[0].points
 	check(beam.pull_links.size() == 1 and int(beam.claimed_targets.get(0, -1)) == 0
-		and (path_pts[1] - origin).is_equal_approx(path_pts[3] - path_pts[2]), "光头离圈释放已有锁定和分靶占用，沿切线直射")
+		and path_pts.size() == 2 and path_pts[-1].is_equal_approx(origin + Vector2.RIGHT.rotated(-beam.SEEK_SWEEP_RATE / 60.0) * 42.0),
+		"光头离圈释放已有锁定和分靶占用，沿切线直射并合并共线顶点")
 
 	# 主束已锁定后分裂，中央束沿用原 ID，两个侧枝各自建立锚点。
 	plan.stages = [{"length": 28.0, "chip": "分裂"}, {"length": 100.0, "chip": ""}]
@@ -2139,7 +2153,7 @@ func test_campaign() -> void:
 		dash_arena.advance_shots(1.0 / 60.0)
 	var burn_dmg_center: float = 120.0 - float(dash_arena.enemies[0].hp)
 	var burn_dmg_edge: float = 120.0 - float(dash_arena.enemies[1].hp)
-	check(dash_arena.shots.is_empty() and burn_dmg_center >= 12.0 and burn_dmg_center <= 22.0 and absf(burn_dmg_center - burn_dmg_edge) < 0.01, "星焰燃烧区总伤与原小星星平衡(12~22)、覆盖区域中心与边缘并正常消散")
+	check(dash_arena.shots.is_empty() and burn_dmg_center >= 26.0 and burn_dmg_center <= 36.0 and absf(burn_dmg_center - burn_dmg_edge) < 0.01, "星焰燃烧区总伤在 26~36 之间、覆盖区域中心与边缘并正常消散")
 
 	# 一键切到新人 & 自动备份恢复原档（独立临时存档，绝不覆盖用户真实进度）
 	var tmp_p := "user://test_v44_profile_%d.json" % OS.get_process_id()
@@ -2990,3 +3004,217 @@ func test_v53_strict_tutorial_lock() -> void:
 		_v53_key(arena, exit_key)
 		check(arena.phase == "combat" and arena.tutorial.stage == 3 and not arena.settings_open and not arena.return_to_tutorial and arena.require_fire_release, "第 4 步可安全返回 " + OS.get_keycode_string(exit_key))
 	arena.queue_free()
+
+# v5.4：固定枪口、三靶巡逻，独立计时满蓄光路，计时区间不含配装和断言。
+func test_v54_laser() -> void:
+	var sim: Node2D = preload("res://scenes/lab.tscn").instantiate()
+	sim.simulation = true
+	var custom_bps: Array = []
+	for bp in preload("res://scripts/roster.gd").CUSTOM_BLUEPRINTS:
+		custom_bps.append(bp.spec)
+	# 改动前的四策略评分，分别对应普通库存和包含试制件的库存。
+	var base_scores := {"aoe": 7293.191, "burst": 2601.495, "seek": 3983.702, "sustain": 2221.592}
+	var custom_scores := {"aoe": 47953.816, "burst": 21632.329, "seek": 23918.573, "sustain": 13338.677}
+	for specs in [[], custom_bps]:
+		for goal in ["aoe", "burst", "seek", "sustain"]:
+			sim.board = Circuit.new(1)
+			sim.grant_lab_stock()
+			sim.board.unlimited = true
+			var start: int = Time.get_ticks_usec()
+			var result: Dictionary = sim.board.predict_best(specs, goal)
+			var predict_ms: float = (Time.get_ticks_usec() - start) / 1000.0
+			sim.plan = sim.board.compile_plan()
+			sim.reset_lab()
+			var label: String = "v5.4 %s / %s" % [goal, "base" if specs.is_empty() else result.custom]
+			print("%s predict %.2fms score %.6f" % [label, predict_ms, result.score])
+			var baseline: float = base_scores[goal] if specs.is_empty() else custom_scores[goal]
+			check(sim.board.verify_invariants() == "" and is_equal_approx(result.score, sim.board.evaluate_build_score(goal))
+				and result.score >= baseline, label + " 配装合法且评分不低于优化前")
+			if goal not in ["aoe", "burst"]:
+				continue
+			var beam: RefCounted = sim.beam
+			var max_pts: int = 0
+			var max_paths: int = 0
+			var max_segments: int = 0
+			var elapsed_us: int = 0
+			var complete := true
+			var valid_paths := true
+			var total_pts := 0
+			for frame in 60:
+				sim.elapsed = float(frame) / 60.0
+				sim.patrol_targets()
+				start = Time.get_ticks_usec()
+				beam.trace(sim.plan, sim.pilot, sim.aim, 3.0 + sim.elapsed, sim.targets, sim.hp, sim.FIELD, false, 1.0 / 60.0)
+				elapsed_us += Time.get_ticks_usec() - start
+				var pts: int = 0
+				for path in beam.paths:
+					pts += path.points.size()
+				total_pts += pts
+				complete = complete and pts > 0 and beam.branches <= beam.max_paths and not beam.contacts.is_empty()
+				for raw in beam.raw_paths:
+					valid_paths = valid_paths and raw.times.size() == raw.points.size() and raw.seg_bounced.size() + 1 == raw.points.size()
+					valid_paths = valid_paths and raw.has_bounced == raw.seg_bounced.has(1)
+				max_pts = maxi(max_pts, pts)
+				max_paths = maxi(max_paths, beam.paths.size())
+				max_segments = maxi(max_segments, beam.segments_used)
+			print("%s trace %.3f ms/frame pts=%.1f peak=%d paths=%d segments=%d" % [label, elapsed_us / 60000.0, total_pts / 60.0, max_pts, max_paths, max_segments])
+			check(complete and max_paths <= 96 and max_segments < beam.MAX_SEGMENTS, label + " 满蓄分支完整且未触及光段上限")
+			check(valid_paths and max_pts <= 420, label + " 合并后时间、反弹标志与顶点数匹配")
+			# 耗时受机器和后台负载影响，另以段数和顶点数作为确定性的工作量门槛。
+			check(elapsed_us < 60 * 6500, label + " 三靶追迹均值低于旧基线下限 6.5ms")
+			sim.reset_lab()
+			sim.beam_time = 3.0
+			var peak_zones := 0
+			var sustain_us := 0
+			var stable := true
+			for frame in 60:
+				sim.elapsed = float(frame) / 60.0
+				sim.patrol_targets()
+				sim.advance_weapon(1.0 / 60.0)
+				start = Time.get_ticks_usec()
+				sim.sustain_beam(1.0 / 60.0)
+				sustain_us += Time.get_ticks_usec() - start
+				sim.advance_shots(1.0 / 60.0)
+				var zones := 0
+				for shot in sim.shots:
+					if shot.get("burn_zone", false):
+						zones += 1
+				peak_zones = maxi(peak_zones, zones)
+				stable = stable and sim.beam_ratio == 1.0 and not beam.paths.is_empty() and beam.segments_used < beam.MAX_SEGMENTS
+			print("%s sustain %.3f ms/frame peak zones=%d" % [label, sustain_us / 60000.0, peak_zones])
+			check(stable and peak_zones <= 6 and (sim.plan.orbit.is_empty() or peak_zones > 0), label + " 持续开火 60 帧不超燃烧区上限")
+	sim.free()
+
+func test_v54_optics() -> void:
+	var Beam = preload("res://scripts/beam.gd")
+	var beam: RefCounted = Beam.new()
+	var board := Circuit.new(1)
+	board.clear_layer(false)
+	board.unlimited = true
+	var plan: Dictionary = board.compile_plan()
+	plan.seek = 2
+	plan.pierce = 2
+	plan.stages = [{"length": 500.0, "speed": 240.0, "chip": ""}]
+	var origin := Vector2(160, 360)
+	var area := Rect2(48, 126, 726, 470)
+	var far := origin + Vector2.RIGHT * 450.0
+	beam.trace(plan, origin, Vector2.RIGHT, 3.0, [far], [0.0], area, true)
+	check(beam.segments_used == 1 and beam.paths[0].points.size() == 2 and beam.pull_links.is_empty(),
+		"无可用目标时一次走完直线")
+	beam.trace(plan, origin, Vector2.RIGHT, 3.0, [far], [100.0], area, true)
+	check(beam.pull_links.size() == 1 and beam.pull_links[0].from == origin + Vector2.RIGHT * 112.0
+		and beam.contacts.size() == 1 and is_equal_approx(beam.contacts[0].time, 426.0 / 435.0)
+		and is_equal_approx(beam.raw_paths[0].times[-1], 500.0 / 435.0), "跳过空段后入圈、命中与终点时刻精确")
+	beam.trace(plan, origin, Vector2.RIGHT, 3.0, [Vector2(300, 360), Vector2(450, 260)], [100.0, 100.0], area, true)
+	check(beam.contacts.size() == 2 and beam.contacts[0].target == 0 and beam.contacts[1].target == 1
+		and beam.contacts[1].time > beam.contacts[0].time and beam.contacts[1].dir.y < 0.0, "直段穿透后重新锁定并转弯")
+
+	var nova: Dictionary = preload("res://scripts/roster.gd").CUSTOM_BLUEPRINTS[5].spec
+	board.install(1, nova)
+	board.equip(true, 2, "收束")
+	plan = board.compile_plan()
+	beam.trace(plan, origin, Vector2.RIGHT, 3.0, [], [], area, true)
+	var cold: RefCounted = Beam.new()
+	for scenario in ["复用", "近靶", "掩体", "未满长", "增益改变", "转向"]:
+		var aim: Vector2 = Vector2.RIGHT.rotated(0.3) if scenario == "转向" else Vector2.RIGHT
+		var pos: Vector2 = origin + Vector2.RIGHT * 20.0 if scenario == "近靶" else far
+		var blocks: Array = [Rect2(173, 320, 8, 80)] if scenario == "掩体" else []
+		var duration: float = 0.02 if scenario == "未满长" else 3.0
+		if scenario == "增益改变":
+			plan.rule.gain = 1.5
+		cold.reset()
+		for solver in [beam, cold]:
+			solver.trace(plan, origin, aim, duration, [pos], [100.0], area, false, 1.0 / 60.0, blocks)
+		check(beam.paths == cold.paths and beam.contacts == cold.contacts and beam.tips == cold.tips
+			and beam.fused_events == cold.fused_events and beam.reflections == cold.reflections
+			and beam.segments_used == cold.segments_used and beam.branches == cold.branches,
+			"收束枪口缓存与独立追迹一致 · " + scenario)
+
+func test_v54_feedback() -> void:
+	var Advisor = preload("res://scripts/advisor.gd")
+	var sim: Node2D = preload("res://scenes/lab.tscn").instantiate()
+	sim.simulation = true
+	for wave in range(1, 5):
+		var report: Dictionary = Advisor.debrief({}, sim.board, false, wave, 1)
+		var hint: String = report.insights[0]
+		var full_text: String = str(report)
+		check(("第 %d 回合失守" % wave) in hint and "60% 减伤" in hint and "4 目标智能预测" in hint
+			and "一键应用参谋" not in hint and "%d" not in full_text and "%s" not in full_text and "%f" not in full_text,
+			"第 %d 回合复盘无残留占位符且指向当前预测按钮" % wave)
+	check(sim.is_predict_unlocked() and sim.unlocked_module_count() == Circuit.all_modules().size(), "离线模拟开放全部模块")
+	check(sim._panel_needs_redraw(0.0, false, false) and not sim._panel_needs_redraw(0.1, false, false)
+		and sim._panel_needs_redraw(0.021, false, false), "闲置面板 0.12 秒刷新")
+	sim.board.boosted[0][1] = true
+	check(sim._panel_needs_redraw(0.0, false, false), "原地修改升级状态立即刷新面板")
+	check(sim._panel_needs_redraw(0.0, true, false) and sim._panel_needs_redraw(0.0, true, false)
+		and sim._panel_needs_redraw(0.0, false, false) and sim._panel_needs_redraw(0.0, false, true)
+		and sim._panel_needs_redraw(0.0, false, true), "悬停、离开和拖动面板及时刷新")
+	sim.free()
+
+func test_v54_burn() -> void:
+	var Roster = preload("res://scripts/roster.gd")
+	var sim: Node2D = preload("res://scenes/lab.tscn").instantiate()
+	sim.simulation = true
+	for mode in ["星环", "双星平行", "双星收束"]:
+		var bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[1 if mode == "星环" else 5].spec
+		sim.board = Circuit.new(1)
+		sim.board.clear_layer(false)
+		sim.board.unlimited = true
+		check(sim.board.install(1, bp) == "", mode + " 安装")
+		if mode == "双星收束":
+			sim.board.equip(true, 2, "收束")
+		sim.plan = sim.board.compile_plan()
+		sim.reset_lab()
+		sim.hp.fill(0.0)
+		sim.beam_time = 3.0
+		sim.sustain_beam(1.0 / 60.0)
+		var parallel: bool = mode == "双星平行"
+		check(sim.shots.size() == (2 if parallel else 1) and sim.beam.fused_events.size() == int(mode == "双星收束"), mode + " 激光末端点燃")
+		if sim.shots.is_empty():
+			continue
+		var zone: Dictionary = sim.shots[0]
+		var op: Dictionary = sim.plan.orbit
+		var ticks: int = 11 if mode == "星环" else 10
+		var scale: float = 3.6 if mode == "双星收束" else 1.0
+		var expected: float = 24.0 * 0.72 * scale * 0.35 * float(op.count) * 1.35
+		check(zone.tick_interval == 0.25 and zone.tick_cd == 0.0 and float(zone.damage) >= 2.0
+			and is_equal_approx(zone.damage, expected / ticks), mode + " 每跳按满蓄末端威力结算")
+		# 平行红蓝落点相距 40px，单独量取其中一区，避免半径相交影响计量。
+		sim.shots.resize(1)
+		sim.targets[0] = zone.center
+		sim.hp[0] = 250.0
+		for _frame in 165:
+			sim.advance_shots(1.0 / 60.0)
+		check(sim.shots.is_empty() and sim.hits == ticks and is_equal_approx(250.0 - sim.hp[0], expected), mode + " 单区跳数、总伤和消散")
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	root.add_child(arena)
+	arena.set_physics_process(false)
+	arena.enemies.clear()
+	arena.enemies.append({"kind": "scout", "p": Vector2(320, 360), "hp": 100.0, "flash": 0.0})
+	arena.popups.clear()
+	arena.damage_enemy(0, 2.0, Vector2(320, 360))
+	arena.damage_enemy(0, 1.99, Vector2(320, 360))
+	arena.damage_enemy(0, 2.0, Vector2(320, 360), "laser")
+	check(arena.popups.size() == 1 and arena.popups[0].text == "−2", "实战非激光伤害从 2.0 开始飘字，直射激光阈值不变")
+	var orbit: Dictionary = Roster.CUSTOM_BLUEPRINTS[1].spec.steps[2]
+	for world in [sim, arena]:
+		var center := Vector2(320, 360)
+		world.spawn_orbit_ring(center, 5.25, orbit)
+		var zone: Dictionary = world.shots[0]
+		var damage: float = zone.damage
+		check(is_equal_approx(damage * 11.0, 35.4375), "实弹星环单区总伤")
+		Circuit.advance_burn_zone(zone, 0.1)
+		var cd: float = zone.tick_cd
+		world.spawn_orbit_ring(center + Vector2.RIGHT * 24.0, 5.25, orbit)
+		check(world.shots.size() == 1 and is_equal_approx(zone.life, 2.64) and zone.tick_cd == cd
+			and is_equal_approx(zone.damage, damage * 1.15), "24px 边界刷新寿命和伤害，保留跳伤时钟")
+		for _i in 5:
+			world.spawn_orbit_ring(center, 5.25, orbit)
+		world.spawn_orbit_ring(center, 1.0, orbit)
+		check(world.shots.size() == 1 and is_equal_approx(zone.damage, damage * 1.45), "连续添焰有上限，弱焰不稀释强焰")
+		for i in range(1, 7):
+			world.spawn_orbit_ring(center + Vector2.RIGHT * 25.0 * i, 5.25, orbit)
+		check(world.shots.size() == 6 and world.shots[0].center == center + Vector2.RIGHT * 25.0, "相距 25px 独立点燃，第七区替换最早一区")
+	arena.free()
+	sim.free()

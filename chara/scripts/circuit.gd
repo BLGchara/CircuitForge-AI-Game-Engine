@@ -105,7 +105,7 @@ func install(slot: int, data: Dictionary) -> String:
 		error = "插入后线路无效，请先旋转输出。"
 	elif not can_fire():
 		error = "需 %d / %d W，请降低功耗或更换核心。" % [power(),limit()]
-	elif slot not in compile_plan().path:
+	elif slot not in _connected_path():
 		error = "槽位离线，请先连通线路。"
 	if error!="":
 		grid[slot] = old
@@ -554,14 +554,14 @@ func equip(inside: bool, slot: int, part: String) -> bool:
 		if available(part)<1:
 			reason = "没有空闲的这类芯片，先拆下或击破敌机。"
 			return false
-	var before := power()
+	var before: int = 0 if unlimited else power()
 	var flags: Dictionary = boosted[int(inside)]
 	var was_upgraded := flags.erase(slot)
 	var old_dirs := dirs.duplicate()
 	slots[slot] = part
 	# 降低操作繁复度：往空槽安装芯片时，若恰好位于当前活跃线路末端的相邻格，自动把末端箭头接过来。
 	if not inside and part != "" and old == "":
-		var cur_path: Array = compile_plan().path
+		var cur_path: Array = _connected_path()
 		if slot not in cur_path and not cur_path.is_empty():
 			var tail: int = cur_path[-1]
 			if tail > 0:
@@ -709,6 +709,61 @@ static func shot_impact_damage(b: Dictionary) -> float:
 		amount *= 1.0 + minf(0.25, floorf((float(b.flight_time) + 0.000001) / 0.5) * 0.10)
 	return amount
 
+# 实弹和激光共用星焰。刷新保留相位与下次结算时间，避免同帧重复命中。
+const MAX_BURN_ZONES := 6
+const BURN_INTERVAL := 0.25
+
+static func spawn_burn_zone(shots: Array, shot_cap: int, center_p: Vector2, star_damage: float, op: Dictionary) -> void:
+	var dur: float = maxf(float(op.seconds) * 2.2, 2.4)
+	var ticks: float = floorf(dur / BURN_INTERVAL) + 1.0
+	var tick_dmg: float = (star_damage * float(int(op.count)) * 1.35) / ticks
+	var burn_count := 0
+	var oldest_idx := -1
+	for idx in shots.size():
+		var ez: Dictionary = shots[idx]
+		if not ez.get("burn_zone", false):
+			continue
+		if center_p.distance_squared_to(ez.center) <= 576.0:
+			ez.life = maxf(float(ez.life), dur)
+			ez.max_life = maxf(float(ez.max_life), dur)
+			ez.radius = maxf(float(ez.radius), float(op.radius))
+			var stronger: float = maxf(float(ez.damage), tick_dmg)
+			ez.damage = minf(stronger * 1.15, maxf(float(ez.damage), tick_dmg * 1.45))
+			return
+		burn_count += 1
+		if oldest_idx < 0:
+			oldest_idx = idx
+	if burn_count >= MAX_BURN_ZONES:
+		shots.remove_at(oldest_idx)
+	if shots.size() >= shot_cap:
+		return
+	shots.append({
+		"p": center_p, "v": Vector2.ZERO, "steps": [], "index": 0,
+		"tone": "", "pair": 0, "rule": {}, "gun_id": -1, "module_id": "", "bounces": 0,
+		"base_range": float(op.radius), "hit_wait": {},
+		"star": true, "orbit": {}, "shard": false,
+		"delay": 99.0, "damage": tick_dmg, "source": -1,
+		"armed": false, "blast": 0, "seek": 0,
+		"ricochet": 0, "armor_pierce": 0, "chain_lightning": 0, "crit_chance": 0.0,
+		"burn_zone": true, "center": center_p, "radius": float(op.radius),
+		"phase": 0.0, "omega": TAU * float(op.rpm) / 60.0, "count": int(op.count),
+		"tick_cd": 0.0, "tick_interval": BURN_INTERVAL,
+		"life": dur, "max_life": dur, "remaining": 9999.0,
+		"trail": [], "effect": 0.0, "pierce": 0, "seen": [], "tracking": false, "split_depth": 0
+	})
+
+static func advance_burn_zone(b: Dictionary, dt: float) -> int:
+	# 首跳在 t=0，末帧只结算寿命以内的跳数。
+	var step: float = minf(float(b.life), dt)
+	b.phase += b.omega * step
+	b.life -= step
+	b.tick_cd -= step
+	var ticks := 0
+	while float(b.tick_cd) <= 0.000001:
+		b.tick_cd += b.tick_interval
+		ticks += 1
+	return ticks
+
 static func beam_dps(plan: Dictionary, ratio: float) -> float:
 	var charged: bool = ratio >= 0.98 and int(plan.get("stack_counts", {}).get("延时", 0)) >= 3
 	return float(plan.dps) * (1.18 if charged else 1.0)
@@ -758,9 +813,18 @@ static func natural_range(steps: Array, life: float, speed:=SPEED) -> float:
 		speed = speed_after(speed,chip)
 	return distance + speed*life
 
+# 试装和自动接线只需要连通槽位，无需展开整套弹道、光路和共振。
+func _connected_path() -> Array:
+	var path := [0]
+	var slot := next_slot(0)
+	while slot > 0 and grid[slot] != "" and not path.has(slot):
+		path.append(slot)
+		slot = next_slot(slot)
+	return path
+
 # 一个时序编号对应一次形变。常驻属性的编号为 0。
 func compile_plan() -> Dictionary:
-	var path := [0]
+	var path := _connected_path()
 	var steps := []
 	var timing := {}
 	var life := LIFETIME
@@ -780,9 +844,8 @@ func compile_plan() -> Dictionary:
 	var capacity := 12 if model==1 else 8
 	if gun.has("扩容"):
 		capacity += 12 if upgraded(true,gun.find("扩容")) else 6
-	var slot := next_slot(0)
-	while slot>0 and grid[slot]!="" and not path.has(slot):
-		path.append(slot)
+	for path_idx in range(1, path.size()):
+		var slot: int = path[path_idx]
 		timing[slot] = 0
 		var part: String = grid[slot]
 		if part in FLIGHT_PARTS:
@@ -825,7 +888,6 @@ func compile_plan() -> Dictionary:
 				var boosted_step: bool = upgraded(false,slot)
 				steps.append(grid[slot]+("Ⅱ" if boosted_step else ""))
 				timing[slot] = steps.size()
-		slot = next_slot(slot)
 	seek = mini(3, seek + int(laser and seek > 0))
 	var armed_level: int = int(stack_counts.get("命散", 0))
 	var armed: bool = armed_level > 0
@@ -1315,26 +1377,27 @@ func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
 	elif goal == "seek":
 		fallback_gun = ["穿透","高速","收束","快换","速射","暴击","扩容","扇射","尾弹","首击"]
 	for custom_spec in candidate_specs:
-		var use_custom: bool = not custom_spec.is_empty()
+		# 每种试制件只试装一次，枪械模板也只装一次，弹道候选各自复制再升级。
+		var base = copy_board()
+		base.gun.fill("")
+		base.grid.fill("")
+		base.grid[0] = "枪械"
+		base.dirs = INITIAL.duplicate()
+		base.boosted = [{}, {}]
+		var first_slot := 0
+		if not custom_spec.is_empty() and base.install(route[0], custom_spec) == "":
+			first_slot = 1
 		for g_tpl in gun_templates:
+			var equipped = base.copy_board()
+			for gp in g_tpl:
+				if gp != "" and equipped.is_unlocked(gp) and equipped.available(gp) > 0:
+					var base_s: int = (GUN_PARTS.find(gp) / 3) * 3
+					var empty_s: int = equipped.gun.find("", base_s)
+					if empty_s >= base_s and empty_s < base_s + 3:
+						equipped.equip(true, empty_s, gp)
 			for f_ord in flight_orders:
-				var cand = copy_board()
-				cand.gun.fill("")
-				cand.grid.fill("")
-				cand.grid[0] = "枪械"
-				cand.dirs = INITIAL.duplicate()
-				cand.boosted = [{},{}]
-				var slot_i := 0
-				if use_custom:
-					if cand.install(route[slot_i], custom_spec) == "":
-						slot_i += 1
-				for g_idx in g_tpl.size():
-					var gp: String = g_tpl[g_idx]
-					if gp != "" and cand.is_unlocked(gp) and cand.available(gp) > 0:
-						var base_s := (GUN_PARTS.find(gp) / 3) * 3
-						var empty_s: int = cand.gun.find("", base_s)
-						if empty_s >= base_s and empty_s < base_s + 3:
-							cand.equip(true, empty_s, gp)
+				var cand = equipped.copy_board()
+				var slot_i: int = first_slot
 				# 双阶段配装：第一轮每款最多放 1 枚优先凑出丰富羁绊（杜绝「索敌→索敌→索敌」无脑堆叠！）
 				for fp in f_ord:
 					if slot_i >= route.size():
@@ -1370,12 +1433,18 @@ func predict_best(extra_blueprints: Array = [], goal := "burst") -> Dictionary:
 				if goal == "seek": up_flight = ["反弹","穿甲","索敌","分裂","加速"]
 				elif goal == "aoe": up_flight = ["链雷","分裂","加速","索敌"]
 				elif goal == "sustain": up_flight = ["加速","穿甲","反弹","索敌"]
+				# INITIAL 路径从枪口连续填充，初始无升级。仅常驻索敌计阶，定时索敌不计入。
+				var seek_level: int = cand.grid.count("索敌")
+				if cand.innate_laser and seek_level > 0:
+					seek_level += 1
 				for up_part in up_flight:
 					for s_idx in cand.grid.size():
-						if cand.grid[s_idx] == up_part:
-							if up_part == "索敌" and int(cand.compile_plan().seek) >= 3:
-								break
-							cand.upgrade(false, s_idx)
+						if cand.grid[s_idx] != up_part:
+							continue
+						if up_part == "索敌" and (seek_level >= 3 or cand.innate_laser):
+							break
+						if cand.upgrade(false, s_idx) and up_part == "索敌":
+							seek_level += 1
 				for s_idx in cand.gun.size():
 					if cand.gun[s_idx] == "扩容":
 						cand.upgrade(true, s_idx)

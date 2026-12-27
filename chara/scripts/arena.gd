@@ -2862,7 +2862,7 @@ func sustain_beam(dt: float) -> void:
 			beam_orbit_wait = maxf(float(op.seconds) * 1.4, 1.2)
 			for t_idx in mini(ready_tips.size(), 3):
 				var td: Dictionary = ready_tips[t_idx]
-				spawn_orbit_ring(td.p, dps * 0.45 * td.scale * beam_power * op.ratio, op)
+				spawn_orbit_ring(td.p, dps * 0.72 * td.scale * beam_power * op.ratio, op)
 	fuel_used += used * rate
 	while fuel_used >= Circuit.SECONDS_PER_ROUND - 0.000001 and ammo > 0:
 		fuel_used = maxf(0.0, fuel_used - Circuit.SECONDS_PER_ROUND)
@@ -2897,36 +2897,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 	shots.append(shot_d)
 
 func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
-	# 星环重塑为「星焰燃烧区」：在原星环落点生成更持久的区域灼烧火海，单区总伤与原小星星平衡且覆盖整个圆域！
-	var burn_zones_n := 0
-	var oldest_idx := -1
-	for idx in shots.size():
-		if shots[idx].get("burn_zone", false):
-			burn_zones_n += 1
-			if oldest_idx < 0:
-				oldest_idx = idx
-	if burn_zones_n >= 10 and oldest_idx >= 0:
-		shots.remove_at(oldest_idx)
-	if shots.size() >= budget.effective_max_shots():
-		return
-	var dur: float = maxf(float(op.seconds) * 2.2, 2.4)
-	var tick_iv := 0.30
-	var ticks: float = maxf(1.0, dur / tick_iv)
-	var tick_dmg: float = (star_damage * float(int(op.count)) * 0.68) / ticks
-	shots.append({
-		"p": center_p, "v": Vector2.ZERO, "steps": [], "index": 0,
-		"tone": "", "pair": 0, "rule": {}, "gun_id": -1, "module_id": "", "bounces": 0,
-		"base_range": float(op.radius), "hit_wait": {},
-		"star": true, "orbit": {}, "shard": false,
-		"delay": 99.0, "damage": tick_dmg, "source": -1,
-		"armed": false, "blast": 0, "seek": 0,
-		"ricochet": 0, "armor_pierce": 0, "chain_lightning": 0, "crit_chance": 0.0,
-		"burn_zone": true, "center": center_p, "radius": float(op.radius),
-		"phase": 0.0, "omega": TAU * float(op.rpm) / 60.0, "count": int(op.count),
-		"tick_cd": 0.0, "tick_interval": tick_iv,
-		"life": dur, "max_life": dur, "remaining": 9999.0,
-		"trail": [], "effect": 0.0, "pierce": 0, "seen": [], "tracking": false, "split_depth": 0
-	})
+	Circuit.spawn_burn_zone(shots, budget.effective_max_shots(), center_p, star_damage, op)
 
 func split_shot(b: Dictionary, angles: Array = [0.0, -0.25, 0.25]) -> void:
 	var ordered := angles.duplicate()
@@ -3204,7 +3175,7 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 	if src == "laser": laser_damage += dealt
 	elif src == "skill": skill_damage += dealt
 	else: proj_damage += dealt
-	if dealt >= (4.0 if src == "laser" else 2.5):
+	if dealt >= (4.0 if src == "laser" else 2.0):
 		var pcol := Display.GOLD if is_crit else (Display.BLUE if shielded_hit else (Display.GOLD if (dealt >= 22.0 or src == "skill") else Display.TEXT))
 		var ptxt := ("⚡暴击−%.0f" if is_crit else ("盾−%.0f" if shielded_hit else "−%.0f")) % dealt
 		spawn_popup(hit_pt, ptxt, pcol, 14 if is_crit else (13 if dealt >= 25.0 else 11))
@@ -3398,11 +3369,7 @@ func advance_shots(dt: float) -> void:
 			b.trail.pop_front()
 		var cur_f := active_field()
 		if b.get("burn_zone", false):
-			b.phase += b.omega * minf(b.life, dt)
-			b.life -= dt
-			b.tick_cd = float(b.tick_cd) - dt
-			if float(b.tick_cd) <= 0.00001:
-				b.tick_cd = float(b.tick_cd) + float(b.tick_interval)
+			for _tick in Circuit.advance_burn_zone(b, dt):
 				var zc: Vector2 = b.center
 				var zr: float = float(b.radius)
 				if phase in ["hub", "shop"]:

@@ -32,8 +32,14 @@ var show_telemetry := false
 var res_guide_open := false
 var codex_layer: CanvasLayer = null
 var codex_draw: Node2D = null
+var _static_bg: Node2D = null
+var _codex_was_open := false
 var undo_snapshot := {}
 var predict_goal_idx := 0
+var _predict_unlocked_cache := true
+var _unlocked_count_cache := 24
+var _panel_signature := -1
+var _panel_redraw_left := 0.0
 var dash_cd := 0.0
 var dash_t := 0.0
 var dash_dir := Vector2.RIGHT
@@ -116,9 +122,7 @@ func _ready() -> void:
 		nl_modal = ForgeModal.new(self)
 		if DisplayServer.get_name() != "headless":
 			grant_lab_stock()
-			var pdata := Profile.load_profile()
-			var unl: Array = pdata.get("unlocked_modules", Circuit.all_modules())
-			board.set_unlocked_list(unl)
+			var pdata: Dictionary = refresh_profile_cache()
 			Sfx.selected_bgm = String(pdata.get("bgm_track", "starlight"))
 			sfx.set_bgm("title")
 		add_child(nl_modal)
@@ -131,6 +135,12 @@ func _ready() -> void:
 			if res_guide_open:
 				preload("res://scripts/panel.gd").draw_resonance_codex(codex_draw, font, board, get_global_mouse_position())
 		)
+		# 靶场静态底图层（网格、测距标尺、轨道底线、标题栏与底部键帽）：仅初始化绘制一次，避免每帧重复排版 20+ 处中文字与网格！
+		_static_bg = Node2D.new()
+		_static_bg.z_index = -1
+		add_child(_static_bg)
+		_static_bg.draw.connect(_draw_static_chrome)
+		_static_bg.queue_redraw()
 	plan = board.compile_plan()
 
 func forge_button_rect() -> Rect2:
@@ -428,15 +438,25 @@ func modify(action: String) -> void:
 	if board.reason != "":
 		tip = board.reason
 
+func refresh_profile_cache() -> Dictionary:
+	var pdata: Dictionary = Profile.load_profile()
+	var unlocked: Array = pdata.get("unlocked_modules", Circuit.all_modules())
+	_predict_unlocked_cache = Profile.is_predict_unlocked(pdata)
+	_unlocked_count_cache = unlocked.size()
+	board.set_unlocked_list(unlocked)
+	for saved in stored.values():
+		saved.board.set_unlocked_list(unlocked)
+	return pdata
+
 func is_predict_unlocked() -> bool:
 	if simulation or DisplayServer.get_name() == "headless":
 		return true
-	return Profile.is_predict_unlocked(Profile.load_profile())
+	return _predict_unlocked_cache
 
 func unlocked_module_count() -> int:
 	if simulation or DisplayServer.get_name() == "headless":
 		return Circuit.all_modules().size()
-	return Profile.load_profile().get("unlocked_modules", []).size()
+	return _unlocked_count_cache
 
 func undo_last_build() -> void:
 	if undo_snapshot.is_empty():
@@ -662,19 +682,21 @@ func sustain_beam(dt: float) -> void:
 		dps *= 1.25
 	if plan.last and ammo==1:
 		dps *= 1.30
+	var any_beam_hit := false
 	for contact in beam.contacts:
 		var j: int = contact.target
 		if hp[j]<=0:
 			continue
 		var amount: float = dps*contact.scale*beam_power*used
 		apply_damage(j,amount)
-		if not simulation:
-			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.92, 1.24, beam_ratio), 95)
+		any_beam_hit = true
 		if beam_ratio>=1.0 and proc_wait[j]<=0.000001:
 			proc_wait[j] = 0.45
 			hits += 1
 			on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
 				plan.armed_level, plan.seek, plan.chain_lightning, plan.stack_counts)
+	if any_beam_hit and not simulation:
+		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.92, 1.24, beam_ratio), 95)
 	var op: Dictionary = plan.orbit
 	if not op.is_empty() and beam_orbit_wait<=0.000001:
 		var ready_tips := []
@@ -685,7 +707,7 @@ func sustain_beam(dt: float) -> void:
 			beam_orbit_wait = maxf(float(op.seconds) * 1.4, 1.2)
 			for t_idx in mini(ready_tips.size(),3):
 				var tip_data: Dictionary = ready_tips[t_idx]
-				spawn_orbit_ring(tip_data.p,dps*0.45*tip_data.scale*beam_power*op.ratio,op)
+				spawn_orbit_ring(tip_data.p, dps * 0.72 * tip_data.scale * beam_power * op.ratio, op)
 	if not beam.fused_events.is_empty():
 		var is_bank := false
 		for fev in beam.fused_events:
@@ -908,31 +930,8 @@ func collect_drops(dt: float) -> void:
 
 # 实体弹终结与激光末端共用「星焰燃烧区」生成逻辑：原星环位置化为持久灼烧火海，总伤平衡且持续更久！
 func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
-	var burn_n := 0
-	var oldest_idx := -1
-	for idx in shots.size():
-		if shots[idx].get("burn_zone", false):
-			burn_n += 1
-			if oldest_idx < 0:
-				oldest_idx = idx
-	if burn_n >= 10 and oldest_idx >= 0:
-		shots.remove_at(oldest_idx)
 	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
-	if shots.size() >= shot_cap:
-		return
-	var dur: float = maxf(float(op.seconds) * 2.2, 2.4)
-	var tick_iv := 0.30
-	var ticks: float = maxf(1.0, dur / tick_iv)
-	var tick_dmg: float = (star_damage * float(int(op.count)) * 0.68) / ticks
-	shots.append({"p":center_p,"v":Vector2.ZERO,"steps":[],"index":0,
-		"tone":"","pair":0,"rule":{},"gun_id":-1,"module_id":"","bounces":0,
-		"base_range":float(op.radius),"hit_wait":{},"star":true,"orbit":{},"shard":false,
-		"delay":99.0,"damage":tick_dmg,"source":-1,"armed":false,"blast":0,"seek":0,
-		"burn_zone":true,"center":center_p,"radius":float(op.radius),
-		"phase":0.0,"omega":TAU*float(op.rpm)/60.0,"count":int(op.count),
-		"tick_cd":0.0,"tick_interval":tick_iv,
-		"life":dur,"max_life":dur,"remaining":9999.0,
-		"trail":[],"effect":0.0,"pierce":0,"seen":[],"tracking":false,"split_depth":0})
+	Circuit.spawn_burn_zone(shots, shot_cap, center_p, star_damage, op)
 
 func end_shot(index: int) -> void:
 	var b := shots[index]
@@ -943,12 +942,8 @@ func end_shot(index: int) -> void:
 	spawn_orbit_ring(b.p,b.damage*op.ratio,op)
 
 func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
-	b.phase += b.omega*minf(b.life,dt)
-	b.life -= dt
 	if b.get("burn_zone", false):
-		b.tick_cd = float(b.tick_cd) - dt
-		if float(b.tick_cd) <= 0.00001:
-			b.tick_cd = float(b.tick_cd) + float(b.tick_interval)
+		for _tick in Circuit.advance_burn_zone(b, dt):
 			var zc: Vector2 = b.center
 			var zr: float = float(b.radius)
 			for j in targets.size():
@@ -960,6 +955,8 @@ func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
 		if b.life<=0.000001:
 			shots.remove_at(i)
 		return
+	b.phase += b.omega * minf(b.life, dt)
+	b.life -= dt
 	b.p = b.center+Vector2.from_angle(b.phase)*b.radius
 	if FIELD.has_point(b.p):
 		for j in targets.size():
@@ -1024,25 +1021,74 @@ func advance_shots(dt: float) -> void:
 			end_shot(i)
 	Fusion.resolve(self)
 
-func _process(_dt: float) -> void:
+func _panel_needs_redraw(dt: float, hovered_panel: bool, dragging: bool) -> bool:
+	# 嵌套容器原地编辑也会改变哈希。鼠标离开面板时立即清除悬停提示。
+	var signature: int = hash([board.grid, board.gun, board.dirs, board.boosted, board.core,
+		board.unlimited, board.model, board.design, board.owned, board.reason, selected,
+		selected_gun, inside, editing, tip, beam.stage_reached, shot_clock >= 0.0,
+		predict_goal_idx, res_guide_open, hovered_panel, dragging, _unlocked_count_cache])
+	_panel_redraw_left -= dt
+	if hovered_panel or dragging or inside or editing or signature != _panel_signature or _panel_redraw_left <= 0.0:
+		_panel_signature = signature
+		_panel_redraw_left = 0.12
+		return true
+	return false
+
+func _process(dt: float) -> void:
 	queue_redraw()
-	$CircuitPanel.queue_redraw()
-	if is_instance_valid(codex_draw):
+	if _panel_needs_redraw(dt, get_global_mouse_position().x >= 804.0, $CircuitPanel.is_dragging()):
+		$CircuitPanel.queue_redraw()
+	if is_instance_valid(codex_draw) and (res_guide_open or _codex_was_open):
+		_codex_was_open = res_guide_open
 		codex_draw.queue_redraw()
 
 func label(p: Vector2, value: String, size: int, color: Color) -> void:
 	draw_string(font,p,value,HORIZONTAL_ALIGNMENT_LEFT,-1,size,color)
 
-func _draw() -> void:
-	draw_rect(Rect2(0,0,1280,720),INK)
-	# 顶部战术仪表栏
-	draw_rect(Rect2(0,0,808,68),Color("0C1420"))
-	draw_line(Vector2(0,68),Vector2(808,68),Display.GRID,1.5)
+func _draw_static_chrome() -> void:
+	var c := _static_bg
+	c.draw_rect(Rect2(0,0,1280,720),INK)
+	# 顶部战术仪表栏底板与标题徽标
+	c.draw_rect(Rect2(0,0,808,68),Color("0C1420"))
+	c.draw_line(Vector2(0,68),Vector2(808,68),Display.GRID,1.5)
 	for i in 3:
 		var x := 34+i*11
 		var col := MINT if i<2 else Display.CYAN
-		draw_line(Vector2(x,50),Vector2(x+9,22),col,5.5,true)
-	label(Vector2(78,46),"过载回路",26,PAPER)
+		c.draw_line(Vector2(x,50),Vector2(x+9,22),col,5.5,true)
+	c.draw_string(font,Vector2(78,46),"过载回路",HORIZONTAL_ALIGNMENT_LEFT,-1,26,PAPER)
+	# 靶场容器与精密光学实验室网格 + 射程测距标尺
+	Display.rounded_box(c,FIELD.grow(11),Display.PANEL,Display.BORDER,9,1.2,true)
+	Display.grid(c,FIELD,36)
+	for dist_m in [100, 200, 300, 400, 500]:
+		var rx: float = 199.0 + float(dist_m)
+		if rx < FIELD.end.x - 16:
+			c.draw_line(Vector2(rx, FIELD.position.y + 4), Vector2(rx, FIELD.position.y + 12), Color(MINT, 0.32), 1.2)
+			c.draw_string(font, Vector2(rx - 18, FIELD.position.y + 24), "%d" % dist_m, HORIZONTAL_ALIGNMENT_CENTER, 36, 10, Color("567188"))
+	# 靶机巡逻静态轨道线与中轴标线
+	for j in TARGETS.size():
+		var base_pos: Vector2 = TARGETS[j]
+		var span := 14.0 if j==0 else 46.0
+		c.draw_dashed_line(base_pos-Vector2(0,span),base_pos+Vector2(0,span),Color("294156",0.65),1.2,4.0)
+	Display.pill(c,Rect2(64,138,196,26),Color("0B1623",0.88),Color(MINT,0.28))
+	c.draw_circle(Vector2(78,151),3.2,MINT)
+	c.draw_string(font,Vector2(88,156),"LAB 01   /   巡逻靶机",HORIZONTAL_ALIGNMENT_LEFT,-1,13,DIM)
+	for k in 5:
+		c.draw_line(Vector2(366,225+k*65),Vector2(366,251+k*65),Color("2C4558",0.85),2.0)
+	# 底部键帽操作指引（静态只绘一次，节省 22 次中文字与 11 次圆角盒每帧开销）
+	c.draw_line(Vector2(32,626),Vector2(780,626),Display.GRID,1.0)
+	var x1 := 36.0
+	for item in [["WASD","移动"],["左键","射击"],["R/F","换弹"],["Tab","暂停改装"],["T","重置"]]:
+		x1 += Display.keycap(c,font,Vector2(x1,658),item[0],item[1],MINT,14)
+	var x2 := 36.0
+	for item in [["Q","整枪改装"],["X","快拆"],["U","升降级"],["C","核心"],["P","电力"],["G","预测"]]:
+		x2 += Display.keycap(c,font,Vector2(x2,692),item[0],item[1],Display.BLUE,14)
+
+func _draw() -> void:
+	if _static_bg == null:
+		draw_rect(Rect2(0,0,1280,720),INK)
+		draw_rect(Rect2(0,0,808,68),Color("0C1420"))
+		Display.rounded_box(self,FIELD.grow(11),Display.PANEL,Display.BORDER,9,1.2,true)
+		Display.grid(self,FIELD,36)
 	# 电力仪表卡片
 	var pwr_ok: bool = board.can_fire()
 	var pwr_col := MINT if pwr_ok else RED
@@ -1073,31 +1119,14 @@ func _draw() -> void:
 	label(Vector2(688,41),"击破",13,DIM)
 	label(Vector2(722,42),"%02d" % destroyed,18,GOLD if destroyed>0 else PAPER)
 
-	# 靶场容器与精密光学实验室网格 + 射程测距标尺
-	Display.rounded_box(self,FIELD.grow(11),Display.PANEL,Display.BORDER,9,1.2,true)
-	Display.grid(self,FIELD,36)
-	for dist_m in [100, 200, 300, 400, 500]:
-		var rx: float = 199.0 + float(dist_m)
-		if rx < FIELD.end.x - 16:
-			draw_line(Vector2(rx, FIELD.position.y + 4), Vector2(rx, FIELD.position.y + 12), Color(MINT, 0.32), 1.2)
-			draw_string(font, Vector2(rx - 18, FIELD.position.y + 24), "%d" % dist_m, HORIZONTAL_ALIGNMENT_CENTER, 36, 10, Color("567188"))
-	# 靶机巡逻轨道与范围环
+	# 靶机动态范围环与可选沙盒预算遥测（按 F3 显隐）
 	for j in targets.size():
-		var base_pos: Vector2 = TARGETS[j]
-		var span := 14.0 if j==0 else 46.0
-		draw_dashed_line(base_pos-Vector2(0,span),base_pos+Vector2(0,span),Color("294156",0.65),1.2,4.0)
 		var pos: Vector2 = targets[j]
 		draw_circle(pos,46,Color("162635",0.42))
 		for k in 4:
-			draw_arc(pos,46,k*PI/2.0+0.12,(k+1)*PI/2.0-0.12,14,Color("2F4D64",0.85),1.6,true)
-	# 靶场顶角标识胶囊与可选沙盒预算遥测（按 F3 显隐）
-	Display.pill(self,Rect2(64,138,196,26),Color("0B1623",0.88),Color(MINT,0.28))
-	draw_circle(Vector2(78,151),3.2,MINT)
-	label(Vector2(88,156),"LAB 01   /   巡逻靶机",13,DIM)
+			draw_arc(pos,46,k*PI/2.0+0.12,(k+1)*PI/2.0-0.12,8,Color("2F4D64",0.85),1.6,false)
 	if show_telemetry:
 		budget.draw_hud(self, font, Vector2(FIELD.end.x - 310, 138))
-	for k in 5:
-		draw_line(Vector2(366,225+k*65),Vector2(366,251+k*65),Color("2C4558",0.85),2.0)
 
 	# 实战战术瞄准引导线与动态准星
 	var mouse := get_global_mouse_position()
@@ -1123,12 +1152,12 @@ func _draw() -> void:
 		draw_circle(emit_p, er * 0.4, Color.WHITE)
 	for burst in bursts:
 		var t: float = burst.time/0.25
-		draw_circle(burst.p,BLAST_RADIUS,Color(GOLD,t*0.14))
-		draw_arc(burst.p,BLAST_RADIUS*(1-t*t),0,TAU,48,Color(GOLD,t*0.92),2.8,true)
-		draw_arc(burst.p,BLAST_RADIUS*(1-t*t)*0.72,0,TAU,36,Color(Display.HOT,t*0.45),1.4,true)
+		Display.glow(self, burst.p, BLAST_RADIUS * 0.42, Color(GOLD, t * 0.42))
+		draw_arc(burst.p,BLAST_RADIUS*(1-t*t),0,TAU,28,Color(GOLD,t*0.92),2.8,false)
+		draw_arc(burst.p,BLAST_RADIUS*(1-t*t)*0.72,0,TAU,22,Color(Display.HOT,t*0.45),1.4,false)
 	for rip in ripples:
 		var f: float = 1.0 - rip.life/rip.max_life
-		draw_arc(rip.p,lerpf(8.0,rip.radius,f),0,TAU,28,Color(rip.color,(1.0-f)*0.85),2.0*(1.0-f*0.5),true)
+		draw_arc(rip.p,lerpf(8.0,rip.radius,f),0,TAU,20,Color(rip.color,(1.0-f)*0.85),2.0*(1.0-f*0.5),false)
 	for loot in pickups:
 		Display.glow(self,loot.p,11.0,GOLD)
 		var spin := elapsed*3.5
@@ -1201,9 +1230,12 @@ func _draw() -> void:
 		var bolt := PackedVector2Array([b.p+fwd*(rad*1.75),b.p+side*(rad*0.78),b.p-fwd*(rad*1.15),b.p-side*(rad*0.78)])
 		draw_colored_polygon(bolt,color)
 		draw_circle(b.p+fwd*(rad*0.25),rad*0.45,Color.WHITE)
-	for s in sparks:
-		var a := clampf(s.life/0.29,0.0,1.0)
-		draw_line(s.p,s.p-s.v*0.038,Color(Display.HOT,a),2.6*a+0.8,true)
+	if not sparks.is_empty():
+		var sp_pts := PackedVector2Array()
+		for s in sparks:
+			sp_pts.append(s.p)
+			sp_pts.append(s.p - s.v * 0.038)
+		draw_multiline(sp_pts, Color(Display.HOT, 0.82), 2.0)
 	for pop in popups:
 		var pa: float = clampf(float(pop.life) / float(pop.max_life), 0.0, 1.0)
 		draw_string(font, pop.p, pop.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(pop.color, pa))
@@ -1253,21 +1285,12 @@ func _draw() -> void:
 	Display.rounded_box(self,fb,Color(Display.IRIS,0.24 if fhov else 0.12),Display.IRIS,7,1.3)
 	draw_string(font,fb.position+Vector2(0,20),"✨ 试制工坊 N",HORIZONTAL_ALIGNMENT_CENTER,fb.size.x,13,Display.TEXT if fhov else Display.IRIS)
 
-	# 底部键帽操作指引
-	draw_line(Vector2(32,626),Vector2(780,626),Display.GRID,1.0)
-	var x1 := 36.0
-	for item in [["WASD","移动"],["左键","射击"],["R/F","换弹"],["Tab","暂停改装"],["T","重置"]]:
-		x1 += Display.keycap(self,font,Vector2(x1,658),item[0],item[1],MINT,14)
-	var x2 := 36.0
-	for item in [["Q","整枪改装"],["X","快拆"],["U","升降级"],["C","核心"],["P","电力"],["G","预测"]]:
-		x2 += Display.keycap(self,font,Vector2(x2,692),item[0],item[1],Display.BLUE,14)
-
 func draw_target(i: int) -> void:
 	var p: Vector2 = targets[i]
 	if hp[i] == 0:
 		draw_circle(p,22,Color("0D1622",0.75))
-		draw_arc(p,21,-PI*0.5,-PI*0.5+TAU*(1.0-reboot[i]/2.3),36,Display.CYAN,2.6,true)
-		draw_arc(p,14,0,TAU,24,Color(DIM,0.35),1.2,true)
+		draw_arc(p,21,-PI*0.5,-PI*0.5+TAU*(1.0-reboot[i]/2.3),24,Display.CYAN,2.6,false)
+		draw_arc(p,14,0,TAU,18,Color(DIM,0.35),1.2,false)
 		draw_string(font,Vector2(p.x-22,p.y+5),"%.1f" % reboot[i],HORIZONTAL_ALIGNMENT_CENTER,44,12,DIM)
 		return
 	Display.target(self,p,24,hp[i],flash[i]>0,elapsed)

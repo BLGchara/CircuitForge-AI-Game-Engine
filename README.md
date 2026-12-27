@@ -25,7 +25,7 @@
 - **OS 级 Windows Job Object + 6 层纵深安全沙盒**（[CircuitForge/sandbox.py](CircuitForge/sandbox.py) + [chara/scripts/pattern.gd](chara/scripts/pattern.gd)）：纯 `ctypes` 以 `CREATE_SUSPENDED → AssignProcessToJobObject → ResumeThread` 零竞态挂载内核级内存上限（512 MB）、进程数上限（4）、关闭即杀整树与并发槽位池（`SandboxSlotGuard`），叠加声明式 12 动作白名单、路径穿越拦截、密钥剥离与运行时帧预算熔断，实现 **10 / 10（100%）攻防拦截**。
 - **可插拔跨项目 `EngineAdapter` 抽象层**（[CircuitForge/adapter.py](CircuitForge/adapter.py)）：同一套 MCP 协议与沙盒同时驱动真实 Godot 4.8 引擎 (`overload-circuit`) 与异构验证项目 (`tower-defense-demo`)。
 - **闭环多代进化合成器 & 双人格平衡审计官**（[CircuitForge/ai_evolver.py](CircuitForge/ai_evolver.py) + [CircuitForge/balance_auditor.py](CircuitForge/balance_auditor.py)）：在无头 Godot 4.8 批量物理仿真中自动变异产出帕累托最优芯片，并以 `human` vs `pro` 双人格 30 场实机战役闭环校准平衡（[CircuitForge/BALANCE_REPORT.md](CircuitForge/BALANCE_REPORT.md) —— `verdict: HEALTHY`，拟人三角色极差 `64.6% → 18.6%`）。
-- **零分配光学求交与 C++20 GDExtension 原型**（[chara/scripts/beam.gd](chara/scripts/beam.gd) + [CircuitForge/native_proto/beam_kernel.hpp](CircuitForge/native_proto/beam_kernel.hpp)）：过载合束能量守恒计入 `分裂×3` 专精后误差 **`0.000%`**，极限弹幕 120 帧均值仅 **`2.57 ms/帧`**。
+- **零分配光学求交、高密光束合批与 C++20 GDExtension 原型**（[chara/scripts/beam.gd](chara/scripts/beam.gd) + [chara/scripts/instruments.gd](chara/scripts/instruments.gd) + [CircuitForge/native_proto/beam_kernel.hpp](CircuitForge/native_proto/beam_kernel.hpp)）：过载合束能量守恒计入 `分裂×3` 专精后误差 **`0.000%`**；空白直跳 + 共线合点 + 高密光束 `draw_multiline` 合批使最重 24 束障碍索敌压测降至 **`5.44 ms/帧`**，无限制 63 束预测激光实机满帧 **`71.7 FPS`**。
 
 ### 2. 完整可玩肉鸽游戏本体（`chara/` · 零外部依赖双击即玩）
 - **美术与舒缓视听**：3 位 2D 二次元女性 Q 版机师（其中「星织·棱镜」独享**角色专属光学激光**）+ 6 款赛博机甲敌机/中 Boss/主脑 + 2D 黑市商人「露娜」；零外部音频文件实现 21 组瞬态与**专属高能光棱激光灼烧命中音效** + **4 首轻柔舒缓配乐**，支持独立关闭爆炸抖动。
@@ -42,7 +42,7 @@
 | OS 级 Windows Job 沙盒 & 攻防拦截 | `python CircuitForge/benchmark_suite.py` | 10 类注入 / 穿越 / 未鉴权 / 并发 / OS 内存与进程配额 **`10 / 10 (100%)` 拦截**（峰值 `101.6 MB / 512 MB`） |
 | 8 阶段实时 MCP + 热更新现场演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B / 优化 / 进化 / AI 试玩 / **Live 热更与回滚**全通过 |
 | 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：拟人三角色 DPS 极差 **`18.6%`**，黑市均持 **`162.4 G`** |
-| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`1176 + 206 + 8 + 13 + 4 = 1407` 全部 `0` 失败** |
+| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`1239 + 206 + 8 + 13 + 4 = 1470` 全部 `0` 失败** |
 
 ---
 
@@ -63,7 +63,7 @@ python .\CircuitForge\balance_auditor.py --write-report
 ```
 
 更多技术文档：
-- 完整演进开发日志（v0.8 → v5.3）：[DEVLOG.md](DEVLOG.md)
+- 完整演进开发日志（v0.8 → v5.4）：[DEVLOG.md](DEVLOG.md)
 - 系统架构图与 6 层 + OS 级安全沙盒详述：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 3 分钟面试实机讲解与追问速答：[INTERVIEW_DEMO.md](INTERVIEW_DEMO.md)
 - MCP 接入配置指南（15 Tools）：[CircuitForge/MCP_README.md](CircuitForge/MCP_README.md)
@@ -77,4 +77,4 @@ python .\CircuitForge\balance_auditor.py --write-report
 > **《过载回路 / Overload Circuit》× CircuitForge · AI 原生游戏引擎与弹道构筑原型（Godot 4.8 / Python / C++20）**
 > - **引擎↔AI 低延迟通信与实时热更新**：基于零第三方依赖 Python 实现标准 MCP（JSON-RPC 2.0 over stdio）15 工具服务端与可插拔跨项目 `EngineAdapter`；设计 `127.0.0.1` Bearer Token 鉴权常驻 Live Engine TCP RPC 守护进程，支持运行态实时 `hot_patch`、违规自动事务回滚与 32 步 `hot_rollback`，将 `validate / simulate` 端到端延迟由 **`1.18s / 1.54s` 压降至 `2.59ms / 4.24ms`（最高提速 455×）**。
 > - **OS 级与引擎级纵深安全沙盒**：使用纯 `ctypes` 以 `CREATE_SUSPENDED → AssignProcessToJobObject → ResumeThread` 零竞态接入 Windows Job Object 内核级内存硬上限（512 MB）、进程数限制（4）、关闭即杀整树与并发槽位池，叠加声明式 12 动作白名单 DSL、路径穿越隔离与过载合束能量守恒算法（10 类安全攻防 100% 拦截，合束能量误差 0.000%），并提供与热路径对齐的 C++20 GDExtension 核心原型。
-> - **AI 辅助开发工具链与闭环验证**：实现进化式 DSL 芯片合成器（`evolve_module`）、双人格（`human` vs `pro`）30 场全自动平衡审计官（`audit_game_balance`，拟人角色极差 `64.6% → 18.6%`，审计评级 `HEALTHY`）与 1407 项全自动回归门禁。
+> - **AI 辅助开发工具链与闭环验证**：实现进化式 DSL 芯片合成器（`evolve_module`）、双人格（`human` vs `pro`）30 场全自动平衡审计官（`audit_game_balance`，拟人角色极差 `64.6% → 18.6%`，审计评级 `HEALTHY`）与 1470 项全自动回归门禁。
