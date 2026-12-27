@@ -358,26 +358,207 @@ func _description_lines(value: String, size_px: int) -> PackedStringArray:
 	_detail_cache[key] = lines
 	return lines
 
-func _draw_description_line(value: String, y: float, color: Color, size_px: int) -> float:
-	for line in _description_lines(value, size_px):
-		label(Vector2(841, y), line, size_px, color)
-		y += size_px + 4
-	return y
+const UPGRADE_EFFECT := {
+	"加速": "速度 ×2", "偏折": "伤害 +10% · 破盾 +20%", "分裂": "每支伤害 47%",
+	"索敌": "牵引提高一阶", "扩容": "弹匣 +12", "反弹": "弹射 2 次",
+	"穿甲": "额外穿透 2 个目标", "链雷": "链跃 2 跳"
+}
 
-func _draw_spec_detail(spec: Dictionary) -> void:
-	if _detail_spec != spec:
-		_detail_spec = spec.duplicate(true)
-		_detail_view = NlForge.describe_spec(spec)
-	var d := _detail_view
-	var accent_d: Color = GOLD if d.single_use else Display.IRIS
-	Display.module_icon(self, lab.board.CUSTOM, Vector2(850, 595), 5.6, accent_d)
-	label(Vector2(863, 600), "芯片说明 · %s · %dW" % [d.name, d.watts], 14, accent_d)
-	var rpill := Rect2(1152, 585, 98, 20)
-	Display.pill(self, rpill, Color(accent_d, 0.16), Color(accent_d, 0.80))
-	label(Vector2(rpill.position.x, rpill.position.y + 14), String(d.rarity), 10, accent_d, rpill.size.x)
-	var y := _draw_description_line(d.chain_text, 620, TEXT, 12)
-	_draw_description_line(d.effect_text, y + 2, DIM, 11)
-	label(Vector2(841, 699), d.usage, 12, GOLD if d.single_use else MINT)
+func inspect_card_rect() -> Rect2:
+	if not lab.inside:
+		return Rect2(827, 580, 435, 130)
+	return Rect2(827, 536, 435, 166) if is_campaign_bench() else Rect2(827, 631, 435, 73)
+
+func _inspect_feedback(hover: String) -> String:
+	if lab.board.reason != "":
+		return lab.board.reason
+	if not lab.board.can_fire():
+		return "电力过载 · 拆下芯片或切换增压核心后再开火"
+	if hover == "predict" and not predict_is_open():
+		return "解锁满 14 枚模块后开放 AI 智能预测"
+	if hover == "power":
+		return "自由靶场可切换无限电力"
+	if lab.tip != "":
+		# 兼容旧提示里附带的 HELP，避免底栏重复一整段效果。
+		var tip: String = lab.tip
+		var suffix := tip.get_slice("：", 1)
+		if suffix.begins_with("[T"):
+			tip = tip.get_slice("：", 0)
+		if not tip.begins_with("[T"):
+			return tip
+	if lab.plan.idle > 0:
+		return "有 %d 枚芯片未接通主路，右键旋转前格箭头接通" % lab.plan.idle
+	if lab.plan.get("condensed", false):
+		return "⚡ 超过 2 层分裂自动合束增伤"
+	if not lab.plan.resonances.is_empty():
+		var r: Dictionary = lab.plan.resonances[0]
+		return "✦ 已激活共振【%s】 · %s" % [r.name, r.short]
+	return "点击一键装卸 · 拖动调整同部位顺序或拖出拆下" if lab.inside else "点击自动串联 · 拖动装卸或换位 · 右键旋转箭头"
+
+# 只从命中对象和当前电路读取模块数据。操作结果始终走独立的反馈栏。
+func inspect_card_info(hover: String) -> Dictionary:
+	var inner: bool = lab.inside
+	var slots: Array = lab.board.gun if inner else lab.board.grid
+	var slot: int = lab.selected_gun if inner else lab.selected
+	var action := hover.get_slice(":", 0)
+	var arg := hover.get_slice(":", 1)
+	var index := int(arg) if arg.is_valid_int() else -1
+	var spec: Dictionary = {}
+	var part := ""
+	if action == "blueprint" and index >= 0 and index < lab.blueprints.size():
+		spec = lab.blueprints[index]
+		part = lab.board.CUSTOM
+		slot = -1
+	elif action in ["fpart", "gpart", "part"] and lab.board.HELP.has(arg):
+		part = arg
+		inner = part in lab.board.GUN_PARTS
+		slots = lab.board.gun if inner else lab.board.grid
+		slot = -1
+	else:
+		if action == "slot" and index >= 0 and index < slots.size() and slots[index] != "":
+			slot = index
+		if slot >= 0 and slot < slots.size():
+			part = String(slots[slot])
+			if part == lab.board.CUSTOM:
+				spec = lab.board.design
+
+	var info := {
+		"part": part, "slot": slot, "is_upgraded": false, "watts": 0, "spec": spec,
+		"header": "改装指引", "status": "等待装入", "color": MINT,
+		"effect": "点击枪械配件装入对应部位，或拖到指定槽位。" if inner else "点击库存芯片沿主路串联，或拖到指定槽位。右键旋转箭头。",
+		"bonus": "", "footer": _inspect_feedback(hover),
+		"warning": lab.board.reason != "" or not lab.board.can_fire()
+	}
+	if not spec.is_empty():
+		if _detail_spec != spec:
+			_detail_spec = spec.duplicate(true)
+			_detail_view = NlForge.describe_spec(spec)
+		var d := _detail_view
+		info.header = "%s · %dW" % [d.name, d.watts]
+		info.watts = d.watts
+		info.color = GOLD if d.single_use else Display.IRIS
+		info.status = d.rarity
+		info.effect = d.chain_text + "\n" + d.effect_text
+		info.bonus = d.usage
+		return info
+	if not lab.board.HELP.has(part):
+		if part == "枪械":
+			info.header = "星弧 · 整枪改装"
+			info.status = "枪械核心"
+			info.effect = "点击枪械核心或按 Q 进入整枪层，配置枪口、弹匣、顶针与枪管。"
+		return info
+
+	var count := slots.count(part)
+	var extra := int(lab.board.EXTRA.get(part, 0))
+	var laser_seek: bool = part == "索敌" and lab.plan.laser
+	var upgraded: bool = slot >= 0 and lab.board.upgraded(inner, slot)
+	var watts := int(lab.board.COST[part]) + (extra if upgraded and not laser_seek else 0)
+	info.color = _chip_accent(part, inner)
+	info.watts = watts
+	info.is_upgraded = upgraded
+	info.header = "%s · Ⅱ级 · 总功耗 %dW" % [part, watts] if upgraded else "%s · %dW · T%d" % [part, watts, lab.board.MODULE_TIER[part]]
+	info.effect = lab.board.HELP[part]
+	if laser_seek:
+		info.effect += " 激光自带强化，1 枚 340px（+12%伤），2 枚 460px（+24%伤，穿透瞬转锁）。"
+	elif part == "偏折":
+		info.effect += " 侧击 +14/28/40%，最多强化两枚。"
+
+	var bonuses := PackedStringArray()
+	if upgraded:
+		bonuses.append("Ⅱ级 · " + String(UPGRADE_EFFECT[part]))
+	var stacks := int(lab.plan.stack_counts.get(part, 0))
+	var mastered: bool = stacks >= 3 or (part == "索敌" and int(lab.plan.seek) >= 3)
+	if mastered:
+		var mastery: Dictionary = lab.board.STACK_MASTERIES[part]
+		bonuses.append("★ 满叠专精【%s】%s" % [mastery.name, mastery.short])
+	elif stacks == 2 or (laser_seek and stacks == 1):
+		bonuses.append("×2 叠层强化 · 再装 1 枚激活【%s】" % lab.board.STACK_MASTERIES[part].name)
+	var unlocked: bool = lab.board.is_unlocked(part)
+	var available: int = lab.board.available(part)
+	var resonance := ""
+	if slot < 0 and unlocked and available > 0 and inner == lab.inside and count < (1 if inner else lab.board.MAX_SAME_MODULE):
+		_refresh_res_hints()
+		resonance = String(res_hint_cache.get(part, ""))
+		if resonance != "":
+			bonuses.append("✦ 装入触发【%s】" % resonance)
+	info.bonus = " · ".join(bonuses)
+	if not unlocked:
+		info.status = "🔒 待解锁"
+	elif mastered:
+		info.status = "★ 满叠质变"
+	elif resonance != "":
+		info.status = "✦ 可触发共振"
+	elif count > 0:
+		info.status = "✓ 已装 ×%d" % count
+	elif available <= 0:
+		info.status = "未获取"
+	elif extra > 0 and not laser_seek:
+		info.status = "可升级 +%dW" % extra
+	else:
+		info.status = "可用 ×%d" % available
+	return info
+
+func _inspect_lines(text: String, size_px: int) -> PackedStringArray:
+	var lines := PackedStringArray()
+	for paragraph in text.split("\n", false):
+		lines.append_array(_description_lines(paragraph, size_px))
+	return lines
+
+func inspect_layout(info: Dictionary) -> Dictionary:
+	var box := inspect_card_rect()
+	var compact := box.size.y < 80.0
+	var size_px := 11 if compact else (13 if lab.inside else 12)
+	var top := 19.0 if compact else 32.0
+	var bottom := box.size.y - (17.0 if compact else 28.0)
+	var effect: PackedStringArray
+	var bonus: PackedStringArray
+	var step: int
+	while true:
+		effect = _inspect_lines(info.effect, size_px)
+		bonus = _inspect_lines(info.bonus, size_px)
+		step = size_px + (1 if compact else 3)
+		if (effect.size() + bonus.size()) * step <= bottom - top or size_px <= 8:
+			break
+		size_px -= 1
+	return {"effect": effect, "bonus": bonus, "size_px": size_px, "step": step, "top": top, "bottom": bottom}
+
+func _inspect_label(text: String, p: Vector2, width: int, size_px: int, color: Color) -> void:
+	var value := text.replace("\n", " ")
+	while size_px > 10 and lab.font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x > width:
+		size_px -= 1
+	if lab.font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x > width:
+		var lines := _description_lines(value, size_px)
+		value = lines[0]
+		while value.length() > 0 and lab.font.get_string_size(value + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x > width:
+			value = value.left(-1)
+		value += "…"
+	label(p, value, size_px, color)
+
+func _draw_inspect_card(hover: String) -> void:
+	var info := inspect_card_info(hover)
+	var rect := inspect_card_rect()
+	var layout := inspect_layout(info)
+	var compact := rect.size.y < 80.0
+	var col: Color = info.color
+	Display.rounded_box(self, rect, DARK, Display.BORDER, 8, 1.2, true)
+	var head_y := rect.position.y + (10.0 if compact else 16.0)
+	Display.module_icon(self, info.part if info.part != "" else "枪口", Vector2(849, head_y), 5.5 if compact else 7.0, col)
+	_inspect_label(info.header, Vector2(865, head_y + 5), 264, 12 if compact else 14, col)
+	var badge_h := 16.0 if compact else 21.0
+	var badge := Rect2(1139, head_y - badge_h * 0.5, 111, badge_h)
+	Display.pill(self, badge, Color(col, 0.12), Color(col, 0.65))
+	label(Vector2(badge.position.x, head_y + 4), info.status, 10 if compact else 11, col, badge.size.x)
+	var y: float = rect.position.y + layout.top + layout.size_px
+	for line in layout.effect:
+		label(Vector2(841, y), line, layout.size_px, TEXT)
+		y += layout.step
+	var bonus_y: float = rect.position.y + layout.bottom - layout.bonus.size() * layout.step + layout.size_px
+	for line in layout.bonus:
+		label(Vector2(841, bonus_y), line, layout.size_px, GOLD)
+		bonus_y += layout.step
+	var sep: float = rect.position.y + layout.bottom + (1 if compact else 3)
+	draw_line(Vector2(841, sep), Vector2(1248, sep), LINE, 1.0)
+	_inspect_label(info.footer, Vector2(841, rect.end.y - (5 if compact else 9)), 407, 10 if compact else 11, Display.RED if info.warning else DIM)
 
 func power_box() -> Rect2:
 	return Rect2(1095, 10, 155, 46)
@@ -617,10 +798,13 @@ var sketch := []
 var paths := []
 var bounds := Rect2()
 var res_hint_cache := {}
-var res_hint_sig := ""
+var res_hint_sig := -1
 
 func _refresh_res_hints() -> void:
-	var sig := "%d|%s|%s|%d|%d" % [lab.board.model, str(lab.board.grid), str(lab.board.gun), int(lab.inside), lab.selected_gun if lab.inside else lab.selected]
+	# 即使槽位未动，拾取、解锁或变更供电也会影响可装入的共振。
+	var sig := hash([lab.board.model, lab.plan.laser, lab.board.grid, lab.board.gun, lab.board.dirs,
+		lab.board.boosted, lab.board.design, lab.board.owned, lab.board.unlocked_set, lab.board.limit(),
+		lab.board.unlimited, lab.inside, lab.selected_gun if lab.inside else lab.selected])
 	if sig == res_hint_sig:
 		return
 	res_hint_sig = sig
@@ -1004,104 +1188,7 @@ func _draw() -> void:
 		chip_rect(upgrade_box(), GOLD if can_boost else Color("56687A"), hover == "upgrade", 7)
 		label(upgrade_box().position + Vector2(0, 24), up, 14, TEXT if can_boost else DIM, 196)
 
-	var hint_y := (536.0 if in_camp else 631.0) if lab.inside else 580.0
-	var hint_h := (166.0 if in_camp else 73.0) if lab.inside else 130.0
-	Display.rounded_box(self, Rect2(827, hint_y, 435, hint_h), DARK, Display.BORDER, 8, 1.2, true)
-	var hint: String = lab.tip if lab.tip!="" else lab.board.HELP.get(part,"直接点击下方库存里的任意芯片，就会自动按顺序串联上板！")
-	if hover.begins_with("part:") or hover.begins_with("fpart:") or hover.begins_with("gpart:"):
-		var hp_part := hover.get_slice(":",1)
-		if not lab.board.is_unlocked(hp_part):
-			hint = "「%s」尚未解锁：通关波次或黑市购买逐步解锁，主界面输入作弊码 chara 可全开。" % hp_part
-		else:
-			var r_hit: String = String(res_hint_cache.get(hp_part, ""))
-			hint = ("★ 装入可立刻触发「%s」共振！ " % r_hit if r_hit != "" else "") + lab.board.HELP[hp_part]
-			var hp_eq: int = lab.board.gun.count(hp_part) if lab.inside else lab.board.grid.count(hp_part)
-			if lab.inside and hp_eq >= 1:
-				hint = "已装配「%s」：再次点击可一键卸下。" % hp_part
-			elif lab.inside and lab.board.available(hp_part) < 1:
-				hint = "尚未获取枪械配件「%s」：可通过波次战利品、击破精英敌机或黑市商店购买获得！" % hp_part
-			elif not lab.inside and hp_eq >= lab.board.MAX_SAME_MODULE:
-				var m_info: Dictionary = lab.board.STACK_MASTERIES.get(hp_part, {})
-				hint = "★ 已激活满叠专精【%s】：%s" % [String(m_info.get("name", hp_part)), String(m_info.get("short", "同款已满 3 枚"))]
-			elif not lab.inside and (hp_eq == 2 or (hp_part == "索敌" and lab.plan.laser and hp_eq == 1)) and lab.board.available(hp_part) >= 1:
-				var m_next: Dictionary = lab.board.STACK_MASTERIES.get(hp_part, {})
-				hint = "★ 再装 1 枚激活【%s】：%s" % [String(m_next.get("name", hp_part)), String(m_next.get("short", ""))]
-		if lab.board.reason!="":
-			hint = lab.board.reason
-	elif hover == "predict" and not predict_is_open():
-		hint = "解锁满 14 枚模块后自动开放 AI 智能预测（主界面输入 chara 可一键全开）。"
-	if lab.board.reason == "" and (hover in ["part:偏折", "fpart:偏折"] or (part == "偏折" and hover == "")):
-		hint = "常驻绕盾 · 侧击 +14/28/40% · 破盾 +10/55/100% · Ⅱ额外增伤10%、破盾20%（最多两枚）"
-	elif lab.plan.laser and (hover in ["part:索敌", "fpart:索敌"] or (part=="索敌" and hover=="")):
-		hint = "常驻近距牵引：1枚340px(+12%伤)，叠2枚激活【磁暴锁链】460px(+24%伤·穿透瞬转锁)！"
-	if hover=="power" and not in_camp:
-		hint = "切换电力上限（仅靶场可开无限电力）。"
-	if not lab.board.can_fire():
-		hint = "当前电力过载，请拆下 1 枚芯片或切换到「② 整枪改装」换增压核心。"
-
-	var footer := "点芯片自动串联 · 鼠标拖动可装/换/拆 · 右键转箭头" if not lab.inside else "点击一键装卸 · 拖动可调整同部位顺序或拖出拆下"
-	var is_condensed: bool = lab.plan.get("condensed", false)
-	if not mastery_list.is_empty():
-		var m0: Dictionary = mastery_list[0]
-		footer = "★ 满叠专精【%s】：%s" % [String(m0.name), String(m0.short)]
-	elif not res_list.is_empty():
-		footer = "已激活共振：" + String(res_list[0].name) + "（" + String(res_list[0].short) + "）"
-	elif is_condensed:
-		footer = "⚡ 超过 2 层分裂上限自动合束增伤，稳帧不亏输出"
-	elif lab.plan.idle > 0:
-		footer = "有 %d 枚芯片未接通主路，可右键旋转前格箭头接通" % lab.plan.idle
-
-	var preview_part: String = hover.get_slice(":", 1) if (hover.begins_with("fpart:") or hover.begins_with("gpart:")) else part
-	var preview_col: Color = _chip_accent(preview_part, lab.inside) if preview_part != "" else (GOLD if lab.board.can_fire() else Display.RED)
-	if not lab.inside:
-		var spec: Dictionary = {}
-		if hover.begins_with("blueprint:"):
-			spec = lab.blueprints[int(hover.get_slice(":", 1))]
-		elif preview_part == lab.board.CUSTOM:
-			spec = lab.board.design
-		if not spec.is_empty():
-			_draw_spec_detail(spec)
-		else:
-			var name_s := "改装指引" if preview_part == "" else preview_part
-			if lab.board.COST.has(preview_part):
-				name_s += "  ·  %dW  ·  T%d" % [lab.board.COST[preview_part], lab.board.MODULE_TIER[preview_part]]
-			label(Vector2(841, 604), "芯片说明  ·  " + name_s, 14, preview_col)
-			_draw_description_line(hint, 630, TEXT if lab.board.can_fire() else GOLD, 12)
-			label(Vector2(841, 696), footer, 11, MINT if not res_list.is_empty() else DIM)
-	elif in_camp:
-		var badge_r := Rect2(840.0, hint_y + 12.0, 44.0, 44.0)
-		Display.rounded_box(self, badge_r, Color("0D1928"), Color(preview_col, 0.72), 8, 1.3, true)
-		Display.module_icon(self, preview_part if preview_part != "" else "枪口", badge_r.get_center(), 13.5, preview_col)
-		var head_title := "当前说明 · " + (part if part != "" else "改装指引")
-		if hover.begins_with("fpart:") or hover.begins_with("gpart:"):
-			head_title = "预览芯片 · " + hover.get_slice(":", 1)
-		label(Vector2(894, hint_y + 28), head_title, 14, preview_col if lab.board.can_fire() else Display.RED)
-		var badge_sub := ""
-		if preview_part != "" and lab.board.COST.has(preview_part):
-			badge_sub = "整枪配件 · 功耗 %d W · T%d" % [int(lab.board.COST[preview_part]), int(lab.board.MODULE_TIER.get(preview_part, 1))]
-		else:
-			badge_sub = "可视化子弹编程 · 点击或拖放芯片上板"
-		label(Vector2(894, hint_y + 49), badge_sub, 11, DIM)
-		draw_line(Vector2(840, hint_y + 62), Vector2(1248, hint_y + 62), Display.GRID, 1.0)
-		# 自动两行折行展示说明，彻底不裁切
-		var hl1 := ""
-		var hl2 := ""
-		for ch_h in hint:
-			if hl2 == "" and lab.font.get_string_size(hl1 + ch_h, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x <= 406.0:
-				hl1 += ch_h
-			else:
-				hl2 += ch_h
-		draw_string(lab.font, Vector2(842, hint_y + 84), hl1, HORIZONTAL_ALIGNMENT_LEFT, 408, 12, TEXT if lab.board.can_fire() else GOLD)
-		if hl2 != "":
-			draw_string(lab.font, Vector2(842, hint_y + 104), hl2, HORIZONTAL_ALIGNMENT_LEFT, 408, 12, TEXT if lab.board.can_fire() else GOLD)
-		draw_line(Vector2(840, hint_y + 118), Vector2(1248, hint_y + 118), Color(Display.GRID, 0.65), 1.0)
-		draw_string(lab.font, Vector2(842, hint_y + 144), "💡 " + footer, HORIZONTAL_ALIGNMENT_LEFT, 408, 12, MINT if not res_list.is_empty() else DIM)
-	else:
-		var lbadge := Rect2(836.0, hint_y + 12.0, 46.0, 48.0)
-		Display.rounded_box(self, lbadge, Color("0D1928"), Color(preview_col, 0.72), 8, 1.2, true)
-		Display.module_icon(self, preview_part if preview_part != "" else "枪口", lbadge.get_center(), 13.0, preview_col)
-		draw_string(lab.font, Vector2(892, 658), hint, HORIZONTAL_ALIGNMENT_LEFT, 362, 12, TEXT if lab.board.can_fire() else GOLD)
-		draw_string(lab.font, Vector2(892, 686), footer, HORIZONTAL_ALIGNMENT_LEFT, 362, 12, GOLD if is_condensed and res_list.is_empty() else DIM)
+	_draw_inspect_card(hover)
 	if is_dragging():
 		draw_drag_ghost()
 

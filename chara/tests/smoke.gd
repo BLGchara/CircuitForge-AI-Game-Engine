@@ -67,6 +67,7 @@ func run() -> void:
 	test_v55()
 	test_v56()
 	test_v57()
+	await test_v58()
 	print("Checks: ",total,"   Failures: ",failed)
 	quit(1 if failed else 0)
 
@@ -1032,7 +1033,7 @@ func _test_v47_combined_beam(arena: Node2D) -> void:
 	arena.aim = Vector2.RIGHT
 	arena.beam_time = arena.plan.charge
 	arena.damage_mult = 1.0
-	var tick: float = float(arena.plan.dps) * 1.18 * 1.24 * 0.05
+	var tick: float = float(arena.plan.dps) * 1.08 * 1.18 * 1.24 * 0.05
 	arena.sustain_beam(0.05)
 	check(is_equal_approx(e.max_hp - e.hp, tick) and e.slow_mult == 0.60, "满蓄首帧锁定增伤并施加深霜")
 	arena.sustain_beam(0.05)
@@ -1419,10 +1420,10 @@ func test_campaign() -> void:
 	dash_arena.damage_prop(0, 15.0, Vector2(640, 360))
 	check(dash_arena.props.size() == 1 and float(dash_arena.enemies[0].hp) < b_hp0 - 50.0, "击破过载晶簇触发大范围连锁冲击波重创敌机")
 	dash_arena.dash_cd = 1.2
-	dash_arena.skill_cd = 8.0
+	dash_arena.skill_energy = 1.25
 	dash_arena.player_hp = 50.0
 	dash_arena.damage_prop(0, 15.0, Vector2(400, 360))
-	check(dash_arena.props.is_empty() and dash_arena.dash_cd <= 0.001 and dash_arena.skill_cd < 4.0 and dash_arena.player_hp > 60.0, "击破相位电容柱立即刷新冲刺、缩减 60% 主动技冷却并回复护甲")
+	check(dash_arena.props.is_empty() and dash_arena.dash_cd <= 0.001 and dash_arena.skill_energy == 2.25 and dash_arena.player_hp == 50.0, "电容柱刷新冲刺，技能 +1 格，护甲不变")
 	# 测试指挥官扫射激光被掩体阻挡
 	dash_arena.obstacles = [Rect2(500, 300, 60, 120)]
 	var ray_stop: Vector2 = dash_arena.raycast_arena(Vector2(700, 360), Vector2.LEFT, 900.0)
@@ -2519,12 +2520,12 @@ func _test_v51_drops(arena: Node2D) -> void:
 				coins += 1
 				valid_coins = valid_coins and loot.amount >= 4 and loot.amount <= 7
 	check(parts == 2 and arena.wave_part_drops == parts, "同波 25 台普通与精英敌机合计掉落两枚模块")
-	check(heals > 0 and coins > 0 and valid_coins and elite_misses > 0, "精英有概率空掉落，修复不占配额，超额模块转为 4–7G")
+	check(heals == 0 and coins > 0 and valid_coins and elite_misses > 0, "精英有概率空掉落，不再掉修复包，超额模块转为 4–7G")
 	var count: int = arena.pickups.size()
 	arena.maybe_drop(arena.make_enemy("boss", arena.pilot))
 	check(arena.pickups.size() == count, "主脑不额外掉落模块或修复包")
 	arena.maybe_drop(arena.make_enemy("commander", arena.pilot))
-	check(arena.wave_part_drops == 3 and arena.pickups.size() == count + 2 and arena.pickups[-2].type == "heal" and arena.pickups[-1].kind in Circuit.FLIGHT_PARTS, "普通配额用尽后指挥官仍保底掉落修复与弹道芯片")
+	check(arena.wave_part_drops == 3 and arena.pickups.size() == count + 2 and arena.pickups[-2].type == "coin" and arena.pickups[-2].amount > 0 and arena.pickups[-1].kind in Circuit.FLIGHT_PARTS, "普通配额用尽后指挥官仍保底掉落金币与弹道芯片")
 	arena.start_wave(2)
 	check(arena.wave_part_drops == 0 and arena.pickups.is_empty(), "新波次重置掉落配额与拾取物")
 	arena.maybe_drop(arena.make_enemy("commander", arena.pilot))
@@ -2676,15 +2677,16 @@ func _test_v52_charge_sources(arena: Node2D) -> void:
 	arena.add_skill_energy(-1.0)
 	check(arena.skill_energy == 0.0, "能量不低于零")
 	for tier in [1, 2]:
+		arena.skill_energy = 2.0 * tier - 1.0
 		arena.props = [{"kind": "capacitor", "p": pos, "hp": 1.0}]
 		arena.damage_prop(0, 1.0, pos)
-		var expected := 2.4 if tier == 1 else 4.0
-		check(is_equal_approx(arena.skill_energy, expected) and arena.skill_ready_tier == tier and arena.skill_ready_flash > 0.0, "电容柱补充 2.4 段，触发第 %d 档提示" % tier)
+		var expected: float = 2.0 * tier
+		check(is_equal_approx(arena.skill_energy, expected) and arena.skill_ready_tier == tier and arena.skill_ready_flash > 0.0, "电容柱补充 1 段，触发第 %d 档提示" % tier)
 	arena.start_wave(1)
-	arena.skill_energy = 1.7
+	arena.skill_energy = 3.7
 	arena.props = [{"kind": "capacitor", "p": pos, "hp": 1.0}]
 	arena.damage_prop(0, 1.0, pos)
-	check(arena.skill_ready_tier == 2 and arena.popups.size() == 2 and arena.popups[0].text == "★ 满能超载 [E] (4/4)!", "单次跨两档只产生满能提示及电容柱反馈")
+	check(arena.skill_ready_tier == 2 and arena.popups.size() == 2 and arena.popups[0].text == "★ 满能超载 [E] (4/4)!", "溢出封顶，只产生满能提示及电容柱反馈")
 	arena.skill_energy = 2.0
 	arena.hurt_player(1.0)
 	check(arena.echo_tips_shown.has("skill"), "基础技可用时受击即可触发 ECHO 提醒")
@@ -2701,7 +2703,7 @@ func _test_v52_vanguard(arena: Node2D) -> void:
 	arena.reload_left = 0.5
 	arena.fuel_used = 0.1
 	arena.plan.chain_lightning = 1
-	var scale: float = arena.damage_mult * arena.weapon_skill_profile().dmg_scale
+	var scale: float = (arena.damage_mult + 0.08) * arena.weapon_skill_profile().dmg_scale
 	check(arena.trigger_skill() and not arena.last_skill_overcharged and is_equal_approx(arena.skill_energy, 0.65), "2.65 段施放基础技保留 0.65 段")
 	check(arena.skill_ready_tier == 0 and arena.skill_ready_flash == 0.0 and arena.skill_overcharge_count == 0, "基础技消除就绪提示且不计超载")
 	check(arena.ammo == arena.plan.capacity and arena.reload_left == 0.0 and arena.fuel_used == 0.0, "零式基础技立即装满并清空换弹与燃料计时")
@@ -2737,7 +2739,7 @@ func _test_v52_prism(arena: Node2D) -> void:
 		arena.advance_pylons(0.16)
 		var boost: float = minf(1.38, 1.26 + (sp.dmg_scale - 1.0) * 0.16) if oc else minf(1.28, 1.18 + (sp.dmg_scale - 1.0) * 0.14)
 		check(is_equal_approx(arena.shots[0].damage, 10.0 * boost) and is_equal_approx(arena.shots[1].damage, 10.0 * boost if py.buff_radius >= 54.0 else 10.0), "折光塔按档位增幅，54px 处按当前射程结算")
-		var dmg: float = (11.5 if oc else 8.5) * arena.damage_mult * sp.dmg_scale
+		var dmg: float = (11.5 if oc else 8.5) * (arena.damage_mult + 0.08) * sp.dmg_scale
 		check(is_equal_approx(near.max_hp - near.hp, dmg) and is_equal_approx(far.max_hp - far.hp, dmg if oc else 0.0), "单束命中最近敌人，双束各命中一名不同敌人")
 		check(arena.pylon_beams.size() == (2 if oc else 1) and arena.pylon_beams[0].overcharged == oc and arena.skill_energy == 0.0, "光束标记施放档位且不回充")
 		if not oc:
@@ -2768,7 +2770,7 @@ func _test_v52_striker(arena: Node2D) -> void:
 		var target: Dictionary = arena.make_enemy("boss", start + Vector2(100, 0))
 		var edge: Dictionary = arena.make_enemy("scout", start + Vector2(100, 62))
 		arena.enemies = [target, edge]
-		var scale: float = arena.damage_mult * arena.weapon_skill_profile().dmg_scale
+		var scale: float = (arena.damage_mult + 0.08) * arena.weapon_skill_profile().dmg_scale
 		check(arena.trigger_skill() and arena.slash_trails[0].overcharged == oc and arena.invuln == (0.44 if oc else 0.30), "绯刃按档位记录斩痕和无敌时间")
 		check(start.distance_to(arena.pilot) == (252.0 if oc else 196.0) and (edge.hp < edge.max_hp) == oc, "绯刃位移由 196px 增至 252px，超载命中更宽范围")
 		var dealt: float = target.max_hp - target.hp
@@ -3264,9 +3266,9 @@ func _test_v55_weapon(arena: Node2D) -> void:
 		for x in [125, 293]:
 			check(not arena.panel_node.action_at(Vector2(x, 31)).begins_with("weapon:"), "战役旧页签没有切换热区")
 		var pill: Rect2 = arena.weapon_button(board.model)
-		var gap: float = arena.intermission_forge_btn().position.x - pill.end.x
+		var gap: float = arena.intermission_stats_btn().position.x - pill.end.x
 		var stats_size: Vector2 = arena.font.get_string_size("护甲 999/999  ·  弹匣 24/24", HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
-		check(stats_size.x + 24 <= gap, "星弧与工坊之间可容纳三位护甲和两位弹匣")
+		check(stats_size.x + 24 <= gap, "星弧与属性入口之间可容纳三位护甲和两位弹匣")
 	arena.start_wave(1)
 	var rule := {"scope": "pair", "contact": "cross", "gain": 1.6, "range_scale": 3.5}
 	for side in [-1, 1]:
@@ -3491,7 +3493,7 @@ func _test_v55_loot(arena: Node2D) -> void:
 				arena.maybe_drop({"kind": "commander", "p": arena.pilot})
 				valid = arena.wave_part_drops >= 1
 				for loot in arena.pickups:
-					valid = valid and loot.type in ["heal", "coin", "part", "blueprint"]
+					valid = valid and loot.type in ["coin", "part", "blueprint"]
 					if loot.type == "blueprint":
 						valid = valid and w >= 4 and (w >= 7 or loot.spec.name in BASIC)
 					if loot.type == "part":
@@ -3553,12 +3555,12 @@ func _test_v55_skills(arena: Node2D) -> void:
 				var base: float = (13.0 if oc else 10.0) if pilot == 0 else (10.0 if oc else 8.0)
 				var valid: bool = arena.shots.size() == count
 				for shot in arena.shots:
-					valid = valid and is_equal_approx(shot.damage, base * arena.damage_mult * 1.85) and shot.blast == 2 and shot.chain_lightning == 2 and is_equal_approx(shot.crit_chance, 0.1625)
+					valid = valid and is_equal_approx(shot.damage, base * (arena.damage_mult + 0.08) * 1.85) and shot.blast == 2 and shot.chain_lightning == 2 and is_equal_approx(shot.crit_chance, 0.1625)
 				check(valid, "追猎针与火花的数量、伤害和继承词条封顶")
 	arena.setup_run(0, 1, 5544)
 	arena.overdrive_t = 1.0
 	arena.fire()
-	check(is_equal_approx(arena.cooldown, arena.plan.interval / 1.22) and is_equal_approx(arena.shots[0].damage, arena.plan.damage * arena.damage_mult * 1.15), "过载实弹伤害 +15%，射速 +22%")
+	check(is_equal_approx(arena.cooldown, arena.plan.interval / 1.22) and is_equal_approx(arena.shots[0].damage, arena.plan.damage * (arena.damage_mult + 0.08) * 1.15), "过载实弹伤害 +15%，射速 +22%")
 	arena.setup_run(1, 1, 5545)
 	arena.board.clear_layer(false)
 	arena.board.clear_layer(true)
@@ -3568,7 +3570,7 @@ func _test_v55_skills(arena: Node2D) -> void:
 	arena.overdrive_t = 2.0
 	arena.sustain_beam(0.5)
 	var ratio: float = 0.5 * 1.22 / arena.plan.charge
-	var damage: float = Circuit.beam_dps(arena.plan, ratio) * arena.damage_mult * 1.15 * lerpf(0.25, 1.0, ratio) * 0.5
+	var damage: float = Circuit.beam_dps(arena.plan, ratio) * (arena.damage_mult + 0.08) * 1.15 * lerpf(0.25, 1.0, ratio) * 0.5
 	check(is_equal_approx(arena.beam_ratio, ratio) and is_equal_approx(arena.laser_damage, damage), "过载激光伤害 +15%，充能 +22%")
 
 func test_v56() -> void:
@@ -4183,6 +4185,7 @@ func _test_v57_shop_only_forge(a: Node2D) -> void:
 	a.enter_hub(true, false)
 	a.credits = price - 1
 	_v53_key(a, KEY_N)
+	modal.show_forge()
 	modal._use_prompt("「银光」星形 索敌 1W")
 	check(modal.is_open and modal.mode == "shop" and modal.install_btn.disabled and not modal.apply_to_host(), "余额不足拒绝购买")
 	check(a.credits == price - 1 and a.blueprints.is_empty() and not a.purchase_custom_blueprint(spec, 1), "伪造报价不扣款、不入库")
@@ -4283,11 +4286,11 @@ func _test_v57_tier_waves_and_gold_odds(a: Node2D) -> void:
 		check(it3.color != Color("FFC262"), "第 3 波黑市货架不含金色外观卡片 (%s)" % String(it3.name))
 	a.player_hp = 80.0
 	var w_before: int = a.bonus_watts
-	a.reward_choices = [{"kind":"power_cell","rarity":"精良","color":Color("4FEAC8"),"title":"便携储能电芯","watts":1,"heal":25.0}]
+	a.reward_choices = [{"kind":"power_cell","rarity":"精良","color":Color("4FEAC8"),"title":"便携储能电芯","watts":1,"heal":22.0}]
 	a.reward_claimed = false
 	a.phase = "hub"
 	a.claim_reward(0)
-	check(a.bonus_watts == w_before + 1 and a.board.bonus_watts == w_before + 1 and is_equal_approx(a.player_hp, 105.0), "便携储能电芯拾取正确增加 +1W 供电与 +25 护甲")
+	check(a.bonus_watts == w_before + 1 and a.board.bonus_watts == w_before + 1 and is_equal_approx(a.player_hp, 102.0), "便携储能电芯拾取正确增加 +1W 供电与 +22 护甲")
 	var gold_parts := 0
 	var gold_bps := 0
 	var sample := [bps[0], bps[3]]
@@ -4363,3 +4366,459 @@ func _test_v57_tutorial_forge_step(a: Node2D) -> void:
 	check(a.tutorial.stage == 6 and a.enemies.is_empty(), "第六步引爆晶簇毕业")
 	a.setup_run(0, 1, 5707)
 	check(a.blueprints.is_empty() and not a.board.grid.has(Circuit.CUSTOM) and a.credits < 100, "正式局库存与金币独立")
+
+# 通过真实 CanvasItem 重绘验证各场景走同一绘制路径，同时保留原绘制逻辑。
+class V58DrawProbe extends "res://scripts/arena.gd":
+	var rendered: Dictionary = {}
+	func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:
+		rendered[phase] = bounds_rect
+		super._draw_player_shots(bounds_rect, allow_lod)
+
+	func _draw_pylon_beams() -> void:
+		rendered[phase + "_beams"] = true
+		super._draw_pylon_beams()
+
+	func _draw_sparks() -> void:
+		rendered[phase + "_sparks"] = true
+		super._draw_sparks()
+
+func test_v58() -> void:
+	var a := V58DrawProbe.new()
+	a.skip_profile_save = true
+	root.add_child(a)
+	a.set_physics_process(false)
+	var training: Node2D = preload("res://scenes/lab.tscn").instantiate()
+	root.add_child(training)
+	training.set_physics_process(false)
+	var path := "user://v58_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
+	a.nl_modal.library_path = path
+	training.nl_modal.library_path = path
+	_test_v58_forge_tab_order_and_default(a, training)
+	await _test_v58_star_pierce_and_visual_sync(a, training)
+	var cards := _test_v58_hp_economy_and_mechanics(a)
+	await _test_v58_stats_buff_ledger_and_buttons(a, cards)
+	await _test_v58_inspect_card(a, training)
+	a.free()
+	training.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func _test_v58_forge_tab_order_and_default(a: Node2D, training: Node2D) -> void:
+	a.setup_run(0, 1, 5801)
+	a.wave = 3
+	a.enter_shop()
+	var modal: CanvasLayer = a.nl_modal
+	modal.saved_library = [{"old":true}]
+	a.open_shop_forge()
+	check(modal.library_tab.get_rect() == Rect2(24, 20, 300, 40) and modal.forge_tab.get_rect() == Rect2(336, 20, 200, 40), "仓库左置与打造页签精确坐标")
+	check(modal.saved_library.is_empty() and modal.forge_page.visible and modal.forge_tab.disabled, "空黑市仓库忽略旧缓存并默认打造")
+	modal._use_prompt("「飞星」星形 爆炸")
+	check(modal.save_current_to_library(), "写入独立 v5.8 测试仓库")
+	modal.close_modal()
+	modal.saved_library.clear()
+	_v53_key(a, KEY_N)
+	check(modal.lib_row.visible and modal.library_tab.disabled and not modal.forge_tab.disabled and "1 / 12" in modal.library_tab.text, "有库存的黑市默认打开仓库并高亮")
+	_v53_key(a, KEY_ESCAPE)
+	check(not modal.is_open and not a.editing, "Esc 还原黑市操作")
+	training.nl_modal.open_modal("lab")
+	check(training.nl_modal.forge_page.visible and training.nl_modal.saved_library.size() == 1, "靶场有库存仍默认打造")
+	training.nl_modal.close_modal()
+	training.nl_modal.open_modal("library")
+	check(training.nl_modal.lib_row.visible, "局外直达仓库")
+	training.nl_modal.close_modal()
+	a.setup_tutorial()
+	a.tutorial._advance_to(a, 4)
+	a.open_shop_forge()
+	modal.show_library()
+	check(modal.is_open and modal.library_tab.disabled and modal.forge_page.visible and not modal.lib_row.visible, "教学有库存仍锁定打造")
+	modal.close_modal()
+
+func _test_v58_star_pierce_and_visual_sync(a: Node2D, training: Node2D) -> void:
+	var op: Dictionary = V57Roster.CUSTOM_BLUEPRINTS[1].spec.steps[2]
+	var origin := Vector2(240, 360)
+	var spec := {"star":true, "orbit":op, "pierce":1, "distance":500.0}
+	a.setup_run(0, 1, 5802)
+	for world in [a, training]:
+		var is_arena: bool = world == a
+		var tag := "战役" if is_arena else "靶场"
+		world.board = Circuit.new()
+		world.board.clear_layer(false)
+		world.plan = world.board.compile_plan()
+		if is_arena:
+			world.props.clear()
+			world.mirrors.clear()
+			world.obstacles.clear()
+			world.enemies = [world.make_enemy("scout", origin), world.make_enemy("scout", origin + Vector2(200, 0))]
+		else:
+			world.reset_lab()
+			world.targets = [origin, origin + Vector2(200, 0), Vector2(640, 520)]
+		world.launch(origin, Vector2(400, 0), spec)
+		world.advance_shots(0.01)
+		check(world.shots.size() == 2 and world.shots[0].pierce == 0 and world.shots[1].center == Vector2(244, 360) and world.pending_burns.is_empty(), tag + "首次穿透即在接触点点燃且弹丸存活")
+		world.advance_shots(0.5)
+		check(world.shots.size() == 2 and world.shots[0].get("burn_zone", false) and world.shots[1].get("burn_zone", false) and world.shots[1].center == Vector2(444, 360), tag + "第二次命中弹丸消失，末端仍点燃")
+		world.shots.clear()
+		world.launch(origin, Vector2(400, 0), {"tone":"red", "orbit":op})
+		world.advance_shots(0.01)
+		check(world.shots.size() == 2 and world.shots[0].tone == "red", tag + "光幕穿透无次数限制")
+		world.shots.clear()
+		world.launch(Vector2(world.FIELD.end.x - 1, 360), Vector2(400, 0), spec)
+		world.advance_shots(0.01)
+		check(world.shots.size() == 1 and world.shots[0].get("burn_zone", false), tag + "场地边缘触发末端星环")
+		world.shots.clear()
+		world.board = Circuit.new(1)
+		world.board.clear_layer(false)
+		# 高速延长射程，使两个途经点与末端之间的距离大于燃烧区合并半径。
+		world.board.equip(true, 9, "高速")
+		world.plan = world.board.compile_plan()
+		world.plan.orbit = op
+		world.plan.pierce = 2
+		world.pilot = Vector2(100, 360)
+		world.aim = Vector2.RIGHT
+		world.ammo = world.plan.capacity
+		world.beam_time = 3.0
+		world.sustain_beam(0.01)
+		check(world.beam.contacts.size() == 2 and world.shots.size() == 3 and world.beam_orbit_wait > 0.0, tag + "穿透激光同时点燃两个途经点和完整末端")
+		var before: Array = world.shots.duplicate(true)
+		world.sustain_beam(0.01)
+		check(world.shots == before, tag + "各触点共享星环冷却")
+		world.stop_beam()
+		world.shots.clear()
+	var trace := {"tips":[{"p":origin,"branch_id":1,"complete":true,"scale":1.0},{"p":Vector2.ZERO,"branch_id":2,"complete":false,"scale":1.0}], "contacts":[]}
+	for id in [1, 1, 2, 2, 3, 4]:
+		trace.contacts.append({"point":origin + Vector2(100 * (id - 1), 0),"target":id,"branch_id":id,"scale":1.0})
+	var points: Array = training.beam_orbit_points(trace)
+	var unique := {}
+	for point in points:
+		unique[point.p] = true
+	check(points.size() == 3 and unique.size() == 3 and unique.has(origin) and not unique.has(Vector2.ZERO), "激光分支、末端与接触点去重，共享三点上限")
+	trace.contacts = [
+		{"point":origin, "target":1, "branch_id":1, "scale":1.0},
+		{"point":origin + Vector2(20, 0), "target":1, "branch_id":2, "scale":1.0}
+	]
+	check(training.beam_orbit_points(trace).size() == 1, "终点与另一束光命中同一目标只落一个点")
+	trace.tips.clear()
+	check(training.beam_orbit_points(trace).size() == 1 and training.beam_orbit_points(trace, 2).is_empty(), "光头仍在延伸时计入穿透敌机并排除途经道具")
+	a.setup_run(0, 1, 5812)
+	a.obstacles.clear()
+	a.mirrors.clear()
+	a.enemies.clear()
+	a.props = [{"kind":"capacitor", "hp":50.0, "max_hp":50.0, "flash":0.0, "p":origin, "radius":18.0}]
+	a.launch(origin, Vector2.RIGHT * 200, spec)
+	a.advance_shots(0.01)
+	check(a.shots.size() == 2 and a.shots[0].pierce == 0 and a.props[0].hp < 50.0, "穿过道具留下星焰")
+	for mode in ["combat", "hub", "shop", "intermission"]:
+		if mode in ["hub", "shop"]:
+			a.wave = 3
+			a.enter_hub(mode == "shop", true)
+			a.launch(V57Shop.DUMMY_POS, Vector2.RIGHT * 200, spec)
+			a.advance_shots(0.01)
+			a.advance_shots(0.01)
+			check(a.shots.size() == 2 and a.shots[0].pierce == 0 and a.shots[1].merge_stacks == 1, mode + "沙袋连续帧不重复消耗穿透")
+		elif mode == "intermission":
+			a.execute_room_target({"kind":"workbench"})
+		a.launch(Vector2(272, 190), Vector2.RIGHT * 300, spec)
+		a.launch(Vector2(320, 190), Vector2.RIGHT * 300, {"shard":true})
+		a.sparks.append({"p":Vector2(290,190), "v":Vector2.LEFT, "life":0.2})
+		a.pylon_beams.append({"a":Vector2(270,180),"b":Vector2(300,180),"life":0.1,"max_life":0.1})
+		a.queue_redraw()
+		await process_frame
+		await process_frame
+		check(a.rendered.get(mode) == a.active_field() and a.rendered.has(mode + "_beams") and a.rendered.has(mode + "_sparks"), mode + "实际绘制进入共用弹丸、链雷、火花路径")
+	for shop in [false, true]:
+		a.enter_hub(shop, true)
+		var stock: Array = a.shop_stock.duplicate(true)
+		var rewards: Array = a.reward_choices.duplicate(true)
+		a.execute_room_target({"kind":"workbench"})
+		a.board.unlimited = true
+		a.board.clear_layer(false)
+		check(a.board.install(1, V57Roster.CUSTOM_BLUEPRINTS[1].spec) == "", "改装台装入星环")
+		a.plan.star = false
+		a.ammo = 0
+		a.reload_left = 2.0
+		a.beam_time = 0.8
+		a.launch(origin, Vector2.RIGHT, spec)
+		a.modify("play")
+		check(a.phase == ("shop" if shop else "hub") and a.plan == a.board.compile_plan() and a.plan.star and a.ammo == a.plan.capacity and a.reload_left == 0.0, "返回安全屋立即编译并装满新武器")
+		check(a.shots.is_empty() and a.beam_time == 0.0 and a.fade_paths.is_empty() and a.sparks.is_empty() and a.pylon_beams.is_empty() and a.shop_stock == stock and a.reward_choices == rewards, "返回保留货物与奖励，不残留试射弹道和特效")
+
+func _v58_claim(a: Node2D, card: Dictionary) -> void:
+	a.reward_choices = [card]
+	a.reward_claimed = false
+	a.claim_reward(0)
+
+func _test_v58_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
+	var cards := {"reward":{}, "shop":{}}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5858
+	for diff in V57Roster.DIFFICULTIES:
+		a.setup_run(0, diff.level, 5803)
+		a.player_hp = 41.0
+		a.enemies.clear()
+		a.spawn_portals.clear()
+		a.pending_spawns.clear()
+		a._physics_process(0.01)
+		check(diff.wave_heal == 0.0 and "无自动回甲" in " ".join(diff.pros) and a.phase == "hub" and a.player_hp == 41.0, "难度 %d 实际清波无免费回甲" % diff.level)
+	a.enter_endless_mode()
+	check(a.player_hp == 41.0, "进入无尽不回甲")
+	a.setup_run(0, 1, 5804)
+	a.start_wave(2)
+	a.player_hp = 40.0
+	a.advance_sector_event(8.99)
+	check(a.sector_event.kind == "bounty_beacon" and a.pickups.is_empty(), "偶数波信用信标首轮满 9 秒才产金")
+	a.advance_sector_event(0.01)
+	a.advance_sector_event(9.0)
+	var gold: int = a.credits
+	check(a.pickups.size() == 2 and a.pickups.all(func(it): return it.type == "coin" and it.amount == 10), "信用信标每 9 秒一枚 10G")
+	a.collect_drops(3.0)
+	check(a.credits == gold + 20 and a.player_hp == 40.0, "信用信标金币实收且不回甲")
+	for w in range(1, 9):
+		var valid := true
+		var reward_kinds := {}
+		var shop_kinds := {}
+		for _sample in 100:
+			var rewards := V57Roster.build_rewards(a.board, rng, w, true, 7)
+			var stock := V57Shop.generate_stock(a.board, rng, w, true, 7)
+			valid = valid and rewards.size() == 3 and stock.size() == 5
+			for card in rewards:
+				cards.reward[card.kind] = card
+				reward_kinds[card.kind] = true
+				valid = valid and card.kind != "blood_pact"
+				if w < 4:
+					valid = valid and card.color not in [Color("B38CFF"), Color("FFC262")] and "紫" not in card.rarity and "金" not in card.rarity and "史诗" not in card.rarity
+				elif w < 7:
+					valid = valid and card.color != Color("FFC262") and "史诗" not in card.rarity
+			for i in stock.size():
+				var item: Dictionary = stock[i]
+				cards.shop[item.kind] = item
+				if item.kind in ["blood_pact", "hp_to_dmg"]:
+					valid = valid and i == 3 and w >= 3 and w <= 7
+				if w < 3:
+					valid = valid and item.color not in [Color("B38CFF"), Color("FFC262")]
+				elif w < 6:
+					valid = valid and item.color != Color("FFC262")
+			shop_kinds[stock[3].kind] = true
+		check(valid, "W%d 奖励与五件货架稀有度、血契来源和货位" % w)
+		check(reward_kinds.has("hp_to_dmg") == (w >= 4) and reward_kinds.has("vamp_relic") == (w >= 4) and reward_kinds.has("power_cell") == (w <= 6), "W%d 紫色遗物及电芯刷新边界" % w)
+		check(shop_kinds.has("blood_pact") == (w >= 3 and w <= 7) and shop_kinds.has("hp_to_dmg") == (w >= 3 and w <= 7) and shop_kinds.has("endless_core") == (w == 8), "W%d 黑市第 4 格强化边界" % w)
+	var r: Dictionary = cards.reward
+	var items: Dictionary = cards.shop
+	check(r.hp_to_dmg.rarity == "紫色遗物" and r.hp_to_dmg.color == Color("B38CFF") and items.hp_to_dmg.color == r.hp_to_dmg.color and items.hp_to_dmg.price > 0, "泰坦血怒黑市与战利品品质一致")
+	a.setup_run(0, 1, 5805)
+	a.player_hp = 111.998
+	var low: Dictionary = a.get_player_stats_snapshot()
+	check(not low.steady_state_active and low.move_speed == 265 and low.damage_mult_pct == 110, "低于稳态容差不加成")
+	a.player_hp = 111.999
+	check(a.is_steady_state() and is_equal_approx(a.effective_move_speed(), 278.25) and is_equal_approx(a.effective_damage_mult(), 1.18), "80% 容差内稳态同时强化输出与移速")
+	a.player_hp = 140.0
+	a.enter_hub(false, false)
+	_v58_claim(a, r.hp_to_dmg)
+	var st: Dictionary = a.get_player_stats_snapshot()
+	check(a.player_max_hp == 155 and a.player_hp == 140 and is_equal_approx(st.hp_dmg_bonus_pct, 28.0) and st.damage_mult_pct == 146, "140 当前甲一层泰坦 +28%，只扩上限")
+	check("现 +28%" in st.buff_entries[0].summary and is_equal_approx(st.hp_dmg_per_10, 0.02) and st.eff_dps > low.eff_dps, "快照与明细实时显示泰坦增伤")
+	a.fire()
+	check(a.shots.size() > 0 and is_equal_approx(a.shots[0].damage, a.plan.damage * 1.46), "泰坦与稳态共同作用于发射伤害")
+	var strong: float = a.weapon_skill_profile().skill_summary.basic.damage
+	a.player_hp = 100.0
+	check(is_equal_approx(a.effective_damage_mult(), 1.30) and is_equal_approx(a.weapon_skill_profile().skill_summary.basic.damage / strong, 1.30 / 1.46), "受伤失去稳态，主动技同步按当前甲转伤")
+	a.enter_shop()
+	a.credits = 999
+	a.shop_stock = [items.hp_to_dmg.duplicate(true), items.medkit.duplicate(true)]
+	check(a.buy_shop_item(0) and a.player_max_hp == 170 and a.acquired_buffs.hp_to_dmg.count == 2, "跨奖励与黑市合并两层泰坦")
+	check(a.buy_shop_item(1) and a.player_hp == 142 and a.player_max_hp == 182 and is_equal_approx(a.damage_mult, 1.14), "黑市试剂回甲 42、上限 +12、伤害 +4%")
+	a.player_hp = 180
+	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.72) and "现 +72%" in a.get_buff_entries()[0].summary, "两层泰坦 180 当前甲转伤 +72%")
+	a.player_hp = 40
+	_v58_claim(a, r.armor_kit)
+	check(a.player_max_hp == 200 and a.player_hp == 85 and is_equal_approx(a.effective_move_speed(), 265.0 * 1.04), "装甲修复 +18 上限、回甲 45 和移动 +4%")
+	var watts: int = a.bonus_watts
+	_v58_claim(a, r.power_cell)
+	check(a.player_hp == 107 and a.board.bonus_watts == watts + 1, "电芯恢复 22 并供电")
+	_v58_claim(a, r.gun_and_heal)
+	check(a.player_hp == 125 and r.gun_and_heal.parts.size() == 1, "配件维护回甲 18")
+	_v58_claim(a, r.vamp_relic)
+	a.start_wave(4)
+	a.enemies = [a.make_enemy("scout", a.pilot)]
+	a.damage_enemy(0, 1000.0, a.pilot)
+	check(a.player_hp == 129 and is_equal_approx(a.dash_cd_mult, 0.85), "主动选择汲取核心后战中击杀回甲 4、冲刺冷却 ×0.85")
+	a.setup_run(0, 1, 5806)
+	a.wave = 3
+	a.enter_shop()
+	a.shop_stock = [items.blood_pact.duplicate(true)]
+	var pact: Dictionary = a.shop_stock[0]
+	check(pact.price == 0 and pact.hp_cost == 25.0 and pact.min_hp_after == 30.0 and V57Shop.price_label(pact) == "♥ -25 HP", "血契金额与标签")
+	a.credits = 0
+	a.player_hp = 54.999
+	a.refresh_shop_advisor()
+	check(a.shop_advisor.index == -1 and not a.buy_shop_item(0) and not pact.sold and a.player_hp == 54.999 and a.shop_buys == 0 and a.acquired_buffs.is_empty() and "55 HP" in a.shop_speech, "不足 55 HP 不推荐、不扣甲、不记账")
+	a.player_hp = 55.0
+	a.refresh_shop_advisor()
+	check(a.shop_advisor.index == 0 and a.shop_advisor.affordable and a.buy_shop_item(0) and not a.buy_shop_item(0), "55 HP 零金币可成交一次")
+	check(a.player_hp == 30.0 and a.credits == 0 and is_equal_approx(a.damage_mult, 1.24) and a.board.bonus_watts == 2 and a.acquired_buffs.blood_pact.deltas.hp_spent == 25, "血契保留 30 护甲，实发 14% 伤害和 1W")
+	return cards
+
+func _test_v58_stats_buff_ledger_and_buttons(a: Node2D, cards: Dictionary) -> void:
+	a.setup_run(0, 1, 5807)
+	check(a.acquired_buffs.is_empty() and a.hp_dmg_per_10 == 0.0 and a.move_speed_mult == 1.0, "新局重置所有强化")
+	a.enter_hub(false, false)
+	for i in 3:
+		_v58_claim(a, cards.reward.overclock)
+	var snapshot: Dictionary = a.get_player_stats_snapshot()
+	var entry: Dictionary = snapshot.buff_entries[0]
+	check(snapshot.buff_entries.size() == 1 and snapshot.buff_total_picks == 3 and entry.id == "overclock" and entry.count == 3 and entry.summary == "供电 +9W · 伤害 +30%", "超频三选精确合并 ×3 / +9W / +30%")
+	entry.deltas.watts = 999
+	check(a.acquired_buffs.overclock.deltas.watts == 9, "快照不泄露账本引用")
+	for kind in ["power_cell","armor_kit","vamp_relic","capacitor","hp_to_dmg","endless_core","endless_reactor","gun_and_heal"]:
+		_v58_claim(a, cards.reward[kind])
+		check(a.acquired_buffs.has(kind), "战利品入账 " + kind)
+	a.enter_shop()
+	a.credits = 5000
+	for kind in ["medkit","armor_dmg","watts","dmg","rate","cd","hp_to_dmg","blood_pact","endless_core"]:
+		a.shop_stock = [cards.shop[kind].duplicate(true)]
+		check(a.buy_shop_item(0) and a.acquired_buffs.has(kind), "黑市强化入账 " + kind)
+	snapshot = a.get_player_stats_snapshot()
+	check(snapshot.buff_entries.size() == 16 and snapshot.buff_total_picks == 20 and snapshot.buff_totals.hp_spent == 25 and snapshot.buff_totals.max_hp == 114, "跨来源合计 16 种 20 次并准确汇总上限与血耗")
+	check(snapshot.buff_totals.heal_total == 241 and snapshot.buff_totals.move_pct == 4 and snapshot.buff_totals.lifesteal == 4 and is_equal_approx(snapshot.buff_totals.hp_dmg_per_10, 0.04), "卡面回甲、速度、汲取、转伤系数累计")
+	check(is_equal_approx(snapshot.buff_totals.dash_cd_pct, -35) and is_equal_approx(snapshot.buff_totals.skill_cd_pct, -35) and is_equal_approx(snapshot.buff_totals.rate_pct, 35), "冲刺、技能冷却与射速卡面百分点累计")
+	check(a.hud_stats_pill_btn().position.x > 1060 and a.hud_stats_pill_btn().end.x < 1170 and a.intermission_stats_btn().end.x < a.intermission_forge_btn().position.x, "属性鼠标入口与难度、快捷提示及制作台互不覆盖")
+	for mode in ["combat", "hub", "shop", "intermission"]:
+		if mode == "combat":
+			a.start_wave(3)
+		elif mode == "intermission":
+			a.execute_room_target({"kind":"workbench"})
+		else:
+			a.enter_hub(mode == "shop", false)
+		var before: Dictionary = a.board.snapshot()
+		var button: Rect2 = a.intermission_stats_btn() if mode == "intermission" else a.hud_stats_pill_btn()
+		_v53_click(a, button.get_center())
+		check(a.stats_open and a.stats_tab == 0 and a.stats_buff_page == 0, mode + "直点默认机师属性")
+		await process_frame
+		_v53_click(a, a.stats_tab_btn(1).get_center())
+		_v53_click(a, Vector2(225, 340))
+		check(a.stats_open and a.stats_tab == 1, mode + "切换 Buff，点面板内侧边缘不关闭")
+		await process_frame
+		_v53_click(a, a.stats_buff_page_btn(true).get_center())
+		_v53_click(a, a.stats_buff_page_btn(true).get_center())
+		check(a.stats_open and a.stats_buff_page == 1, mode + "第二页到顶")
+		await process_frame
+		_v53_click(a, a.stats_buff_page_btn(false).get_center())
+		check(a.stats_buff_page == 0, mode + "返回第一页")
+		_v53_click(a, a.stats_tab_btn(0).get_center())
+		check(a.stats_tab == 0 and a.stats_open, mode + "切回属性")
+		_v53_click(a, Vector2(180, 80))
+		check(not a.stats_open and a.phase == mode and a.board.snapshot() == before and a.require_fire_release, mode + "外部关闭保留构型且无走火")
+		_v53_key(a, KEY_I)
+		check(a.stats_open and a.stats_tab == 0, mode + "键盘重新打开")
+		_v53_key(a, KEY_I)
+		check(not a.stats_open and a.phase == mode, mode + "键盘原位关闭")
+	a.modify("open")
+	_v53_click(a, a.intermission_stats_btn().get_center())
+	_v53_click(a, a.stats_close_btn().get_center())
+	check(not a.stats_open and a.inside and a.editing and a.panel_node.visible, "内层查属性后保留整枪层")
+	a.setup_tutorial()
+	check(a.acquired_buffs.is_empty(), "教学清空强化记录")
+	a.tutorial._advance_to(a, 2)
+	a._open_tutorial_bench()
+	_v53_click(a, a.intermission_stats_btn().get_center())
+	_v53_key(a, KEY_I)
+	check(a.tutorial_bench_locked() and not a.stats_open, "教学改装台屏蔽属性入口")
+	a.setup_tutorial()
+	a.tutorial._advance_to(a, 3)
+	_v53_click(a, a.hud_stats_pill_btn().get_center())
+	_v53_click(a, a.stats_tab_btn(1).get_center())
+	check(a.stats_open and a.stats_tab == 0 and a.tutorial.inspected_stats, "教学 Stage 3 只读主动技页")
+	_v53_key(a, KEY_ESCAPE)
+	check(not a.stats_open and a.tutorial.stage == 4, "教学关闭属性后按原流程推进")
+
+func _test_v58_inspect_card(a: Node2D, training: Node2D) -> void:
+	a.setup_run(0, 1, 5808)
+	a.enter_intermission()
+	for host in [a, training]:
+		var panel: Node2D = host.panel_node if host == a else host.get_node("CircuitPanel")
+		panel.visible = true
+		var tag := "战役" if host == a else "靶场"
+		host.inside = false
+		host.board = Circuit.new()
+		host.board.unlimited = true
+		host.board.clear_layer(false)
+		host.board.owned["加速"] = 3
+		for i in [1, 2, 3]:
+			host.board.equip(false, i, "加速")
+		host.selected = 1
+		host.board.upgrade(false, 1)
+		host.plan = host.board.compile_plan()
+		host.tip = "已升级为 Ⅱ 级。"
+		var info: Dictionary = panel.inspect_card_info("")
+		check(info.part == "加速" and info.is_upgraded and info.watts == 3 and "Ⅱ级" in info.header and info.footer == host.tip and info.effect == Circuit.HELP["加速"], tag + "加速Ⅱ总功耗 3W，升级操作只占底栏")
+		check("满叠" in info.status and "超音穿刺" in info.bonus and "速度 ×2" in info.bonus, tag + "升级与满叠专精并列")
+		var hover: String = panel.action_at(panel.cell(2))
+		info = panel.inspect_card_info(hover)
+		check(info.slot == 2 and not info.is_upgraded and info.watts == 2 and info.effect == Circuit.HELP["加速"], tag + "悬停已装槽优先且不串用当前选中槽的升级")
+		check(panel.inspect_card_info("slot:5").slot == 1, tag + "空槽悬停回退选中模块")
+		info = panel.inspect_card_info("fpart:加速")
+		check("满叠" in info.status and info.effect == Circuit.HELP["加速"], tag + "满叠货架保留原效果")
+		host.board.reason = "升级还需 1 W。"
+		host.board.owned["偏折"] = 0
+		info = panel.inspect_card_info("fpart:偏折")
+		check("绕盾" in info.effect and "破盾" in info.effect and info.footer == host.board.reason and info.status == "未获取", tag + "缺货及失败反馈均不覆盖偏折说明")
+		host.board.set_unlocked_list(["加速"])
+		info = panel.inspect_card_info("fpart:分裂")
+		check("待解锁" in info.status and info.effect == Circuit.HELP["分裂"], tag + "锁定仍显示效果")
+		host.board.set_unlocked_list([])
+		host.board.reason = ""
+		host.board.unlimited = false
+		host.board.bonus_watts = -100
+		info = panel.inspect_card_info("slot:1")
+		check("过载" in info.footer and info.effect == Circuit.HELP["加速"], tag + "过载独立警告")
+		host.board.bonus_watts = 0
+		host.board.unlimited = true
+		host.board.equip(false, 3, "")
+		host.plan = host.board.compile_plan()
+		check("×2" in panel.inspect_card_info("slot:2").bonus, tag + "二叠提示")
+		host.board.owned["重弹"] = 0
+		panel._refresh_res_hints()
+		check(panel.inspect_card_info("fpart:重弹").status == "未获取", tag + "缺货时不虚报装入共振")
+		host.board.owned["重弹"] = 1
+		check("动能过载" in panel.inspect_card_info("fpart:重弹").bonus, tag + "拾取后电路不变也刷新货架共振预告")
+		host.board.clear_layer(false)
+		host.plan = host.board.compile_plan()
+		check(panel.inspect_card_info("").header == "改装指引", tag + "空槽默认指引")
+		host.blueprints = [V57Roster.CUSTOM_BLUEPRINTS[1].spec, V57Roster.CUSTOM_BLUEPRINTS[3].spec]
+		host.board.equip(false, 1, "加速")
+		check(host.board.install(2, host.blueprints[0]) == "", tag + "已接通试制槽")
+		host.plan = host.board.compile_plan()
+		info = panel.inspect_card_info("slot:2")
+		check(info.part == Circuit.CUSTOM and info.spec == host.board.design and "燃烧区" in info.effect and info.watts == host.board.design.watts, tag + "悬停试制槽显示已安装设计")
+		host.selected = 2
+		info = panel.inspect_card_info("blueprint:1")
+		check(info.spec == host.blueprints[1] and "熔毁" in info.bonus and "紫晶" in info.status, tag + "仓库详情优先于已选试制槽")
+		panel.queue_redraw()
+		await process_frame
+		host.board = Circuit.new(1)
+		host.board.unlimited = true
+		host.plan = host.board.compile_plan()
+		info = panel.inspect_card_info("slot:1")
+		check("激光" in info.effect and "340px" in info.effect and "460px" in info.effect and info.watts == 2, tag + "激光索敌附加专属机制")
+		for inner in [false, true]:
+			host.inside = inner
+			if inner:
+				host.board.equip(true, 3, "扩容")
+				host.board.upgrade(true, 3)
+				host.selected_gun = 3
+				host.plan = host.board.compile_plan()
+				info = panel.inspect_card_info("slot:3")
+				check(info.is_upgraded and info.watts == 4 and info.effect == Circuit.HELP["扩容"] and "+12" in info.bonus, tag + "整枪扩容Ⅱ准确标记")
+				info = panel.inspect_card_info("gpart:扩容")
+				check("已装" in info.status and info.effect == Circuit.HELP["扩容"], tag + "已装整枪货架保留说明")
+			var rect: Rect2 = panel.inspect_card_rect()
+			var expected := Rect2(827, 580, 435, 130) if not inner else (Rect2(827, 536, 435, 166) if host == a else Rect2(827, 631, 435, 73))
+			check(rect == expected, tag + "卡片坐标与高度")
+			for part in panel.parts():
+				info = panel.inspect_card_info(("gpart:" if inner else "fpart:") + part)
+				var layout: Dictionary = panel.inspect_layout(info)
+				var valid: bool = Circuit.HELP[part] in info.effect and "".join(layout.effect) == info.effect
+				valid = valid and layout.top + (layout.effect.size() + layout.bonus.size()) * layout.step <= layout.bottom
+				for line in layout.effect + layout.bonus:
+					valid = valid and host.font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, layout.size_px).x <= 407
+				check(valid, tag + "说明完整并避开状态和反馈栏 " + part)
+			panel.queue_redraw()
+			await process_frame

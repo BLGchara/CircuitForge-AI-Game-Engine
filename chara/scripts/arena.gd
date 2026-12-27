@@ -6,6 +6,7 @@ signal tutorial_completed
 
 const Circuit = preload("res://scripts/circuit.gd")
 const Beam = preload("res://scripts/beam.gd")
+const Lab = preload("res://scripts/lab.gd")
 const Fusion = preload("res://scripts/fusion.gd")
 const Pattern = preload("res://scripts/pattern.gd")
 const Display = preload("res://scripts/instruments.gd")
@@ -117,6 +118,9 @@ var player_hp := 120.0
 var player_max_hp := 120.0
 var invuln := 0.0
 var damage_mult := 1.0
+var move_speed_mult := 1.0
+var hp_dmg_per_10 := 0.0
+var acquired_buffs: Dictionary = {}
 var fire_rate_bonus := 1.0
 var dash_cd_mult := 1.0
 var lifesteal_on_kill := 0.0
@@ -176,6 +180,10 @@ var overlay_draw := Node2D.new()
 var motes: Array = []
 var settings_open := false
 var stats_open := false
+var stats_tab: int = 0
+var stats_buff_page: int = 0
+const STATS_CARD := Rect2(216, 64, 848, 594)
+const BUFF_PAGE_SIZE := 8
 var campaign_boss_id := "overmind"
 var vanguard_boss_id := "overmind"
 var last_boss_id := ""
@@ -352,6 +360,11 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	last_boss_id = ""
 	_reserved_boss_wave = -1
 	stats_open = false
+	stats_tab = 0
+	stats_buff_page = 0
+	acquired_buffs.clear()
+	move_speed_mult = 1.0
+	hp_dmg_per_10 = 0.0
 	if diff_level >= 4:
 		var pool := ["prism_weaver", "abyss_forge", "cryo_arbiter"]
 		for i in range(pool.size() - 1, 0, -1):
@@ -372,6 +385,12 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 		bonus_watts += int(perks.bonus_watts)
 		meta_gold = int(perks.bonus_gold)
 		bonus_bps_unlocked = bool(perks.bonus_blueprints)
+		if int(perks.bonus_watts) > 0:
+			record_buff("abyss_clear", "深渊征服者", "局外成就", Display.GOLD, {"watts": perks.bonus_watts})
+		if meta_gold > 0:
+			record_buff("shop_vip", "黑市常客", "局外成就", Display.GOLD, {"gold": meta_gold})
+		if bonus_bps_unlocked:
+			record_buff("first_boss", "首战告捷", "局外成就", Display.IRIS, {"blueprints": 2})
 		unlocked_modules_cache = prof_data.get("unlocked_modules", Circuit.STARTER_UNLOCKED).duplicate()
 		predict_unlocked = Profile.is_predict_unlocked(prof_data)
 		shake_enabled = bool(prof_data.get("shake_enabled", true))
@@ -529,6 +548,7 @@ func _ready() -> void:
 
 func setup_tutorial() -> void:
 	setup_run(0, 1, 202607)
+	acquired_buffs.clear()
 	tutorial_mode = true
 	tutorial_test_fired = false
 	credits = 20
@@ -606,7 +626,7 @@ func player_core_pos() -> Vector2:
 	return pilot + Vector2(0.0, -2.0)
 
 func refresh_shop_advisor() -> void:
-	shop_advisor = Advisor.recommend_shop(board, shop_stock, credits, player_hp / maxf(1.0, player_max_hp), wave, blueprints)
+	shop_advisor = Advisor.recommend_shop(board, shop_stock, credits, player_hp / maxf(1.0, player_max_hp), wave, blueprints, player_hp)
 
 func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	phase = "shop" if with_shop else "hub"
@@ -620,31 +640,18 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	latch_fire_release()
 	if is_instance_valid(panel_node):
 		panel_node.visible = false
-	stop_beam()
-	beam.reset()
-	fade_paths.clear()
-	fade_t = 0.0
-	obstacles.clear()
-	mirrors.clear()
-	enemies.clear()
+	_clear_test_bay()
 	enemy_shots.clear()
 	_clear_boss_effects()
 	props.clear()
-	shots.clear()
 	pickups.clear()
-	popups.clear()
-	bursts.clear()
 	dash_ghosts.clear()
-	pylon_beams.clear()
 	banner_timer = 0.0
 	sector_event = {}
+	in_overcharge_zone = false
+	overdrive_t = 0.0
 	pilot = Vector2(342, 420)
 	aim = Vector2.RIGHT
-	plan = board.compile_plan()
-	ammo = plan.capacity
-	fuel_used = 0.0
-	reload_left = 0.0
-	cooldown = 0.0
 	dash_t = 0.0
 	dash_cd = 0.0
 	stats_open = false
@@ -763,17 +770,97 @@ func record_shop_dummy_hit(amount: float, hit_pt: Vector2, is_laser := false) ->
 	else:
 		play_sfx("hit", rng.randf_range(0.95, 1.15), 55)
 
-# 局内伤害按倍率百分点相加；射速沿用配件乘区。
-func _grant_endless(kind: String) -> void:
+func is_steady_state() -> bool:
+	return player_hp >= player_max_hp * 0.80 - 0.001
+
+func hp_to_dmg_bonus() -> float:
+	return (player_hp / 10.0) * hp_dmg_per_10
+
+func effective_damage_mult() -> float:
+	return damage_mult + (0.08 if is_steady_state() else 0.0) + hp_to_dmg_bonus()
+
+func effective_move_speed() -> float:
+	return float(char_data.move_speed) * move_speed_mult * (1.05 if is_steady_state() else 1.0)
+
+# 每种强化只记录一次来源。百分数字段记卡面百分点，护甲转伤保留小数系数。
+func record_buff(id: String, title: String, rarity: String, color: Color, deltas: Dictionary) -> void:
+	if not acquired_buffs.has(id):
+		acquired_buffs[id] = {"id": id, "title": title, "rarity": rarity, "color": color, "count": 0, "deltas": {}}
+	var entry: Dictionary = acquired_buffs[id]
+	entry.count += 1
+	var sums: Dictionary = entry.deltas
+	for key in deltas:
+		sums[key] = float(sums.get(key, 0.0)) + float(deltas[key])
+
+func _buff_number(value: float) -> String:
+	return ("%.2f" % value).trim_suffix("0").trim_suffix("0").trim_suffix(".")
+
+func _buff_summary(d: Dictionary) -> String:
+	var parts: PackedStringArray = []
+	for field in [
+		["watts", "供电 +%sW"], ["dmg_pct", "伤害 +%s%%"], ["rate_pct", "射速 +%s%%"],
+		["max_hp", "护甲上限 +%s"], ["heal_total", "回甲 +%s"], ["move_pct", "移速 +%s%%"],
+		["dash_cd_pct", "冲刺冷却 %s%%"], ["skill_cd_pct", "技能冷却 %s%%"],
+		["lifesteal", "击破回甲 +%s"], ["hp_spent", "消耗 %s HP"],
+		["gold", "开局 +%sG"], ["blueprints", "隐藏蓝图 +%s"]
+	]:
+		var value := float(d.get(field[0], 0.0))
+		if not is_zero_approx(value):
+			parts.append(String(field[1]) % _buff_number(value))
+	if float(d.get("hp_dmg_per_10", 0.0)) > 0.0:
+		parts.append("每10当前护甲 +%s%%伤（现 +%s%%）" % [_buff_number(float(d.hp_dmg_per_10) * 100.0), _buff_number(hp_to_dmg_bonus() * 100.0)])
+	return " · ".join(parts)
+
+func get_buff_entries() -> Array:
+	var entries: Array = []
+	for buff in acquired_buffs.values():
+		var entry: Dictionary = buff.duplicate(true)
+		entry.summary = _buff_summary(entry.deltas)
+		entries.append(entry)
+	return entries
+
+# 共用结算路径，先计算无尽衰减，再把实际发放的数值记入本局明细。
+func _apply_buff(item: Dictionary) -> void:
+	var kind: String = item.kind
+	var watts := int(item.get("watts", 0))
+	var dmg := float(item.get("dmg_add", item.get("dmg_mult", 0.0)))
+	var rate := float(item.get("rate_mult", 1.0))
+	var cd := float(item.get("cd_mult", item.get("dash_mult", 1.0)))
+	var armor := float(item.get("max_hp", 0.0))
+	var heal := float(item.get("heal", 0.0))
+	var move := float(item.get("move_speed_add", 0.0))
+	var steal := float(item.get("heal_on_kill", 0.0))
+	var conversion := float(item.get("hp_dmg_per_10", 0.0))
+	var cost := float(item.get("hp_cost", 0.0))
 	if kind == "endless_core":
-		damage_mult += 0.05 if damage_mult > 2.0 else 0.09
-		player_max_hp += 18.0
-		player_hp = minf(player_max_hp, player_hp + 48.0)
+		dmg = 0.05 if damage_mult > 2.0 else 0.09
+		armor = 18.0
+		heal = 48.0
 	elif kind == "endless_reactor":
-		bonus_watts += 2
-		board.bonus_watts = bonus_watts
-		fire_rate_bonus *= 1.03 if fire_rate_bonus > 1.9 else 1.06
-		dash_cd_mult *= 0.95
+		watts = 2
+		rate = 1.03 if fire_rate_bonus > 1.9 else 1.06
+		cd = 0.95
+	bonus_watts += watts
+	board.bonus_watts = bonus_watts
+	damage_mult += dmg
+	fire_rate_bonus *= rate
+	dash_cd_mult *= cd
+	move_speed_mult += move
+	lifesteal_on_kill += steal
+	hp_dmg_per_10 += conversion
+	player_max_hp += armor
+	player_hp = minf(player_max_hp, player_hp - cost + heal)
+	var title := String(item.get("title", item.get("name", kind)))
+	var rarity := String(item.get("rarity", item.get("tag", "黑市强化")))
+	if kind == "gun_and_heal":
+		title = "枪械维护"
+		rarity = "精良"
+	record_buff(kind, title, rarity, item.get("color", Display.CYAN), {
+		"watts": watts, "dmg_pct": dmg * 100.0, "rate_pct": (rate - 1.0) * 100.0,
+		"max_hp": armor, "heal_total": heal, "move_pct": move * 100.0,
+		"dash_cd_pct": (cd - 1.0) * 100.0, "skill_cd_pct": (cd - 1.0) * 100.0,
+		"lifesteal": steal, "hp_dmg_per_10": conversion, "hp_spent": cost
+	})
 
 func buy_shop_item(index: int) -> bool:
 	if phase != "shop" or index < 0 or index >= shop_stock.size():
@@ -782,6 +869,12 @@ func buy_shop_item(index: int) -> bool:
 	if bool(it.sold):
 		return false
 	var price: int = int(it.price)
+	var min_hp := ShopRoom.required_hp(it)
+	if player_hp < min_hp:
+		shop_speech = "血契超频需 ≥ %d HP，交易后须保留至少 %d HP。" % [ceili(min_hp), ceili(float(it.min_hp_after))]
+		play_sfx("deny", 1.0, 90)
+		spawn_popup(Vector2(it.pos), "需 ≥ %d HP" % ceili(min_hp), Display.RED, 12)
+		return false
 	if credits < price:
 		shop_speech = "信用点还差 %d G 呢，多击破精英机能拿双倍赏金哦~" % (price - credits)
 		play_sfx("deny", 1.0, 90)
@@ -793,25 +886,12 @@ func buy_shop_item(index: int) -> bool:
 	var k: String = String(it.kind)
 	var conv_gold := 0
 	match k:
-		"endless_core", "endless_reactor": _grant_endless(k)
+		"medkit", "armor_dmg", "watts", "dmg", "rate", "cd", "hp_to_dmg", "blood_pact", "endless_core", "endless_reactor":
+			_apply_buff(it)
 		"flight_part", "gun_part":
 			var p_name: String = String(it.part)
 			var gres: Dictionary = grant_module_or_gold(p_name, Vector2(it.pos), false)
 			conv_gold = int(gres.gold)
-		"medkit", "armor_dmg":
-			player_max_hp += float(it.max_hp)
-			player_hp = minf(player_max_hp, player_hp + float(it.heal))
-			if k == "armor_dmg":
-				damage_mult += float(it.dmg_add)
-		"watts":
-			bonus_watts += int(it.watts)
-			board.bonus_watts = bonus_watts
-		"dmg":
-			damage_mult += float(it.dmg_add)
-		"rate":
-			fire_rate_bonus *= float(it.rate_mult)
-		"cd":
-			dash_cd_mult *= float(it.cd_mult)
 		"blueprint":
 			var bres: Dictionary = grant_blueprint_or_gold(it.spec, Vector2(it.pos))
 			conv_gold = int(bres.gold)
@@ -1080,12 +1160,12 @@ func spawn_tactical_props(w: int) -> void:
 
 func setup_sector_event(w: int) -> void:
 	in_overcharge_zone = false
-	var kind := "overcharge" if (w % 2 == 1 or is_boss_wave(w)) else "repair_beacon"
+	var kind := "overcharge" if (w % 2 == 1 or is_boss_wave(w)) else "bounty_beacon"
 	var pos := free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 86.0 if kind == "overcharge" else 56.0)
 	if kind == "overcharge":
 		sector_event = {"kind": "overcharge", "name": "过载充能圈 (+25% 伤/速)", "p": pos, "radius": 82.0, "timer": 14.0}
 	else:
-		sector_event = {"kind": "repair_beacon", "name": "纳米补给信标 (周期刷新护甲)", "p": pos, "radius": 44.0, "timer": 8.0}
+		sector_event = {"kind": "bounty_beacon", "name": "信用信标 · 周期产金", "p": pos, "radius": 44.0, "timer": 9.0}
 
 func build_obstacles(w: int) -> void:
 	obstacles.clear()
@@ -1365,6 +1445,16 @@ func _clear_test_bay() -> void:
 	mirrors.clear()
 	popups.clear()
 	pylon_beams.clear()
+	bursts.clear()
+	sparks.clear()
+	ripples.clear()
+	proc_wait.clear()
+	pending_burns.clear()
+	plan = board.compile_plan()
+	ammo = plan.capacity
+	fuel_used = 0.0
+	reload_left = 0.0
+	cooldown = 0.0
 
 func modify(action: String) -> void:
 	if phase != "intermission":
@@ -1591,7 +1681,6 @@ func end_button(i: int) -> Rect2:
 
 func enter_endless_mode() -> void:
 	endless_mode = true
-	player_hp = minf(player_max_hp, player_hp + player_max_hp * 0.35)
 	enter_hub(false, true)
 
 func build_debrief(won: bool) -> void:
@@ -1750,7 +1839,7 @@ func weapon_skill_profile() -> Dictionary:
 		sources.append("继承 → " + "/".join(traits))
 	var summary := {}
 	for oc in [false, true]:
-		summary["overcharge" if oc else "basic"] = _skill_tier(oc, damage_mult * dmg_scale, range_scale, splits)
+		summary["overcharge" if oc else "basic"] = _skill_tier(oc, effective_damage_mult() * dmg_scale, range_scale, splits)
 	return {
 		"range_scale":range_scale, "sources":sources, "skill_summary":summary,
 		"slow_level":slow, "seek_level":seek, "turn_level":turn, "turn_boosted":upgraded_turns, "split_bonus":splits,
@@ -1966,7 +2055,8 @@ func claim_reward(index: int) -> void:
 	var conv_gold := 0
 	var converted_parts := PackedStringArray()
 	match choice.kind:
-		"endless_core", "endless_reactor": _grant_endless(choice.kind)
+		"overclock", "power_cell", "armor_kit", "vamp_relic", "capacitor", "hp_to_dmg", "endless_core", "endless_reactor":
+			_apply_buff(choice)
 		"flight_pack", "gun_and_heal":
 			for p in choice.parts:
 				var gres := grant_module_or_gold(String(p), drop_pos)
@@ -1974,32 +2064,14 @@ func claim_reward(index: int) -> void:
 					converted_parts.append(p)
 					conv_gold += int(gres.gold)
 			if choice.kind == "gun_and_heal":
-				player_hp = minf(player_max_hp, player_hp + float(choice.heal))
-		"overclock":
-			bonus_watts += int(choice.watts)
-			board.bonus_watts = bonus_watts
-			damage_mult += float(choice.dmg_mult)
-		"power_cell":
-			bonus_watts += int(choice.watts)
-			board.bonus_watts = bonus_watts
-			player_hp = minf(player_max_hp, player_hp + float(choice.heal))
-		"armor_kit":
-			player_max_hp += float(choice.max_hp)
-			player_hp = minf(player_max_hp, player_hp + float(choice.heal))
+				_apply_buff(choice)
 		"blueprint":
 			var bres: Dictionary = grant_blueprint_or_gold(choice.spec, drop_pos)
 			conv_gold += int(bres.gold)
-		"vamp_relic":
-			lifesteal_on_kill += float(choice.heal_on_kill)
-			dash_cd_mult *= float(choice.dash_mult)
-		"capacitor":
-			fire_rate_bonus *= float(choice.rate_mult)
-			damage_mult += float(choice.dmg_add)
 	reward_claimed = true
 	reward_choices.clear()
 	play_sfx("buy", 1.12, 60)
 	if was_legacy_reward:
-		player_hp = minf(player_max_hp, player_hp + float(diff_data.wave_heal))
 		enter_hub(wave % 3 == 0, false)
 	else:
 		spawn_popup(drop_pos, "获得 %s!" % String(choice.title), choice.color, 13)
@@ -2056,6 +2128,43 @@ func install_blueprint(bp_index: int) -> void:
 func hud_stats_btn() -> Rect2:
 	return Rect2(26, 9, 250, 38)
 
+func hud_stats_pill_btn() -> Rect2:
+	return Rect2(1070, 10, 92, 36)
+
+func intermission_stats_btn() -> Rect2:
+	return Rect2(512, 14, 96, 34)
+
+func stats_tab_btn(index: int) -> Rect2:
+	return Rect2(244 + 406 * index, 76, 386, 34)
+
+func stats_buff_page_btn(next: bool) -> Rect2:
+	return Rect2(912 if next else 244, 610, 124, 38)
+
+func _buff_pages() -> int:
+	return maxi(1, ceili(float(acquired_buffs.size()) / BUFF_PAGE_SIZE))
+
+func _stats_entry_at(mp: Vector2) -> bool:
+	if phase == "intermission":
+		return not tutorial_bench_locked() and intermission_stats_btn().has_point(mp)
+	return phase in ["combat", "hub", "shop"] and (hud_stats_btn().has_point(mp) or hud_stats_pill_btn().has_point(mp))
+
+func _stats_click(mp: Vector2) -> void:
+	if stats_close_btn().has_point(mp) or (not tutorial_mode and not STATS_CARD.has_point(mp)):
+		_show_stats(false)
+		return
+	if tutorial_mode and tutorial.stage == 3:
+		return
+	for i in 2:
+		if stats_tab_btn(i).has_point(mp):
+			stats_tab = i
+			stats_buff_page = 0
+			return
+	if stats_tab == 1:
+		for forward in [false, true]:
+			if stats_buff_page_btn(forward).has_point(mp):
+				stats_buff_page = clampi(stats_buff_page + (1 if forward else -1), 0, _buff_pages() - 1)
+				return
+
 func stats_close_btn() -> Rect2:
 	return Rect2(546, 610, 188, 38)
 
@@ -2065,7 +2174,7 @@ func get_player_stats_snapshot() -> Dictionary:
 	for gp in Circuit.GUN_PARTS:
 		if int(board.owned.get(gp, 0)) > 0:
 			owned_gun_n += 1
-	var eff_dmg_mult := damage_mult * float(rmod.dmg)
+	var eff_dmg_mult := effective_damage_mult() * float(rmod.dmg)
 	var eff_rate := fire_rate_bonus
 	var eff_reload := float(plan.reload) * float(char_data.reload_mult) * float(rmod.reload)
 	var eff_interval := float(plan.interval) / maxf(0.4, eff_rate)
@@ -2073,14 +2182,24 @@ func get_player_stats_snapshot() -> Dictionary:
 	var crit_p: float = float(plan.get("crit_chance", 0.0))
 	var eff_dps := (float(plan.dps) * float(ray_n) * eff_dmg_mult * eff_rate * (1.0 + crit_p * 0.75)) if plan.laser else ((float(plan.damage) * eff_dmg_mult * float(ray_n) * (1.0 + crit_p * 0.75)) / maxf(0.08, eff_interval))
 	var sp: Dictionary = weapon_skill_profile()
+	var entries := get_buff_entries()
+	var totals: Dictionary = {}
+	var picks := 0
+	for entry in entries:
+		picks += int(entry.count)
+		for key in entry.deltas:
+			totals[key] = float(totals.get(key, 0.0)) + float(entry.deltas[key])
 	return {
+		"buff_entries": entries, "buff_total_picks": picks, "buff_totals": totals,
+		"steady_state_active": is_steady_state(),
+		"hp_dmg_bonus_pct": hp_to_dmg_bonus() * 100.0, "hp_dmg_per_10": hp_dmg_per_10,
 		"char_name": String(char_data.name),
 		"diff_name": String(diff_data.name),
 		"wave": wave,
 		"max_waves": campaign_max_waves(),
 		"hp": player_hp,
 		"max_hp": player_max_hp,
-		"move_speed": float(char_data.move_speed),
+		"move_speed": effective_move_speed(),
 		"damage_mult_pct": roundi(eff_dmg_mult * 100.0),
 		"fire_rate_pct": roundi(eff_rate * 100.0),
 		"reload_s": snappedf(eff_reload, 0.02),
@@ -2125,6 +2244,10 @@ func _show_stats(open: bool) -> void:
 	stats_open = open
 	latch_fire_release()
 	if open:
+		stats_tab = 0
+		stats_buff_page = 0
+		if phase == "intermission" and is_instance_valid(panel_node):
+			panel_node.cancel_drag()
 		stop_beam()
 		play_sfx("ui")
 	if tutorial_mode and tutorial.stage == 3:
@@ -2205,12 +2328,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_I:
 			_show_stats(false)
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			if stats_close_btn().has_point(mp) or (not tutorial_mode and not Rect2(246, 86, 788, 548).has_point(mp)):
-				_show_stats(false)
+			_stats_click(mp)
 		return
 	if tutorial_mode and phase == "combat" and tutorial.stage == 3:
 		var key_open: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_I
-		var card_open: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and hud_stats_btn().has_point(mp)
+		var card_open: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and _stats_entry_at(mp)
 		if key_open or card_open:
 			_show_stats(true)
 		return
@@ -2290,7 +2412,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_F3:
 			show_telemetry = not show_telemetry
 			return
-		if event.keycode == KEY_I and phase in ["combat", "hub", "shop"]:
+		if event.keycode == KEY_I and phase in ["combat", "hub", "shop", "intermission"]:
 			if not tutorial_allows_combat_action("stats"):
 				return
 			_show_stats(true)
@@ -2395,7 +2517,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						if next_wave_button().has_point(mp):
 							modify("play")
 			return
-		if phase in ["combat", "hub", "shop"] and event.button_index == MOUSE_BUTTON_LEFT and hud_stats_btn().has_point(mp):
+		if event.button_index == MOUSE_BUTTON_LEFT and _stats_entry_at(mp):
 			if not tutorial_allows_combat_action("stats"):
 				return
 			_show_stats(true)
@@ -2500,6 +2622,12 @@ func push_out_of_obstacles(p: Vector2, radius: float) -> Vector2:
 				else: res.y = rect.end.y + radius
 	return res.clamp(FIELD.position + Vector2.ONE * radius, FIELD.end - Vector2.ONE * radius)
 
+func _advance_pylon_beams(dt: float) -> void:
+	for i in range(pylon_beams.size() - 1, -1, -1):
+		pylon_beams[i].life = float(pylon_beams[i].life) - dt
+		if float(pylon_beams[i].life) <= 0.0:
+			pylon_beams.remove_at(i)
+
 func _physics_process(dt: float) -> void:
 	if require_fire_release and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		require_fire_release = false
@@ -2524,17 +2652,17 @@ func _physics_process(dt: float) -> void:
 		if dash_t > 0.0:
 			dash_t = maxf(0.0, dash_t - dt)
 			pilot_moving = true
-			pilot = (pilot + dash_dir * float(char_data.move_speed) * 2.8 * dt).clamp(FIELD.position + Vector2(22, 90), FIELD.end - Vector2(22, 34))
+			pilot = (pilot + dash_dir * effective_move_speed() * 2.8 * dt).clamp(FIELD.position + Vector2(22, 90), FIELD.end - Vector2(22, 34))
 			dash_ghosts.append({"p": pilot, "angle": aim.angle(), "life": 0.18, "max_life": 0.18})
 		else:
 			pilot_moving = smove.length_squared() > 0.01
-			pilot = (pilot + smove.normalized() * float(char_data.move_speed) * dt).clamp(FIELD.position + Vector2(22, 90), FIELD.end - Vector2(22, 34))
+			pilot = (pilot + smove.normalized() * effective_move_speed() * dt).clamp(FIELD.position + Vector2(22, 90), FIELD.end - Vector2(22, 34))
 		advance_weapon(dt)
 		var smouse := get_global_mouse_position()
 		if FIELD.has_point(smouse) and pilot.distance_to(smouse) > 2.0:
 			aim = pilot.direction_to(smouse)
 		# 允许玩家在安全屋/黑市内直接按住左键向全息沙袋试枪验货（点击设施、顶栏属性卡或底栏购买按钮时绝不误开火）
-		var over_ui := ShopRoom.FOCUS_CARD_RECT.has_point(smouse) or hud_stats_btn().has_point(smouse) or not ShopRoom.clicked_interactable(smouse, shop_stock, phase == "shop", reward_choices, reward_claimed).is_empty()
+		var over_ui := ShopRoom.FOCUS_CARD_RECT.has_point(smouse) or _stats_entry_at(smouse) or not ShopRoom.clicked_interactable(smouse, shop_stock, phase == "shop", reward_choices, reward_claimed).is_empty()
 		var s_trig := FIELD.has_point(smouse) and not over_ui and not require_fire_release and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		if plan.laser:
 			if s_trig and cooldown <= 0 and reload_left <= 0:
@@ -2559,6 +2687,7 @@ func _physics_process(dt: float) -> void:
 				shop_dummy_hits.remove_at(hi)
 			else:
 				win_sum += float(shop_dummy_hits[hi].d)
+		_advance_pylon_beams(dt)
 		shop_dummy_dps = win_sum / 2.5 if win_sum > 0.0 else 0.0
 		for i in range(sparks.size() - 1, -1, -1):
 			sparks[i].p += sparks[i].v * dt
@@ -2602,10 +2731,7 @@ func _physics_process(dt: float) -> void:
 			else:
 				b_sum += float(bench_hits[hi].d)
 		bench_dps = b_sum / 2.5 if b_sum > 0.0 else 0.0
-		for i in range(pylon_beams.size() - 1, -1, -1):
-			pylon_beams[i].life = float(pylon_beams[i].life) - dt
-			if float(pylon_beams[i].life) <= 0.0:
-				pylon_beams.remove_at(i)
+		_advance_pylon_beams(dt)
 		for i in range(sparks.size() - 1, -1, -1):
 			sparks[i].p += sparks[i].v * dt
 			sparks[i].life -= dt
@@ -2647,10 +2773,7 @@ func _physics_process(dt: float) -> void:
 		dash_ghosts[i].life = float(dash_ghosts[i].life) - dt
 		if float(dash_ghosts[i].life) <= 0.0:
 			dash_ghosts.remove_at(i)
-	for i in range(pylon_beams.size() - 1, -1, -1):
-		pylon_beams[i].life = float(pylon_beams[i].life) - dt
-		if float(pylon_beams[i].life) <= 0.0:
-			pylon_beams.remove_at(i)
+	_advance_pylon_beams(dt)
 	for i in range(slash_trails.size() - 1, -1, -1):
 		slash_trails[i].life = float(slash_trails[i].life) - dt
 		if float(slash_trails[i].life) <= 0.0:
@@ -2669,7 +2792,7 @@ func _physics_process(dt: float) -> void:
 	if dash_t > 0.0:
 		dash_t = maxf(0.0, dash_t - dt)
 		pilot_moving = true
-		pilot = push_out_of_obstacles(pilot + dash_dir * float(char_data.move_speed) * 3.1 * _ice_speed() * dt, 18.0)
+		pilot = push_out_of_obstacles(pilot + dash_dir * effective_move_speed() * 3.1 * _ice_speed() * dt, 18.0)
 		dash_ghost_tick -= dt
 		if dash_ghost_tick <= 0.0:
 			dash_ghost_tick = 0.028
@@ -2677,7 +2800,7 @@ func _physics_process(dt: float) -> void:
 	else:
 		pilot_moving = move.length_squared() > 0.01
 		var od_spd := 1.25 if overdrive_t > 0.0 else 1.0
-		pilot = push_out_of_obstacles(pilot + move.normalized() * float(char_data.move_speed) * od_spd * _ice_speed() * dt, 18.0)
+		pilot = push_out_of_obstacles(pilot + move.normalized() * effective_move_speed() * od_spd * _ice_speed() * dt, 18.0)
 	advance_weapon(dt)
 	# 无头模拟在视口就绪前即可运行，瞄准由 Bot 提供。
 	var mouse := Vector2.ZERO if bot_control else get_global_mouse_position()
@@ -2752,7 +2875,6 @@ func _physics_process(dt: float) -> void:
 					_unlock_runtime_module(String(nm))
 				if not newly_m.is_empty():
 					announce("★ 模块库扩容！解锁新模块：" + " / ".join(newly_m), 3.0)
-			player_hp = minf(player_max_hp, player_hp + float(diff_data.wave_heal))
 			enter_hub(wave % 3 == 0, true)
 			if not burned.is_empty():
 				announce("💎 紫晶单次过载芯片「%s」已完成本波使命并熔毁！" % " / ".join(burned), 3.4)
@@ -2834,12 +2956,11 @@ func advance_sector_event(dt: float) -> void:
 			sector_event.p = free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 86.0)
 			if ripples.size() < budget.effective_max_ripples():
 				ripples.append({"p": sector_event.p, "life": 0.35, "max_life": 0.35, "radius": 84.0, "color": Display.GOLD})
-	elif kind == "repair_beacon":
+	elif kind == "bounty_beacon":
 		in_overcharge_zone = false
-		if float(sector_event.timer) <= 0.0:
-			sector_event.timer = 10.0
-			if pickups.size() < 8:
-				pickups.append({"p": sector_event.p, "life": 0.25, "type": "heal", "label": "纳米 +14", "color": Display.MINT})
+		if float(sector_event.timer) <= 0.000001:
+			sector_event.timer += 9.0
+			_drop_coin(sector_event.p, 10)
 			sector_event.p = free_spawn_pos(FIELD.position.x + 220.0, FIELD.end.x - 220.0, 48.0)
 
 func advance_spawns(dt: float) -> void:
@@ -2906,7 +3027,7 @@ func fire() -> void:
 	var rmod: Dictionary = resonance_mods()
 	var combo_surge := 1.12 if combo_count >= 4 else 1.0
 	var zone_mult := (1.25 if in_overcharge_zone else 1.0) * (1.22 if overdrive_t > 0.0 else 1.0) * combo_surge
-	var eff_mult: float = damage_mult * float(rmod.dmg) * (1.25 if in_overcharge_zone else 1.0) * (1.15 if overdrive_t > 0.0 else 1.0)
+	var eff_mult: float = effective_damage_mult() * float(rmod.dmg) * (1.25 if in_overcharge_zone else 1.0) * (1.15 if overdrive_t > 0.0 else 1.0)
 	var damage: float = float(plan.damage) * eff_mult
 	if plan.first and ammo == plan.capacity:
 		damage *= 1.25
@@ -3005,7 +3126,7 @@ func sustain_beam(dt: float) -> void:
 				spawn_popup(Vector2(fev.p), "✦ 反弹超强紫光 +35%!", Display.GOLD, 13)
 				break
 		play_sfx("fusion", 1.18 if any_super else 1.0, 120)
-	var eff_mult: float = damage_mult * float(rmod.dmg) * zone_mult * (1.15 if overdrive_t > 0.0 else 1.0) * (1.0 + float(plan.get("crit_chance", 0.0)) * 0.75)
+	var eff_mult: float = effective_damage_mult() * float(rmod.dmg) * zone_mult * (1.15 if overdrive_t > 0.0 else 1.0) * (1.0 + float(plan.get("crit_chance", 0.0)) * 0.75)
 	var dps: float = Circuit.beam_dps(plan, beam_ratio) * eff_mult * fire_rate_bonus
 	if plan.first and ammo == plan.capacity:
 		dps *= 1.25
@@ -3040,16 +3161,12 @@ func sustain_beam(dt: float) -> void:
 				on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
 					ch_lv, plan.armed_level, plan.seek, ch_lv, plan.stack_counts)
 	var op: Dictionary = plan.orbit
-	if not op.is_empty() and beam_orbit_wait <= 0.000001:
-		var ready_tips := []
-		for tip_data in beam.tips:
-			if tip_data.complete:
-				ready_tips.append(tip_data)
-		if not ready_tips.is_empty():
+	if plan.laser and not op.is_empty() and beam_orbit_wait <= 0.000001:
+		var points := Lab.beam_orbit_points(beam, prop_count)
+		if not points.is_empty():
 			beam_orbit_wait = maxf(float(op.seconds) * 1.4, 1.2)
-			for t_idx in mini(ready_tips.size(), 3):
-				var td: Dictionary = ready_tips[t_idx]
-				spawn_orbit_ring(td.p, dps * 0.72 * td.scale * beam_power * op.ratio, op)
+			for point in points:
+				spawn_orbit_ring(point.p, dps * 0.72 * point.scale * beam_power * op.ratio, op)
 	fuel_used += used * rate
 	while fuel_used >= Circuit.SECONDS_PER_ROUND - 0.000001 and ammo > 0:
 		fuel_used = maxf(0.0, fuel_used - Circuit.SECONDS_PER_ROUND)
@@ -3133,7 +3250,7 @@ func process_chip(b: Dictionary) -> void:
 		"加速", "加速Ⅱ", "减速", "重弹":
 			b.v = b.v.normalized() * Circuit.speed_after(b.v.length(), chip)
 			if chip == "重弹":
-				b.damage += 3.0 * damage_mult * float(plan.get("ray_scale", 1.0))
+				b.damage += 3.0 * effective_damage_mult() * float(plan.get("ray_scale", 1.0))
 				b.remaining -= Circuit.HEAVY_PENALTY
 		"分裂", "分裂Ⅱ":
 			b.damage *= (7.0 if chip == "分裂Ⅱ" else 6.0) / 15.0
@@ -3247,7 +3364,7 @@ func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false) 
 	props.remove_at(index)
 	if pkind == "crystal":
 		var blast_r := 168.0
-		var blast_dmg: float = 72.0 * damage_mult
+		var blast_dmg: float = 72.0 * effective_damage_mult()
 		if bursts.size() < MAX_BURSTS:
 			bursts.append({"p": pp, "time": 0.25})
 		if ripples.size() < budget.effective_max_ripples():
@@ -3260,11 +3377,10 @@ func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false) 
 		play_sfx("blast", 0.92, 60)
 	else:
 		dash_cd = 0.0
-		add_skill_energy(SKILL_ENERGY_MAX * 0.60, phase == "combat")
-		player_hp = minf(player_max_hp, player_hp + 14.0)
+		add_skill_energy(1.0, phase == "combat")
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": pp, "life": 0.32, "max_life": 0.32, "radius": 88.0, "color": Display.CYAN})
-		spawn_popup(pp, "✦ 冷却刷新 +14HP", Display.CYAN, 13)
+		spawn_popup(pp, "✦ 技能 +1格 · 冲刺刷新", Display.CYAN, 13)
 		play_sfx("fusion", 1.15, 60)
 	var sp_n: int = mini(12, maxi(0, budget.effective_max_sparks() - sparks.size()))
 	for _s in sp_n:
@@ -3537,12 +3653,15 @@ func spawn_coin_drop(e: Dictionary) -> void:
 		var v_sc := Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(55.0, 125.0)
 		pickups.append({"p": Vector2(e.p), "v": v_sc, "life": 0.24, "type": "coin", "amount": part_v, "label": "+%dG" % part_v, "color": Display.GOLD})
 
+func _drop_coin(pos: Vector2, amount: int) -> void:
+	pickups.append({"p": pos, "life": 0.35, "type": "coin", "amount": amount, "label": "+%dG" % amount, "color": Display.GOLD})
+
 func maybe_drop(e: Dictionary) -> void:
 	if e.kind == "boss":
 		return
 	var max_t: int = Roster.max_module_tier_for_wave(wave)
 	if e.kind == "commander":
-		pickups.append({"p": e.p + Vector2(-16, 0), "life": 0.35, "type": "heal", "label": "修复 +18", "color": Display.MINT})
+		_drop_coin(e.p + Vector2(-16, 0), 10)
 		_drop_module(e.p + Vector2(16, 0), false, max_t)
 		return
 	var is_elite := String(e.get("elite", "")) != ""
@@ -3550,13 +3669,9 @@ func maybe_drop(e: Dictionary) -> void:
 	if rng.randf() > chance:
 		return
 	var roll := rng.randf()
-	if roll < 0.24:
-		pickups.append({"p": e.p, "life": 0.35, "type": "heal", "label": "修复 +18", "color": Display.MINT})
-		return
-	# 指挥官必掉且计入本波配额，普通与精英的超额模块改发金币。
-	if wave_part_drops >= 2:
-		var amount: int = rng.randi_range(4, 7)
-		pickups.append({"p": e.p, "life": 0.35, "type": "coin", "amount": amount, "label": "+%dG" % amount, "color": Display.GOLD})
+	# 小额金币不占模块配额，指挥官仍保底一件模块。
+	if roll < 0.24 or wave_part_drops >= 2:
+		_drop_coin(e.p, rng.randi_range(4, 7))
 		return
 	# 普通/精英掉落的实验制品共用每波两件配额，指挥官保留必掉模块。
 	if roll >= 0.88:
@@ -3655,6 +3770,15 @@ func end_shot(index: int) -> void:
 	var op: Dictionary = b.orbit
 	if not op.is_empty():
 		spawn_orbit_ring(b.p, b.damage * op.ratio, op)
+
+func _pierce_hit(b: Dictionary, impact: float) -> bool:
+	if b.tone == "":
+		if b.pierce <= 0:
+			return false
+		b.pierce -= 1
+	if not b.orbit.is_empty():
+		spawn_orbit_ring(b.p, impact * float(b.orbit.ratio), b.orbit)
+	return true
 
 func advance_shots(dt: float) -> void:
 	advancing_shots = true
@@ -3775,7 +3899,8 @@ func advance_shots(dt: float) -> void:
 			spawn_popup(b.p, "✦ 弹射 +15%", Display.CYAN, 11)
 			play_sfx("split", 1.22, 65)
 		if not cur_f.has_point(b.p):
-			shots.remove_at(i)
+			b.p = b.p.clamp(cur_f.position, cur_f.end)
+			end_shot(i)
 			continue
 		b.delay -= step
 		if b.delay <= 0.000001 and b.life > 0.000001 and b.remaining > 0.001 and b.index < b.steps.size():
@@ -3783,8 +3908,14 @@ func advance_shots(dt: float) -> void:
 		var expired: bool = b.life <= 0.000001 or b.remaining <= 0.001
 		var collided := false
 		if phase in ["hub", "shop"]:
-			if b.p.distance_to(ShopRoom.DUMMY_POS) <= ShopRoom.DUMMY_RADIUS + 6.0:
-				var d_dmg: float = Circuit.shot_impact_damage(b)
+			var can_hit: bool = float(b.hit_wait.get("dummy", 0.0)) <= 0.000001 if b.tone != "" else "dummy" not in b.seen
+			if can_hit and b.p.distance_to(ShopRoom.DUMMY_POS) <= ShopRoom.DUMMY_RADIUS + 6.0:
+				if b.tone != "":
+					b.hit_wait["dummy"] = 0.3
+				else:
+					b.seen.append("dummy")
+				var impact: float = Circuit.shot_impact_damage(b)
+				var d_dmg := impact
 				var d_crit: bool = float(b.get("crit_chance", 0.0)) > 0.0 and rng.randf() < float(b.get("crit_chance", 0.0))
 				if d_crit:
 					d_dmg *= 1.75
@@ -3796,9 +3927,7 @@ func advance_shots(dt: float) -> void:
 					play_sfx("blast", 1.05, 80)
 				if ripples.size() < budget.effective_max_ripples():
 					ripples.append({"p": b.p, "life": 0.16, "max_life": 0.16, "radius": 18.0, "color": Display.GOLD})
-				if b.pierce > 0:
-					b.pierce -= 1
-				else:
+				if not _pierce_hit(b, impact):
 					end_shot(i)
 					collided = true
 			if expired and not collided and not Circuit.try_boomerang(b):
@@ -3811,9 +3940,9 @@ func advance_shots(dt: float) -> void:
 				continue
 			if b.p.distance_to(Vector2(pr.p)) <= float(pr.radius) + 6.0:
 				b.seen.append(pid)
-				damage_prop(pi, Circuit.shot_impact_damage(b), b.p)
-				if b.pierce > 0:
-					b.pierce -= 1
+				var impact: float = Circuit.shot_impact_damage(b)
+				damage_prop(pi, impact, b.p)
+				if _pierce_hit(b, impact):
 					if Circuit.shot_seek_level(b) >= 3:
 						retarget(b)
 					continue
@@ -3842,9 +3971,7 @@ func advance_shots(dt: float) -> void:
 				ripples.append({"p": b.p, "life": 0.18, "max_life": 0.18, "radius": 20.0, "color": Display.MINT})
 			on_hit(j, b.v.normalized(), impact, b.armed, b.blast, false, b.chain_lightning,
 				b.armed_level, sk_lv, b.chain_lightning, b.stack_counts, damage_src)
-			if b.tone != "" or b.pierce > 0:
-				if b.tone == "":
-					b.pierce -= 1
+			if _pierce_hit(b, impact):
 				if sk_lv >= 3:
 					retarget(b)
 				continue
@@ -4520,16 +4647,12 @@ func collect_drops(dt: float) -> void:
 				credits += amt
 				spawn_popup(pilot + Vector2(0, -10), "+%dG" % amt, Display.GOLD, 12)
 				play_sfx("coin", rng.randf_range(0.95, 1.18), 45)
-			elif loot.type == "heal":
-				player_hp = minf(player_max_hp, player_hp + 18.0)
-				announce("拾取修复包 · 护甲 +18", 1.4)
-				play_sfx("ui", 1.25, 60)
 			elif loot.type == "blueprint":
 				var grant := grant_blueprint_or_gold(loot.spec, pilot)
 				if not grant.converted:
 					announce("✓ 获得实验制品「%s」 · 已加入弹道仓库" % grant.name)
 					play_sfx("buy")
-			else:
+			elif loot.type == "part":
 				var gres: Dictionary = grant_module_or_gold(String(loot.kind), pilot, true)
 				if not bool(gres.converted):
 					play_sfx("buy", 1.12, 60)
@@ -4814,6 +4937,13 @@ func draw_enemy_unit(e: Dictionary) -> void:
 			var ey_off := 12.0 if float(e.get("shield_max", 0.0)) > 0.0 else 7.0
 			label(Vector2(p.x - 36, bar.position.y - ey_off), etxt, 10, Display.GOLD, 72)
 
+func _draw_stats_button(box: Rect2) -> void:
+	var enabled := not tutorial_bench_locked() and tutorial_allows_combat_action("stats")
+	var hover := enabled and box.has_point(get_global_mouse_position())
+	var accent := Display.CYAN if enabled else Display.DIM
+	Display.rounded_box(self, box, accent if hover else Color(accent, 0.14), accent, 8, 1.6, hover)
+	label(box.position + Vector2(0, box.size.y * 0.5 + 5), "📊 属性 I", 13, Display.BASE if hover else accent, box.size.x)
+
 func draw_combat_hud() -> void:
 	# 干净的极简战斗顶栏（无武器电路面板）
 	draw_rect(Rect2(0, 0, 1280, 56), Color("080F19", 0.94))
@@ -4830,6 +4960,22 @@ func draw_combat_hud() -> void:
 	draw_rect(hp_bar, Display.GRID)
 	var hp_ratio := clampf(player_hp / maxf(1.0, player_max_hp), 0.0, 1.0)
 	draw_rect(Rect2(hp_bar.position, Vector2(hp_bar.size.x * hp_ratio, hp_bar.size.y)), Display.MINT if hp_ratio > 0.35 else Display.RED)
+	# 80% 满甲稳态阈值刻度线
+	var st_tick_x := hp_bar.position.x + hp_bar.size.x * 0.80
+	draw_line(Vector2(st_tick_x, hp_bar.position.y - 1.0), Vector2(st_tick_x, hp_bar.end.y + 1.0), Color.WHITE if is_steady_state() else Color(Display.DIM, 0.75), 1.4)
+	if phase == "combat" and not tutorial_mode:
+		var bx := 36.0
+		if is_steady_state():
+			var sp_r := Rect2(bx, FIELD.position.y + 8.0, 96.0, 20.0)
+			Display.pill(self, sp_r, Color("0A2422", 0.90), Color(Display.MINT, 0.78))
+			label(Vector2(sp_r.position.x, sp_r.position.y + 14.0), "⚡ 稳态 +8%伤", 10, Display.MINT, sp_r.size.x)
+			bx += sp_r.size.x + 8.0
+		if hp_dmg_per_10 > 0.0:
+			var tp_txt := "🔥 血怒 +%s%%伤" % _buff_number(hp_to_dmg_bonus() * 100.0)
+			var tp_w := clampf(font.get_string_size(tp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 18.0, 96.0, 148.0)
+			var tp_r := Rect2(bx, FIELD.position.y + 8.0, tp_w, 20.0)
+			Display.pill(self, tp_r, Color("1E1230", 0.90), Color(Display.IRIS, 0.82))
+			label(Vector2(tp_r.position.x, tp_r.position.y + 14.0), tp_txt, 10, Display.IRIS, tp_r.size.x)
 	# 武器与弹匣
 	Display.rounded_box(self, Rect2(288, 9, 252, 38), Color("0E1926"), Color(Display.GOLD, 0.42), 7, 1.0, true)
 	var mag_txt := "装填 %.1fs" % reload_left if reload_left > 0 else "弹匣 %02d/%02d" % [ammo, plan.capacity]
@@ -4848,7 +4994,8 @@ func draw_combat_hud() -> void:
 	# 右侧难度与快捷提示
 	Display.pill(self, Rect2(920, 12, 140, 32), Color("0E1824"), Color(diff_data.color, 0.45))
 	label(Vector2(920, 33), diff_data.name, 12, diff_data.color, 140)
-	label(Vector2(1070, 33), "I属性 · E技 · R换 · Esc", 12, Display.DIM)
+	_draw_stats_button(hud_stats_pill_btn())
+	label(Vector2(1170, 33), "E技·R换·Esc", 12, Display.DIM, 102)
 	# 左下角四段式专属主动技充能仪表盘（2段可放基础技 · 4段满能超载 · 时间+击破双充能）
 	if phase == "combat":
 		var sk_r := Rect2(36, FIELD.end.y - 68, 342, 58)
@@ -4978,7 +5125,7 @@ func draw_combat_hud() -> void:
 func draw_reward_overlay() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("050A12", 0.84))
 	label(Vector2(0, 114), "第 %d 回合清空  ·  选择一项战利品（3 选 1）" % wave, 28, Display.MINT, 1280)
-	label(Vector2(0, 152), "点击卡片或按数字键 1 / 2 / 3 领取，随后进入回合间武器改装阶段（额外恢复 %d 护甲）" % roundi(diff_data.wave_heal), 15, Display.DIM, 1280)
+	label(Vector2(0, 152), "点击卡片或按数字键 1 / 2 / 3 领取，随后进入回合间武器改装阶段 · 选择补给可主动回甲", 15, Display.DIM, 1280)
 	var mp := get_global_mouse_position()
 	for i in reward_choices.size():
 		var item: Dictionary = reward_choices[i]
@@ -5019,7 +5166,8 @@ func draw_intermission_left() -> void:
 	var box := weapon_button(board.model)
 	Display.pill(self, box, Color("133436"), Display.MINT)
 	label(box.position + Vector2(0, 22), "✦ 星弧 · 专属激光" if plan.laser else "✦ 星弧 · 突击实弹", 13, Display.MINT, box.size.x)
-	var stats_width: float = intermission_forge_btn().position.x - box.end.x
+	_draw_stats_button(intermission_stats_btn())
+	var stats_width: float = intermission_stats_btn().position.x - box.end.x
 	label(Vector2(box.end.x, 36), "护甲 %d/%d  ·  弹匣 %02d/%02d" % [ceili(player_hp), roundi(player_max_hp), ammo, plan.capacity], 13, Display.TEXT, stats_width)
 	if not inside:
 		var fb := intermission_forge_btn()
@@ -5082,25 +5230,9 @@ func draw_intermission_left() -> void:
 	Display.beam(self, beam.paths, beam.contacts, beam_width, beam_time, Vector2.ZERO, 1.0, 1.0, beam.reflections)
 	Display.beam_pulls(self, beam.pull_links, elapsed)
 	Display.homing_pulls(self, shots, TEST_BAY, elapsed)
-	for pb in pylon_beams:
-		var ba: float = clampf(float(pb.life) / maxf(0.01, float(pb.max_life)), 0.0, 1.0)
-		draw_line(pb.a, pb.b, Color(Display.CYAN, ba * 0.90), 3.0, true)
-		draw_line(pb.a, pb.b, Color(1, 1, 1, ba), 1.2, true)
-	for b in shots:
-		if b.get("burn_zone", false):
-			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
-			continue
-		var bcol := Display.GOLD if (b.star or b.source >= 0 or b.armed) else Display.MINT
-		if b.get("shard", false): bcol = Display.CYAN
-		elif b.v.length() > Circuit.SPEED + 1: bcol = Display.BLUE
-		if b.tone != "": bcol = Fusion.COLORS[b.tone]
-		if b.trail.size() >= 2:
-			var pts_b := PackedVector2Array(b.trail)
-			pts_b.append(b.p)
-			draw_polyline(pts_b, Color(bcol, 0.55), 2.4, true)
-		Display.glow(self, b.p, 5.5, bcol)
-		draw_circle(b.p, 4.6, bcol)
-		draw_circle(b.p, 2.0, Color.WHITE)
+	_draw_pylon_beams()
+	_draw_player_shots(TEST_BAY, true)
+	_draw_sparks()
 	for rip in ripples:
 		var rf: float = 1.0 - float(rip.life) / float(rip.max_life)
 		draw_arc(rip.p, lerpf(6.0, float(rip.radius), rf), 0, TAU, 20, Color(rip.color, (1.0 - rf) * 0.85), 1.8, true)
@@ -5278,20 +5410,36 @@ func draw_guide_bar(c: CanvasItem) -> void:
 
 func draw_stats_overlay(c: CanvasItem) -> void:
 	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.84))
-	var card := Rect2(216, 64, 848, 594)
+	var card := STATS_CARD
 	var accent: Color = char_data.accent
 	var st: Dictionary = get_player_stats_snapshot()
 	var is_tut_s3: bool = tutorial_mode and tutorial.stage == 3
 	if is_tut_s3:
 		var tbar := Rect2(268, 16, 744, 36)
 		Display.pill(c, tbar, Color("1A160B", 0.96), Display.GOLD)
-		c.draw_string(font, Vector2(tbar.position.x, tbar.position.y + 23), "🎓 引导 4/5：查看下方金框「主动技实时解析」与芯片加成，随后按 I / Esc 或点关闭继续！", HORIZONTAL_ALIGNMENT_CENTER, tbar.size.x, 12, Display.GOLD)
+		c.draw_string(font, Vector2(tbar.position.x, tbar.position.y + 23), "🎓 引导 4/6：查看下方金框「主动技实时解析」与芯片加成，随后按 I / Esc 或点关闭继续！", HORIZONTAL_ALIGNMENT_CENTER, tbar.size.x, 12, Display.GOLD)
 	Display.rounded_box(c, card, Display.PANEL, accent, 14, 1.8, true)
 	Display.brackets(c, card, accent, 14.0, 2.2)
-	c.draw_string(font, Vector2(card.position.x, 102), "机师实时属性  &  武装 / 主动技加成面板", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 21, accent)
+	var mp := get_global_mouse_position()
+	var tabs := ["📊 机师属性 & 主动技", "✨ 本局已选 Buff（%d项）" % st.buff_entries.size()]
+	for i in 2:
+		var tab := stats_tab_btn(i)
+		var active := i == stats_tab
+		var locked := is_tut_s3 and i == 1
+		var highlight := not locked and (active or tab.has_point(mp))
+		var col := accent if highlight else Display.DIM
+		Display.rounded_box(c, tab, Color(col, 0.19 if active else 0.06), col if highlight else Display.BORDER, 7, 1.5 if active else 1.0)
+		c.draw_string(font, tab.position + Vector2(0, 22), ("🔒 " if locked else "") + tabs[i], HORIZONTAL_ALIGNMENT_CENTER, tab.size.x, 15, col)
 	var wave_desc := ("无尽第 %d 波" % int(st.wave)) if endless_mode else ("第 %d / %d 波" % [int(st.wave), int(st.max_waves)])
 	c.draw_string(font, Vector2(card.position.x, 126), "%s  ·  %s  ·  %s  ·  🪙 %d G" % [st.char_name, st.diff_name, wave_desc, int(st.credits)], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 12, Display.DIM)
 	c.draw_line(Vector2(244, 140), Vector2(1036, 140), Display.GRID, 1.0)
+	var cb := stats_close_btn()
+	var chov := cb.has_point(mp)
+	Display.rounded_box(c, cb, accent if chov else Color(accent, 0.16), accent, 8, 1.4)
+	c.draw_string(font, cb.position + Vector2(0, 25), "关闭面板  (I / Esc)", HORIZONTAL_ALIGNMENT_CENTER, cb.size.x, 14, Display.BASE if chov else accent)
+	if stats_tab == 1:
+		_draw_buff_page(c, st)
+		return
 	# 左栏：机师体能与局内增益
 	var lbox := Rect2(244, 154, 386, 250)
 	Display.rounded_box(c, lbox, Color("0B1420"), Color(accent, 0.45), 10, 1.2)
@@ -5300,7 +5448,9 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 	var left_rows := [
 		["当前 / 最大护甲", "%d / %d" % [ceili(float(st.hp)), roundi(float(st.max_hp))], Display.MINT],
 		["移动速度", "%d px/s" % roundi(float(st.move_speed)), Display.TEXT],
-		["全局伤害倍率", "%d%%" % int(st.damage_mult_pct), Display.GOLD],
+		["满甲稳态", "⚡ 激活 (+8%伤/+5%移速)" if st.steady_state_active else "未激活 (需≥80%HP)", Display.MINT if st.steady_state_active else Display.DIM],
+		["护甲转伤（泰坦血怒）", "+%s%% 伤害 (每10甲+%s%%)" % [_buff_number(st.hp_dmg_bonus_pct), _buff_number(st.hp_dmg_per_10 * 100.0)] if st.hp_dmg_per_10 > 0 else "未获取", Display.IRIS if st.hp_dmg_per_10 > 0 else Display.DIM],
+		["有效伤害倍率", "%d%%" % int(st.damage_mult_pct), Display.GOLD],
 		["射速 / 蓄能倍率", "%d%%" % int(st.fire_rate_pct), Display.CYAN],
 		["实际换弹用时", "%.2f s" % float(st.reload_s), Display.TEXT],
 		["相位冲刺冷却", "%.2f s" % float(st.dash_cd_s), Display.CYAN],
@@ -5309,9 +5459,9 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 		["额外核心供电", "+%d W（上限 %d W）" % [int(st.bonus_watts), int(st.limit)], Display.GOLD]
 	]
 	for ri in left_rows.size():
-		var ry := lbox.position.y + 58 + ri * 22
-		c.draw_string(font, Vector2(lbox.position.x + 18, ry), left_rows[ri][0], HORIZONTAL_ALIGNMENT_LEFT, 175, 12, Display.DIM)
-		c.draw_string(font, Vector2(lbox.position.x + 190, ry), left_rows[ri][1], HORIZONTAL_ALIGNMENT_RIGHT, 178, 12, left_rows[ri][2])
+		var ry := lbox.position.y + 54 + ri * 18
+		c.draw_string(font, Vector2(lbox.position.x + 18, ry), left_rows[ri][0], HORIZONTAL_ALIGNMENT_LEFT, 146, 12, Display.DIM)
+		c.draw_string(font, Vector2(lbox.position.x + 164, ry), left_rows[ri][1], HORIZONTAL_ALIGNMENT_RIGHT, 204, 12, left_rows[ri][2])
 	# 右栏：当前武器实测参数与词条
 	var rbox := Rect2(650, 154, 386, 250)
 	Display.rounded_box(c, rbox, Color("0B1420"), Color(Display.GOLD, 0.45), 10, 1.2)
@@ -5381,10 +5531,40 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 	_stats_line(c, detail.position.x + 18, detail.position.y + 136, 756, src_rows[0], Display.CYAN, 12)
 	if src_rows[1] != "":
 		_stats_line(c, detail.position.x + 18, detail.position.y + 160, 756, src_rows[1], Display.MINT, 12)
-	var cb := stats_close_btn()
-	var chov := cb.has_point(get_global_mouse_position())
-	Display.rounded_box(c, cb, accent if chov else Color(accent, 0.16), accent, 8, 1.4)
-	c.draw_string(font, Vector2(cb.position.x, cb.position.y + 25), "关闭面板  (I / Esc)", HORIZONTAL_ALIGNMENT_CENTER, cb.size.x, 14, Display.BASE if chov else accent)
+
+func _draw_buff_page(c: CanvasItem, st: Dictionary) -> void:
+	var entries: Array = st.buff_entries
+	var sums: Dictionary = st.buff_totals
+	var summary := "共选取 %d 次    ·    供电 +%dW    ·    伤害 +%s%%    ·    护甲上限 +%d    ·    移速 +%s%%" % [
+		st.buff_total_picks, int(sums.get("watts", 0)), _buff_number(sums.get("dmg_pct", 0.0)),
+		int(sums.get("max_hp", 0)), _buff_number(sums.get("move_pct", 0.0))]
+	Display.pill(c, Rect2(244, 152, 792, 36), Color("102833"), Color(Display.MINT, 0.6))
+	c.draw_string(font, Vector2(244, 175), summary, HORIZONTAL_ALIGNMENT_CENTER, 792, 14, Display.MINT)
+	if entries.is_empty():
+		c.draw_string(font, Vector2(244, 372), "本局还没有选取强化", HORIZONTAL_ALIGNMENT_CENTER, 792, 19, Display.TEXT)
+		c.draw_string(font, Vector2(244, 406), "领取战利品或购买黑市强化后，可在这里查看累计效果。", HORIZONTAL_ALIGNMENT_CENTER, 792, 14, Display.DIM)
+		return
+	var first := stats_buff_page * BUFF_PAGE_SIZE
+	for i in mini(BUFF_PAGE_SIZE, entries.size() - first):
+		var entry: Dictionary = entries[first + i]
+		var box := Rect2(244 + (i % 2) * 406, 200 + (i / 2) * 95, 386, 85)
+		var col: Color = entry.color
+		Display.rounded_box(c, box, Color("0B1420"), Color(col, 0.56), 9, 1.2)
+		_stats_line(c, box.position.x + 16, box.position.y + 30, 240, "%s ×%d" % [entry.title, entry.count], col, 16)
+		var badge := Rect2(box.end.x - 116, box.position.y + 11, 102, 24)
+		Display.pill(c, badge, Color(col, 0.12), Color(col, 0.50))
+		c.draw_string(font, badge.position + Vector2(0, 17), entry.rarity, HORIZONTAL_ALIGNMENT_CENTER, badge.size.x, 11, col)
+		_stats_line(c, box.position.x + 16, box.position.y + 62, 354, entry.summary, Display.TEXT, 13)
+	var pages := _buff_pages()
+	c.draw_string(font, Vector2(244, 597), "卡面累计  ·  实际倍率见机师属性     %d / %d" % [stats_buff_page + 1, pages], HORIZONTAL_ALIGNMENT_CENTER, 792, 11, Display.DIM)
+	if pages > 1:
+		for forward in [false, true]:
+			var btn := stats_buff_page_btn(forward)
+			var enabled := stats_buff_page < pages - 1 if forward else stats_buff_page > 0
+			var col := Display.CYAN if enabled else Display.DIM
+			var hover := enabled and btn.has_point(get_global_mouse_position())
+			Display.rounded_box(c, btn, Color(col, 0.24 if hover else 0.08), col, 8, 1.2)
+			c.draw_string(font, btn.position + Vector2(0, 24), "下一页 ▶" if forward else "◀ 上一页", HORIZONTAL_ALIGNMENT_CENTER, btn.size.x, 13, col)
 
 func _stats_line(c: CanvasItem, x: float, y: float, width: float, value: String, col: Color, size := 13) -> void:
 	while size > 9 and font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > width:
@@ -5546,6 +5726,66 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 	Display.rounded_box(c, bsr, Color(bs_col, 0.22 if bsh else 0.08), bs_col if bsh else Display.BORDER, 8, 1.2 if bsh else 1.0)
 	c.draw_string(font, Vector2(bsr.position.x, bsr.position.y + 23), "爆炸抖动：" + ("开" if blast_shake_enabled else "关"), HORIZONTAL_ALIGNMENT_CENTER, bsr.size.x, 13, bs_col if bsh else Display.TEXT)
 
+func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:
+	# 玩家弹丸（高密弹幕自动切换单次 draw_polyline 绘制，保持流畅帧率）
+	var lod_cut: int = budget.effective_lod_shots()
+	var dense_shots := allow_lod and shots.size() > lod_cut
+	var very_dense_shots := allow_lod and shots.size() > lod_cut + 20
+	for b in shots:
+		if b.get("burn_zone", false):
+			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
+			continue
+		if b.has("center") and not bounds_rect.has_point(b.p):
+			continue
+		var color := Display.GOLD if b.source >= 0 or b.armed else Display.MINT
+		if b.get("shard", false):
+			color = Display.CYAN
+		elif b.v.length() > Circuit.SPEED + 1:
+			color = Display.BLUE
+		if b.star:
+			color = Display.GOLD
+		if b.tone != "":
+			color = Fusion.COLORS[b.tone]
+		if dense_shots:
+			var tpts := PackedVector2Array()
+			for tp in b.trail:
+				if bounds_rect.has_point(tp):
+					tpts.append(tp)
+			if bounds_rect.has_point(b.p):
+				tpts.append(b.p)
+			if tpts.size() >= 2:
+				draw_polyline(tpts, Color(color, 0.62), 3.2 if b.tone != "" else 2.4, false)
+		else:
+			var last: Vector2 = b.p
+			for k in range(b.trail.size() - 1, -1, -1):
+				if bounds_rect.has_point(b.trail[k]) and bounds_rect.has_point(last):
+					var f: float = float(k + 1) / maxf(1.0, float(b.trail.size()))
+					draw_line(last, b.trail[k], Color(color, f * 0.65), 1.6 + 3.2 * f, true)
+				last = b.trail[k]
+		if b.star:
+			var sz := 7.0 if b.has("center") else 12.0
+			draw_colored_polygon(Pattern.star_points(b.p, sz, b.get("phase", elapsed * 4.0)), Display.GOLD)
+			draw_circle(b.p, sz * 0.3, Color.WHITE)
+		else:
+			var rad := 4.5 + minf(float(b.damage) / 6.0, 3.5)
+			if not very_dense_shots:
+				Display.glow(self, b.p, rad, color)
+			draw_circle(b.p, rad, color)
+			draw_circle(b.p, rad * 0.45, Color.WHITE)
+
+func _draw_pylon_beams() -> void:
+	for pb in pylon_beams:
+		var ba: float = clampf(float(pb.life) / maxf(0.01, float(pb.max_life)), 0.0, 1.0)
+		var pb_oc: bool = bool(pb.get("overcharged", false))
+		draw_line(pb.a, pb.b, Color(Display.GOLD if pb_oc else Display.IRIS, ba * (0.45 if pb_oc else 0.35)), 12.0 if pb_oc else 9.0, true)
+		draw_line(pb.a, pb.b, Color(Display.HOT if pb_oc else Display.CYAN, ba * 0.94), 4.0 if pb_oc else 3.0, true)
+		draw_line(pb.a, pb.b, Color(1, 1, 1, ba), 1.6 if pb_oc else 1.2, true)
+
+func _draw_sparks() -> void:
+	for s in sparks:
+		var a := clampf(float(s.life) / 0.34, 0.0, 1.0)
+		draw_line(s.p, s.p - s.v * 0.036, Color(Display.HOT, a), 2.2 * a + 0.8, true)
+
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
 	if phase == "intermission":
@@ -5565,19 +5805,9 @@ func _draw() -> void:
 			var bt: float = float(burst.time) / 0.25
 			draw_circle(burst.p, BLAST_RADIUS, Color(Display.GOLD, bt * 0.14))
 			draw_arc(burst.p, BLAST_RADIUS * (1.0 - bt * bt), 0, TAU, 36, Color(Display.GOLD, bt * 0.85), 2.4, true)
-		for b in shots:
-			if b.get("burn_zone", false):
-				Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
-				continue
-			var bcol := Display.GOLD if b.star else Display.MINT
-			if b.tone != "": bcol = Fusion.COLORS[b.tone]
-			if b.trail.size() >= 2:
-				var pts_h := PackedVector2Array(b.trail)
-				pts_h.append(b.p)
-				draw_polyline(pts_h, Color(bcol, 0.55), 2.5, true)
-			Display.glow(self, b.p, 6.0, bcol)
-			draw_circle(b.p, 5.0, bcol)
-			draw_circle(b.p, 2.2, Color.WHITE)
+		_draw_pylon_beams()
+		_draw_player_shots(FIELD, true)
+		_draw_sparks()
 		for rip in ripples:
 			var f: float = 1.0 - float(rip.life) / float(rip.max_life)
 			draw_arc(rip.p, lerpf(8.0, float(rip.radius), f), 0, TAU, 24, Color(rip.color, (1.0 - f) * 0.85), 2.0, true)
@@ -5597,7 +5827,7 @@ func _draw() -> void:
 	if not shake_off.is_zero_approx():
 		draw_set_transform(shake_off)
 	draw_scifi_map()
-	# 动态战区事件区域绘制（过载充能圈 / 纳米补给信标）
+	# 动态战区事件区域绘制（过载充能圈 / 信用信标）
 	if not sector_event.is_empty():
 		var ep: Vector2 = sector_event.p
 		var er_z: float = float(sector_event.radius)
@@ -5607,10 +5837,11 @@ func _draw() -> void:
 			draw_arc(ep, er_z, elapsed * 1.2, elapsed * 1.2 + TAU * 0.85, 36, Color(zcol, 0.72), 2.2, true)
 			draw_arc(ep, er_z * 0.65, -elapsed * 1.8, -elapsed * 1.8 + TAU * 0.65, 24, Color(zcol, 0.35), 1.4, true)
 			label(Vector2(ep.x - 54, ep.y + er_z + 15), "⚡ 过载充能 +25%" if in_overcharge_zone else "⚡ 过载区", 11, zcol, 108)
-		else:
-			draw_circle(ep, er_z, Color(Display.MINT, 0.08))
-			draw_arc(ep, er_z, -elapsed * 1.5, -elapsed * 1.5 + TAU * 0.7, 28, Color(Display.MINT, 0.65), 1.8, true)
-			label(Vector2(ep.x - 52, ep.y + er_z + 14), "纳米信标 %.0fs" % maxf(0.0, float(sector_event.timer)), 11, Display.MINT, 104)
+		elif sector_event.kind == "bounty_beacon":
+			draw_circle(ep, er_z, Color(Display.GOLD, 0.08))
+			draw_arc(ep, er_z, -elapsed * 1.5, -elapsed * 1.5 + TAU * 0.7, 28, Color(Display.GOLD, 0.65), 1.8, true)
+			label(ep + Vector2(-52, 4), "+10G", 13, Display.GOLD, 104)
+			label(Vector2(ep.x - 52, ep.y + er_z + 14), "信用信标 %.0fs" % ceilf(float(sector_event.timer)), 11, Display.GOLD, 104)
 	_draw_boss_hazards()
 	# 掉落物与战区可破坏战术设施（过载晶簇 / 相位电容柱）
 	for pr in props:
@@ -5686,51 +5917,7 @@ func _draw() -> void:
 	# 敌人
 	for e in enemies:
 		draw_enemy_unit(e)
-	# 玩家弹丸（高密弹幕自动切换单次 draw_polyline 绘制，保持流畅帧率）
-	var lod_cut: int = budget.effective_lod_shots()
-	var dense_shots := shots.size() > lod_cut
-	var very_dense_shots := shots.size() > lod_cut + 20
-	for b in shots:
-		if b.get("burn_zone", false):
-			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
-			continue
-		if b.has("center") and not FIELD.has_point(b.p):
-			continue
-		var color := Display.GOLD if b.source >= 0 or b.armed else Display.MINT
-		if b.get("shard", false):
-			color = Display.CYAN
-		elif b.v.length() > Circuit.SPEED + 1:
-			color = Display.BLUE
-		if b.star:
-			color = Display.GOLD
-		if b.tone != "":
-			color = Fusion.COLORS[b.tone]
-		if dense_shots:
-			var tpts := PackedVector2Array()
-			for tp in b.trail:
-				if FIELD.has_point(tp):
-					tpts.append(tp)
-			if FIELD.has_point(b.p):
-				tpts.append(b.p)
-			if tpts.size() >= 2:
-				draw_polyline(tpts, Color(color, 0.62), 3.2 if b.tone != "" else 2.4, false)
-		else:
-			var last: Vector2 = b.p
-			for k in range(b.trail.size() - 1, -1, -1):
-				if FIELD.has_point(b.trail[k]) and FIELD.has_point(last):
-					var f: float = float(k + 1) / maxf(1.0, float(b.trail.size()))
-					draw_line(last, b.trail[k], Color(color, f * 0.65), 1.6 + 3.2 * f, true)
-				last = b.trail[k]
-		if b.star:
-			var sz := 7.0 if b.has("center") else 12.0
-			draw_colored_polygon(Pattern.star_points(b.p, sz, b.get("phase", elapsed * 4.0)), Display.GOLD)
-			draw_circle(b.p, sz * 0.3, Color.WHITE)
-		else:
-			var rad := 4.5 + minf(float(b.damage) / 6.0, 3.5)
-			if not very_dense_shots:
-				Display.glow(self, b.p, rad, color)
-			draw_circle(b.p, rad, color)
-			draw_circle(b.p, rad * 0.45, Color.WHITE)
+	_draw_player_shots(FIELD, true)
 	# 敌方花式弹幕绘制（统一高对比深黑外描边 + 绯红/炽红敌对威胁色系，彻底区分于玩家弹幕）
 	var dense_es := enemy_shots.size() > 36
 	for s in enemy_shots:
@@ -5775,9 +5962,7 @@ func _draw() -> void:
 			draw_circle(s.p, sr, scol)
 			draw_circle(s.p, sr * 0.42, Color("FFF2F5"))
 	# 火花与战斗伤害飘字
-	for s in sparks:
-		var a := clampf(float(s.life) / 0.34, 0.0, 1.0)
-		draw_line(s.p, s.p - s.v * 0.036, Color(Display.HOT, a), 2.2 * a + 0.8, true)
+	_draw_sparks()
 	for pop in popups:
 		var pa := clampf(float(pop.life) / maxf(0.01, float(pop.max_life)), 0.0, 1.0)
 		draw_string(font, pop.p, String(pop.text), HORIZONTAL_ALIGNMENT_LEFT, -1, int(pop.get("size", 12)), Color(pop.color, pa))
@@ -5798,12 +5983,7 @@ func _draw() -> void:
 		var cry_o := cry.duplicate(); cry_o.append(cry[0])
 		draw_polyline(cry_o, py_col, 2.5 if py_oc else 2.0, true)
 		draw_circle(pp, 5.5 if py_oc else 4.5, Color.WHITE)
-	for pb in pylon_beams:
-		var ba: float = clampf(float(pb.life) / maxf(0.01, float(pb.max_life)), 0.0, 1.0)
-		var pb_oc: bool = bool(pb.get("overcharged", false))
-		draw_line(pb.a, pb.b, Color(Display.GOLD if pb_oc else Display.IRIS, ba * (0.45 if pb_oc else 0.35)), 12.0 if pb_oc else 9.0, true)
-		draw_line(pb.a, pb.b, Color(Display.HOT if pb_oc else Display.CYAN, ba * 0.94), 4.0 if pb_oc else 3.0, true)
-		draw_line(pb.a, pb.b, Color(1, 1, 1, ba), 1.6 if pb_oc else 1.2, true)
+	_draw_pylon_beams()
 	for sl in slash_trails:
 		var sa: float = clampf(float(sl.life) / maxf(0.01, float(sl.max_life)), 0.0, 1.0)
 		var sl_oc: bool = bool(sl.get("overcharged", false))

@@ -52,7 +52,10 @@ func _choose_reward(arena) -> int:
 		match kind:
 			"blueprint": score = 5.0
 			"overclock": score = 4.6
-			"power_cell": score = 3.7
+			"power_cell": score = 4.8 if hp_ratio < 0.65 else 3.7
+			"hp_to_dmg": score = 5.1 if hp_ratio >= 0.8 else 3.6
+			"endless_core": score = 5.3 if hp_ratio < 0.8 else 4.4
+			"endless_reactor": score = 4.5
 			"vamp_relic": score = 4.5 if hp_ratio < 0.85 else 3.8
 			"capacitor": score = 4.2
 			"armor_kit": score = 5.4 if hp_ratio < 0.55 else 2.6
@@ -63,6 +66,22 @@ func _choose_reward(arena) -> int:
 			best_i = i
 	return best_i
 
+func _choose_shop(arena) -> void:
+	# 低甲优先买修复，血契只在支付后仍有充足护甲时考虑。
+	var indices: Array = range(arena.shop_stock.size())
+	if float(arena.player_hp) < float(arena.player_max_hp) * 0.8:
+		indices.erase(2)
+		indices.push_front(2)
+	for si in indices:
+		var it: Dictionary = arena.shop_stock[si]
+		if bool(it.sold) or int(arena.credits) < int(it.price):
+			continue
+		if it.kind == "medkit" and float(arena.player_hp) >= float(arena.player_max_hp) * 0.85:
+			continue
+		if it.kind == "blood_pact" and float(arena.player_hp) - float(it.hp_cost) < maxf(float(it.min_hp_after), float(arena.player_max_hp) * 0.65):
+			continue
+		arena.buy_shop_item(si)
+
 func _choose_target(arena) -> Vector2:
 	var pilot: Vector2 = arena.pilot
 	# 1. Opportunistically detonate crystals when an enemy is within blast radius
@@ -72,7 +91,7 @@ func _choose_target(arena) -> Vector2:
 			for e in arena.enemies:
 				if float(e.hp) > 0.0 and Vector2(e.p).distance_to(pp) <= 165.0:
 					return pp
-		elif String(pr.kind) == "capacitor" and (float(arena.player_hp) < float(arena.player_max_hp) * 0.72 or float(arena.skill_cd) > 3.0):
+		elif String(pr.kind) == "capacitor" and (float(arena.dash_cd) > 0.5 or float(arena.skill_energy) <= float(arena.SKILL_ENERGY_MAX) - 1.0):
 			return Vector2(pr.p)
 	# 2. Target highest-priority living enemy (closer + commander/boss/sniper bonus)
 	var best_p := Vector2.ZERO
@@ -229,11 +248,7 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 				arena.claim_reward(_choose_reward(arena))
 			if arena.phase == "shop":
 				credits_at_shop = int(arena.credits)
-				for si in arena.shop_stock.size():
-					var it: Dictionary = arena.shop_stock[si]
-					if not bool(it.sold) and int(arena.credits) >= int(it.price):
-						if String(it.kind) != "medkit" or float(arena.player_hp) < float(arena.player_max_hp) * 0.85:
-							arena.buy_shop_item(si)
+				_choose_shop(arena)
 			arena.enter_intermission()
 			continue
 		if arena.phase == "intermission":

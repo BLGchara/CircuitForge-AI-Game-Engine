@@ -84,8 +84,8 @@ func _ready() -> void:
 	card.size = Vector2(1000, 644)
 	card.add_theme_stylebox_override("panel", _box(Display.PANEL, Color(Display.IRIS, 0.72), 12))
 	backdrop.add_child(card)
-	forge_tab = _button(card, "✨ 现场打造试制", Rect2(24, 20, 200, 40), Display.MINT, show_forge)
-	library_tab = _button(card, "", Rect2(236, 20, 300, 40), Display.IRIS, show_library)
+	library_tab = _button(card, "", Rect2(24, 20, 300, 40), Display.IRIS, show_library)
+	forge_tab = _button(card, "✨ 现场打造试制", Rect2(336, 20, 200, 40), Display.MINT, show_forge)
 	page_title = _label(card, "", Rect2(558, 30, 290, 28), Display.GOLD)
 	_button(card, "关闭  Esc", Rect2(862, 20, 114, 40), Display.DIM, close_modal)
 	for container in [forge_page, lib_row]:
@@ -163,10 +163,10 @@ func open_modal(context := "lab") -> void:
 	auto_save.disabled = _teaching()
 	library_tab.disabled = _teaching()
 	lib_row.hide()
-	if mode == "library":
-		show_library()
+	refresh_library_ui()
+	if mode == "library" or (mode == "shop" and not _teaching() and not saved_library.is_empty()):
+		show_library(false)
 	else:
-		refresh_library_ui()
 		show_forge()
 
 func _sync_tab_styles(active_tab: Button) -> void:
@@ -198,7 +198,7 @@ func show_forge() -> void:
 	refresh_parse()
 	input.grab_focus()
 
-func show_library() -> void:
+func show_library(reload_saved := true) -> void:
 	if _teaching():
 		return
 	input.release_focus()
@@ -210,7 +210,7 @@ func show_library() -> void:
 	forge_tab.disabled = false
 	_sync_tab_styles(library_tab)
 	pending_delete = ""
-	refresh_library_ui()
+	refresh_library_ui(reload_saved)
 	status_lbl.text = "仓库跨局保存 · 战役需在第 3 波后的黑市购买入库。"
 	status_lbl.add_theme_color_override("font_color", Display.DIM)
 
@@ -239,11 +239,12 @@ func _turn_page(offset: int) -> void:
 	page += offset
 	show_library()
 
-func refresh_library_ui() -> void:
-	saved_library = NlForge.load_library(library_path)
-	library_tab.text = "📦 我的实验制品仓库（%d / %d）" % [saved_library.size(), NlForge.MAX_SAVED]
-	if host.has_method("refresh_blueprints"):
-		host.refresh_blueprints(saved_library)
+func refresh_library_ui(reload_saved := true) -> void:
+	if reload_saved:
+		saved_library = NlForge.load_library(library_path)
+		library_tab.text = "📦 我的实验制品仓库（%d / %d）" % [saved_library.size(), NlForge.MAX_SAVED]
+		if host.has_method("refresh_blueprints"):
+			host.refresh_blueprints(saved_library)
 	if not lib_row.visible:
 		return
 	for ch in lib_row.get_children():

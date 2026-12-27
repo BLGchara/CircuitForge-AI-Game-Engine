@@ -694,6 +694,40 @@ func stop_beam() -> void:
 		beam_orbit_wait = 0
 		beam_fused_logged = false
 
+# 战役与靶场共用同一轮星环落点。保留一个完整末端，再让途经目标优先占用余下名额。
+# 同一目标被多束穿过，或接触点也是该束末端时，都只点燃一次。
+static func beam_orbit_points(trace, prop_count := 0) -> Array:
+	var last_contact: Dictionary = {}
+	for hit in trace.contacts:
+		if int(hit.target) >= prop_count:
+			last_contact[hit.branch_id] = hit
+	var seen: Dictionary = {}
+	var ends: Array = []
+	for tip in trace.tips:
+		if not tip.complete:
+			continue
+		# 只有该分支的最后一次接触可能与末端重合。
+		var last: Dictionary = last_contact.get(tip.branch_id, {})
+		if not last.is_empty() and Vector2(tip.p).is_equal_approx(last.point):
+			if seen.has(last.target):
+				continue
+			seen[last.target] = true
+		ends.append(tip)
+	var points: Array = []
+	if not ends.is_empty():
+		points.append(ends[0])
+	for hit in trace.contacts:
+		if points.size() == 3:
+			break
+		if int(hit.target) < prop_count or seen.has(hit.target):
+			continue
+		seen[hit.target] = true
+		points.append({"p": hit.point, "scale": hit.scale})
+	var extra_ends := mini(ends.size() - 1, 3 - points.size())
+	for i in maxi(0, extra_ends):
+		points.append(ends[i + 1])
+	return points
+
 func sustain_beam(dt: float) -> void:
 	if editing or not plan.laser or not board.can_fire() or reload_left>0 or ammo<=0:
 		stop_beam()
@@ -737,16 +771,12 @@ func sustain_beam(dt: float) -> void:
 	if any_beam_hit and not simulation:
 		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.92, 1.24, beam_ratio), 95)
 	var op: Dictionary = plan.orbit
-	if not op.is_empty() and beam_orbit_wait<=0.000001:
-		var ready_tips := []
-		for tip_data in beam.tips:
-			if tip_data.complete:
-				ready_tips.append(tip_data)
-		if not ready_tips.is_empty():
+	if plan.laser and not op.is_empty() and beam_orbit_wait <= 0.000001:
+		var points := beam_orbit_points(beam)
+		if not points.is_empty():
 			beam_orbit_wait = maxf(float(op.seconds) * 1.4, 1.2)
-			for t_idx in mini(ready_tips.size(),3):
-				var tip_data: Dictionary = ready_tips[t_idx]
-				spawn_orbit_ring(tip_data.p, dps * 0.72 * tip_data.scale * beam_power * op.ratio, op)
+			for point in points:
+				spawn_orbit_ring(point.p, dps * 0.72 * point.scale * beam_power * op.ratio, op)
 	if not beam.fused_events.is_empty():
 		var is_bank := false
 		for fev in beam.fused_events:
@@ -986,7 +1016,7 @@ func collect_drops(dt: float) -> void:
 			drop_timer = 2.4
 			pickups.remove_at(i)
 
-# 实体弹终结与激光末端共用「星焰燃烧区」生成逻辑：原星环位置化为持久灼烧火海，总伤平衡且持续更久！
+# 实弹与激光的途经、末端共用「星焰燃烧区」生成逻辑：原星环位置化为持久灼烧火海，总伤平衡且持续更久！
 func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
 	if advancing_shots:
 		pending_burns.append({"p": center_p, "damage": star_damage, "op": op})
@@ -1056,7 +1086,8 @@ func advance_shots(dt: float) -> void:
 			for j in b.hit_wait:
 				b.hit_wait[j] -= dt
 		if not FIELD.has_point(b.p):
-			shots.remove_at(i)
+			b.p = b.p.clamp(FIELD.position, FIELD.end)
+			end_shot(i)
 			continue
 		b.delay -= step
 		if b.delay <= 0.000001 and b.life>0.000001 and b.remaining>0.001 and b.index < b.steps.size():
@@ -1074,8 +1105,11 @@ func advance_shots(dt: float) -> void:
 				continue
 			if b.tone == "" or (Circuit.shot_seek_level(b) >= 3 and j not in b.seen):
 				b.seen.append(j)
-			strike(j, b.p, b.v.normalized(), Circuit.shot_impact_damage(b), b.armed, b.blast, b)
+			var impact: float = Circuit.shot_impact_damage(b)
+			strike(j, b.p, b.v.normalized(), impact, b.armed, b.blast, b)
 			if b.tone != "" or b.pierce > 0:
+				if not b.orbit.is_empty():
+					spawn_orbit_ring(b.p, impact * float(b.orbit.ratio), b.orbit)
 				if b.tone == "":
 					b.pierce -= 1
 				if Circuit.shot_seek_level(b) >= 3:

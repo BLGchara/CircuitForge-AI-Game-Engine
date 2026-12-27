@@ -144,8 +144,9 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		"kind": "medkit",
 		"name": "纳米急救试剂",
 		"tag": "生命补给",
-		"desc": "立即恢复 45 护甲，且最大护甲永久 +12。",
-		"heal": 45.0,
+		"desc": "立即恢复 42 护甲，最大护甲永久 +12，伤害 +4%。",
+		"heal": 42.0,
+		"dmg_add": 0.04,
 		"max_hp": 12.0,
 		"price": roundi(rng.randi_range(18, 26) * scale),
 		"color": Color("58F29A"),
@@ -154,11 +155,22 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	})
 
 	# 4. 永久强化芯片（常规波用青蓝边框，避免在 6 波前与金色稀缺品视觉混淆；无尽核心保留金色）
-	var boost_roll := rng.randi() % 4
+	var boost_roll: int = rng.randi_range(0, 5 if wave >= 3 and wave <= max_waves else 3)
 	var b_item := {"id": "boost", "pos": ITEM_SPOTS[3], "sold": false, "tag": "机体强化", "color": Display.GOLD if wave > max_waves else Display.CYAN}
 	if wave > max_waves:
 		b_item.merge({"kind":"endless_core", "name":"无尽过载微核", "price":90,
 			"desc":"伤害 +9%（超过 2 倍后 +5%），最大护甲 +18，立即回复 48。"})
+	elif boost_roll == 4:
+		b_item.merge(Roster.titan_reactor(), true)
+		b_item.name = b_item.title
+		b_item.tag = b_item.rarity
+		b_item.price = roundi(rng.randi_range(44, 58) * scale)
+	elif boost_roll == 5:
+		b_item.merge({
+			"kind": "blood_pact", "name": "血契超频", "tag": "黑市交易", "color": Color("FF637D"),
+			"price": 0, "hp_cost": 25.0, "min_hp_after": 30.0, "dmg_add": 0.14, "watts": 1,
+			"desc": "消耗 25 当前护甲，永久获得全局伤害 +14% 和核心供电 +1W。交易后至少保留 30 HP。"
+		}, true)
 	elif boost_roll == 0:
 		b_item.merge({"kind": "watts", "watts": 2, "name": "高能增压电池", "desc": "星弧核心供电上限永久 +2 W。", "price": roundi(rng.randi_range(34, 46) * scale)})
 	elif boost_roll == 1:
@@ -197,6 +209,15 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		"sold": false
 	})
 	return items
+
+# 展示、ECHO 与结算共用同一护甲门槛，避免把 0 G 当作免费。
+static func required_hp(item: Dictionary) -> float:
+	var cost := float(item.get("hp_cost", 0.0))
+	return cost + float(item.get("min_hp_after", 0.0)) if cost > 0.0 else 0.0
+
+static func price_label(item: Dictionary) -> String:
+	var cost := float(item.get("hp_cost", 0.0))
+	return "♥ -%d HP" % roundi(cost) if cost > 0.0 else "🪙 %d G" % int(item.price)
 
 static func nearest_interactable(pilot: Vector2, stock: Array, refresh_cost: int, is_shop := true, rewards: Array = [], reward_claimed := true) -> Dictionary:
 	if is_near_workbench(pilot):
@@ -277,7 +298,7 @@ static func _draw_loot_icon(c: CanvasItem, icon_p: Vector2, kind: String, col: C
 			icon_p + Vector2(-8, 13), icon_p + Vector2(-11, -3), icon_p + Vector2(0, -14)
 		]), col, 2.2, true)
 		c.draw_circle(icon_p, 4.2, Color.WHITE if is_once else col)
-	elif kind in ["armor_kit", "vamp_relic", "medkit", "armor_dmg"]:
+	elif kind in ["armor_kit", "vamp_relic", "medkit", "armor_dmg", "blood_pact", "hp_to_dmg"]:
 		c.draw_rect(Rect2(icon_p - Vector2(10, 4), Vector2(20, 8)), col)
 		c.draw_rect(Rect2(icon_p - Vector2(4, 10), Vector2(8, 20)), col)
 	elif kind in ["endless_core", "endless_reactor", "overclock", "power_cell", "capacitor", "watts", "dmg", "rate", "cd"]:
@@ -525,25 +546,21 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			var is_rec := (not sold and i == rec_idx)
 			var in_r := (not sold and near_kind == "item" and near_idx == i)
 			var hov := (not sold and mp.distance_to(ip) < 52.0)
-			if in_r:
-				var can_f := credits >= int(it.price)
+			var hp_trade := required_hp(it) > 0.0
+			var short_hp: bool = hp_trade and float(arena.player_hp) < required_hp(it)
+			var can_buy: bool = not short_hp and credits >= int(it.price)
+			var price_text := price_label(it)
+			var price_color: Color = (Color("E07A92") if short_hp else Display.RED) if hp_trade else (Display.GOLD if can_buy else Display.RED)
+			var shortage := "需 ≥ %d HP" % ceili(required_hp(it)) if short_hp else "信用点不足"
+			if in_r or (hov and not bool(focus_card.get("in_range", false))):
 				var head_tag := "🤖 ECHO 推荐 · " if is_rec else ""
+				var cta := "[F / 点击] 购买" if in_r else "需走近购买"
 				focus_card = {
-					"kind": "item", "in_range": true, "can_buy": can_f,
-					"color": Display.CYAN if is_rec else col,
-					"head": "%s[%s] %s   ·   🪙 %d G" % [head_tag, String(it.tag), String(it.name), int(it.price)],
+					"kind": "item", "in_range": in_r, "can_buy": can_buy,
+					"color": price_color if hp_trade else (Display.CYAN if is_rec else col),
+					"head": "%s[%s] %s   ·   %s" % [head_tag, String(it.tag), String(it.name), price_text],
 					"notice": notice, "body": ("ECHO 点评：" + String(rec.get("reason", ""))) if is_rec else String(it.desc),
-					"cta": "[F / 点击] 购买" if can_f else "信用点不足"
-				}
-			elif hov and not bool(focus_card.get("in_range", false)):
-				var can_fh := credits >= int(it.price)
-				var head_tag_h := "🤖 ECHO 推荐 · " if is_rec else ""
-				focus_card = {
-					"kind": "item", "in_range": false, "can_buy": can_fh,
-					"color": Display.CYAN if is_rec else col,
-					"head": "%s[%s] %s   ·   🪙 %d G" % [head_tag_h, String(it.tag), String(it.name), int(it.price)],
-					"notice": notice, "body": ("ECHO 点评：" + String(rec.get("reason", ""))) if is_rec else String(it.desc),
-					"cta": "需走近购买"
+					"cta": cta if can_buy else shortage
 				}
 			# 暖木色×黄铜镶边黑市摊位货箱（带顶部遮阳金纹与挂牌价签，与上方冷青六角空投舱形成鲜明对比！）
 			var pad := Rect2(ip.x - 56, ip.y - 26, 112, 54)
@@ -571,10 +588,11 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			var shop_part := String(it.get("part", ""))
 			_draw_loot_icon(c, icon_p, String(it.kind), col, bool(it.get("single_use", false)), shop_part)
 			c.draw_string(font, Vector2(ip.x - 68, ip.y + 41), String(it.name), HORIZONTAL_ALIGNMENT_CENTER, 136, 11, Display.TEXT if in_r else Color("F4DFC0"))
-			var can_buy := credits >= int(it.price)
-			var tag_r := Rect2(ip.x - 38, ip.y + 46, 76, 19)
-			Display.rounded_box(c, tag_r, Color("3A240A", 0.96) if can_buy else Color("2D1219", 0.94), Display.GOLD if can_buy else Display.RED, 5, 1.3)
-			c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 14), "🪙 %d G" % int(it.price), HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 11, Display.GOLD if can_buy else Display.RED)
+			var tag_width := 140.0 if short_hp else 84.0
+			var tag_r := Rect2(ip.x - tag_width * 0.5, ip.y + 46, tag_width, 19)
+			Display.rounded_box(c, tag_r, Color("3A240A", 0.96) if can_buy and not hp_trade else Color("2D1219", 0.94), price_color, 5, 1.3)
+			var tag_text := price_text + (" · " + shortage if short_hp else "")
+			c.draw_string(font, tag_r.position + Vector2(0, 14), tag_text, HORIZONTAL_ALIGNMENT_CENTER, tag_width, 11, price_color)
 
 		# 刷新货架底座
 		var r_in_r := (near_kind == "refresh")

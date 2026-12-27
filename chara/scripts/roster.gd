@@ -84,12 +84,12 @@ const DIFFICULTIES := [
 		"max_waves": 7,
 		"name": "Ⅰ · 标准演习",
 		"tag": "入门 · 7波",
-		"pros": ["最大护甲 +20，回合结束回复 30 点", "开局金币 +0", "普通敌机掉落率 12%"],
+		"pros": ["开局额外护甲 +20", "无自动回甲 · 靠战利品或黑市修复", "普通敌机掉落率 12%"],
 		"cons": ["总计 7 回合（第 3/6 波指挥官+黑市 / 第 7 波主脑）", "敌方维持基础血量与弹速"],
 		"player_hp_bonus": 20.0,
 		"player_watts_bonus": 0,
 		"player_dmg_mult": 1.0,
-		"wave_heal": 30.0,
+		"wave_heal": 0.0,
 		"drop_chance": 0.12,
 		"enemy_hp_mult": 1.0,
 		"enemy_speed_mult": 1.0,
@@ -105,12 +105,12 @@ const DIFFICULTIES := [
 		"max_waves": 8,
 		"name": "Ⅱ · 高压协议",
 		"tag": "进阶 · 8波",
-		"pros": ["供电上限 +2 W", "开局金币 +12", "普通敌机掉落率 14%"],
+		"pros": ["供电上限 +2 W", "开局金币 +12 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 14%"],
 		"cons": ["关卡扩容至 8 波（第 3/6 波指挥官+黑市 / 第 8 波主脑）", "敌方耐久 +22%，弹速与射频 +12%"],
 		"player_hp_bonus": 0.0,
 		"player_watts_bonus": 2,
 		"player_dmg_mult": 1.04,
-		"wave_heal": 22.0,
+		"wave_heal": 0.0,
 		"drop_chance": 0.14,
 		"enemy_hp_mult": 1.22,
 		"enemy_speed_mult": 1.12,
@@ -126,12 +126,12 @@ const DIFFICULTIES := [
 		"max_waves": 9,
 		"name": "Ⅲ · 过载频段",
 		"tag": "高压 · 9波",
-		"pros": ["供电上限 +3 W，武器伤害 +10%", "开局金币 +14", "普通敌机掉落率 16%"],
+		"pros": ["供电上限 +3 W，武器伤害 +10%", "开局金币 +14 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 16%"],
 		"cons": ["关卡扩容至 9 波（第 3/6 波指挥官+黑市 / 第 9 波主脑）", "敌方耐久 +45%，伤害 +20%，每波增派 1 敌"],
 		"player_hp_bonus": 0.0,
 		"player_watts_bonus": 3,
 		"player_dmg_mult": 1.10,
-		"wave_heal": 18.0,
+		"wave_heal": 0.0,
 		"drop_chance": 0.16,
 		"enemy_hp_mult": 1.45,
 		"enemy_speed_mult": 1.20,
@@ -147,12 +147,12 @@ const DIFFICULTIES := [
 		"max_waves": 10,
 		"name": "Ⅳ · 裂变灾域",
 		"tag": "高危 · 10波",
-		"pros": ["供电上限 +4 W，武器伤害 +18%", "开局金币 +18", "普通敌机掉落率 19%"],
+		"pros": ["供电上限 +4 W，武器伤害 +18%", "开局金币 +18 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 19%"],
 		"cons": ["10 波 · 第 5、10 波迎战两位不同的随机首领", "敌方耐久 +78%，伤害 +40%，射频 +45%"],
 		"player_hp_bonus": -5.0,
 		"player_watts_bonus": 4,
 		"player_dmg_mult": 1.18,
-		"wave_heal": 15.0,
+		"wave_heal": 0.0,
 		"drop_chance": 0.19,
 		"enemy_hp_mult": 1.78,
 		"enemy_speed_mult": 1.32,
@@ -168,12 +168,12 @@ const DIFFICULTIES := [
 		"max_waves": 12,
 		"name": "Ⅴ · 深渊过载",
 		"tag": "深渊 · 12波",
-		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +24", "普通敌机掉落率 22%"],
+		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +24 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 22%"],
 		"cons": ["12 波 · 第 6、12 波迎战两位不同的随机首领", "敌方耐久 +128%，伤害 +66%，首领机制随机"],
 		"player_hp_bonus": -10.0,
 		"player_watts_bonus": 6,
 		"player_dmg_mult": 1.26,
-		"wave_heal": 8.0,
+		"wave_heal": 0.0,
 		"drop_chance": 0.22,
 		"enemy_hp_mult": 2.28,
 		"enemy_speed_mult": 1.46,
@@ -370,6 +370,15 @@ static func theme_for_wave(wave: int, boss := false) -> Dictionary:
 		return MAP_THEMES[1]
 	return MAP_THEMES[0]
 
+# 奖励与黑市共用遗物数值，供电、伤害等加成按小数比例存储。
+static func titan_reactor() -> Dictionary:
+	return {
+		"kind": "hp_to_dmg", "rarity": "紫色遗物", "color": Color("B38CFF"),
+		"title": "泰坦血怒反应炉", "max_hp": 15.0, "hp_dmg_per_10": 0.02,
+		"subtitle": "最大护甲 +15 · 每 10 当前护甲 +2% 伤害",
+		"desc": "最大护甲 +15。每 10 点当前护甲提供 2% 全局伤害，随护甲实时变化，可叠加。"
+	}
+
 static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7) -> Array:
 	const CircuitRef = preload("res://scripts/circuit.gd")
 	var max_tier: int = max_module_tier_for_wave(wave)
@@ -399,10 +408,10 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 			"rarity": "精良",
 			"color": Color("65AEFF"),
 			"title": "枪械改装 + 维护",
-			"subtitle": "%s ×1  +  回复 35 护甲" % g1,
+			"subtitle": "%s ×1  +  回复 18 护甲" % g1,
 			"desc": "获得枪械内部组件并立刻修复机体护甲，适合稳扎稳打推进。",
 			"parts": [g1],
-			"heal": 35.0
+			"heal": 18.0
 		})
 	# 3. 供电成长：第 1–6 波提供精良级「便携储能电芯 (+1W)」；第 7 波起解锁金色史诗「反应堆超频 (+3W · 伤 +10%)」
 	if wave >= 7:
@@ -422,10 +431,10 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 			"rarity": "精良",
 			"color": Color("4FEAC8"),
 			"title": "便携储能电芯",
-			"subtitle": "供电上限 +1 W  ·  回复 25 护甲",
+			"subtitle": "供电上限 +1 W  ·  回复 22 护甲",
 			"desc": "轻量化前期储能组件，小幅扩充星弧核心供电并修补护甲。",
 			"watts": 1,
-			"heal": 25.0
+			"heal": 22.0
 		})
 	# 4. 机体扩容 + 全面修复
 	pool.append({
@@ -433,10 +442,11 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		"rarity": "精良",
 		"color": Color("5DEAFF"),
 		"title": "纳米装甲修复",
-		"subtitle": "最大护甲 +25  ·  立即回血 55",
+		"subtitle": "最大护甲 +18 · 回甲 45 · 移速 +4%",
 		"desc": "大幅增强容错率，备战后续高危回合与Boss 战。",
-		"max_hp": 25.0,
-		"heal": 55.0
+		"max_hp": 18.0,
+		"heal": 45.0,
+		"move_speed_add": 0.04
 	})
 	# 5. 试制芯片蓝图（强力「紫晶/融合」模组为元气骑士风单次过载限定：实战 1 回合后熔毁）
 	var bp_pool: Array = available_blueprints_for_wave(wave, include_bonus_bps)
@@ -455,14 +465,15 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		})
 	# 6. 紫色遗物：纳米汲取核心（第 4 波起随紫色阶位同步开放，避免前期越级）
 	if wave >= 4:
+		pool.append(titan_reactor())
 		pool.append({
 			"kind": "vamp_relic",
 			"rarity": "紫色遗物",
 			"color": Color("B38CFF"),
 			"title": "纳米汲取核心",
-			"subtitle": "击破回甲 +6  ·  冲刺冷却 -15%",
+			"subtitle": "击破回甲 +4  ·  冲刺冷却 -15%",
 			"desc": "每摧毁一台敌机即汲取纳米粒子回复护甲，并加快相位冲刺循环，续航拉满。",
-			"heal_on_kill": 6.0,
+			"heal_on_kill": 4.0,
 			"dash_mult": 0.85
 		})
 	# 7. 战术核心遗物：超导电容阵列（星弧射速/充能 +15% + 伤害 +8%）

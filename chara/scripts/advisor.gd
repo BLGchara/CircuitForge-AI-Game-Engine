@@ -7,6 +7,7 @@ extends RefCounted
 const Circuit = preload("res://scripts/circuit.gd")
 const Pattern = preload("res://scripts/pattern.gd")
 
+const ShopRoom = preload("res://scripts/shop_room.gd")
 const Roster = preload("res://scripts/roster.gd")
 
 static func _is_boss_wave(wave: int, max_waves: int) -> bool:
@@ -286,7 +287,7 @@ static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, dif
 	}
 
 # 黑市商店 AI 导购参谋：结合当前持枪形态、库存共振缺口、血量与信用点，精准标注最具性价比的 1 件地面商品。
-static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio: float, wave: int, blueprints: Array = []) -> Dictionary:
+static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio: float, wave: int, blueprints: Array = [], current_hp := 0.0) -> Dictionary:
 	var best_idx := -1
 	var best_score := -1.0
 	var best_reason := ""
@@ -302,12 +303,20 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 			continue
 		if Roster.reward_cap_notice(board, blueprints, it).warn:
 			continue
+		if current_hp < ShopRoom.required_hp(it):
+			continue
 		var price: int = int(it.get("price", 999))
 		var can_afford := credits >= price
 		var k: String = String(it.get("kind", ""))
 		var score := 10.0
 		var reason := "综合属性稳健提升。"
 		match k:
+			"hp_to_dmg":
+				score = 91.0 if hp_ratio >= 0.8 else 64.0
+				reason = "最大护甲 +15，每 10 当前护甲 +2%% 伤害。按当前护甲可增伤 %.1f%%，修复可继续提升。" % (current_hp * 0.2)
+			"blood_pact":
+				score = 74.0 if hp_ratio >= 0.85 and current_hp >= 90.0 else 18.0
+				reason = "消耗 25 HP 换 +14%% 伤害、+1W，成交后剩 %d HP。留意满甲稳态的 80%% 门槛。" % floori(current_hp - 25.0)
 			"endless_core":
 				score = 92.0
 				reason = "持续提升伤害和护甲上限，并立即修复 48 护甲。"
@@ -317,7 +326,7 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 			"medkit":
 				if hp_ratio < 0.60:
 					score = 96.0
-					reason = "当前护甲偏低（%d%%），优先回复并扩充最大护甲备战高难波！" % roundi(hp_ratio * 100.0)
+					reason = "当前护甲偏低（%d%%），回复 42，护甲上限 +12，伤害 +4%%。" % roundi(hp_ratio * 100.0)
 				else:
 					score = 26.0
 					reason = "护甲健康，可先投资输出与电力强化。"
