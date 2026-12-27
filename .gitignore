@@ -21,3 +21,6 @@ Thumbs.db
 *.tmp
 ~$*
 **/~$*
+
+# Local personal notes (never push to GitHub)
+LOCAL_RESUME_NOTES.md
