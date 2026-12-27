@@ -9,6 +9,10 @@ const LINE := Display.GRID
 const DARK := Display.FIELD
 const BLUE := Color("6bcaff")
 const DRAG_THRESHOLD := 7.0
+const NlForge = preload("res://scripts/nl_forge.gd")
+const Roster = preload("res://scripts/roster.gd")
+const WAREHOUSE_SIZE := 3
+var blueprint_page := 0
 @onready var lab = get_parent()
 
 var drag := {}
@@ -76,6 +80,12 @@ func begin_pointer(mp: Vector2) -> bool:
 	drag.clear()
 	if act == "":
 		return false
+	if act in ["bp:prev", "bp:next"]:
+		blueprint_page = posmod(blueprint_page + (-1 if act == "bp:prev" else 1), blueprint_pages())
+		return true
+	if act.begins_with("blueprint:"):
+		var index := int(act.get_slice(":", 1))
+		return begin_blueprint_pointer(mp, index, lab.blueprints[index])
 	if act.begins_with("slot:"):
 		var idx: int = int(act.get_slice(":", 1))
 		if lab.inside:
@@ -186,10 +196,9 @@ func end_pointer(mp: Vector2) -> bool:
 		return false
 	var d: Dictionary = drag.duplicate(true)
 	drag.clear()
-	var active: bool = bool(d.get("active", false))
+	# 低帧率下按下和松开之间可能没有鼠标移动事件。
+	var active: bool = bool(d.get("active", false)) or Vector2(d.start_pos).distance_to(mp) >= DRAG_THRESHOLD
 	if _tutorial_bench_locked():
-		# 快速拖放可能在两次鼠标移动事件之间松手，按实际落点复核。
-		active = active or Vector2(d.start_pos).distance_to(mp) >= DRAG_THRESHOLD
 		if active:
 			if not can_drop_on_slot(d, slot_at(mp)):
 				return true
@@ -262,7 +271,6 @@ func end_pointer(mp: Vector2) -> bool:
 			var res_b: Dictionary = lab.board.drop_blueprint(target_slot, bp_spec)
 			if bool(res_b.ok):
 				lab.selected = target_slot
-				var Roster = preload("res://scripts/roster.gd")
 				var bp_tip := ""
 				if Roster.is_single_use_blueprint(bp_spec):
 					bp_tip = "已拖装💎单次紫晶「%s」至第 %d 格（试射舱免费测，实战1波后熔毁）" % [String(bp_spec.name), target_slot]
@@ -289,6 +297,88 @@ func shelf(i: int) -> Rect2:
 	# 弹道电路与整枪改装统一采用清晰 6 列 × 2 行货架，12 枚模块全量同屏直选，无需来回翻找部位！
 	return Rect2(831 + (i % 6) * 72, 372 + (i / 6) * 50, 68, 46)
 
+func blueprint_pages() -> int:
+	return maxi(1, ceili(float(lab.blueprints.size()) / WAREHOUSE_SIZE))
+
+func blueprint_card(i: int) -> Rect2:
+	return Rect2(831 + i * 145, 496, 139, 36)
+
+func blueprint_arrow(next: bool) -> Rect2:
+	return Rect2(1228 if next else 1144, 471, 30, 22)
+
+func _draw_warehouse(hover: String) -> void:
+	var pages := blueprint_pages()
+	blueprint_page = clampi(blueprint_page, 0, pages - 1)
+	label(Vector2(833, 487), "✨ 实验制品仓库", 13, Display.IRIS)
+	label(Vector2(955, 487), "点击装入 · 拖至指定槽位", 11, DIM)
+	if lab.blueprints.is_empty():
+		chip_rect(Rect2(831, 496, 429, 36), DIM, false)
+		label(Vector2(831, 519), "暂无实验制品 · 黑市商店制作台可购买自制或紫色试制", 12, DIM, 429)
+		return
+	if pages > 1:
+		for forward in [false, true]:
+			var arrow := blueprint_arrow(forward)
+			chip_rect(arrow, Display.IRIS, hover == ("bp:next" if forward else "bp:prev"))
+			label(arrow.position + Vector2(0, 16), "▶" if forward else "◀", 12, TEXT, arrow.size.x)
+		label(Vector2(1175, 487), "%d/%d" % [blueprint_page + 1, pages], 11, DIM, 52)
+	var first := blueprint_page * WAREHOUSE_SIZE
+	var installed: int = lab.blueprints.find(lab.board.design) if lab.board.grid.has(lab.board.CUSTOM) else -1
+	for index in range(first, mini(first + WAREHOUSE_SIZE, lab.blueprints.size())):
+		var spec: Dictionary = lab.blueprints[index]
+		var box := blueprint_card(index - first)
+		var once := Roster.is_single_use_blueprint(spec)
+		var color := MINT if index == installed else (GOLD if once else Display.IRIS)
+		chip_rect(box, color, hover == "blueprint:%d" % index or index == installed)
+		draw_rect(Rect2(box.position.x + 6, box.position.y + 2, box.size.x - 12, 2.2), Color(color, 0.90))
+		Display.module_icon(self, lab.board.CUSTOM, Vector2(box.position.x + 14.0, box.position.y + 19.0), 5.6, color)
+		var prefix := "💎" if once else ""
+		var suffix := " ✓" if index == installed else ""
+		var fsize := 10 if (once or index == installed or String(spec.name).length() >= 5) else 11
+		label(box.position + Vector2(23, 23), "%s%s %dW%s" % [prefix, spec.name, spec.watts, suffix], fsize, color, box.size.x - 26)
+
+# 说明只在内容变化时重新测宽换行，避免逐帧重复排版。
+var _detail_cache := {}
+var _detail_spec := {}
+var _detail_view := {}
+
+func _description_lines(value: String, size_px: int) -> PackedStringArray:
+	var key := "%d/%s" % [size_px, value]
+	if _detail_cache.has(key):
+		return _detail_cache[key]
+	var lines := PackedStringArray()
+	var line := ""
+	for ch in value:
+		if lab.font.get_string_size(line + ch, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x > 407:
+			lines.append(line)
+			line = ""
+		line += ch
+	lines.append(line)
+	if _detail_cache.size() >= 32:
+		_detail_cache.clear()
+	_detail_cache[key] = lines
+	return lines
+
+func _draw_description_line(value: String, y: float, color: Color, size_px: int) -> float:
+	for line in _description_lines(value, size_px):
+		label(Vector2(841, y), line, size_px, color)
+		y += size_px + 4
+	return y
+
+func _draw_spec_detail(spec: Dictionary) -> void:
+	if _detail_spec != spec:
+		_detail_spec = spec.duplicate(true)
+		_detail_view = NlForge.describe_spec(spec)
+	var d := _detail_view
+	var accent_d: Color = GOLD if d.single_use else Display.IRIS
+	Display.module_icon(self, lab.board.CUSTOM, Vector2(850, 595), 5.6, accent_d)
+	label(Vector2(863, 600), "芯片说明 · %s · %dW" % [d.name, d.watts], 14, accent_d)
+	var rpill := Rect2(1152, 585, 98, 20)
+	Display.pill(self, rpill, Color(accent_d, 0.16), Color(accent_d, 0.80))
+	label(Vector2(rpill.position.x, rpill.position.y + 14), String(d.rarity), 10, accent_d, rpill.size.x)
+	var y := _draw_description_line(d.chain_text, 620, TEXT, 12)
+	_draw_description_line(d.effect_text, y + 2, DIM, 11)
+	label(Vector2(841, 699), d.usage, 12, GOLD if d.single_use else MINT)
+
 func power_box() -> Rect2:
 	return Rect2(1095, 10, 155, 46)
 
@@ -299,6 +389,10 @@ func layer_tab(inner: bool) -> Rect2:
 	return Rect2(960 if inner else 827, 14, 128, 36)
 
 func button(i: int) -> Rect2:
+	if not lab.inside:
+		if is_campaign_bench():
+			return Rect2(831 + i * 145, 540, 139, 32)
+		return Rect2(831 + i * 86, 540, 82, 32)
 	if is_campaign_bench():
 		return Rect2(831 + i * 145, 480, 138, 38)
 	return Rect2(835+i%2*212,481+(i/2)*48,200,40)
@@ -328,7 +422,7 @@ func actions() -> Dictionary:
 		pred_lbl = "🔒 预测 (%d/14)" % cnt
 	if lab.inside:
 		return {"remove":"X   快拆","predict":pred_lbl,"back":"Q   返回弹道板","play":"Tab   继续试射"}
-	return {"remove":"X   快拆","rotate":"R   旋转输出","predict":pred_lbl,"pause":"Tab   继续试射" if lab.editing else "Tab   暂停改装"}
+	return {"remove":"X 快拆","rotate":"R 旋转","predict":"G 预测" if predict_is_open() else "🔒 G 预测","pause":"Tab 继续" if lab.editing else "Tab 暂停"}
 
 func _single_weapon_mode() -> bool:
 	return lab.has_method("single_weapon_mode") and bool(lab.single_weapon_mode())
@@ -344,6 +438,18 @@ func action_at(p: Vector2) -> String:
 		return "tab:inner"
 	if not is_campaign_bench() and power_box().has_point(p):
 		return "power"
+	if not lab.inside:
+		var pages := blueprint_pages()
+		blueprint_page = clampi(blueprint_page, 0, pages - 1)
+		if pages > 1:
+			if blueprint_arrow(false).has_point(p):
+				return "bp:prev"
+			if blueprint_arrow(true).has_point(p):
+				return "bp:next"
+		for i in WAREHOUSE_SIZE:
+			var index := blueprint_page * WAREHOUSE_SIZE + i
+			if index < lab.blueprints.size() and blueprint_card(i).has_point(p):
+				return "blueprint:%d" % index
 	if lab.inside:
 		for i in 3:
 			if core_box(i).has_point(p):
@@ -504,7 +610,7 @@ func core_box(i: int) -> Rect2:
 	return Rect2(128+190*i,454,178,67)
 
 func upgrade_box() -> Rect2:
-	return Rect2(1050,594,196,36)
+	return Rect2(1050,594,196,36) if lab.inside else button(4)
 
 var last_plan := {}
 var sketch := []
@@ -695,7 +801,9 @@ func draw_gun() -> void:
 	draw_specs()
 	draw_layer_tabs()
 	Display.pill(self,Rect2(827,59,435,28),Color("1B1810"),Color(GOLD,0.45))
-	label(Vector2(839,78),"点下方任意配件一键自动归位（再点卸下 · 速射/慢射自动互换）",12,GOLD)
+	var limits := "已装 %d / %d 件 · 每部位限 %d 件 · 互斥：扇射/并排 · 速射/慢射 · 首击/尾弹" % [
+		lab.board.gun_count(), lab.board.MAX_GUN_PARTS, lab.board.MAX_PER_GUN_SECTION]
+	label(Vector2(827, 78), limits, 11, GOLD, 435)
 	Display.rounded_box(self,Rect2(827,93,435,237),DARK,Display.BORDER,8,1.2,true)
 	var sec_cols := [MINT, GOLD, Display.IRIS, Display.CYAN]
 	var sec_subs := ["枪口·弹型", "弹匣·续航", "顶针·节拍", "枪管·特效"]
@@ -770,7 +878,7 @@ func _draw() -> void:
 		var is_tut_hi := (tut_pick != "" and part == tut_pick and usable)
 		var tut_dimmed := in_tut_bench and not (part in ["加速", "分裂", "索敌"])
 		var box := shelf(i)
-		var cat_col: Color = sec_cols_s[i / 3] if lab.inside else (GOLD if tier == 3 else (BLUE if tier == 2 else MINT))
+		var cat_col: Color = sec_cols_s[i / 3] if lab.inside else (GOLD if tier == 3 else (Display.IRIS if tier == 2 else MINT))
 		var color := cat_col if (usable or (lab.inside and unlocked and left > 0)) else Color("495C6E")
 		if tut_dimmed:
 			Display.rounded_box(self, box, Color("0A111B", 0.55), Color("203042", 0.36), 6, 1.0, false)
@@ -846,6 +954,8 @@ func _draw() -> void:
 	var mastery_list: Array = lab.plan.get("masteries", [])
 	var part: String = lab.board.gun[lab.selected_gun] if lab.inside else lab.board.grid[lab.selected]
 	var can_boost: bool = lab.board.EXTRA.has(part) and not (part == "索敌" and lab.plan.laser)
+	if not lab.inside:
+		_draw_warehouse(hover)
 	var keys := actions()
 	var key_arr := keys.keys()
 	for i in key_arr.size():
@@ -856,9 +966,13 @@ func _draw() -> void:
 		if key == "upgrade" and not can_boost:
 			bcol = Color("4A5D70")
 		chip_rect(box, bcol, hover == key and not pred_locked, 7)
-		label(box.position + Vector2(0, 24 if in_camp else 26), keys[key], 13 if in_camp else (14 if pred_locked else 15), DIM if (pred_locked or (key == "upgrade" and not can_boost)) else TEXT, box.size.x)
+		label(box.position + Vector2(0, box.size.y * 0.5 + 5), keys[key], 13 if in_camp or not lab.inside else 14, DIM if (pred_locked or (key == "upgrade" and not can_boost)) else TEXT, box.size.x)
 
-	if not in_camp:
+	if not in_camp and not lab.inside:
+		var up_box := upgrade_box()
+		chip_rect(up_box, GOLD if can_boost else DIM, hover == "upgrade")
+		label(up_box.position + Vector2(0, 21), "U 降级" if lab.board.upgraded(false, lab.selected) else "U 升级", 13, TEXT if can_boost else DIM, up_box.size.x)
+	if not in_camp and lab.inside:
 		# 自由靶场保留紧凑共振 + 满叠专精条与升级按钮（战役整备页共振已在左栏集中显示，彻底去重！）
 		var badges: Array = []
 		for r in res_list:
@@ -890,13 +1004,10 @@ func _draw() -> void:
 		chip_rect(upgrade_box(), GOLD if can_boost else Color("56687A"), hover == "upgrade", 7)
 		label(upgrade_box().position + Vector2(0, 24), up, 14, TEXT if can_boost else DIM, 196)
 
-	var hint_y := 536.0 if in_camp else 631.0
-	var hint_h := 166.0 if in_camp else 73.0
+	var hint_y := (536.0 if in_camp else 631.0) if lab.inside else 580.0
+	var hint_h := (166.0 if in_camp else 73.0) if lab.inside else 130.0
 	Display.rounded_box(self, Rect2(827, hint_y, 435, hint_h), DARK, Display.BORDER, 8, 1.2, true)
 	var hint: String = lab.tip if lab.tip!="" else lab.board.HELP.get(part,"直接点击下方库存里的任意芯片，就会自动按顺序串联上板！")
-	if part==lab.board.CUSTOM:
-		var once_tag := " · 💎单次限定(实战1波熔毁)" if preload("res://scripts/roster.gd").is_single_use_blueprint(lab.board.design) else ""
-		hint = "试制件 %s  ·  %d W  ·  %d 动作%s" % [lab.board.design.name,lab.board.design.watts,lab.board.design.steps.size(),once_tag]
 	if hover.begins_with("part:") or hover.begins_with("fpart:") or hover.begins_with("gpart:"):
 		var hp_part := hover.get_slice(":",1)
 		if not lab.board.is_unlocked(hp_part):
@@ -942,7 +1053,22 @@ func _draw() -> void:
 
 	var preview_part: String = hover.get_slice(":", 1) if (hover.begins_with("fpart:") or hover.begins_with("gpart:")) else part
 	var preview_col: Color = _chip_accent(preview_part, lab.inside) if preview_part != "" else (GOLD if lab.board.can_fire() else Display.RED)
-	if in_camp:
+	if not lab.inside:
+		var spec: Dictionary = {}
+		if hover.begins_with("blueprint:"):
+			spec = lab.blueprints[int(hover.get_slice(":", 1))]
+		elif preview_part == lab.board.CUSTOM:
+			spec = lab.board.design
+		if not spec.is_empty():
+			_draw_spec_detail(spec)
+		else:
+			var name_s := "改装指引" if preview_part == "" else preview_part
+			if lab.board.COST.has(preview_part):
+				name_s += "  ·  %dW  ·  T%d" % [lab.board.COST[preview_part], lab.board.MODULE_TIER[preview_part]]
+			label(Vector2(841, 604), "芯片说明  ·  " + name_s, 14, preview_col)
+			_draw_description_line(hint, 630, TEXT if lab.board.can_fire() else GOLD, 12)
+			label(Vector2(841, 696), footer, 11, MINT if not res_list.is_empty() else DIM)
+	elif in_camp:
 		var badge_r := Rect2(840.0, hint_y + 12.0, 44.0, 44.0)
 		Display.rounded_box(self, badge_r, Color("0D1928"), Color(preview_col, 0.72), 8, 1.3, true)
 		Display.module_icon(self, preview_part if preview_part != "" else "枪口", badge_r.get_center(), 13.5, preview_col)
@@ -951,10 +1077,8 @@ func _draw() -> void:
 			head_title = "预览芯片 · " + hover.get_slice(":", 1)
 		label(Vector2(894, hint_y + 28), head_title, 14, preview_col if lab.board.can_fire() else Display.RED)
 		var badge_sub := ""
-		if preview_part == lab.board.CUSTOM and not lab.board.design.is_empty():
-			badge_sub = "试制蓝图 · %d W" % int(lab.board.design.get("watts", 0))
-		elif preview_part != "" and lab.board.COST.has(preview_part):
-			badge_sub = "%s · 功耗 %d W · T%d" % [("整枪配件" if lab.inside else "弹道芯片"), int(lab.board.COST[preview_part]), int(lab.board.MODULE_TIER.get(preview_part, 1))]
+		if preview_part != "" and lab.board.COST.has(preview_part):
+			badge_sub = "整枪配件 · 功耗 %d W · T%d" % [int(lab.board.COST[preview_part]), int(lab.board.MODULE_TIER.get(preview_part, 1))]
 		else:
 			badge_sub = "可视化子弹编程 · 点击或拖放芯片上板"
 		label(Vector2(894, hint_y + 49), badge_sub, 11, DIM)

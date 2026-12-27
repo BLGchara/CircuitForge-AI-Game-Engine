@@ -28,6 +28,7 @@ var beam := Beam.new()
 var budget := SandboxBudget.new()
 var sfx: Node
 var nl_modal: CanvasLayer
+var blueprints: Array = []
 var show_telemetry := false
 var res_guide_open := false
 var codex_layer: CanvasLayer = null
@@ -125,6 +126,7 @@ func _ready() -> void:
 		sfx = Sfx.new()
 		add_child(sfx)
 		nl_modal = ForgeModal.new(self)
+		refresh_blueprints(ForgeModal.NlForge.load_library())
 		if DisplayServer.get_name() != "headless":
 			grant_lab_stock()
 			var pdata: Dictionary = refresh_profile_cache()
@@ -148,6 +150,35 @@ func _ready() -> void:
 		_static_bg.draw.connect(_draw_static_chrome)
 		_static_bg.queue_redraw()
 	plan = board.compile_plan()
+
+func refresh_blueprints(saved: Array) -> void:
+	blueprints.clear()
+	for bp in Roster.all_blueprints(true):
+		blueprints.append(bp.spec.duplicate(true))
+	for item in saved:
+		blueprints.append(item.spec.duplicate(true))
+
+func install_blueprint(index: int) -> void:
+	if index >= 0 and index < blueprints.size():
+		install_lab_spec(blueprints[index])
+
+func install_lab_spec(spec: Dictionary) -> bool:
+	var slot: int = board.grid.find(Circuit.CUSTOM)
+	if slot < 1:
+		slot = maxi(1, selected)
+	var snap: Dictionary = board.snapshot()
+	var result: Dictionary = board.drop_blueprint(slot, spec)
+	if not result.ok:
+		tip = result.reason
+		return false
+	inside = false
+	selected = slot
+	stop_beam()
+	undo_snapshot = snap
+	plan = board.compile_plan()
+	ammo = mini(ammo, plan.capacity)
+	tip = "已装入「%s」 · Ctrl+Z 撤销" % spec.name
+	return true
 
 func forge_button_rect() -> Rect2:
 	return Rect2(654, 78, 124, 30)
@@ -189,7 +220,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				play_sfx("ui")
 			KEY_N:
 				if is_instance_valid(nl_modal):
-					nl_modal.open_modal()
+					$CircuitPanel.cancel_drag()
+					nl_modal.open_modal("lab")
 			KEY_TAB: modify("pause")
 			KEY_ESCAPE:
 				if has_node("CircuitPanel") and $CircuitPanel.is_dragging():
@@ -238,16 +270,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				if Input.is_key_pressed(KEY_CTRL):
 					undo_last_build()
 	if event is InputEventMouseMotion:
-		$CircuitPanel.update_drag(get_global_mouse_position())
+		$CircuitPanel.update_drag(get_canvas_transform().affine_inverse() * event.position)
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if not event.pressed:
-				$CircuitPanel.end_pointer(get_global_mouse_position())
+				$CircuitPanel.end_pointer(get_canvas_transform().affine_inverse() * event.position)
 				blocked_click = false
 				return
-			blocked_click = not FIELD.has_point(get_global_mouse_position())
+			blocked_click = not FIELD.has_point(get_canvas_transform().affine_inverse() * event.position)
 		if event.pressed and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
-			var mp_lab := get_global_mouse_position()
+			var mp_lab: Vector2 = get_canvas_transform().affine_inverse() * event.position
 			if event.button_index == MOUSE_BUTTON_LEFT and lab_codex_button_rect().has_point(mp_lab):
 				$CircuitPanel.cancel_drag()
 				res_guide_open = true
@@ -256,7 +288,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			if event.button_index == MOUSE_BUTTON_LEFT and is_instance_valid(nl_modal) and forge_button_rect().has_point(mp_lab):
 				$CircuitPanel.cancel_drag()
-				nl_modal.open_modal()
+				nl_modal.open_modal("lab")
 				return
 			if event.button_index == MOUSE_BUTTON_LEFT and $CircuitPanel.begin_pointer(mp_lab):
 				blocked_click = true

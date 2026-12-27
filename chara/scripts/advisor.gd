@@ -286,7 +286,7 @@ static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, dif
 	}
 
 # 黑市商店 AI 导购参谋：结合当前持枪形态、库存共振缺口、血量与信用点，精准标注最具性价比的 1 件地面商品。
-static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio: float, wave: int) -> Dictionary:
+static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio: float, wave: int, blueprints: Array = []) -> Dictionary:
 	var best_idx := -1
 	var best_score := -1.0
 	var best_reason := ""
@@ -299,6 +299,8 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 	for i in stock.size():
 		var it: Dictionary = stock[i]
 		if bool(it.get("sold", false)):
+			continue
+		if Roster.reward_cap_notice(board, blueprints, it).warn:
 			continue
 		var price: int = int(it.get("price", 999))
 		var can_afford := credits >= price
@@ -321,7 +323,7 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 					reason = "护甲健康，可先投资输出与电力强化。"
 			"blueprint":
 				score = 86.0 if board.limit() >= 20 else 70.0
-				reason = "传说试制蓝图可一步激活高联动弹道，性价比极高！"
+				reason = "试制蓝图可一步激活高联动弹道，性价比极高！"
 			"watts":
 				score = 82.0 if board.power() >= board.limit() - 2 else 68.0
 				reason = "当前供电接近满载（%d/%dW），扩容 +2W 能立刻塞入更多芯片！" % [board.power(), board.limit()]

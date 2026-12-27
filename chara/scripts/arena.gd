@@ -15,6 +15,8 @@ const Advisor = preload("res://scripts/advisor.gd")
 const Profile = preload("res://scripts/profile.gd")
 const Sfx = preload("res://scripts/sfx.gd")
 const ForgeModal = preload("res://scripts/forge_modal.gd")
+const NlForge = preload("res://scripts/nl_forge.gd")
+const CHARGE_RULE := "时间回复（上限 3×）· 击杀敌机 +1 格（伤害无充能）"
 const ShopRoom = preload("res://scripts/shop_room.gd")
 const TutorialStage = preload("res://scripts/tutorial_stage.gd")
 const PanelScript = preload("res://scripts/panel.gd")
@@ -483,11 +485,12 @@ func consume_single_use_blueprints() -> Array:
 	if nm.is_empty():
 		return []
 	var idx: int = board.grid.find(Circuit.CUSTOM)
+	var consumed := board.design
 	board.grid[idx] = ""
 	board.boosted[0].erase(idx)
 	board.design = {}
 	for bi in range(blueprints.size() - 1, -1, -1):
-		if String(blueprints[bi].get("name", "")) == nm:
+		if blueprints[bi] == consumed:
 			blueprints.remove_at(bi)
 			break
 	plan = board.compile_plan()
@@ -576,9 +579,11 @@ func tutorial_allows_combat_action(kind: String) -> bool:
 		return true
 	if tutorial.stage == 3:
 		return kind == "stats" and not stats_open
+	if tutorial.stage == 4:
+		return kind in ["move", "forge"]
 	match kind:
 		"weapon_switch", "stats": return false
-		"shoot", "reload", "skill": return tutorial.stage in [1, 4]
+		"shoot", "reload", "skill": return tutorial.stage in [1, 5]
 		"open_bench": return tutorial.stage == 2
 	return true
 
@@ -601,7 +606,7 @@ func player_core_pos() -> Vector2:
 	return pilot + Vector2(0.0, -2.0)
 
 func refresh_shop_advisor() -> void:
-	shop_advisor = Advisor.recommend_shop(board, shop_stock, credits, player_hp / maxf(1.0, player_max_hp), wave)
+	shop_advisor = Advisor.recommend_shop(board, shop_stock, credits, player_hp / maxf(1.0, player_max_hp), wave, blueprints)
 
 func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	phase = "shop" if with_shop else "hub"
@@ -679,8 +684,7 @@ func grant_module_or_gold(part: String, popup_pos := Vector2.ZERO, show_toast :=
 		var gold: int = Circuit.module_gold_value(part)
 		credits += gold
 		spawn_popup(ppos + Vector2(0, -14), "满配折现 +%dG" % gold, Display.GOLD, 12)
-		if show_toast:
-			announce("🪙 「%s」已达收集上限（%d 枚），自动折算为 +%dG 信用点！" % [part, cap, gold], 2.0)
+		announce("✓ 「%s」已达收集上限（%d/%d），已自动折算为 +%dG 信用点！" % [part, cap, cap, gold], 2.4)
 		play_sfx("coin", rng.randf_range(0.98, 1.16), 45)
 		return {"converted": true, "gold": gold, "part": part, "cap": cap}
 	board.owned[part] = cur + 1
@@ -693,16 +697,60 @@ func grant_module_or_gold(part: String, popup_pos := Vector2.ZERO, show_toast :=
 func grant_blueprint_or_gold(spec: Dictionary, popup_pos := Vector2.ZERO) -> Dictionary:
 	var bp_name: String = String(spec.get("name", ""))
 	var ppos := popup_pos if popup_pos != Vector2.ZERO else pilot
-	if not Roster.is_single_use_blueprint(spec):
-		for bp in blueprints:
-			if String(bp.get("name", "")) == bp_name:
-				var gold := 36
-				credits += gold
-				spawn_popup(ppos + Vector2(0, -14), "重复蓝图 +%dG" % gold, Display.GOLD, 12)
-				play_sfx("coin", 1.12, 50)
-				return {"converted": true, "gold": gold, "name": bp_name}
+	var notice := custom_cap_notice(spec)
+	if notice.warn:
+		var gold: int = notice.gold
+		credits += gold
+		spawn_popup(ppos + Vector2(0, -14), "重复蓝图 +%dG" % gold, Display.GOLD, 12)
+		announce("✓ 你已获得「%s」，已自动折算为 +%dG 信用点！" % [bp_name, gold], 2.4)
+		play_sfx("coin", 1.12, 50)
+		return {"converted": true, "gold": gold, "name": bp_name}
 	blueprints.append(spec.duplicate(true))
+	if is_instance_valid(panel_node):
+		panel_node.blueprint_page = panel_node.blueprint_pages() - 1
 	return {"converted": false, "gold": 0, "name": bp_name}
+
+func custom_cap_notice(spec: Dictionary) -> Dictionary:
+	return Roster.reward_cap_notice(board, blueprints, {"spec": spec})
+
+func can_use_forge() -> bool:
+	if tutorial_mode:
+		return phase == "combat" and tutorial.stage == 4 and not tutorial.forged_blueprint
+	return wave >= 3 and (phase == "shop" or (phase == "intermission" and return_to_shop))
+
+func open_shop_forge() -> bool:
+	if not can_use_forge():
+		tip = "实验制品制作台仅在黑市商店（每3波）出现时开放购买使用"
+		announce(tip, 2.5)
+		return false
+	if is_instance_valid(panel_node):
+		panel_node.cancel_drag()
+	latch_fire_release()
+	nl_modal.open_modal("shop")
+	return nl_modal.is_open
+
+func purchase_custom_blueprint(spec: Dictionary, price: int) -> bool:
+	if not can_use_forge() or Pattern.validate(spec) != "":
+		return false
+	# 交易端重新计算，拒绝过期报价、伪造功耗或重复提交的教学订单。
+	var balance := NlForge.evaluate_balance(spec, maxi(3, wave))
+	if price != balance.price or int(spec.watts) != balance.watts or credits < price:
+		return false
+	credits -= price
+	shop_buys += 1
+	var result := grant_blueprint_or_gold(spec)
+	play_sfx("buy")
+	if not result.converted:
+		announce("✓ 已花费 %dG 购入「%s」 · 在弹道板右侧实验制品仓库装入试射" % [price, spec.name], 3.0)
+	tip = banner_text
+	if tutorial_mode:
+		tutorial.forged_blueprint = true
+		tutorial.step(self, 0.0)
+	else:
+		refresh_shop_advisor()
+		if phase == "intermission":
+			refresh_advisor()
+	return true
 
 func record_shop_dummy_hit(amount: float, hit_pt: Vector2, is_laser := false) -> void:
 	shop_dummy_flash = 0.14
@@ -771,6 +819,7 @@ func buy_shop_item(index: int) -> bool:
 	refresh_shop_advisor()
 	if conv_gold > 0:
 		shop_speech = "「%s」你已凑满上限啦，已自动为你折现返还 +%dG 信用点！" % [String(it.name), conv_gold]
+		announce("✓ 已购「%s」，已自动折算为 +%dG 信用点！" % [it.name, conv_gold], 2.5)
 	else:
 		shop_speech = "成交！已购入「%s」，快去左侧改装台试试威力吧~" % String(it.name)
 		spawn_popup(Vector2(it.pos), "购入 %s!" % String(it.name), Display.GOLD, 13)
@@ -828,6 +877,9 @@ func execute_room_target(target: Dictionary) -> bool:
 
 func try_room_click(mp: Vector2) -> bool:
 	var is_shop_room := (phase == "shop")
+	if is_shop_room and ShopRoom.FORGE_BUTTON.has_point(mp):
+		open_shop_forge()
+		return true
 	# 修复商店 Bug：点击底部说明卡（含「[F / 点击] 购买 / 拾取此项 / 刷新」按钮）直接执行当前最近可交互目标，绝不走火！
 	if ShopRoom.FOCUS_CARD_RECT.has_point(mp):
 		var near_t: Dictionary = ShopRoom.nearest_interactable(pilot, shop_stock, shop_refresh_cost, is_shop_room, reward_choices, reward_claimed)
@@ -1520,9 +1572,6 @@ func next_wave_button() -> Rect2:
 func style_button(i: int) -> Rect2:
 	return predict_goal_btn(i)
 
-func blueprint_button(i: int) -> Rect2:
-	return Rect2(60 + (i % 3) * 230, 524 + (i / 3) * 30, 220, 26)
-
 func intermission_forge_btn() -> Rect2:
 	return Rect2(620, 14, 142, 34)
 
@@ -1603,7 +1652,8 @@ func trigger_dash(move_vec := Vector2.ZERO) -> bool:
 	return true
 
 func skill_cooldown_max() -> float:
-	return maxf(3.0, float(char_data.get("skill_cd", 9.0)) * dash_cd_mult)
+	var base_cd: float = float(char_data.get("skill_cd", 9.0))
+	return maxf(base_cd / 3.0, base_cd * dash_cd_mult)
 
 # 武器赋能主动技：当前改装武器的综合 DPS、射速、回路羁绊与战术词条（暴击/穿甲/链雷/爆炸/反弹）同步强化角色主动技！
 func weapon_skill_profile() -> Dictionary:
@@ -1914,17 +1964,17 @@ func claim_reward(index: int) -> void:
 		if index < spots.size():
 			drop_pos = Vector2(spots[index])
 	var conv_gold := 0
+	var converted_parts := PackedStringArray()
 	match choice.kind:
 		"endless_core", "endless_reactor": _grant_endless(choice.kind)
-		"flight_pack":
+		"flight_pack", "gun_and_heal":
 			for p in choice.parts:
-				var gres: Dictionary = grant_module_or_gold(String(p), drop_pos, false)
-				conv_gold += int(gres.gold)
-		"gun_and_heal":
-			for p in choice.parts:
-				var gres: Dictionary = grant_module_or_gold(String(p), drop_pos, false)
-				conv_gold += int(gres.gold)
-			player_hp = minf(player_max_hp, player_hp + float(choice.heal))
+				var gres := grant_module_or_gold(String(p), drop_pos)
+				if gres.converted:
+					converted_parts.append(p)
+					conv_gold += int(gres.gold)
+			if choice.kind == "gun_and_heal":
+				player_hp = minf(player_max_hp, player_hp + float(choice.heal))
 		"overclock":
 			bonus_watts += int(choice.watts)
 			board.bonus_watts = bonus_watts
@@ -1951,10 +2001,13 @@ func claim_reward(index: int) -> void:
 		spawn_popup(drop_pos, "获得 %s!" % String(choice.title), choice.color, 13)
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": drop_pos, "life": 0.34, "max_life": 0.34, "radius": 58.0, "color": choice.color})
-		var conv_note := ("（满配溢出折现 +%dG）" % conv_gold) if conv_gold > 0 else ""
-		announce("✓ 已拾取战利品「%s」%s！可去左侧改装台调枪或右侧传送门出发" % [String(choice.title), conv_note], 2.3)
+		if conv_gold == 0:
+			announce("✓ 已拾取战利品「%s」！可去左侧改装台调枪或右侧传送门出发" % choice.title, 2.3)
 		if phase == "shop":
 			refresh_shop_advisor()
+	if conv_gold > 0:
+		var title: String = choice.spec.name if choice.has("spec") else "、".join(converted_parts)
+		announce("✓ 「%s」重复或已满，已自动折算为 +%dG 信用点！" % [title, conv_gold], 2.5)
 
 func enter_intermission() -> void:
 	overload_esc_warned = false
@@ -1982,8 +2035,9 @@ func install_blueprint(bp_index: int) -> void:
 	if target_slot < 1:
 		target_slot = selected if selected >= 1 else 1
 	var snap := board.snapshot()
-	var err: String = board.install(target_slot, spec)
-	if err == "":
+	var result := board.drop_blueprint(target_slot, spec)
+	if result.ok:
+		selected = target_slot
 		undo_snapshot = snap
 		plan = board.compile_plan()
 		ammo = mini(ammo, plan.capacity)
@@ -1993,7 +2047,7 @@ func install_blueprint(bp_index: int) -> void:
 		else:
 			tip = "已将试制芯片「%s」装入第 %d 格！（Ctrl+Z 撤销）" % [spec.name, target_slot]
 	else:
-		tip = "安装失败：" + err
+		tip = "安装失败：" + String(result.reason)
 
 func hud_stats_btn() -> Rect2:
 	return Rect2(26, 9, 250, 38)
@@ -2076,7 +2130,7 @@ func _show_stats(open: bool) -> void:
 			tutorial.step(self, 0.0)
 
 func _handle_escape() -> void:
-	if tutorial_mode and tutorial.stage == 3 and not stats_open:
+	if tutorial_mode and tutorial.stage in [3, 4] and not stats_open and not nl_modal.is_open:
 		return
 	if tutorial_bench_locked():
 		if is_instance_valid(panel_node) and panel_node.is_dragging():
@@ -2133,7 +2187,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	# 教学判定使用事件发生时的坐标，快速拖动时按下与松开仍能命中各自的目标。
 	var mp: Vector2 = Vector2.ZERO
 	if event is InputEventMouseButton or (phase == "intermission" and event is InputEventMouseMotion):
-		mp = get_canvas_transform().affine_inverse() * event.position if tutorial_mode or tutorial_bench_locked() else get_global_mouse_position()
+		mp = get_canvas_transform().affine_inverse() * event.position
 	if res_guide_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_H:
 			res_guide_open = false
@@ -2155,6 +2209,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		var card_open: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and hud_stats_btn().has_point(mp)
 		if key_open or card_open:
 			_show_stats(true)
+		return
+	if tutorial_mode and phase == "combat" and tutorial.stage == 4:
+		var near_bench := TutorialStage.BENCH_RECT.grow(24).has_point(pilot)
+		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_N or (near_bench and event.keycode == KEY_F)):
+			open_shop_forge()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and (TutorialStage.FORGE_CTA.has_point(mp) or TutorialStage.BENCH_RECT.has_point(mp)):
+			open_shop_forge()
 		return
 	if settings_open:
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -2251,6 +2312,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						_open_tutorial_bench()
 		elif phase in ["hub", "shop"]:
 			match event.keycode:
+				KEY_N: open_shop_forge()
 				KEY_R: start_reload()
 				KEY_F, KEY_E: interact_shop()
 				KEY_TAB, KEY_Q:
@@ -2299,8 +2361,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					latch_fire_release()
 					play_sfx("ui")
 				KEY_N:
-					if not inside and is_instance_valid(nl_modal):
-						nl_modal.open_modal()
+					if not inside:
+						open_shop_forge()
 				KEY_Z:
 					if Input.is_key_pressed(KEY_CTRL):
 						undo_last_build()
@@ -2371,7 +2433,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					undo_last_build()
 					return
 				if is_instance_valid(nl_modal) and intermission_forge_btn().has_point(mp):
-					nl_modal.open_modal()
+					open_shop_forge()
 					return
 				if next_wave_button().has_point(mp):
 					modify("play")
@@ -2380,13 +2442,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					if predict_goal_btn(i).has_point(mp):
 						predict_goal_idx = i
 						apply_predict_goal(String(Circuit.PREDICT_GOALS[i].id))
-						return
-				for i in mini(blueprints.size(), 6):
-					if blueprint_button(i).has_point(mp):
-						if panel_node.begin_blueprint_pointer(mp, i, blueprints[i]):
-							latch_fire_release()
-						else:
-							install_blueprint(i)
 						return
 			if event.button_index == MOUSE_BUTTON_LEFT and panel_node.begin_pointer(mp):
 				latch_fire_release()
@@ -2444,7 +2499,7 @@ func push_out_of_obstacles(p: Vector2, radius: float) -> Vector2:
 func _physics_process(dt: float) -> void:
 	if require_fire_release and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		require_fire_release = false
-	if settings_open or stats_open or res_guide_open:
+	if settings_open or stats_open or res_guide_open or (is_instance_valid(nl_modal) and nl_modal.is_open):
 		return
 	elapsed += dt
 	banner_timer = maxf(0.0, banner_timer - dt)
@@ -2517,7 +2572,7 @@ func _physics_process(dt: float) -> void:
 				popups.remove_at(i)
 		return
 	if phase == "intermission":
-		if inside or (is_instance_valid(nl_modal) and nl_modal.is_open):
+		if inside:
 			stop_beam()
 			return
 		advance_weapon(dt)
@@ -2666,15 +2721,18 @@ func _physics_process(dt: float) -> void:
 		total_condensed += 1
 	budget.record_frame(sim_ms, shots.size(), active_beams, beam.condensed_splits)
 	high_fx = budget.high_fx_enabled()
-	# 回合清场判定（引导关由 TutorialStage 接管，正式战役自动吸取场上残余金币后结算）
+	# 清场时收齐最后一击的金币与芯片，避免蓝图尚未飞到玩家就被切场清空。
 	if tutorial_mode and phase == "combat":
 		tutorial.step(self, dt)
 	elif remaining_enemy_count() == 0 and phase == "combat":
 		stop_beam()
-		for i in range(pickups.size() - 1, -1, -1):
-			if String(pickups[i].get("type", "")) == "coin":
-				credits += int(pickups[i].get("amount", 0))
-				pickups.remove_at(i)
+		var cashback := 0
+		for loot in pickups:
+			match loot.type:
+				"coin": credits += int(loot.get("amount", 0))
+				"blueprint": cashback += int(grant_blueprint_or_gold(loot.spec).gold)
+				"part": cashback += int(grant_module_or_gold(loot.kind).gold)
+		pickups.clear()
 		# 单次限定紫晶芯片在完成本波实战后晶体熔毁消耗（元气骑士风单次过载）
 		var burned: Array = consume_single_use_blueprints()
 		if wave >= campaign_max_waves() and not endless_mode:
@@ -2695,6 +2753,8 @@ func _physics_process(dt: float) -> void:
 			if not burned.is_empty():
 				announce("💎 紫晶单次过载芯片「%s」已完成本波使命并熔毁！" % " / ".join(burned), 3.4)
 				play_sfx("blast", 1.18, 60)
+			if cashback > 0:
+				announce("✓ 战场回收重复或满配制品，已自动折算为 +%dG 信用点！" % cashback, 2.5)
 
 # 第一束可能击碎道具并改变数组下标，第二束按对象身份排除已命中的目标。
 func _nearest_pylon_target(origin: Vector2, candidates: Array, previous: Dictionary, reach: float) -> int:
@@ -3401,12 +3461,6 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 	var dealt := previous_hp - float(e.hp)
 	if boss_id == "cryo_arbiter":
 		_cryo_hit(e, dealt)
-	if phase == "combat" and e.kind != "dummy" and src != "skill":
-		if dealt > 0.0:
-			add_skill_energy(clampf(dealt / 260.0, 0.008, 0.09), true)
-		if e.hp <= 0.0001:
-			var kill_gain: float = 0.65 if (String(e.get("elite", "")) != "" or e.kind in ["commander", "boss"]) else 0.32
-			add_skill_energy(kill_gain, true)
 	e.flash = 0.08
 	total_damage += dealt
 	if src == "laser": laser_damage += dealt
@@ -3417,6 +3471,8 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		var ptxt := ("⚡暴击−%.0f" if is_crit else ("盾−%.0f" if shielded_hit else "−%.0f")) % dealt
 		spawn_popup(hit_pt, ptxt, pcol, 14 if is_crit else (13 if dealt >= 25.0 else 11))
 	if e.hp <= 0.0001:
+		if phase == "combat" and e.kind != "dummy" and src != "skill":
+			add_skill_energy(1.0, true)
 		e.hp = 0.0
 		if e.kind == "boss":
 			_boss_dead(e)
@@ -3498,6 +3554,15 @@ func maybe_drop(e: Dictionary) -> void:
 		var amount: int = rng.randi_range(4, 7)
 		pickups.append({"p": e.p, "life": 0.35, "type": "coin", "amount": amount, "label": "+%dG" % amount, "color": Display.GOLD})
 		return
+	# 普通/精英掉落的实验制品共用每波两件配额，指挥官保留必掉模块。
+	if roll >= 0.88:
+		var pool := Roster.available_blueprints_for_wave(wave, bonus_bps_unlocked)
+		if not pool.is_empty():
+			var bp := Roster.pick_weighted_blueprint(rng, pool)
+			wave_part_drops += 1
+			pickups.append({"p": e.p, "life": 0.35, "type": "blueprint", "spec": bp.spec,
+				"label": bp.name, "color": Display.GOLD if Roster.is_single_use_blueprint(bp.spec) else Display.IRIS})
+			return
 	_drop_module(e.p, roll < 0.46, max_t)
 
 func _drop_module(pos: Vector2, gun_part: bool, max_tier: int) -> void:
@@ -3505,10 +3570,10 @@ func _drop_module(pos: Vector2, gun_part: bool, max_tier: int) -> void:
 	var pool: Array = Roster.module_pool(board, parts, max_tier, Roster.ModuleSource.DROP)
 	if pool.is_empty():
 		return
-	var part: String = pool[rng.randi() % pool.size()]
+	var part := Roster.pick_weighted_module(rng, pool)
 	wave_part_drops += 1
 	pickups.append({"p": pos, "life": 0.35, "type": "part", "kind": part, "label": part,
-		"color": Display.BLUE if gun_part else Display.GOLD})
+		"color": [Display.BLUE if gun_part else Display.MINT, Display.IRIS, Display.GOLD][int(Circuit.MODULE_TIER[part]) - 1]})
 
 # 折光塔、闪刃及其继承的溅射和链雷都算技能伤害，不能回充自身。
 func _damage_skill_target(j: int, damage: float, hit_pt: Vector2, sp: Dictionary, effect_scale := 1.0) -> void:
@@ -4455,6 +4520,11 @@ func collect_drops(dt: float) -> void:
 				player_hp = minf(player_max_hp, player_hp + 18.0)
 				announce("拾取修复包 · 护甲 +18", 1.4)
 				play_sfx("ui", 1.25, 60)
+			elif loot.type == "blueprint":
+				var grant := grant_blueprint_or_gold(loot.spec, pilot)
+				if not grant.converted:
+					announce("✓ 获得实验制品「%s」 · 已加入弹道仓库" % grant.name)
+					play_sfx("buy")
 			else:
 				var gres: Dictionary = grant_module_or_gold(String(loot.kind), pilot, true)
 				if not bool(gres.converted):
@@ -4775,9 +4845,9 @@ func draw_combat_hud() -> void:
 	Display.pill(self, Rect2(920, 12, 140, 32), Color("0E1824"), Color(diff_data.color, 0.45))
 	label(Vector2(920, 33), diff_data.name, 12, diff_data.color, 140)
 	label(Vector2(1070, 33), "I属性 · E技 · R换 · Esc", 12, Display.DIM)
-	# 左下角四段式专属主动技充能仪表盘（2段可放基础技 · 4段满能超载 · 时间+命中/击破双充能）
+	# 左下角四段式专属主动技充能仪表盘（2段可放基础技 · 4段满能超载 · 时间+击破双充能）
 	if phase == "combat":
-		var sk_r := Rect2(36, FIELD.end.y - 68, 282, 58)
+		var sk_r := Rect2(36, FIELD.end.y - 68, 342, 58)
 		var sk_full := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
 		var sk_basic := skill_energy >= SKILL_COST_BASIC - SKILL_EPSILON
 		var sk_segs: int = int(floor(skill_energy + SKILL_EPSILON))
@@ -4816,7 +4886,7 @@ func draw_combat_hud() -> void:
 		# 右中：4 格实体充能槽（前 2 格=基础技角色色，中线 2/4 阈值刻标，后 2 格=超载流金色）
 		var bar_x := sk_r.position.x + 56.0
 		var bar_y := sk_r.position.y + 30.0
-		var cell_w := 49.0
+		var cell_w := 64.0
 		var cell_h := 11.0
 		var gap_small := 4.0
 		var gap_mid := 8.0
@@ -4840,12 +4910,11 @@ func draw_combat_hud() -> void:
 		var mid_x := bar_x + cell_w * 2.0 + gap_small + gap_mid * 0.5
 		draw_line(Vector2(mid_x, bar_y - 2.0), Vector2(mid_x, bar_y + cell_h + 2.0), Color.WHITE if sk_basic else Display.DIM, 1.8)
 		# 右下：极简一行说明（让玩家一眼懂 2 段 vs 4 段）
-		var sub_sk := "★ 满能已就绪：按 E 释放 4 段超载大招！" if sk_full else ("按 E 耗 2 段释放基础技 · 攒满 4 段放超载" if sk_basic else "时间自动回能 · 命中与击破加速充能")
-		label(Vector2(bar_x, sk_r.end.y - 5.0), sub_sk, 9, Display.GOLD if sk_full else (Display.CYAN if sk_basic else Display.DIM))
+		_stats_line(self, bar_x, sk_r.end.y - 5.0, 280, CHARGE_RULE, Display.DIM, 10)
 		# 单次紫晶芯片实战激活指示牌（紧邻主动技右侧）
 		var su_nm := armed_single_use_name()
 		if su_nm != "":
-			var su_r := Rect2(328, FIELD.end.y - 54, 248, 44)
+			var su_r := Rect2(388, FIELD.end.y - 54, 248, 44)
 			Display.rounded_box(self, su_r, Color("201032", 0.92), Color("D47BFF", 0.88), 8, 1.4, true)
 			label(Vector2(su_r.position.x + 12, su_r.position.y + 27), "💎 %s · 单次过载（战后熔毁）" % su_nm, 11, Color("E5B3FF"))
 		# 右上角连破计数脉冲条（≥2 连破出现，≥4 连破激活 +12% 射速/蓄能飙升）
@@ -4922,7 +4991,10 @@ func draw_reward_overlay() -> void:
 		label(Vector2(r.position.x + 20, r.position.y + 118), item.subtitle, 15, col)
 		draw_line(Vector2(r.position.x + 20, r.position.y + 138), Vector2(r.end.x - 20, r.position.y + 138), Display.GRID, 1.0)
 		# 自动分行描述
-		var desc: String = item.desc
+		var notice := Roster.reward_cap_notice(board, blueprints, item)
+		if notice.badge != "":
+			label(Vector2(r.position.x + 98, r.position.y + 38), notice.badge, 11, Display.GOLD)
+		var desc: String = notice.detail if notice.detail != "" else item.desc
 		var dy := r.position.y + 168
 		var line_s := ""
 		for ch in desc:
@@ -4948,8 +5020,10 @@ func draw_intermission_left() -> void:
 	if not inside:
 		var fb := intermission_forge_btn()
 		var fhov := fb.has_point(mp)
-		Display.rounded_box(self, fb, Color(Display.IRIS, 0.28 if fhov else 0.14), Display.IRIS if fhov else Color(Display.IRIS, 0.65), 7, 1.2)
-		label(Vector2(fb.position.x, fb.position.y + 22), "✨ 试制工坊 N", 12, Display.TEXT if fhov else Display.IRIS, fb.size.x)
+		var opened := can_use_forge()
+		var accent := Display.IRIS if opened else Display.DIM
+		Display.rounded_box(self, fb, Color(accent, 0.28 if fhov else 0.12), accent, 7, 1.2)
+		label(fb.position + Vector2(0, 22), "✨ 商店制作台 N" if opened else "🔒 商店开放制作台", 12, accent, fb.size.x)
 	if inside:
 		return
 	# 核心区 1：超大「即时试射调试舱」——右侧刚改完芯片/枪械，左侧按住左键当场开火试手感、看反弹/分裂/链雷/DPS！
@@ -5096,24 +5170,15 @@ func draw_intermission_left() -> void:
 	var rec_name: String = String(Circuit.PREDICT_GOALS[rec_gi].label)
 	label(Vector2(60, 464), "下波预告（%s）：%s · 推荐「%s」" % [next_w_lbl, String(advisor_brief.get("threat", "常规敌群")), rec_name], 12, Display.GOLD)
 
-	# 核心区 3：有试制蓝图时显示紧凑一行蓝图槽；没有蓝图时自动折叠为轻量操作提示条（不留空大框！）
-	if not blueprints.is_empty():
-		var bcard := Rect2(46, 496, 716, 92)
-		Display.rounded_box(self, bcard, Display.PANEL, Color(Display.IRIS, 0.48), 10, 1.1)
-		label(Vector2(60, 516), "已持试制芯片蓝图（点击一键装入弹道板 · 💎 紫晶为实战 1 波单次限定）", 11, Display.IRIS)
-		for i in mini(blueprints.size(), 6):
-			var bp: Dictionary = blueprints[i]
-			var br := blueprint_button(i)
-			var hov := br.has_point(mp)
-			var is_once_bp := Roster.is_single_use_blueprint(bp)
-			var bp_col := Color("D47BFF") if is_once_bp else Display.IRIS
-			Display.rounded_box(self, br, Color("25153C") if (hov or is_once_bp) else Color("121024"), bp_col if hov else Color(bp_col, 0.55), 6, 1.2 if is_once_bp else 1.1)
-			var bp_lbl := ("💎「%s」%dW·单次" % [bp.name, int(bp.watts)]) if is_once_bp else ("「%s」·%dW·%d步" % [bp.name, int(bp.watts), bp.steps.size()])
-			label(br.position + Vector2(8, 18), bp_lbl, 11, Color("F0CCFF") if is_once_bp else Display.TEXT)
-	else:
-		var tip_card := Rect2(46, 514, 716, 44)
-		Display.rounded_box(self, tip_card, Color("0C1624", 0.90), Color(Display.MINT, 0.35), 9, 1.0)
-		label(Vector2(tip_card.position.x, tip_card.position.y + 27), "💡 极简三步：① 连续点击右侧芯片自动串联  →  ② 左上按住左键当场试枪  →  ③ 满意点下方返回", 12, Display.TEXT, tip_card.size.x)
+	# 实验制品集中在右栏，左栏只保留试射操作与制作台状态。
+	var tip_card := Rect2(46, 514, 716, 48)
+	Display.rounded_box(self, tip_card, Color("0C1624", 0.90), Color(Display.MINT, 0.35), 9, 1.0)
+	var guide := "右侧仓库点按装入 · 拖动指定槽位 · 左上按住左键试射 · 试射不消耗单次紫晶"
+	if not can_use_forge() and (intermission_forge_btn().has_point(mp) or tip.begins_with("实验制品制作台")):
+		guide = "实验制品制作台仅在黑市商店（每3波）出现时开放购买使用"
+	elif banner_timer > 0.0 and banner_text == tip:
+		guide = tip
+	label(tip_card.position + Vector2(0, 29), guide, 13, Display.IRIS, tip_card.size.x)
 	# 底部主出击按钮
 	var nb := next_wave_button()
 	var can_go: bool = board.can_fire()
@@ -5298,7 +5363,8 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 	_stats_line(c, bcard.position.x + 12, bcard.position.y + 23, bcard.size.x - 24, "⚡ 2 段基础：" + String(st.skill_basic_text), Display.TEXT, 12)
 	_stats_line(c, ocard.position.x + 12, ocard.position.y + 23, ocard.size.x - 24, "★ 4 段超载：" + String(st.skill_overcharge_text), Display.GOLD, 12)
 	# 继承词条 + 芯片加成来源明细
-	_stats_line(c, detail.position.x + 18, detail.position.y + 110, 756, "继承词条：" + String(st.skill_traits_label), Display.IRIS, 12)
+	_stats_line(c, detail.position.x + 18, detail.position.y + 110, 420, "继承词条：" + String(st.skill_traits_label), Display.IRIS, 12)
+	_stats_line(c, detail.position.x + 450, detail.position.y + 110, 328, CHARGE_RULE, Display.GOLD, 11)
 	var src_rows: Array[String] = ["", ""]
 	for source in st.skill_sources:
 		if String(source).begins_with("继承"):

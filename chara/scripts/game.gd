@@ -7,6 +7,8 @@ const Sfx = preload("res://scripts/sfx.gd")
 const Circuit = preload("res://scripts/circuit.gd")
 const ArenaScript = preload("res://scripts/arena.gd")
 const LabScene = preload("res://scenes/lab.tscn")
+const ForgeModal = preload("res://scripts/forge_modal.gd")
+var nl_modal: CanvasLayer
 
 var font := SystemFont.new()
 var elapsed := 0.0
@@ -32,6 +34,8 @@ func _ready() -> void:
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_title("过载回路 · OVERLOAD CIRCUIT")
 	font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "SimHei"])
+	nl_modal = ForgeModal.new(self)
+	add_child(nl_modal)
 	menu_layer.layer = 25
 	add_child(menu_layer)
 	menu_layer.add_child(menu_draw)
@@ -86,6 +90,14 @@ func bgm_badge_btn() -> Rect2:
 
 func cheat_badge_btn() -> Rect2:
 	return Rect2(526, 38, 104, 38)
+
+func library_button() -> Rect2:
+	return Rect2(534, 44, 128, 36) if mode_name == "setup" else Rect2(246, 38, 132, 38)
+
+func draw_library_button(mp: Vector2) -> void:
+	var r := library_button()
+	Display.pill(self, r, Color("1E1632"), Display.GOLD if r.has_point(mp) else Display.IRIS)
+	txt(r.position + Vector2(0, 24), "📦 试制仓库", 14, Display.TEXT, r.size.x)
 
 func newcomer_badge_btn() -> Rect2:
 	return Rect2(390, 38, 126, 38)
@@ -256,6 +268,12 @@ func _input(event: InputEvent) -> void:
 				queue_redraw()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if nl_modal.is_open:
+		return
+	if mode_name in ["title", "setup"] and not (quit_prompt or cheat_open or profile_open):
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and library_button().has_point(event.position):
+			nl_modal.open_modal("library")
+			return
 	if mode_name == "lab":
 		return
 	if mode_name == "title":
@@ -501,6 +519,7 @@ func draw_title_screen() -> void:
 	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 退出   ·   右上角可一键切新人档 / 输作弊码 chara / 换轻柔配乐", 13, Color("667B91"))
 	# 顶部功能胶囊：一键切新人档 + 作弊码入口 + 轻柔背景音乐选择器 + 新手引导关 + 战绩与成就
 	draw_newcomer_button(newcomer_badge_btn(), mp)
+	draw_library_button(mp)
 	var cb_top := cheat_badge_btn()
 	var cthov := cb_top.has_point(mp)
 	var cheat_on := bool(profile_data.get("cheat_unlocked", false))
@@ -625,6 +644,7 @@ func draw_setup_screen() -> void:
 	txt(Vector2(mpill.position.x, mpill.position.y + 23), "模块图鉴 %d / %d%s" % [unl_cnt, Circuit.all_modules().size(), " · 智能预测已开" if Profile.is_predict_unlocked(profile_data) else " · 14解锁预测"], 12, Display.GOLD if unl_cnt >= 24 else Display.CYAN, mpill.size.x)
 	var mp := get_global_mouse_position()
 	draw_newcomer_button(setup_newcomer_btn(), mp)
+	draw_library_button(mp)
 	var bt := back_title_btn()
 	var bh := bt.has_point(mp)
 	Display.rounded_box(self, bt, Color("1A2A3B") if bh else Display.PANEL, Display.MINT if bh else Display.BORDER, 8, 1.2)

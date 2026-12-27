@@ -2,6 +2,29 @@ extends RefCounted
 
 const Pattern = preload("res://scripts/pattern.gd")
 const CUSTOM := "试制"
+const MAX_GUN_PARTS := 5
+const MAX_PER_GUN_SECTION := 2
+const GUN_MUTEX := [["速射", "慢射"], ["扇射", "并排"], ["首击", "尾弹"]]
+
+func gun_count() -> int:
+	return gun.size() - gun.count("")
+
+func _mutex_slot(part: String) -> int:
+	for pair in GUN_MUTEX:
+		if part in pair:
+			return gun.find(pair[1] if pair[0] == part else pair[0])
+	return -1
+
+func _gun_limits() -> String:
+	for pair in GUN_MUTEX:
+		if gun.has(pair[0]) and gun.has(pair[1]):
+			return "「%s」与「%s」互斥，请先拆下或直接替换。" % pair
+	for section in SECTIONS.size():
+		if gun.slice(section * 3, section * 3 + 3).count("") < 3 - MAX_PER_GUN_SECTION:
+			return "「%s」部位最多安装 %d 件配件。" % [SECTIONS[section], MAX_PER_GUN_SECTION]
+	if gun_count() > MAX_GUN_PARTS:
+		return "整枪最多安装 %d 件配件（已达上限 %d/%d），请先拆下旧件或直接替换。" % [MAX_GUN_PARTS, MAX_GUN_PARTS, MAX_GUN_PARTS]
+	return ""
 var design := {}
 
 func copy_board():
@@ -55,8 +78,12 @@ func verify_invariants() -> String:
 		return "电路连线存在回路或重复输入。"
 	if not can_fire():
 		return "功耗 %d / %d W 超出核心供电上限。" % [power(), limit()]
-	if gun.has("速射") and gun.has("慢射"):
-		return "速射与慢射互斥冲突。"
+	var gun_error := _gun_limits()
+	if gun_error != "":
+		return gun_error
+	for i in gun.size():
+		if gun[i] != "" and gun[i] not in options(i):
+			return "枪械配件部位不匹配。"
 	for gp in GUN_PARTS:
 		if gun.count(gp) > 1:
 			return "枪械配件「%s」超出同款 1 枚上限。" % gp
@@ -379,6 +406,10 @@ func move_or_swap_slot(inside: bool, from_slot: int, to_slot: int) -> Dictionary
 		if from_slot / 3 != to_slot / 3:
 			reason = "只能在同部位（%s）内拖动排序。" % SECTIONS[from_slot / 3]
 			return {"ok": false, "mode": "error", "reason": reason}
+		# 同部位排序保持数量及互斥关系，拒绝非法快照。
+		reason = _gun_limits()
+		if reason != "":
+			return {"ok": false, "mode": "error", "reason": reason}
 		var was_empty: bool = gun[to_slot] == ""
 		var tmp_g: String = gun[from_slot]
 		gun[from_slot] = gun[to_slot]
@@ -463,15 +494,13 @@ func drop_shelf_part(inside: bool, part: String, to_slot: int) -> Dictionary:
 			reason = "「%s」属于「%s」部位，请拖入对应行。" % [part, SECTIONS[want_sec]]
 			return {"ok": false, "mode": "error", "reason": reason}
 		var was_empty_g: bool = gun[to_slot] == ""
-		# 若互斥件（速射/慢射）装在同行另一槽，先自动卸下以便丝滑拖入目标槽
+		# 首击与尾弹分属不同部位，先移除冲突件，失败时连同强化状态回滚。
 		var snap_g := snapshot()
-		if part in ["速射", "慢射"]:
-			var opp := "慢射" if part == "速射" else "速射"
-			var opp_idx: int = gun.find(opp)
-			if opp_idx >= 0 and opp_idx != to_slot:
-				equip(true, opp_idx, "")
+		var opp_idx := _mutex_slot(part)
+		if opp_idx >= 0 and opp_idx != to_slot:
+			equip(true, opp_idx, "")
 		if equip(true, to_slot, part):
-			return {"ok": true, "mode": "install" if was_empty_g else "replace", "reason": ""}
+			return {"ok": true, "mode": "install" if was_empty_g and opp_idx < 0 else "replace", "reason": ""}
 		var err_g := reason
 		restore(snap_g)
 		reason = err_g
@@ -558,10 +587,11 @@ func equip(inside: bool, slot: int, part: String) -> bool:
 		if not inside and grid.count(part) >= MAX_SAME_MODULE:
 			reason = "同种模块每把枪最多添加 %d 个。" % MAX_SAME_MODULE
 			return false
-		if inside and part in ["速射","慢射"]:
-			var opposite := "慢射" if part=="速射" else "速射"
-			if gun.has(opposite) and old!=opposite:
-				reason = "速射与慢射互斥，可直接替换原槽。"
+		if inside:
+			slots[slot] = part
+			reason = _gun_limits()
+			slots[slot] = old
+			if reason != "":
 				return false
 		if available(part)<1:
 			reason = "没有空闲的这类芯片，先拆下或击破敌机。"
@@ -1292,7 +1322,7 @@ static func goal_label(goal_id: String) -> String:
 			return String(g.label)
 	return "⚡ 极限爆发"
 
-# 一键无门槛枪械改装：点击任意枪械组件自动归位到对应部位空槽；已装则一键卸下；速射/慢射自动互换，绝不报错劝退！
+# 自动归位，同部位互斥件原地替换，跨部位沿用拖放事务。
 func smart_toggle_gun_part(part: String) -> Dictionary:
 	reason = ""
 	var p_idx := GUN_PARTS.find(part)
@@ -1306,20 +1336,14 @@ func smart_toggle_gun_part(part: String) -> Dictionary:
 		reason = "枪械组件「%s」(T%d) 尚未解锁！推进波次、黑市探索或主界面输入 chara 解锁。" % [part, int(MODULE_TIER.get(part, 2))]
 		return {"ok": false, "action": "locked", "slot": -1}
 	var base_s := (p_idx / 3) * 3
-	# 速射与慢射互斥时自动原地替换，无需先手动拆旧件
-	if part in ["速射", "慢射"]:
-		var opp := "慢射" if part == "速射" else "速射"
-		var opp_slot := gun.find(opp)
-		if opp_slot >= 0:
-			if equip(true, opp_slot, part):
-				return {"ok": true, "action": "swapped", "slot": opp_slot}
-			return {"ok": false, "action": "failed", "slot": opp_slot}
+	var opp_slot := _mutex_slot(part)
 	var target_s := gun.find("", base_s)
-	if target_s < base_s or target_s >= base_s + 3:
-		target_s = base_s + 2
-	if equip(true, target_s, part):
-		return {"ok": true, "action": "equipped", "slot": target_s}
-	return {"ok": false, "action": "failed", "slot": target_s}
+	if opp_slot >= base_s and opp_slot < base_s + 3:
+		target_s = opp_slot
+	var result := drop_shelf_part(true, part, target_s)
+	if result.ok:
+		return {"ok": true, "action": "swapped" if opp_slot >= 0 else "equipped", "slot": target_s}
+	return {"ok": false, "action": "failed", "slot": target_s, "reason": reason}
 
 # 估算当前完整装配（整枪 + 弹道 + 升级）的理论综合输出分，支持 4 种不同策略目标（burst / seek / aoe / sustain）。
 func evaluate_build_score(goal := "burst", shield_wave := false) -> float:
@@ -1435,12 +1459,12 @@ func predict_best(extra_blueprints: Array = [], goal := "burst", shield_wave := 
 	var best_score: float = -1.0
 	var route := [1,2,3,7,6,5,4,8,9,10,11]
 	var gun_templates := [
-		["扇射","并排","收束","扩容","快换","尾弹","速射","首击","","穿透","高速","暴击"],
-		["扇射","","收束","扩容","快换","","速射","首击","","穿透","高速","暴击"],
-		["扇射","","","扩容","快换","尾弹","慢射","首击","","穿透","高速","暴击"],
-		["扇射","并排","","扩容","尾弹","","速射","","","暴击","穿透",""],
-		["","","收束","扩容","快换","","速射","","","高速","穿透",""],
-		["扇射","并排","","","","","速射","","","","",""]
+		["扇射","收束","速射","首击","暴击"],
+		["并排","扩容","快换","速射","穿透"],
+		["扇射","尾弹","慢射","穿透","暴击"],
+		["并排","收束","尾弹","速射","暴击"],
+		["收束","扩容","快换","速射","高速"],
+		["扇射","速射"]
 	]
 	var flight_orders := [
 		["分裂","索敌","加速","爆炸","穿甲","重弹","反弹","链雷","命散","偏折","延时"],
@@ -1460,9 +1484,9 @@ func predict_best(extra_blueprints: Array = [], goal := "burst", shield_wave := 
 		]
 	elif goal == "sustain":
 		gun_templates = [
-			["","","收束","扩容","快换","","速射","","","高速","穿透","暴击"],
-			["扇射","","收束","扩容","快换","尾弹","速射","","","高速","穿透",""],
-			["","","","扩容","快换","尾弹","速射","首击","","高速","穿透","暴击"]
+			["收束","扩容","快换","速射","高速"],
+			["扇射","收束","扩容","快换","速射"],
+			["扩容","尾弹","速射","高速","暴击"]
 		]
 		flight_orders = [
 			["加速","穿甲","反弹","索敌","重弹","延时","链雷","分裂"],

@@ -227,18 +227,18 @@ const MAP_THEMES := [
 ]
 
 const CUSTOM_BLUEPRINTS := [
-	{"name":"棱镜","watts":4,"desc":"三分叉 42° 棱镜，激光支路 1.3× 速射。","spec":{"name":"棱镜","watts":4,"steps":[{"op":"split","count":3,"angle":42,"ratio":0.45}]}},
-	{"name":"星环","watts":4,"desc":"星形主弹/光束 + 命中/终结生成持久灼烧的「星焰燃烧区」（持续 2.6s）。","spec":{"name":"星环","watts":4,"steps":[{"op":"star"},{"op":"ammo","cost":2},{"op":"orbit","count":5,"radius":60,"rpm":100,"seconds":1.2,"ratio":0.35}]}},
-	{"name":"折光追击","watts":6,"desc":"棱镜三分叉后各自高速扫射索敌。","spec":{"name":"折光追击","watts":6,"steps":[{"op":"split","count":3,"angle":48,"ratio":0.45},{"op":"seek"}]}},
-	{"name":"紫晶裂变","watts":8,"desc":"射出平行红蓝双光，借墙/镜反弹交叉合成超强高爆紫光（+35%伤）；装「收束」可直接出膛融合。","spec":{"name":"紫晶裂变","watts":8,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.6,"range_scale":3.5},{"op":"blast"}]}},
-	{"name":"极光折跃","watts":5,"desc":"1.6× 提速斜切绕柱后持续索敌并在掩体后爆裂。","spec":{"name":"极光折跃","watts":5,"steps":[{"op":"speed","factor":1.6},{"op":"turn","degrees":-18},{"op":"seek"},{"op":"blast"}]}},
-	{"name":"双星超新星","watts":8,"desc":"双星平行红蓝光，反弹交叉合成超强紫星（或装「收束」直融），末端留下高能星焰燃烧区。","spec":{"name":"双星超新星","watts":8,"steps":[{"op":"star"},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"touch","scope":"pair","gain":1.8,"range_scale":3.5},{"op":"orbit","count":4,"radius":56,"rpm":120,"seconds":1.1,"ratio":0.35}]}}
+	{"name":"棱镜","watts":6,"desc":"三分叉 42° 棱镜，激光支路 1.3× 速射。","spec":{"name":"棱镜","watts":6,"steps":[{"op":"split","count":3,"angle":42,"ratio":0.45}]}},
+	{"name":"星环","watts":6,"desc":"星形主弹/光束 + 命中/终结生成持久灼烧的「星焰燃烧区」（持续 2.6s）。","spec":{"name":"星环","watts":6,"steps":[{"op":"star"},{"op":"ammo","cost":2},{"op":"orbit","count":5,"radius":60,"rpm":100,"seconds":1.2,"ratio":0.35}]}},
+	{"name":"折光追击","watts":8,"desc":"棱镜三分叉后各自高速扫射索敌。","spec":{"name":"折光追击","watts":8,"steps":[{"op":"split","count":3,"angle":48,"ratio":0.45},{"op":"seek"}]}},
+	{"name":"紫晶裂变","watts":10,"desc":"射出平行红蓝双光，借墙/镜反弹交叉合成超强高爆紫光（+35%伤）；装「收束」可直接出膛融合。","spec":{"name":"紫晶裂变","watts":10,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.6,"range_scale":3.5},{"op":"blast"}]}},
+	{"name":"极光折跃","watts":7,"desc":"1.6× 提速斜切绕柱后持续索敌并在掩体后爆裂。","spec":{"name":"极光折跃","watts":7,"steps":[{"op":"speed","factor":1.6},{"op":"turn","degrees":-18},{"op":"seek"},{"op":"blast"}]}},
+	{"name":"双星超新星","watts":10,"desc":"双星平行红蓝光，反弹交叉合成超强紫星（或装「收束」直融），末端留下高能星焰燃烧区。","spec":{"name":"双星超新星","watts":10,"steps":[{"op":"star"},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"touch","scope":"pair","gain":1.8,"range_scale":3.5},{"op":"orbit","count":4,"radius":56,"rpm":120,"seconds":1.1,"ratio":0.35}]}}
 ]
 
 # 通关「首战告捷」成就后解锁的 2 枚隐藏传说试制蓝图
 const BONUS_BLUEPRINTS := [
-	{"name":"时空折跃","watts":6,"desc":"【成就解锁】高速星弹五分叉 + 索敌 + 范围爆裂。","spec":{"name":"时空折跃","watts":6,"steps":[{"op":"star"},{"op":"split","count":5,"angle":56,"ratio":0.36},{"op":"seek"},{"op":"blast"}]}},
-	{"name":"超星棱镜","watts":7,"desc":"【成就解锁】极速平行红蓝光，反弹交叉合成超强重击紫光（或装「收束」直融）。","spec":{"name":"超星棱镜","watts":7,"steps":[{"op":"speed","factor":1.5},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.9,"range_scale":3.8},{"op":"heavy"}]}}
+	{"name":"时空折跃","watts":8,"desc":"【成就解锁】高速星弹五分叉 + 索敌 + 范围爆裂。","spec":{"name":"时空折跃","watts":8,"steps":[{"op":"star"},{"op":"split","count":5,"angle":56,"ratio":0.36},{"op":"seek"},{"op":"blast"}]}},
+	{"name":"超星棱镜","watts":9,"desc":"【成就解锁】极速平行红蓝光，反弹交叉合成超强重击紫光（或装「收束」直融）。","spec":{"name":"超星棱镜","watts":9,"steps":[{"op":"speed","factor":1.5},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.9,"range_scale":3.8},{"op":"heavy"}]}}
 ]
 
 static func is_single_use_blueprint(spec: Dictionary) -> bool:
@@ -247,7 +247,7 @@ static func is_single_use_blueprint(spec: Dictionary) -> bool:
 	if bool(spec.get("single_use", false)):
 		return true
 	var nm := String(spec.get("name", ""))
-	if nm.contains("紫晶") or int(spec.get("watts", 0)) >= 7:
+	if nm.contains("紫晶") or int(spec.get("watts", 0)) >= 9:
 		return true
 	for st in spec.get("steps", []):
 		if st is Dictionary:
@@ -271,20 +271,76 @@ static func is_campaign_boss_wave(wave: int, max_waves: int) -> bool:
 		return wave == 5 or wave == 10
 	return wave == max_waves
 
-static func max_module_tier_for_wave(wave: int) -> int:
+static func max_module_tier_for_wave(wave: int, for_shop := false) -> int:
 	if wave <= 1:
 		return 1
-	return 2 if wave <= 3 else 3
+	return 3 if wave >= (6 if for_shop else 7) else 2
 
 static func available_blueprints_for_wave(wave: int, include_bonus := false, for_shop := false) -> Array:
-	if wave <= 3:
+	if wave < (3 if for_shop else 4):
 		return []
 	var pool: Array = all_blueprints(include_bonus)
-	if wave >= (6 if for_shop else 5):
+	if wave >= (6 if for_shop else 7):
 		return pool
 	return pool.filter(func(bp: Dictionary) -> bool:
-		return int(bp.watts) <= 5 and not is_single_use_blueprint(bp.spec)
+		return int(bp.watts) <= 8 and not is_single_use_blueprint(bp.spec)
 	)
+
+# 每件金色候选的权重是同池普通候选的 35%，始终使用局内随机源。
+static func _weighted_index(rng: RandomNumberGenerator, pool: Array, blueprint: bool) -> int:
+	const CircuitRef = preload("res://scripts/circuit.gd")
+	var weights: Array[float] = []
+	var total := 0.0
+	for item in pool:
+		var gold: bool = is_single_use_blueprint(item.get("spec", item)) if blueprint else int(CircuitRef.MODULE_TIER.get(item, 1)) == 3
+		total += 0.35 if gold else 1.0
+		weights.append(total)
+	var roll := rng.randf() * total
+	for i in weights.size():
+		if roll < weights[i]:
+			return i
+	return pool.size() - 1
+
+static func pick_weighted_module(rng: RandomNumberGenerator, pool: Array) -> String:
+	return "" if pool.is_empty() else pool[_weighted_index(rng, pool, false)]
+
+static func pick_weighted_blueprint(rng: RandomNumberGenerator, pool: Array) -> Dictionary:
+	return {} if pool.is_empty() else pool[_weighted_index(rng, pool, true)]
+
+static func reward_cap_notice(board, blueprints: Array, choice: Dictionary) -> Dictionary:
+	const CircuitRef = preload("res://scripts/circuit.gd")
+	var notice := {"warn": false, "badge": "", "detail": "", "gold": 0}
+	if choice.has("spec"):
+		var spec: Dictionary = choice.spec
+		var count := 0
+		for bp in blueprints:
+			if bp.get("name", "") == spec.name:
+				count += 1
+		if count == 0:
+			return notice
+		if is_single_use_blueprint(spec):
+			notice.badge = "已有×%d·可续囤" % count
+			notice.detail = "已持有「%s」×%d，可继续囤积，每波实战熔毁一枚。" % [spec.name, count]
+			return notice
+		return {"warn": true, "badge": "已获得·折现+36G", "gold": 36,
+			"detail": "你已拥有紫色实验制品「%s」，再次选取将自动折算为 +36G" % spec.name}
+	# 按发放顺序预演，覆盖只剩一款可选时同包两枚的溢出。
+	var incoming := {}
+	var details := PackedStringArray()
+	var parts: Array = [choice.part] if choice.has("part") else choice.get("parts", [])
+	for part in parts:
+		var cap := CircuitRef.module_collect_cap(part)
+		var current := int(board.owned.get(part, 0)) + int(incoming.get(part, 0))
+		incoming[part] = int(incoming.get(part, 0)) + 1
+		if current >= cap:
+			var value := CircuitRef.module_gold_value(part)
+			notice.gold += value
+			details.append("「%s」已达上限(%d/%d)，再次选取将自动折算为 +%dG" % [part, cap, cap, value])
+	if notice.gold > 0:
+		notice.warn = true
+		notice.badge = "已满上限·折现+%dG" % notice.gold
+		notice.detail = "  ".join(details)
+	return notice
 
 enum ModuleSource { DROP, REWARD, SHOP }
 
@@ -319,10 +375,10 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 	# 1. 弹道芯片组合包（按波次渐进，优先发尚未达上限的模块；若已有满配则拾取时自动转化为金币！）
 	var flight_picks: Array = module_pool(board, CircuitRef.FLIGHT_PARTS, max_tier, ModuleSource.REWARD)
 	if not flight_picks.is_empty():
-		var f1: String = flight_picks[rng.randi() % flight_picks.size()]
-		var f2: String = flight_picks[rng.randi() % flight_picks.size()]
-		if flight_picks.size() > 1 and f2 == f1:
-			f2 = flight_picks[(flight_picks.find(f1) + 1) % flight_picks.size()]
+		var f1 := pick_weighted_module(rng, flight_picks)
+		if flight_picks.size() > 1:
+			flight_picks.erase(f1)
+		var f2 := pick_weighted_module(rng, flight_picks)
 		pool.append({
 			"kind": "flight_pack",
 			"rarity": "稀有",
@@ -335,7 +391,7 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 	# 2. 枪械组件 + 修复（按波次渐进，绝不掉落已移除的激光模块）
 	var gun_picks: Array = module_pool(board, CircuitRef.GUN_PARTS, max_tier, ModuleSource.REWARD)
 	if not gun_picks.is_empty():
-		var g1: String = gun_picks[rng.randi() % gun_picks.size()]
+		var g1 := pick_weighted_module(rng, gun_picks)
 		pool.append({
 			"kind": "gun_and_heal",
 			"rarity": "精良",
@@ -371,12 +427,12 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 	# 5. 试制芯片蓝图（强力「紫晶/融合」模组为元气骑士风单次过载限定：实战 1 回合后熔毁）
 	var bp_pool: Array = available_blueprints_for_wave(wave, include_bonus_bps)
 	if not bp_pool.is_empty():
-		var bp: Dictionary = bp_pool[rng.randi() % bp_pool.size()]
+		var bp := pick_weighted_blueprint(rng, bp_pool)
 		var is_once := is_single_use_blueprint(bp.spec)
 		pool.append({
 			"kind": "blueprint",
-			"rarity": "紫晶·单次" if is_once else "传说",
-			"color": Color("D47BFF") if is_once else Color("B38CFF"),
+			"rarity": "紫晶·单次" if is_once else "紫色试制",
+			"color": Color("FFC262") if is_once else Color("B38CFF"),
 			"title": ("💎 " if is_once else "试制 · ") + bp.name,
 			"subtitle": ("%d W 紫晶过载 · 限实战 1 回合" if is_once else "%d W 联动模组 · 永久入库") % bp.watts,
 			"desc": bp.desc + ("（💎 单次限定：安全屋可无限试枪，带入实战打完 1 波后自动熔毁）" if is_once else "（可于整备改装台自由装卸复用）"),
@@ -410,6 +466,13 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 			"subtitle":"伤害 +9% · 护甲上限 +18 · 回复 48", "desc":"伤害倍率超过 2.0 倍后，每次增加 5%。"})
 		pool.append({"kind":"endless_reactor", "title":"超限反应炉", "rarity":"无尽", "color":Color("5DEAFF"),
 			"subtitle":"供电 +2W · 射速/蓄能 +6% · 冲刺/充能加快 5%", "desc":"射速倍率超过 1.9 倍后，每次增加 3%。"})
+	for card in pool:
+		var tier := 1
+		for part in card.get("parts", []):
+			tier = maxi(tier, int(CircuitRef.MODULE_TIER[part]))
+		if tier >= 2:
+			card.color = Color("FFC262") if tier == 3 else Color("B38CFF")
+			card.rarity = "金色 T3" if tier == 3 else "紫色 T2"
 	# 使用本局随机数，确保同种子可复现。第 4 波保底一张基础蓝图。
 	var choices: Array = []
 	for i in 3:

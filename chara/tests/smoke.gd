@@ -66,6 +66,7 @@ func run() -> void:
 	test_v54_burn()
 	test_v55()
 	test_v56()
+	test_v57()
 	print("Checks: ",total,"   Failures: ",failed)
 	quit(1 if failed else 0)
 
@@ -290,7 +291,7 @@ func test_gun() -> void:
 	lab.modify("part:快换")
 	lab.modify("slot:5")
 	lab.modify("part:尾弹")
-	check(lab.plan.last and is_equal_approx(lab.plan.reload,1.125),"三槽与快换")
+	check(not lab.plan.last and "最多安装 2 件" in lab.board.reason and is_equal_approx(lab.plan.reload,1.125),"弹匣限两件，拒绝第三件并保留快换")
 	lab.board.owned["扩容"]+=1
 	check(not lab.board.equip(true,4,"扩容") and lab.board.gun[4]=="快换","同款不能重复")
 	check(not lab.board.equip(true,9,"速射"),"不能装错部位")
@@ -315,10 +316,12 @@ func test_gun() -> void:
 	lab.fire()
 	check(lab.ammo==13 and lab.shots.size()==1 and is_equal_approx(lab.shots[0].damage,28.75) and lab.shots[0].v.length()==300,"首击、初速、冷却")
 	lab.advance_weapon(0.8)
+	check(lab.board.equip(true, 7, "") and lab.board.equip(true, 4, "尾弹"), "卸首击并用尾弹替换快换")
+	lab.plan = lab.board.compile_plan()
 	lab.ammo = 1
 	lab.fire()
 	check(is_equal_approx(lab.shots.back().damage,29.9) and lab.ammo==0 and lab.reload_left>0,"末发和自动装填")
-	lab.advance_weapon(1.2)
+	lab.advance_weapon(1.6)
 	check(lab.ammo==14 and lab.reload_left==0,"换弹结束")
 	lab.modify("open")
 	lab.shortcut("remove",panel.cell(3))
@@ -1375,7 +1378,7 @@ func test_campaign() -> void:
 	# 第 9 波迭代验证：游戏内纯 GDScript 离线自然语言试制芯片工坊（零外部依赖 + 白名单安全校验）
 	var NlForge = preload("res://scripts/nl_forge.gd")
 	var ok_nl: Dictionary = NlForge.parse("「炎星」星形，分裂3发，48度，每发45%，爆炸，6W")
-	check(ok_nl.ok and ok_nl.spec.name == "炎星" and int(ok_nl.spec.watts) == 6 and ok_nl.spec.steps.size() == 3, "离线自然语言工坊正确编译复杂试制芯片并通过白名单校验")
+	check(ok_nl.ok and ok_nl.spec.name == "炎星" and int(ok_nl.spec.watts) == 7 and ok_nl.spec.steps.size() == 3, "离线自然语言工坊正确编译复杂试制芯片并通过白名单校验")
 	var bad_nl: Dictionary = NlForge.parse("召唤黑洞穿墙秒杀全部敌人")
 	check(not bad_nl.ok and bad_nl.error != "", "离线自然语言工坊拒绝未注册越权效果")
 	var fuse_nl: Dictionary = NlForge.parse("「紫晶链」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍，7W")
@@ -1394,10 +1397,7 @@ func test_campaign() -> void:
 	dash_arena.enter_intermission()
 	dash_arena.board.bonus_watts = 6
 	dash_arena.nl_modal.open_modal()
-	dash_arena.nl_modal.input.text = "「折光」加速1.5倍，偏折-20度，索敌，爆炸，5W"
-	dash_arena.nl_modal.refresh_parse()
-	var applied_campaign: bool = dash_arena.nl_modal.apply_to_host()
-	check(applied_campaign and not dash_arena.nl_modal.is_open and dash_arena.editing and String(dash_arena.board.design.get("name", "")) == "折光", "战役整备页离线试制工坊可直造并安全装入弹道板且保留编辑态")
+	check(not dash_arena.nl_modal.is_open and not dash_arena.nl_modal.apply_to_host(), "普通整备页禁止直接打造或装入免费自制品")
 	# 第 12 波迭代验证：战区可破坏战术设施（晶簇范围引爆 / 电容柱刷新冷却）+ 第 3 回合重装棱镜指挥官中 Boss 与掩体阻挡扫射激光
 	var cmd_tex: Texture2D = Roster.get_enemy_sprite("commander")
 	check(cmd_tex != null and cmd_tex.get_width() >= 256, "第 3 回合指挥官中 Boss 2D 机甲透明 PNG 加载正常")
@@ -1511,26 +1511,27 @@ func test_campaign() -> void:
 	# 强制新兵实战引导关测试（4 阶段通关解锁，无擦弹要求）
 	dash_arena.skip_profile_save = true
 	dash_arena.setup_tutorial()
-	check(dash_arena.tutorial_mode and dash_arena.tutorial.stage == 0, "强制新兵引导关正确初始化第 1/5 阶段")
+	check(dash_arena.tutorial_mode and dash_arena.tutorial.stage == 0, "强制新兵引导关正确初始化第 1/6 阶段")
 	dash_arena.tutorial.moved_dist = 120.0
 	dash_arena.dashes_used = 1
 	dash_arena.tutorial.step(dash_arena, 0.016)
-	check(dash_arena.tutorial.stage == 1 and dash_arena.enemies.size() == 2, "完成走位与相位冲刺自动推进至引导 2/5")
+	check(dash_arena.tutorial.stage == 1 and dash_arena.enemies.size() == 2, "完成走位与相位冲刺自动推进至引导 2/6")
 	dash_arena.enemies.clear()
 	dash_arena.skills_used = 1
 	dash_arena.tutorial.step(dash_arena, 0.016)
-	check(dash_arena.tutorial.stage == 2, "清空靶机与释放主动技自动推进至引导 3/5（改装台）")
+	check(dash_arena.tutorial.stage == 2, "清空靶机与释放主动技自动推进至引导 3/6（改装台）")
 	dash_arena.tutorial.modified_weapon = true
 	dash_arena.tutorial.bench_open = false
 	dash_arena.tutorial.step(dash_arena, 0.016)
 	check(dash_arena.tutorial.stage == 3 and dash_arena.props.is_empty(), "改装后必须查看机师面板")
 	_v53_key(dash_arena, KEY_I)
 	_v53_key(dash_arena, KEY_ESCAPE)
-	check(dash_arena.tutorial.stage == 4 and dash_arena.props.size() == 1, "查看后推进至晶簇演练")
+	check(dash_arena.tutorial.stage == 4 and dash_arena.props.is_empty(), "查看后推进至制作台体验")
+	_v57_buy_tutorial(dash_arena)
 	dash_arena.props.clear()
 	dash_arena.enemies.clear()
 	dash_arena.tutorial.step(dash_arena, 0.016)
-	check(dash_arena.tutorial.stage == 5, "清空毕业演练敌机完成全部新兵引导考核")
+	check(dash_arena.tutorial.stage == 6, "清空毕业演练敌机完成全部新兵引导考核")
 	# 第 19 波迭代验证：黑市 ECHO AI 导购推荐 + 工坊构筑感知灵感生成 + 护卫小队护航 AI + ECHO 实战提示
 	var Adv = preload("res://scripts/advisor.gd")
 	var Nlf = preload("res://scripts/nl_forge.gd")
@@ -1621,7 +1622,7 @@ func test_campaign() -> void:
 	dash_arena.enemies.clear()
 	dash_arena.skills_used = 1
 	dash_arena.tutorial.step(dash_arena, 0.016)
-	check(dash_arena.tutorial.stage == 2 and dash_arena.board.available("分裂") >= 1 and dash_arena.board.available("索敌") >= 1 and dash_arena.selected == 2, "引导 3/5 自动提供「分裂+索敌」高光试装并预选空槽")
+	check(dash_arena.tutorial.stage == 2 and dash_arena.board.available("分裂") >= 1 and dash_arena.board.available("索敌") >= 1 and dash_arena.selected == 2, "引导 3/6 自动提供「分裂+索敌」高光试装并预选空槽")
 	# 第 22 波改装重心重构验证（v3.6）：整枪一键智能装卸、4 目标智能预测、靶场满配×3库存、整备实时试枪靶位
 	var g_board := Circuit.new(0, 0)
 	g_board.gun.fill("")
@@ -2079,12 +2080,11 @@ func test_campaign() -> void:
 		if pth.tone == "purple":
 			has_purp_seek = true
 	check(not dash_arena.beam.fused_events.is_empty() and has_purp_seek and float(dash_arena.enemies[0].hp) < pf2_hp0 and float(dash_arena.enemies[1].hp) < pf2_hp1, "装「收束」后红蓝直射即融为紫光束，再曲线连锁双目标")
-	# 2) 高分支满载（扇射+并排+收束+分裂+紫晶裂变）：branches 不再吞掉紫光束且零残留红蓝假反射白圈
+	# 2) 高分支满载（扇射+收束+分裂+紫晶裂变）：branches 不再吞掉紫光束且零残留红蓝假反射白圈
 	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
 	dash_arena.board.equip(false, 1, "分裂")
 	dash_arena.board.install(2, bp_purple)
 	dash_arena.board.smart_toggle_gun_part("扇射")
-	dash_arena.board.smart_toggle_gun_part("并排")
 	dash_arena.board.smart_toggle_gun_part("收束")
 	dash_arena.plan = dash_arena.board.compile_plan()
 	dash_arena.stop_beam()
@@ -2106,7 +2106,7 @@ func test_campaign() -> void:
 					break
 			if not alive_rf:
 				ghost_ref = true
-	check(dash_arena.beam.fused_events.size() >= 4 and p_cnt_high >= 4 and not ghost_ref, "高分支扇射+并排+收束+分裂下融合不再因 branches 触顶丢失紫光束，且零残留红蓝假反射白圈")
+	check(dash_arena.beam.fused_events.size() == 3 and p_cnt_high >= 3 and not ghost_ref, "高分支扇射+收束+分裂下融合不再因 branches 触顶丢失紫光束，且零残留红蓝假反射白圈")
 	# 3) 双星超新星（配收束 + 双分裂 + 索敌）：红蓝仅保留枪口 24px 汇聚短束（R=1, B=1），绝不泄漏残余红蓝分叉，且由紫光束完整继承双分裂并绽放环绕星！
 	var bp_nova: Dictionary = Roster.CUSTOM_BLUEPRINTS[5].spec # 双星超新星
 	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
@@ -2407,7 +2407,11 @@ func _test_v51_arena_escape(arena: Node2D, esc: InputEventKey) -> void:
 	arena.settings_open = true
 	arena.stats_open = true
 	arena.res_guide_open = true
-	arena.nl_modal.open_modal()
+	arena.wave = 3
+	arena.return_to_shop = true
+	arena.nl_modal.open_modal("shop")
+	check(arena.nl_modal.is_open, "黑市改装台打开工坊")
+	arena.return_to_shop = false
 	arena._unhandled_input(esc)
 	check(not arena.nl_modal.is_open and arena.res_guide_open, "战役 Esc 优先关闭工坊")
 	arena._unhandled_input(esc)
@@ -2643,16 +2647,16 @@ func _test_v52_charge_sources(arena: Node2D) -> void:
 	arena.skill_energy = 0.0
 	arena.enemies = [arena.make_enemy("boss", pos), arena.make_enemy("dummy", pos)]
 	arena.damage_enemy(0, 13.0, pos, "proj")
-	check(is_equal_approx(arena.skill_energy, 0.05), "实弹按实际伤害充能")
+	check(arena.skill_energy == 0.0, "实弹伤害不充能")
 	arena.damage_enemy(0, 1.0, pos, "laser")
-	check(is_equal_approx(arena.skill_energy, 0.058), "激光小额命中至少充能 0.008 段")
+	check(arena.skill_energy == 0.0, "激光小额命中无充能")
 	arena.damage_enemy(0, 90.0, pos, "laser")
-	check(is_equal_approx(arena.skill_energy, 0.148), "单次命中最多充能 0.09 段")
+	check(arena.skill_energy == 0.0, "高伤害命中不充能")
 	arena.damage_enemy(0, 0.0, pos, "proj")
 	arena.damage_enemy(1, 18.0, pos, "laser")
 	arena.damage_enemy(0, 18.0, pos, "skill")
 	arena.damage_enemy(0, 9999.0, pos, "skill")
-	check(is_equal_approx(arena.skill_energy, 0.148), "零伤害、假人、技能命中与技能击杀均不充能")
+	check(is_equal_approx(arena.skill_energy, 0.0), "零伤害、假人、技能命中与技能击杀均不充能")
 	for kind in ["scout", "swift", "commander", "boss"]:
 		var victim: Dictionary = arena.make_enemy("scout", pos, "swift") if kind == "swift" else arena.make_enemy(kind, pos)
 		victim.hp = 9.0
@@ -2661,8 +2665,7 @@ func _test_v52_charge_sources(arena: Node2D) -> void:
 		arena.skill_energy = 0.0
 		arena.damage_enemy(0, 999.0, pos, "proj")
 		arena.damage_enemy(0, 999.0, pos, "proj")
-		var expected: float = 9.0 / 260.0 + (0.32 if kind == "scout" else 0.65)
-		check(is_equal_approx(arena.skill_energy, expected), "%s 按非溢出伤害加击杀奖励，仅结算一次" % kind)
+		check(arena.skill_energy == 1.0, "%s 击杀统一加一格，仅结算一次" % kind)
 	arena.phase = "hub"
 	arena.enemies = [arena.make_enemy("scout", pos)]
 	arena.skill_energy = 2.0
@@ -2851,7 +2854,7 @@ func _v53_check_bench_lock(arena: Node2D, step: int) -> void:
 		check(_v53_bench_state(arena) == before, label + "静默拦截按键 " + OS.get_keycode_string(code))
 	var buttons: Array[Rect2] = [
 		arena.res_guide_btn(), arena.undo_btn(), arena.intermission_forge_btn(), arena.predict_goal_btn(0),
-		arena.blueprint_button(0), arena.weapon_button(1), panel.layer_tab(true), panel.layer_tab(false),
+		panel.blueprint_card(0), arena.weapon_button(1), panel.layer_tab(true), panel.layer_tab(false),
 		panel.button(0), panel.button(1), panel.button(2), panel.cell_box(0), panel.cell_box(1), panel.cell_box(4)
 	]
 	if step < 4:
@@ -2902,7 +2905,7 @@ func _v53_combat_controls(arena: Node2D, stage: int) -> void:
 	var label: String = "教学战斗阶段 %d " % stage
 	var banner: String = arena.banner_text
 	var tip: String = arena.tip
-	var allowed: bool = stage in [1, 4]
+	var allowed: bool = stage in [1, 5]
 	check(arena.tutorial.stage == stage and arena.tutorial_allows_combat_action("shoot") == allowed and arena.tutorial_allows_combat_action("skill") == allowed and arena.tutorial_allows_combat_action("reload") == allowed, label + "射击、技能和换弹权限")
 	check(not arena.tutorial_allows_combat_action("stats") and not arena.tutorial_allows_combat_action("weapon_switch") and arena.tutorial_allows_combat_action("open_bench") == (stage == 2), label + "统计、切枪和改装权限")
 	_v53_key(arena, KEY_1)
@@ -2989,7 +2992,8 @@ func test_v53_strict_tutorial_lock() -> void:
 	check("分裂" in str(snapshot.skill_sources) and "索敌" in snapshot.skill_traits_label and "6 枚" in snapshot.skill_basic_text and "9 枚" in snapshot.skill_overcharge_text, "实际教学装配后显示两档追猎针与索敌来源")
 	_v53_key(arena, KEY_I)
 	_v53_key(arena, KEY_I)
-	_v53_combat_controls(arena, 4)
+	_v57_buy_tutorial(arena)
+	_v53_combat_controls(arena, 5)
 	_v53_click(arena, arena.FIELD.get_center(), MOUSE_BUTTON_RIGHT)
 	check(arena.skills_used == 2, "毕业演练可右键施放技能")
 	_v53_key(arena, KEY_ESCAPE)
@@ -3022,9 +3026,9 @@ func test_v54_laser() -> void:
 	var custom_bps: Array = []
 	for bp in preload("res://scripts/roster.gd").CUSTOM_BLUEPRINTS:
 		custom_bps.append(bp.spec)
-	# 改动前的四策略评分，分别对应普通库存和包含试制件的库存。
-	var base_scores := {"aoe": 7293.191, "burst": 2601.495, "seek": 3983.702, "sustain": 2221.592}
-	var custom_scores := {"aoe": 47953.816, "burst": 21632.329, "seek": 23918.573, "sustain": 13338.677}
+	# v5.7 固定装配基线（限 5 件、每部位 2 件、三组互斥），取实测值下界。
+	var base_scores := {"aoe": 5246.392, "burst": 2254.184, "seek": 3729.055, "sustain": 1450.244}
+	var custom_scores := {"aoe": 29996.356, "burst": 15721.797, "seek": 21340.131, "sustain": 8707.418}
 	for specs in [[], custom_bps]:
 		for goal in ["aoe", "burst", "seek", "sustain"]:
 			sim.board = Circuit.new(1)
@@ -3039,7 +3043,7 @@ func test_v54_laser() -> void:
 			print("%s predict %.2fms score %.6f" % [label, predict_ms, result.score])
 			var baseline: float = base_scores[goal] if specs.is_empty() else custom_scores[goal]
 			check(sim.board.verify_invariants() == "" and is_equal_approx(result.score, sim.board.evaluate_build_score(goal))
-				and result.score >= baseline, label + " 配装合法且评分不低于优化前")
+				and result.score >= baseline, label + " 配装合法且评分不低于 v5.7 基线")
 			if goal not in ["aoe", "burst"]:
 				continue
 			var beam: RefCounted = sim.beam
@@ -3335,6 +3339,7 @@ func _test_v55_mirrors(arena: Node2D) -> void:
 	check(arena.phase == "combat" and arena.tutorial.stage == 3 and arena.mirrors.is_empty(), "完成教学改装后清除试射镜")
 	_v53_key(arena, KEY_I)
 	_v53_key(arena, KEY_I)
+	_v57_buy_tutorial(arena)
 	# 教学默认实弹，直接注入裸激光计划复测同一路径。
 	var bare := Circuit.new(1)
 	bare.clear_layer(false)
@@ -3414,7 +3419,7 @@ func _test_v55_loot(arena: Node2D) -> void:
 	const Roster = preload("res://scripts/roster.gd")
 	const Shop = preload("res://scripts/shop_room.gd")
 	const Advisor = preload("res://scripts/advisor.gd")
-	const BASIC := ["棱镜", "星环", "极光折跃"]
+	const BASIC := ["棱镜", "星环", "折光追击", "极光折跃"]
 	arena.setup_run(0, 1, 5530)
 	var board: Circuit = arena.board
 	var rng: RandomNumberGenerator = arena.rng
@@ -3422,20 +3427,21 @@ func _test_v55_loot(arena: Node2D) -> void:
 	var rare_shop := false
 	var t3_drop := false
 	var t3_reward := false
-	for w in range(1, 7):
+	for w in range(1, 8):
 		arena.start_wave(w)
-		var tier: int = [1, 2, 2, 3, 3, 3][w - 1]
+		var tier: int = [1, 2, 2, 2, 2, 2, 3][w - 1]
+		var shop_tier: int = [1, 2, 2, 2, 2, 3, 3][w - 1]
 		check(Roster.max_module_tier_for_wave(w) == tier, "第 %d 波掉落等级上限" % w)
 		for shop in [false, true]:
 			var pool: Array = Roster.available_blueprints_for_wave(w, true, shop)
-			if w < 4:
-				check(pool.is_empty(), "前三波拒绝试制蓝图")
-			elif w < (6 if shop else 5):
+			if w < (3 if shop else 4):
+				check(pool.is_empty(), "商店/战利品开放前拒绝试制蓝图")
+			elif w < (6 if shop else 7):
 				var names: Array = []
 				for bp in pool:
-					if bp.watts <= 5 and not Roster.is_single_use_blueprint(bp.spec):
+					if bp.watts <= 8 and not Roster.is_single_use_blueprint(bp.spec):
 						names.append(bp.name)
-				check(pool.size() == 3 and names == BASIC, "过渡期只有三张可复用基础蓝图")
+				check(pool.size() == 4 and names == BASIC, "过渡期只有四张可复用基础蓝图")
 			else:
 				check(pool == Roster.all_blueprints(true) and Roster.available_blueprints_for_wave(w, false, shop) == Roster.all_blueprints(false), "高阶蓝图按成就开放")
 		for trial in range(1, 21):
@@ -3450,27 +3456,27 @@ func _test_v55_loot(arena: Node2D) -> void:
 			for card in choices:
 				for part in card.get("parts", []):
 					valid = valid and Circuit.MODULE_TIER[part] <= tier
-					if w == 4 and Circuit.MODULE_TIER[part] == 3:
+					if w == 7 and Circuit.MODULE_TIER[part] == 3:
 						t3_reward = true
 				if card.kind == "blueprint":
 					offered = true
-					valid = valid and w >= 4 and (w >= 5 or (card.spec.name in BASIC and not card.single_use and card.spec.watts <= 5))
-					if w == 5 and card.single_use and card.spec.watts > 5:
+					valid = valid and w >= 4 and (w >= 7 or (card.spec.name in BASIC and not card.single_use and card.spec.watts <= 8))
+					if w == 7 and card.single_use and card.spec.watts > 5:
 						rare_reward = true
 			check(valid and (w != 4 or offered), context + " 奖励等级与蓝图限制")
 			var fifth: Dictionary = stock[4]
-			valid = Circuit.MODULE_TIER[stock[0].part] <= tier and Circuit.MODULE_TIER[stock[1].part] <= tier
-			if w <= 3:
+			valid = Circuit.MODULE_TIER[stock[0].part] <= shop_tier and Circuit.MODULE_TIER[stock[1].part] <= shop_tier
+			if w < 3:
 				valid = valid and fifth.kind == "armor_dmg" and fifth.kind != stock[3].kind and fifth.price >= 32 and fifth.price <= 42
 			else:
-				valid = valid and fifth.kind == "blueprint" and (w >= 6 or (fifth.spec.name in BASIC and not fifth.single_use and fifth.spec.watts <= 5))
+				valid = valid and fifth.kind == "blueprint" and (w >= 6 or (fifth.spec.name in BASIC and not fifth.single_use and fifth.spec.watts <= 8))
 				if w == 6 and fifth.single_use and fifth.spec.watts > 5:
 					rare_shop = true
 			check(valid and fifth.pos == Shop.ITEM_SPOTS[4], context + " 商店货位与等级")
 			for at_cap in [false, true]:
 				if at_cap:
 					for part in Circuit.all_modules():
-						if Circuit.MODULE_TIER[part] <= tier:
+						if Circuit.MODULE_TIER[part] <= shop_tier:
 							board.owned[part] = Circuit.module_collect_cap(part)
 					stock = Shop.generate_stock(board, rng, w, true)
 					valid = stock[0].kind == "rate" and stock[1].kind == "dmg"
@@ -3485,17 +3491,20 @@ func _test_v55_loot(arena: Node2D) -> void:
 				arena.maybe_drop({"kind": "commander", "p": arena.pilot})
 				valid = arena.wave_part_drops >= 1
 				for loot in arena.pickups:
-					valid = valid and loot.type in ["heal", "coin", "part"]
+					valid = valid and loot.type in ["heal", "coin", "part", "blueprint"]
+					if loot.type == "blueprint":
+						valid = valid and w >= 4 and (w >= 7 or loot.spec.name in BASIC)
 					if loot.type == "part":
 						valid = valid and Circuit.MODULE_TIER[loot.kind] <= tier
-						if w == 4 and Circuit.MODULE_TIER[loot.kind] == 3:
+						if w == 7 and Circuit.MODULE_TIER[loot.kind] == 3:
 							t3_drop = true
 				check(valid, context + " 击杀掉落不越级，满配 %s" % str(at_cap))
-	check(t3_drop and t3_reward and rare_reward and rare_shop, "第 4 波实掉 T3，第 5 波奖励及第 6 波商店实际抽到单次高阶蓝图")
+	check(t3_drop and t3_reward and rare_reward and rare_shop, "第 7 波实掉 T3 与单次蓝图，第 6 波黑市出现单次蓝图")
 	arena.wave = 3
 	arena.enter_hub(true, false)
 	arena.credits = 100
-	check(arena.refresh_shop_stock() and arena.shop_stock[4].kind == "armor_dmg", "首轮黑市刷新不提前售卖试制蓝图")
+	check(arena.refresh_shop_stock() and arena.shop_stock[4].kind == "blueprint" and not arena.shop_stock[4].single_use, "首轮黑市刷新可复用蓝图")
+	arena.shop_stock = Shop.generate_stock(board, rng, 2)
 	var core: Dictionary = arena.shop_stock[4]
 	var rec: Dictionary = Advisor.recommend_shop(board, [core], arena.credits, 0.7, 3)
 	check(rec.index == 0 and "护甲" in rec.reason and "8%" in rec.reason, "导购说明战术核心两种效果")
@@ -3514,7 +3523,7 @@ func _test_v55_skills(arena: Node2D) -> void:
 		for part in Circuit.all_modules():
 			board.owned[part] = Circuit.module_collect_cap(part)
 		board.grid = ["枪械", "分裂", "分裂", "穿甲", "穿甲", "穿甲", "链雷", "链雷", "爆炸", "爆炸", "反弹", "反弹"]
-		for part in ["扇射", "并排", "暴击", "速射"]:
+		for part in ["扇射", "收束", "暴击", "速射"]:
 			board.smart_toggle_gun_part(part)
 		arena.fire_rate_bonus = 2.0
 		arena.start_wave(1)
@@ -3945,8 +3954,360 @@ func _test_v56_tutorial_stats_panel(a: Node2D) -> void:
 			_v53_click(a, a.stats_close_btn().get_center())
 		else:
 			_v53_key(a, KEY_I if close == "key" else KEY_ESCAPE)
-		check(a.tutorial.stage == 4 and a.props.size() == 1 and a.enemies.size() == 3 and not a.stats_open and a.require_fire_release, "关闭面板推进且锁住残留左键 " + close)
+		check(a.tutorial.stage == 4 and a.props.is_empty() and a.enemies.is_empty() and not a.stats_open and a.require_fire_release, "关闭面板进入制作台且锁住残留左键 " + close)
+		_v57_buy_tutorial(a)
 		a.damage_prop(0, 25.0, a.props[0].p)
 		a.advance_shots(0.01)
 		a.tutorial.step(a, 0.01)
-		check(a.tutorial.stage == 5 and a.enemies.is_empty(), "晶簇清场完成教学")
+		check(a.tutorial.stage == 6 and a.enemies.is_empty(), "晶簇清场完成教学")
+
+func _v57_buy_tutorial(a: Node2D) -> void:
+	var modal: CanvasLayer = a.nl_modal
+	modal.library_path = "user://smoke_v57_tutorial_%d.json" % OS.get_process_id()
+	_v53_key(a, KEY_N)
+	modal._use_prompt(modal.NlForge.EXAMPLES[0])
+	check(modal.apply_to_host() and a.tutorial.stage == 5 and a.props.size() == 1 and a.enemies.size() == 3, "教学打造后进入晶簇演练")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(modal.library_path))
+
+const V57Forge = preload("res://scripts/nl_forge.gd")
+const V57Roster = preload("res://scripts/roster.gd")
+const V57Shop = preload("res://scripts/shop_room.gd")
+
+func test_v57() -> void:
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	root.add_child(arena)
+	arena.set_physics_process(false)
+	var path := "user://v57_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
+	arena.nl_modal.library_path = path
+	_test_v57_cap_notices(arena)
+	_test_v57_gun_limits()
+	_test_v57_ai_balance_and_warehouse(path)
+	_test_v57_shop_only_forge(arena)
+	_test_v57_tier_waves_and_gold_odds(arena)
+	_test_v57_skill_energy_rework(arena)
+	_test_v57_tutorial_forge_step(arena)
+	arena.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func _test_v57_cap_notices(a: Node2D) -> void:
+	a.setup_run(0, 1, 5701)
+	a.wave = 3
+	a.enter_hub(true, false)
+	var b: Circuit = a.board
+	b.owned["加速"] = 3
+	b.owned["首击"] = 1
+	var full := V57Roster.reward_cap_notice(b, [], {"parts":["加速"]})
+	check(full.warn and full.gold == 14 and full.badge == "已满上限·折现+14G" and "(3/3)" in full.detail, "满配弹道件折现预告")
+	var item := {"kind":"gun_part", "part":"首击", "name":"首击", "price":35, "sold":false, "pos":a.pilot}
+	var gun := V57Shop.item_cap_notice(b, [], item)
+	check(gun.warn and gun.gold == 28 and "(1/1)" in gun.detail and "首击" in gun.detail, "枪械限一件预告")
+	a.credits = 100
+	a.shop_stock = [item]
+	check(a.buy_shop_item(0) and a.credits == 93 and "+28G" in a.banner_text and "折算" in a.banner_text, "商品扣款后折现播报")
+	b.owned["索敌"] = 2
+	var pack := {"kind":"flight_pack", "parts":["索敌","索敌"], "title":"补给", "color":Color.WHITE}
+	check(V57Roster.reward_cap_notice(b, [], pack).gold == 20, "同包预判第二枚溢出")
+	a.reward_choices = [pack]
+	a.reward_claimed = false
+	a.claim_reward(0)
+	check(a.credits == 113 and "+20G" in a.banner_text and b.owned["索敌"] == 3, "同包只折现一枚并播报")
+	var bp: Dictionary = V57Roster.CUSTOM_BLUEPRINTS[0].spec
+	var once: Dictionary = V57Roster.CUSTOM_BLUEPRINTS[3].spec
+	a.grant_blueprint_or_gold(bp)
+	var repeat := V57Shop.item_cap_notice(b, a.blueprints, {"spec":bp})
+	check(repeat.warn and repeat.badge == "已获得·折现+36G" and "棱镜" in repeat.detail, "常驻制品同名预告")
+	a.grant_blueprint_or_gold(bp)
+	check(a.blueprints.size() == 1 and a.credits == 149 and "+36G" in a.banner_text, "常驻制品重复折现")
+	a.grant_blueprint_or_gold(once)
+	a.grant_blueprint_or_gold(once)
+	var stock := V57Roster.reward_cap_notice(b, a.blueprints, {"spec": once})
+	check(stock.badge == "已有×2·可续囤" and stock.gold == 0 and a.credits == 149, "紫晶重复续囤不折现")
+	a.reward_claimed = false
+	a.phase = "reward"
+	a.reward_choices = [{"kind":"blueprint", "title":"棱镜", "spec":bp}]
+	a.claim_reward(0)
+	check(a.phase == "shop" and a.banner_timer > 0 and "+36G" in a.banner_text, "战利品切场后保留折现播报")
+
+func _test_v57_gun_limits() -> void:
+	var b := Circuit.new()
+	b.unlimited = true
+	b.clear_layer(false)
+	for pair in Circuit.GUN_MUTEX:
+		for direction in 2:
+			b.clear_layer(true)
+			var old: String = pair[direction]
+			var part: String = pair[1 - direction]
+			var from_slot := Circuit.GUN_PARTS.find(old)
+			var to_slot := Circuit.GUN_PARTS.find(part)
+			check(b.equip(true, from_slot, old) and not b.equip(true, to_slot, part) and "互斥" in b.reason, "互斥拦截 " + part)
+			b.gun[to_slot] = part
+			check("互斥" in b.verify_invariants(), "快照互斥检查 " + part)
+			b.gun[to_slot] = ""
+			check(b.smart_toggle_gun_part(part).action == "swapped" and not b.gun.has(old) and b.gun.has(part) and b.verify_invariants() == "", "点击替换 " + part)
+			check(b.drop_shelf_part(true, old, from_slot).ok and not b.gun.has(part) and b.verify_invariants() == "", "拖入替换 " + old)
+	b.clear_layer(true)
+	for part in ["扩容", "快换", "收束", "穿透", "速射"]:
+		check(b.smart_toggle_gun_part(part).ok, "合法装配 " + part)
+	check(not b.equip(true, 5, "尾弹") and "弹匣" in b.reason, "每部位两件")
+	check(not b.equip(true, 1, "并排") and "5/5" in b.reason, "全枪五件")
+	check(b.equip(true, 6, "慢射") and b.move_or_swap_slot(true, 6, 8).ok and b.verify_invariants() == "", "满配仍能直接替换、同部位排序")
+	b.gun[1] = "扇射"
+	check("5/5" in b.verify_invariants(), "非法六件快照")
+	b.gun[1] = ""
+	b.gun[5] = "尾弹"
+	check("弹匣" in b.verify_invariants(), "单部位三件快照")
+	b.clear_layer(true)
+	for part in ["首击", "扩容", "快换"]:
+		b.smart_toggle_gun_part(part)
+	var before := b.snapshot()
+	check(not b.smart_toggle_gun_part("尾弹").ok and b.gun == before.gun and b.verify_invariants() == "", "跨部位互斥替换失败完整回滚")
+	for i in 24:
+		b.random_build(true)
+		check(b.verify_invariants() == "" and b.gun_count() <= 5, "随机整枪合法 %d" % i)
+	for style in ["burst","prism","barrage"]:
+		b.apply_style(style)
+		check(b.verify_invariants() == "", "流派装配合法 " + style)
+	for goal in Circuit.PREDICT_GOALS:
+		b.predict_best([], goal.id, true)
+		check(b.verify_invariants() == "", "智能预测合法 " + goal.id)
+
+func _test_v57_ai_balance_and_warehouse(path: String) -> void:
+	var low := V57Forge.parse("「微光」星形 1W")
+	var mid := V57Forge.parse("「雨点」星形 分裂3发 48度 每发45% 索敌 爆炸 2W")
+	var high := V57Forge.parse("「烈焰」红蓝融合 全局 伤害1.8倍 分裂5发 每发70% 爆炸 索敌 1W")
+	var lo := V57Forge.evaluate_balance(low.spec)
+	var md := V57Forge.evaluate_balance(mid.spec)
+	var hi := V57Forge.evaluate_balance(high.spec)
+	check(low.spec.watts == 6 and lo.price == 91 and "最低 6W" in low.summary, "低功耗输入按公式校准")
+	check(mid.spec.watts == 8 and hi.watts == 14 and lo.price < md.price and md.price < hi.price and V57Forge.evaluate_balance(mid.spec, 6).price > md.price, "AI 定价与波次、功耗单调递增")
+	var desc := V57Forge.describe_spec(mid.spec)
+	check(desc.chain_text == "星形 → 分裂3发(48°·45%) → 索敌Ⅱ → 爆炸" and "溅射" in desc.effect_text and desc.rarity == "✨ 紫色试制" and not desc.balance_note.is_empty(), "中文链路与实战详情可读")
+	var all_ops := ""
+	for prompt in V57Forge.EXAMPLES + ["等待 重弹 减速0.5倍"]:
+		var parsed := V57Forge.parse(prompt)
+		var view := V57Forge.describe_spec(parsed.spec)
+		all_ops += view.chain_text + view.effect_text
+	for word in ["红蓝融合","光幕","星形","耗弹","星焰燃烧","分裂","偏折","变速","索敌Ⅱ","爆炸","等待","重弹"]:
+		check(word in all_ops, "动作说明 " + word)
+	for i in 8:
+		var syn := V57Forge.synthesize_for_board(Circuit.new(i % 2), i)
+		check(syn.ok and syn.spec.watts >= 6 and syn.spec.watts == V57Forge.evaluate_balance(syn.spec).watts, "ECHO 定瓦 %d" % i)
+	var legacy: Dictionary = mid.spec.duplicate(true)
+	legacy.watts = 1
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify([legacy]))
+	file.close()
+	check(V57Forge.load_library(path)[0].spec.watts == md.watts and JSON.parse_string(FileAccess.get_file_as_string(path))[0].watts == 1, "兼容低瓦旧档且读取不覆盖文件")
+	var game: Node2D = preload("res://scenes/main.tscn").instantiate()
+	root.add_child(game)
+	var modal: CanvasLayer = game.nl_modal
+	modal.library_path = path
+	for screen in ["title","setup"]:
+		game.mode_name = screen
+		_v53_click(game, game.library_button().get_center())
+		check(modal.is_open and modal.mode == "library" and modal.lib_row.visible and not modal.apply_to_host(), "局外仓库入口 " + screen)
+		modal.close_modal()
+	modal.open_modal("library")
+	modal.show_forge()
+	for i in 11:
+		modal._use_prompt("「芯%d」星形 爆炸" % i)
+		check(modal.save_current_to_library(), "仓库保存 %d" % i)
+	modal._use_prompt("「新配方」重弹")
+	check(not modal.save_current_to_library() and "雨点" in modal.status_lbl.text and V57Forge.load_library(path)[11].spec.name == "雨点", "满仓提示被替换配方，单击不会丢档")
+	modal.show_library()
+	check(modal.saved_library.size() == 12 and modal.lib_row.get_child_count() == 8, "仓库每页六卡与两翻页键")
+	var cards := []
+	for control in modal.lib_row.get_children():
+		if control is Panel:
+			for rect in cards:
+				check(not control.get_rect().intersects(rect), "局外仓库卡片互不遮挡")
+			cards.append(control.get_rect())
+			for child in control.get_children():
+				if child is Button:
+					check(child.position.x + child.size.x <= control.size.x and child.position.y + child.size.y <= control.size.y, "仓库操作按钮在卡片内")
+	check(cards.size() == 6, "仓库完整 2×3")
+	modal._turn_page(1)
+	check(modal.page == 1 and modal.lib_row.get_child_count() == 8, "第二页六卡")
+	modal._load_item(modal.saved_library[11], true)
+	check(modal.parsed_spec.name == "雨点" and desc.chain_text in modal.preview_lbl.text, "无提示词的旧配方也能预览")
+	modal.show_library()
+	modal._delete_item("芯0")
+	modal._delete_item("芯0")
+	check(V57Forge.load_library(path).size() == 11, "删除后重新读取")
+	modal.close_modal()
+	game.launch_lab()
+	var training: Node2D = game.active_mode
+	training.set_physics_process(false)
+	training.board.clear_layer(false)
+	training.board.unlimited = true
+	training.refresh_blueprints(V57Forge.load_library(path))
+	var panel: Node2D = training.get_node("CircuitPanel")
+	var point: Vector2 = panel.blueprint_card(0).get_center()
+	check(training.blueprints.size() == 19 and panel.blueprint_pages() == 7, "精选与本地配方合并、分页")
+	check(panel.shelf(11).end.y < panel.blueprint_arrow(true).position.y and panel.blueprint_card(0).end.y < panel.button(0).position.y, "右侧仓库与货架、操作行分离")
+	for spec in training.blueprints:
+		var view := V57Forge.describe_spec(spec)
+		var height: int = panel._description_lines(view.chain_text, 12).size() * 16 + panel._description_lines(view.effect_text, 11).size() * 15
+		check(height <= 78, "动作链与实战说明保留熔毁提示空间 " + spec.name)
+	check(panel.begin_pointer(point) and panel.end_pointer(point) and training.board.design.name == "棱镜", "右侧短击装入")
+	panel.begin_pointer(panel.blueprint_arrow(true).get_center())
+	panel.begin_pointer(point)
+	panel.update_drag(point + Vector2(7, 0))
+	check(panel.is_dragging(), "7px 触发拖放")
+	panel.end_pointer(panel.cell(11))
+	check(training.board.grid[11] == Circuit.CUSTOM and training.board.grid.count(Circuit.CUSTOM) == 1 and training.board.design.name == "紫晶裂变", "翻页拖入 11 号槽替换")
+	training.modify("remove")
+	check(not training.board.grid.has(Circuit.CUSTOM), "实验制品可拆卸")
+	training.nl_modal.library_path = path
+	training.nl_modal.open_modal()
+	training.nl_modal.show_library()
+	training.nl_modal._load_item(training.nl_modal.saved_library[0], true)
+	check(not training.nl_modal.is_open and training.board.design.name == "芯10", "靶场免费装入本地配方")
+	game.free()
+
+func _test_v57_shop_only_forge(a: Node2D) -> void:
+	a.setup_run(0, 1, 5704)
+	var modal: CanvasLayer = a.nl_modal
+	var spec: Dictionary = V57Forge.parse("「银光」星形 索敌 1W").spec
+	var price: int = V57Forge.evaluate_balance(spec).price
+	a.wave = 2
+	a.enter_hub(false, false)
+	_v53_key(a, KEY_N)
+	check(not modal.is_open and "黑市" in a.banner_text and not a.purchase_custom_blueprint(spec, price), "普通安全屋不售自制品")
+	a.execute_room_target({"kind":"workbench"})
+	_v53_click(a, a.intermission_forge_btn().get_center())
+	modal.open_modal("lab")
+	check(not modal.is_open and a.blueprints.is_empty() and not a.can_use_forge(), "常规改装台禁止免费制作")
+	a.wave = 3
+	a.enter_hub(true, false)
+	a.credits = price - 1
+	_v53_key(a, KEY_N)
+	modal._use_prompt("「银光」星形 索敌 1W")
+	check(modal.is_open and modal.mode == "shop" and modal.install_btn.disabled and not modal.apply_to_host(), "余额不足拒绝购买")
+	check(a.credits == price - 1 and a.blueprints.is_empty() and not a.purchase_custom_blueprint(spec, 1), "伪造报价不扣款、不入库")
+	var cheap := spec.duplicate(true)
+	cheap.watts = 1
+	a.credits = price + 500
+	check(not a.purchase_custom_blueprint(cheap, price), "拒绝手改瓦数")
+	modal.refresh_parse()
+	check(modal.apply_to_host() and not modal.apply_to_host() and a.credits == 500 and a.blueprints == [spec] and not a.board.grid.has(Circuit.CUSTOM), "购买扣款一次，先入库后装配")
+	check(not a.editing and a.require_fire_release, "购买退出后恢复安全屋并拦截残留左键")
+	_v53_click(a, V57Shop.FORGE_BUTTON.get_center())
+	check(modal.is_open and a.editing, "点击黑市实体制作台打开")
+	modal.close_modal()
+	a.execute_room_target({"kind":"workbench"})
+	var panel: Node2D = a.panel_node
+	_v53_click(a, panel.blueprint_card(0).get_center())
+	check(a.board.design == spec and a.board.grid.has(Circuit.CUSTOM), "本局仓库短击装入")
+	_v53_key(a, KEY_N)
+	modal.show_library()
+	var item: Dictionary = modal.saved_library[0]
+	var old_credit: int = a.credits
+	modal._load_item(item, true)
+	check(not modal.is_open and a.editing and a.credits == old_credit - V57Forge.evaluate_balance(item.spec).price and a.blueprints.size() == 2, "黑市改装台购买局外配方并恢复试射舱")
+	var point: Vector2 = panel.blueprint_card(1).get_center()
+	_v53_mouse(a, point, true)
+	_v53_drag_to(a, panel.cell(2))
+	_v53_mouse(a, panel.cell(2), false)
+	check(a.board.grid[2] == Circuit.CUSTOM and a.board.design == item.spec and a.board.verify_invariants() == "", "商店入库后拖放可用")
+	check(a.purchase_custom_blueprint(spec, price) and a.blueprints.size() == 2 and "+36G" in a.banner_text, "商店制作台重复常驻折现")
+	var high: Dictionary = V57Roster.CUSTOM_BLUEPRINTS[3].spec
+	a.grant_blueprint_or_gold(high)
+	a.grant_blueprint_or_gold(high)
+	check(panel.blueprint_page == 1, "新增制品自动定位到最新页")
+	a.install_blueprint(3)
+	check(a.armed_single_use_name() == high.name and a.blueprints.count(high) == 2, "重复紫晶试射不消耗")
+	check(a.consume_single_use_blueprints() == [high.name] and a.blueprints.count(high) == 1 and a.consume_single_use_blueprints().is_empty(), "单次紫晶每波仅熔毁一枚")
+	a.start_wave(4)
+	check(not a.can_use_forge() and not a.purchase_custom_blueprint(spec, price), "战斗不能沿用黑市权限")
+
+func _test_v57_tier_waves_and_gold_odds(a: Node2D) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5705
+	var bps := V57Roster.all_blueprints(true)
+	var expected := {"棱镜":6,"星环":6,"极光折跃":7,"折光追击":8,"时空折跃":8,"超星棱镜":9,"紫晶裂变":10,"双星超新星":10}
+	for bp in bps:
+		check(bp.watts == expected[bp.name] and bp.spec.watts == bp.watts, "内外定瓦一致 " + bp.name)
+		check(V57Roster.is_single_use_blueprint(bp.spec) == (bp.watts >= 9 or bp.name == "时空折跃"), "紫晶判定 " + bp.name)
+	for wave in range(1, 9):
+		for shop in [true, false]:
+			var pool := V57Roster.available_blueprints_for_wave(wave, true, shop)
+			var gold: bool = wave >= (6 if shop else 7)
+			var size: int = 8 if gold else (4 if wave >= (3 if shop else 4) else 0)
+			check(pool.size() == size and V57Roster.max_module_tier_for_wave(wave, shop) == (3 if gold else (1 if wave == 1 else 2)), "黑市与常规池开放边界 %d / %s" % [wave,shop])
+	var gold_parts := 0
+	var gold_bps := 0
+	var sample := [bps[0], bps[3]]
+	for i in 12000:
+		gold_parts += int(V57Roster.pick_weighted_module(rng, ["索敌","分裂"]) == "分裂")
+		gold_bps += int(V57Roster.pick_weighted_blueprint(rng, sample).name == "紫晶裂变")
+	for n in [gold_parts, gold_bps]:
+		var ratio := float(n) / float(12000 - n)
+		check(absf(ratio - 0.35) < 0.03, "金紫等量候选实测比 %.4f" % ratio)
+	a.setup_run(0, 1, 5705)
+	for wave in [3, 4, 6, 7]:
+		a.start_wave(wave)
+		var found := false
+		var high := false
+		for i in 800:
+			a.wave_part_drops = 0
+			a.maybe_drop({"kind":"scout", "elite":"swift", "p":a.pilot})
+			if not a.pickups.is_empty() and a.pickups[-1].type == "blueprint":
+				found = true
+				high = high or V57Roster.is_single_use_blueprint(a.pickups[-1].spec)
+				if a.blueprints.is_empty():
+					a.collect_drops(0.5)
+			a.pickups.clear()
+		check(found == (wave >= 4) and high == (wave >= 7), "敌机实际掉落蓝图门控 W%d" % wave)
+	check(not a.blueprints.is_empty(), "战场蓝图可拾取入库")
+
+func _test_v57_skill_energy_rework(a: Node2D) -> void:
+	for pilot in 3:
+		a.setup_run(pilot, 1, 5706)
+		var base: float = a.char_data.skill_cd
+		a.dash_cd_mult = 0.001
+		check(is_equal_approx(a.skill_cooldown_max(), base / 3.0), "冷却极限为三倍 %d" % pilot)
+		a.skill_energy = 0
+		a._physics_process(0.02)
+		check(is_equal_approx(a.skill_energy, 0.02 * 12.0 / base), "实测每帧自然充能 %d" % pilot)
+		var pos := Vector2(450, 360)
+		a.enemies = [a.make_enemy("scout", pos)]
+		a.skill_energy = 0.5
+		a.damage_enemy(0, 1.0, pos, "laser")
+		check(a.skill_energy == 0.5, "非致死伤害零回能")
+		a.damage_enemy(0, 9999.0, pos)
+		check(a.skill_energy == 1.5, "击杀精确一格")
+
+func _test_v57_tutorial_forge_step(a: Node2D) -> void:
+	a.setup_tutorial()
+	a.tutorial._advance_to(a, 3)
+	_v53_key(a, KEY_I)
+	_v53_key(a, KEY_I)
+	check(a.tutorial.stage == 4 and a.credits >= 100 and not a.tutorial.forged_blueprint, "教学第四阶段赠送体验金")
+	for key in [KEY_TAB, KEY_Q, KEY_I, KEY_SPACE, KEY_E, KEY_ESCAPE, KEY_ENTER, KEY_R]:
+		_v53_key(a, key)
+	_v53_click(a, a.FIELD.get_center(), MOUSE_BUTTON_RIGHT)
+	a.fire()
+	a.tutorial.step(a, 0.1)
+	check(a.shots.is_empty() and a.skills_used == 0 and a.tutorial.stage == 4 and not a.stats_open and not a.settings_open and a.props.is_empty(), "未购买前严格锁定实战与跳过")
+	var modal: CanvasLayer = a.nl_modal
+	_v53_click(a, a.TutorialStage.FORGE_CTA.get_center())
+	check(modal.is_open and modal.library_tab.disabled and not modal.apply_to_host(), "高亮入口仅允许亲手打造")
+	_v53_key(a, KEY_ESCAPE)
+	check(not modal.is_open and a.tutorial.stage == 4, "关闭工坊不跳步")
+	a.pilot = a.TutorialStage.BENCH_RECT.get_center()
+	a.tutorial.step(a, 0.01)
+	check(modal.is_open and modal.mode == "shop", "走上教学台进入付费工坊")
+	modal._inspire()
+	var price: int = V57Forge.evaluate_balance(modal.parsed_spec).price
+	var balance: int = a.credits
+	check(modal.parsed_spec.watts >= 6 and "AI 平衡定瓦" in modal.preview_lbl.text and "商店估价" in modal.preview_lbl.text, "教学 ECHO 显示定瓦与估价")
+	check(modal.apply_to_host() and a.tutorial.forged_blueprint and a.tutorial.stage == 5 and a.credits == balance - price, "制作购买后推进到毕业演练")
+	check(a.blueprints.size() == 1 and V57Forge.load_library(modal.library_path)[0].spec.name == a.blueprints[0].name and not a.can_use_forge(), "教学双仓入库且购买仅一次")
+	a.damage_prop(0, 25.0, a.props[0].p)
+	a.advance_shots(0.01)
+	a.tutorial.step(a, 0.01)
+	check(a.tutorial.stage == 6 and a.enemies.is_empty(), "第六步引爆晶簇毕业")
+	a.setup_run(0, 1, 5707)
+	check(a.blueprints.is_empty() and not a.board.grid.has(Circuit.CUSTOM) and a.credits < 100, "正式局库存与金币独立")

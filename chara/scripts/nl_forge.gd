@@ -1,19 +1,102 @@
 extends RefCounted
 
 # 游戏内离线自然语言直造试制芯片解析器（100% 纯 GDScript，零外部依赖，严格经 pattern.gd 白名单校验）
-# 让玩家在训练靶场与回合整备页直接输入中文描述（如「炎星」星形 分裂3发 48度 索敌 爆炸 6W）即时打造并装配试制件！
+# 自制配方统一离线定瓦；战役中须在黑市以当前波次价格购买。
 
 const Pattern = preload("res://scripts/pattern.gd")
+const Roster = preload("res://scripts/roster.gd")
+const Fusion = preload("res://scripts/fusion.gd")
 
 const LIBRARY_PATH := "user://custom_blueprints.json"
 const MAX_SAVED := 12
 
 const EXAMPLES := [
-	"「炎星」星形，分裂3发，48度，每发45%，爆炸，6W",
-	"「折光」加速1.5倍，偏折-20度，索敌，爆炸，5W",
-	"「星环雨」星形，消耗2发，5颗小星星环绕，半径58，转速110，持续1.2秒，4W",
-	"「紫晶链」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍，7W"
+	"「炎星」星形，分裂3发，48度，每发45%，爆炸",
+	"「折光」加速1.5倍，偏折-20度，索敌，爆炸",
+	"「星环雨」星形，消耗2发，5颗小星星环绕，半径58，转速110，持续1.2秒",
+	"「紫晶链」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍"
 ]
+
+# 仅评估白名单中的动作。命名和手写功耗不影响定价。
+static func evaluate_balance(spec: Dictionary, wave := 3) -> Dictionary:
+	var power_score := 2.0
+	var branches := 1
+	var terms := PackedStringArray(["基础 2"])
+	for step in spec.get("steps", []):
+		var delta := 0.0
+		match step.op:
+			"split":
+				var count := int(step.count)
+				delta = 2.0 * count * float(step.ratio) + 0.05 * (branches * count - 1)
+				branches *= count
+			"fusion":
+				delta = 3.5 + (0.8 if step.gain >= 1.7 else 0.0) + (0.6 if step.scope == "world" else 0.0)
+			"trail":
+				delta = 1.0 if step.tone == "dual" else 0.4
+				if step.tone == "dual":
+					branches *= 2
+			"orbit":
+				delta = 2.4 + (0.6 if step.count >= 5 or step.seconds >= 1.2 else 0.0)
+				branches *= int(step.count)
+			"seek": delta = 1.6
+			"blast": delta = 1.5
+			"heavy": delta = 1.0
+			"speed": delta = -0.3 if step.factor < 1.0 else 0.9 * (float(step.factor) - 1.0)
+			"star": delta = 0.5
+			"turn": delta = 0.4
+			"ammo": delta = -minf(1.2, 0.4 * float(step.cost - 1))
+		power_score += delta
+		terms.append("%s %+.2f" % [Pattern.title(step), delta])
+	var watts := clampi(roundi(power_score), 6, 14)
+	var scale := 1.0 + maxf(0.0, float(wave - 3)) * 0.06
+	var price := roundi((34.0 + float(watts) * 9.5 + maxf(0.0, power_score - 6.0) * 6.5) * scale)
+	var calibrated := spec.duplicate()
+	calibrated.watts = watts
+	return {"watts": watts, "price": price, "score": snappedf(power_score, 0.2),
+		"single_use": Roster.is_single_use_blueprint(calibrated),
+		"breakdown": "%s ＝ %.2f 分 · 取整限 6–14W\n估价按基础 34G、每瓦 9.5G、超 6 分每分 6.5G，波次倍率 ×%.2f" % [" · ".join(terms), power_score, scale]}
+
+static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
+	var balance := evaluate_balance(spec, wave)
+	var single := Roster.is_single_use_blueprint(spec)
+	var chain := PackedStringArray()
+	var effects := PackedStringArray()
+	for step in spec.steps:
+		var title := Pattern.title(step)
+		match step.op:
+			"split":
+				title = "分裂%d发(%d°·%d%%)" % [step.count, step.angle, roundi(float(step.ratio) * 100)]
+				effects.append("扇形分裂覆盖多目标")
+			"fusion":
+				effects.append("%s红蓝光%s时融合，伤害×%s、射程×%s" % [Fusion.SCOPES[step.scope], Fusion.MODES[step.contact], step.gain, step.range_scale])
+			"trail":
+				title = Fusion.TONES[step.tone] + "光幕"
+				effects.append("留下可反弹光幕")
+			"orbit":
+				effects.append("命中或终结留下星焰燃烧区，持续灼伤范围内敌人")
+			"seek": effects.append("持续索敌追踪")
+			"blast": effects.append("爆炸溅射周围敌机")
+			"heavy": effects.append("重弹增伤降速")
+			"speed":
+				title = "变速×%s" % step.factor
+				effects.append("调节弹速和射程")
+			"star": effects.append("弹体变为星形")
+			"turn":
+				title = "偏折%d°" % step.degrees
+				effects.append("偏折改变航向")
+			"ammo":
+				title = "耗弹%d发" % step.cost
+				effects.append("每次射击消耗%d发" % step.cost)
+			"wait": effects.append("延后执行后续动作")
+		chain.append(title)
+	return {"name": spec.name, "watts": int(spec.watts), "price": balance.price,
+		"rarity": "💎 紫晶·单次" if single else "✨ 紫色试制", "single_use": single,
+		"chain_text": " → ".join(chain), "effect_text": "，".join(effects) + "。",
+		"usage": "免费试射 · 带入实战 1 波后熔毁一枚" if single else "本局常驻 · 可反复装卸",
+		"balance_note": balance.breakdown}
+
+static func balance_summary(balance: Dictionary) -> String:
+	return "AI 平衡定瓦：%dW（原输入仅作参考，自制最低 6W）｜ 商店估价：%dG" % [balance.watts, balance.price]
 
 static func load_library(path := LIBRARY_PATH) -> Array:
 	var out: Array = []
@@ -31,6 +114,8 @@ static func load_library(path := LIBRARY_PATH) -> Array:
 		var spec: Dictionary = spec_raw.duplicate(true)
 		if Pattern.validate(spec) != "":
 			continue
+		# 校准旧自制品的副本，读取时保留原始文件与提示词。
+		spec.watts = evaluate_balance(spec).watts
 		var prompt_s: String = String(item.get("prompt", ""))
 		out.append({"spec": spec, "prompt": prompt_s})
 		if out.size() >= MAX_SAVED:
@@ -50,6 +135,7 @@ static func save_blueprint(spec: Dictionary, prompt_text := "", path := LIBRARY_
 	var err: String = Pattern.validate(copy)
 	if err != "":
 		return {"ok": false, "error": err, "library": load_library(path)}
+	copy.watts = evaluate_balance(copy).watts
 	var lib: Array = load_library(path)
 	var target_name: String = String(copy.get("name", ""))
 	var filtered: Array = []
@@ -102,7 +188,6 @@ static func parse(prompt: String) -> Dictionary:
 	var steps: Array = []
 
 	var name_m := _regex_first("[「『“](.{1,5}?)[」』”]", raw)
-	var watts_m := _regex_first("(\\d+)\\s*(?:[wW]|点电力|瓦)", raw)
 
 	if _regex_first("星形|星型|五角星|星星弹|星状", words) != null:
 		steps.append({"op": "star"})
@@ -199,38 +284,43 @@ static func parse(prompt: String) -> Dictionary:
 		auto_name = "星环芯"
 	elif steps.any(func(s): return s.op == "split"):
 		auto_name = "棱镜芯"
-	var watts := clampi(int(watts_m.get_string(1)) if watts_m != null else mini(12, 2 + steps.size()), 1, 18)
-	var spec := {"name": auto_name.substr(0, 5), "watts": watts, "steps": steps.slice(0, 6)}
+	var spec := {"name": auto_name.substr(0, 5), "watts": 6, "steps": steps.slice(0, 6)}
 	var err := Pattern.validate(spec)
 	if err != "":
 		return {"ok": false, "error": "未通过沙盒白名单校验：" + err, "spec": spec}
-	var titles: Array[String] = []
-	for st in spec.steps:
-		titles.append(Pattern.title(st))
-	return {"ok": true, "spec": spec, "summary": "「%s」 %dW · %s" % [spec.name, spec.watts, " → ".join(titles)]}
+	var balance := evaluate_balance(spec)
+	spec.watts = balance.watts
+	return {"ok": true, "spec": spec, "summary": "「%s」 %s\n%s" % [spec.name, describe_spec(spec).chain_text, balance_summary(balance)]}
 
 # ECHO 语境感知自动灵感芯片合成器：读取玩家当前枪械类型、剩余电力余量与已有共振，一键量身定制可装入的高协同试制芯片。
 static func synthesize_for_board(board, seed_i := 0) -> Dictionary:
 	var p: Dictionary = board.compile_plan()
 	var is_laser: bool = bool(p.get("laser", false))
 	var old_custom_w: int = int(board.design.get("watts", 0)) if board.grid.has("试制") else 0
-	var free_w: int = maxi(3, int(board.limit()) - int(board.power()) + old_custom_w)
-	var target_w: int = clampi(free_w, 3, 8)
+	var free_w: int = maxi(0, int(board.limit()) - int(board.power()) + old_custom_w)
 	var laser_prompts := [
-		"「光折」分裂3发，44度，每发45%%，索敌，%dW" % mini(target_w, 5),
-		"「虹爆」加速1.5倍，分裂3发，46度，每发44%%，爆炸，%dW" % mini(target_w, 6),
-		"「紫虹」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍，%dW" % clampi(target_w, 5, 7),
-		"「棱切」偏折-18度，加速1.6倍，索敌，爆炸，%dW" % mini(target_w, 5)
+		"「光折」分裂3发，44度，每发45%，索敌",
+		"「虹爆」加速1.5倍，分裂3发，46度，每发44%，爆炸",
+		"「紫虹」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍",
+		"「棱切」偏折-18度，加速1.6倍，索敌，爆炸"
 	]
 	var proj_prompts := [
-		"「星爆」星形，分裂3发，48度，每发45%%，爆炸，%dW" % mini(target_w, 6),
-		"「星雨」星形，消耗2发，5颗小星星环绕，半径58，转速115，持续1.2秒，%dW" % mini(target_w, 4),
-		"「追猎」加速1.6倍，分裂3发，40度，每发44%%，索敌，%dW" % mini(target_w, 5),
-		"「紫星」星形，红蓝融合，弹体触尾，指定弹对，伤害1.8倍，射程3.4倍，%dW" % clampi(target_w, 6, 7)
+		"「星爆」星形，分裂3发，48度，每发45%，爆炸",
+		"「星雨」星形，消耗2发，5颗小星星环绕，半径58，转速115，持续1.2秒",
+		"「追猎」加速1.6倍，分裂3发，40度，每发44%，索敌",
+		"「紫星」星形，红蓝融合，弹体触尾，指定弹对，伤害1.8倍，射程3.4倍"
 	]
 	var pool: Array = laser_prompts if is_laser else proj_prompts
 	var chosen: String = String(pool[absi(seed_i) % pool.size()])
 	var parsed: Dictionary = parse(chosen)
+	for offset in range(1, pool.size()):
+		if parsed.ok and parsed.spec.watts <= free_w:
+			break
+		var other: String = pool[(absi(seed_i) + offset) % pool.size()]
+		var candidate := parse(other)
+		if candidate.ok and candidate.spec.watts < parsed.spec.watts:
+			parsed = candidate
+			chosen = other
 	parsed["prompt"] = chosen
 	parsed["rationale"] = "ECHO 根据当前【%s · 可用 %dW】自动定制协同配方" % ["激光回路" if is_laser else "实弹回路", free_w]
 	return parsed
