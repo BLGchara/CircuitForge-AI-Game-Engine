@@ -17,8 +17,10 @@ const BGM_TRACKS := [
 static var muted := false
 static var bgm_muted := false
 static var selected_bgm := "starlight"
-static var volume_db := -5.0
-static var bgm_volume_db := -17.5
+static var sfx_level := 0.8
+static var bgm_level := 0.8
+static var volume_db := -6.5
+static var bgm_volume_db := -18.0
 static var _cache: Dictionary = {}
 static var _bgm_cache: Dictionary = {}
 
@@ -29,6 +31,24 @@ var pool_idx := 0
 var last_played: Dictionary = {}
 var play_count := 0
 var headless := false
+
+static func apply_audio_prefs(data: Dictionary, node: Node = null) -> void:
+	muted = bool(data.get("sfx_muted", false))
+	bgm_muted = bool(data.get("bgm_muted", false))
+	selected_bgm = String(data.get("bgm_track", "starlight"))
+	sfx_level = clampf(float(data.get("sfx_volume", 0.8)), 0.2, 1.0)
+	bgm_level = clampf(float(data.get("bgm_volume", 0.8)), 0.2, 1.0)
+	volume_db = lerpf(-20.0, -2.0, clampf((sfx_level - 0.2) / 0.8, 0.0, 1.0))
+	bgm_volume_db = lerpf(-30.0, -14.0, clampf((bgm_level - 0.2) / 0.8, 0.0, 1.0))
+	if not is_instance_valid(node):
+		return
+	for player in node.players:
+		player.volume_db = volume_db
+		if muted and player.playing:
+			player.stop()
+	if is_instance_valid(node.bgm_player):
+		node.bgm_player.volume_db = bgm_volume_db
+	node.sync_bgm()
 
 func _ready() -> void:
 	headless = DisplayServer.get_name() == "headless"
@@ -89,14 +109,26 @@ static func track_label(track_id: String) -> String:
 			return String(t.name)
 	return "星海微光"
 
-static func next_bgm_track() -> String:
-	var idx := 0
+static func track_index() -> int:
 	for i in BGM_TRACKS.size():
 		if String(BGM_TRACKS[i].id) == selected_bgm:
-			idx = i
-			break
-	selected_bgm = String(BGM_TRACKS[(idx + 1) % BGM_TRACKS.size()].id)
+			return i
+	return 0
+
+static func next_bgm_track(step := 1) -> String:
+	selected_bgm = String(BGM_TRACKS[posmod(track_index() + step, BGM_TRACKS.size())].id)
 	return selected_bgm
+
+# 标题快捷入口与战斗暂停菜单共用「四首配乐 → 静音 → 首曲」循环。
+static func cycle_bgm() -> Dictionary:
+	if bgm_muted:
+		bgm_muted = false
+		selected_bgm = String(BGM_TRACKS[0].id)
+	elif track_index() == BGM_TRACKS.size() - 1:
+		bgm_muted = true
+	else:
+		next_bgm_track()
+	return {"bgm_track": selected_bgm, "bgm_muted": bgm_muted}
 
 static func _pack_pcm(samples: PackedFloat32Array) -> AudioStreamWAV:
 	var n := samples.size()
@@ -417,10 +449,8 @@ func set_bgm(track: String) -> void:
 		return
 	ensure_bgm()
 	var resolved := track
-	if track in ["combat", "boss", "title"]:
+	if track in ["combat", "boss", "title", "shop"]:
 		resolved = selected_bgm
-	elif track == "shop":
-		resolved = "lounge"
 	if not _bgm_cache.has(resolved):
 		resolved = "starlight"
 	var want_stream: AudioStreamWAV = _bgm_cache[resolved]

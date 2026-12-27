@@ -6,6 +6,10 @@ const Circuit = preload("res://scripts/circuit.gd")
 
 const DEFAULT_PATH := "user://overload_profile.json"
 const BACKUP_PATH := "user://overload_profile_backup.json"
+const SETTINGS_KEYS := [
+	"fullscreen", "perf_tier", "show_telemetry", "bgm_track", "bgm_muted", "bgm_volume",
+	"sfx_muted", "sfx_volume", "show_aim_guide", "shake_enabled", "blast_shake_enabled", "guide_enabled"
+]
 const GRADE_ORDER := {"B": 1, "A": 2, "S": 3, "S+": 4}
 const PREDICT_UNLOCK_COUNT := 14
 const CHEAT_CODE := "chara"
@@ -58,22 +62,91 @@ static func empty_data() -> Dictionary:
 		"forged_count": 0,
 		"tutorial_done": false,
 		"cheat_unlocked": false,
+		"fullscreen": false,
+		"perf_tier": 1,
+		"show_telemetry": false,
 		"bgm_track": "starlight",
+		"bgm_muted": false,
+		"bgm_volume": 0.8,
+		"sfx_muted": false,
+		"sfx_volume": 0.8,
+		"show_aim_guide": true,
 		"shake_enabled": true,
 		"blast_shake_enabled": true,
+		"guide_enabled": false,
 		"unlocked_modules": Circuit.STARTER_UNLOCKED.duplicate(),
 		"achievements": []
 	}
 
-static func load_profile(path := DEFAULT_PATH) -> Dictionary:
-	var data := empty_data()
+# 场景可在加入树之前注入路径。无头运行的默认档与玩家档完全隔离。
+static func runtime_path() -> String:
+	return "user://smoke_v510_profile_%d.json" % OS.get_process_id() if DisplayServer.get_name() == "headless" else DEFAULT_PATH
+
+static func backup_for(path: String) -> String:
+	return BACKUP_PATH if path == DEFAULT_PATH else path.get_basename() + "_backup.json"
+
+static func apply_display_mode(fullscreen: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var mode := DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
+	if DisplayServer.window_get_mode() != mode:
+		DisplayServer.window_set_mode(mode)
+
+static func _merge_settings(data: Dictionary, patch: Dictionary) -> void:
+	for key in SETTINGS_KEYS:
+		if not patch.has(key):
+			continue
+		var value: Variant = patch[key]
+		match key:
+			"perf_tier":
+				if (value is int or value is float) and is_finite(value):
+					data[key] = int(clampf(value, 0.0, 2.0))
+			"bgm_volume", "sfx_volume":
+				if (value is int or value is float) and is_finite(value):
+					data[key] = roundi(clampf(value, 0.2, 1.0) * 5.0) / 5.0
+			"bgm_track":
+				# 保留旧档的曲目 ID，由音频引擎处理不可用曲目。
+				if value is String and not value.strip_edges().is_empty():
+					data[key] = value.strip_edges()
+			_:
+				if value is bool or value is int or value is float:
+					data[key] = bool(value)
+
+static func _read_archive(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
+		return empty_data()
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(path)) != OK or not json.data is Dictionary:
+		return {}
+	# 有效的空 JSON 对象视为旧档，仍允许写入首个设置。
+	return empty_data() if json.data.is_empty() else json.data
+
+static func save_settings(patch: Dictionary, path := DEFAULT_PATH) -> Dictionary:
+	# 只写回白名单，避免加载时的模块/成就过滤改变存盘进度及未知字段。
+	var archive := _read_archive(path)
+	var data := _profile_data(archive)
+	_merge_settings(data, patch)
+	if archive.is_empty():
+		push_warning("档案不可读，未覆盖原文件。")
 		return data
-	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if parsed is Dictionary:
-		for k in data:
-			if parsed.has(k):
-				data[k] = parsed[k]
+	for key in SETTINGS_KEYS:
+		archive[key] = data[key]
+	if not save_profile(archive, path):
+		push_warning("无法保存游戏设置。")
+	return data
+
+static func reset_settings_to_default(path := DEFAULT_PATH) -> Dictionary:
+	return save_settings(empty_data(), path)
+
+static func load_profile(path := DEFAULT_PATH) -> Dictionary:
+	return _profile_data(_read_archive(path))
+
+static func _profile_data(parsed: Dictionary) -> Dictionary:
+	var data := empty_data()
+	for k in data:
+		if k not in SETTINGS_KEYS and parsed.has(k):
+			data[k] = parsed[k]
+	_merge_settings(data, parsed)
 	if not (data.achievements is Array):
 		data.achievements = []
 	var valid_ach_ids := {}
@@ -141,15 +214,10 @@ static func activate_cheat_chara(path := DEFAULT_PATH) -> Dictionary:
 	return data
 
 static func set_bgm_track(track: String, path := DEFAULT_PATH) -> void:
-	var data := load_profile(path)
-	data.bgm_track = track
-	save_profile(data, path)
+	save_settings({"bgm_track": track}, path)
 
 static func set_shake_prefs(shake_on: bool, blast_on: bool, path := DEFAULT_PATH) -> void:
-	var data := load_profile(path)
-	data.shake_enabled = shake_on
-	data.blast_shake_enabled = blast_on
-	save_profile(data, path)
+	save_settings({"shake_enabled": shake_on, "blast_shake_enabled": blast_on}, path)
 
 static func is_newcomer_state(data: Dictionary) -> bool:
 	return (
@@ -168,9 +236,8 @@ static func switch_to_newcomer(path := DEFAULT_PATH, backup_path := BACKUP_PATH)
 	if not is_newcomer_state(cur) and not has_veteran_backup(backup_path):
 		save_profile(cur, backup_path)
 	var fresh := empty_data()
-	fresh.bgm_track = String(cur.get("bgm_track", "starlight"))
-	fresh.shake_enabled = bool(cur.get("shake_enabled", true))
-	fresh.blast_shake_enabled = bool(cur.get("blast_shake_enabled", true))
+	for key in SETTINGS_KEYS:
+		fresh[key] = cur[key]
 	save_profile(fresh, path)
 	return fresh
 
@@ -179,9 +246,8 @@ static func restore_veteran_backup(path := DEFAULT_PATH, backup_path := BACKUP_P
 		return {"restored": false, "profile": load_profile(path)}
 	var cur := load_profile(path)
 	var restored := load_profile(backup_path)
-	restored.bgm_track = String(cur.get("bgm_track", restored.get("bgm_track", "starlight")))
-	restored.shake_enabled = bool(cur.get("shake_enabled", restored.get("shake_enabled", true)))
-	restored.blast_shake_enabled = bool(cur.get("blast_shake_enabled", restored.get("blast_shake_enabled", true)))
+	for key in SETTINGS_KEYS:
+		restored[key] = cur[key]
 	save_profile(restored, path)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(backup_path))
 	return {"restored": true, "profile": restored}

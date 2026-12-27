@@ -172,6 +172,8 @@ var debrief_report := {}
 var endless_mode := false
 var newly_unlocked_achs: Array = []
 var skip_profile_save := false
+var profile_path := Profile.runtime_path()
+var fullscreen := false
 var bot_control := false
 var bot_move := Vector2.ZERO
 var bot_fire := false
@@ -307,12 +309,30 @@ func setup_intermission_test_bay() -> void:
 	reload_left = 0.0
 	cooldown = 0.0
 
+func _apply_settings(pdata: Dictionary) -> void:
+	Sfx.apply_audio_prefs(pdata, sfx)
+	fullscreen = bool(pdata.get("fullscreen", false))
+	show_aim_guide = bool(pdata.get("show_aim_guide", true))
+	show_telemetry = bool(pdata.get("show_telemetry", false))
+	shake_enabled = bool(pdata.get("shake_enabled", true))
+	blast_shake_enabled = bool(pdata.get("blast_shake_enabled", true))
+	guide_enabled = not tutorial_mode and bool(pdata.get("guide_enabled", false))
+	budget.set_tier(int(pdata.get("perf_tier", 1)))
+	high_fx = budget.high_fx_enabled()
+	beam.max_paths = budget.effective_max_paths()
+
+func _save_settings(patch: Dictionary) -> void:
+	if not skip_profile_save and DisplayServer.get_name() != "headless":
+		Profile.save_settings(patch, profile_path)
+
+func _toggle_telemetry() -> void:
+	show_telemetry = not show_telemetry
+	_save_settings({"show_telemetry": show_telemetry})
+
 func apply_profile_progression(pdata: Dictionary) -> void:
 	unlocked_modules_cache = pdata.get("unlocked_modules", Circuit.all_modules()).duplicate()
 	predict_unlocked = Profile.is_predict_unlocked(pdata)
-	shake_enabled = bool(pdata.get("shake_enabled", true))
-	blast_shake_enabled = bool(pdata.get("blast_shake_enabled", true))
-	Sfx.selected_bgm = String(pdata.get("bgm_track", "starlight"))
+	_apply_settings(pdata)
 	if board != null:
 		board.set_unlocked_list(unlocked_modules_cache)
 
@@ -334,7 +354,7 @@ func _unlock_runtime_module(part: String) -> void:
 			predict_unlocked = true
 			announce("★ 已解锁 14 枚模块！AI 智能预测与参谋正式开放！", 3.0)
 	if not skip_profile_save and DisplayServer.get_name() != "headless":
-		Profile.unlock_modules([part])
+		Profile.unlock_modules([part], profile_path)
 
 # 星弧只挂载当前机师的初始组件。
 func _mount_starter_parts(target: Circuit) -> void:
@@ -379,10 +399,9 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	bonus_watts = int(char_data.bonus_watts) + int(diff_data.player_watts_bonus)
 	bonus_bps_unlocked = false
 	var meta_gold := 0
-	var prof_data: Dictionary = {}
+	var prof_data := Profile.load_profile(profile_path)
 	var use_prog := (not skip_profile_save and DisplayServer.get_name() != "headless")
 	if use_prog:
-		prof_data = Profile.load_profile()
 		var perks: Dictionary = Profile.active_perks(prof_data)
 		bonus_watts += int(perks.bonus_watts)
 		meta_gold = int(perks.bonus_gold)
@@ -395,9 +414,6 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 			record_buff("first_boss", "首战告捷", "局外成就", Display.IRIS, {"blueprints": 2})
 		unlocked_modules_cache = prof_data.get("unlocked_modules", Circuit.STARTER_UNLOCKED).duplicate()
 		predict_unlocked = Profile.is_predict_unlocked(prof_data)
-		shake_enabled = bool(prof_data.get("shake_enabled", true))
-		blast_shake_enabled = bool(prof_data.get("blast_shake_enabled", true))
-		Sfx.selected_bgm = String(prof_data.get("bgm_track", "starlight"))
 	else:
 		unlocked_modules_cache.clear()
 		predict_unlocked = true
@@ -450,7 +466,8 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	shop_dummy_dps = 0.0
 	shop_dummy_total = 0.0
 	shop_dummy_hits.clear()
-	guide_enabled = false
+	guide_done = {"combat": false, "intermission": false, "gun": false}
+	combat_guide_t = 0.0
 	overload_esc_warned = false
 	tutorial_mode = false
 	return_to_tutorial = false
@@ -476,6 +493,7 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	endless_mode = false
 	newly_unlocked_achs.clear()
 	budget.reset_counters()
+	_apply_settings(prof_data)
 	run_time = 0.0
 	elapsed = 0.0
 	inside = false
@@ -548,11 +566,14 @@ func _ready() -> void:
 	)
 	if board == null:
 		setup_run(0, 1)
+	else:
+		_apply_settings(Profile.load_profile(profile_path))
 
 func setup_tutorial() -> void:
 	setup_run(0, 1, 202607)
 	acquired_buffs.clear()
 	tutorial_mode = true
+	guide_enabled = false
 	tutorial_test_fired = false
 	credits = 20
 	tutorial.reset(self)
@@ -619,7 +640,7 @@ func _open_tutorial_bench() -> void:
 
 func complete_tutorial() -> void:
 	if not skip_profile_save and DisplayServer.get_name() != "headless":
-		Profile.mark_tutorial_done()
+		Profile.mark_tutorial_done(profile_path)
 	tutorial_mode = false
 	if is_instance_valid(sfx):
 		sfx.set_bgm("")
@@ -1709,7 +1730,7 @@ func build_debrief(won: bool) -> void:
 			"condensed": total_condensed, "resonances": plan.get("resonances", []).size(),
 			"skills_used": skills_used, "dashes_used": dashes_used,
 			"shop_buys": shop_buys
-		})
+		}, profile_path)
 		newly_unlocked_achs = rec.newly_unlocked
 
 func dash_cooldown_max() -> float:
@@ -2359,48 +2380,44 @@ func _unhandled_input(event: InputEvent) -> void:
 				settings_open = false
 				latch_fire_release()
 			elif settings_btn(1).has_point(mp):
-				var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if is_fs else DisplayServer.WINDOW_MODE_FULLSCREEN)
+				fullscreen = not fullscreen
+				Profile.apply_display_mode(fullscreen)
+				_save_settings({"fullscreen": fullscreen})
 			elif settings_btn(2).has_point(mp):
 				show_aim_guide = not show_aim_guide
+				_save_settings({"show_aim_guide": show_aim_guide})
 			elif settings_btn(3).has_point(mp):
-				var t: Dictionary = budget.cycle_tier()
-				high_fx = bool(t.high_fx)
+				budget.cycle_tier()
+				high_fx = budget.high_fx_enabled()
 				beam.max_paths = budget.effective_max_paths()
+				_save_settings({"perf_tier": budget.tier_index})
 			elif settings_btn(4).has_point(mp):
-				show_telemetry = not show_telemetry
+				_toggle_telemetry()
 				play_sfx("ui")
 			elif settings_btn(5).has_point(mp):
 				Sfx.muted = not Sfx.muted
+				_save_settings({"sfx_muted": Sfx.muted})
 				if not Sfx.muted:
 					play_sfx("ui")
 			elif settings_bgm_btn().has_point(mp):
-				if Sfx.bgm_muted:
-					Sfx.bgm_muted = false
-					Sfx.selected_bgm = String(Sfx.BGM_TRACKS[0].id)
-				else:
-					var last_id: String = String(Sfx.BGM_TRACKS[-1].id)
-					if Sfx.selected_bgm == last_id:
-						Sfx.bgm_muted = true
-					else:
-						Sfx.next_bgm_track()
-				if not skip_profile_save and DisplayServer.get_name() != "headless":
-					Profile.set_bgm_track(Sfx.selected_bgm)
+				_save_settings(Sfx.cycle_bgm())
 				if is_instance_valid(sfx):
 					sfx.sync_bgm()
 				play_sfx("ui")
 			elif settings_btn(6).has_point(mp):
 				shake_enabled = not shake_enabled
-				if not skip_profile_save and DisplayServer.get_name() != "headless":
-					Profile.set_shake_prefs(shake_enabled, blast_shake_enabled)
+				if not shake_enabled:
+					shake_trauma = 0.0
+					hitstop_t = 0.0
+				_save_settings({"shake_enabled": shake_enabled})
 				play_sfx("ui")
 			elif settings_blast_shake_btn().has_point(mp):
 				blast_shake_enabled = not blast_shake_enabled
-				if not skip_profile_save and DisplayServer.get_name() != "headless":
-					Profile.set_shake_prefs(shake_enabled, blast_shake_enabled)
+				_save_settings({"blast_shake_enabled": blast_shake_enabled})
 				play_sfx("ui")
-			elif settings_btn(7).has_point(mp):
+			elif settings_btn(7).has_point(mp) and not tutorial_mode:
 				guide_enabled = not guide_enabled
+				_save_settings({"guide_enabled": guide_enabled})
 				if guide_enabled:
 					guide_done = {"combat": false, "intermission": false, "gun": false}
 					combat_guide_t = 0.0
@@ -2420,7 +2437,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F3:
-			show_telemetry = not show_telemetry
+			_toggle_telemetry()
 			return
 		if event.keycode == KEY_I and phase in ["combat", "hub", "shop", "intermission"]:
 			if not tutorial_allows_combat_action("stats"):
@@ -2874,13 +2891,13 @@ func _physics_process(dt: float) -> void:
 		var burned: Array = consume_single_use_blueprints()
 		if wave >= campaign_max_waves() and not endless_mode:
 			if not skip_profile_save and DisplayServer.get_name() != "headless":
-				Profile.unlock_for_wave(wave)
+				Profile.unlock_for_wave(wave, profile_path)
 			build_debrief(true)
 			play_sfx("victory", 1.0, 100)
 			phase = "victory"
 		else:
 			if not skip_profile_save and DisplayServer.get_name() != "headless":
-				var newly_m: Array = Profile.unlock_for_wave(wave)
+				var newly_m: Array = Profile.unlock_for_wave(wave, profile_path)
 				for nm in newly_m:
 					_unlock_runtime_module(String(nm))
 				if not newly_m.is_empty():
@@ -3628,7 +3645,8 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 			player_hp = minf(player_max_hp, player_hp + lifesteal_on_kill)
 			spawn_popup(pilot, "+%.0f" % lifesteal_on_kill, Display.MINT, 12)
 		add_shake(0.45 if e.kind == "boss" else 0.18)
-		hitstop_t = maxf(hitstop_t, 0.06 if e.kind == "boss" else 0.026)
+		if shake_enabled:
+			hitstop_t = maxf(hitstop_t, 0.06 if e.kind == "boss" else 0.026)
 		play_sfx("kill", 0.78 if e.kind == "boss" else rng.randf_range(0.95, 1.15), 55)
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": e.p, "life": 0.30, "max_life": 0.30, "radius": float(e.radius) * 2.1, "color": Display.GOLD})
@@ -4630,7 +4648,8 @@ func hurt_player(dmg: float) -> void:
 	invuln = 0.55
 	hurt_flash = 0.36
 	add_shake(0.36)
-	hitstop_t = maxf(hitstop_t, 0.036)
+	if shake_enabled:
+		hitstop_t = maxf(hitstop_t, 0.036)
 	play_sfx("hurt", 1.0, 90)
 	if ripples.size() < budget.effective_max_ripples():
 		ripples.append({"p": pilot, "life": 0.25, "max_life": 0.25, "radius": 36.0, "color": Display.RED})
@@ -5704,17 +5723,16 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 	Display.brackets(c, card, Display.MINT, 14.0, 2.0)
 	c.draw_string(font, Vector2(card.position.x, 140), "游戏设置  /  已暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 22, Display.MINT)
 	c.draw_line(Vector2(446, 158), Vector2(834, 158), Display.GRID, 1.0)
-	var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 	var cur_t: Dictionary = budget.current_tier()
 	var items := [
 		["继续游戏  (Esc)", Display.MINT, true],
-		["显示模式： " + ("全屏" if is_fs else "窗口"), Display.BLUE, false],
+		["显示模式： " + ("全屏" if fullscreen else "窗口"), Display.BLUE, false],
 		["瞄准引导线： " + ("开启" if show_aim_guide else "关闭"), Display.BLUE, false],
 		["性能预算： %s (%s)" % [cur_t.name, cur_t.desc], Display.CYAN, false],
 		["沙盒性能遥测 (F3)： " + ("开启" if show_telemetry else "关闭"), Display.CYAN, false],
 		["程序化音效：" + ("静音" if Sfx.muted else "开"), Display.MINT, false],
 		["总震屏顿帧：" + ("开" if shake_enabled else "关"), Display.BLUE, false],
-		["局内操作提示条： " + ("开启（可选）" if guide_enabled else "已关闭（仅新手关引导）"), Display.BLUE, false],
+		["局内操作提示条： " + ("新手关使用专属引导" if tutorial_mode else ("开启（可选）" if guide_enabled else "关闭（仅新手关）")), Display.DIM if tutorial_mode else Display.BLUE, false],
 		["重新开始新手引导" if tutorial_mode else "重新开始本局", Display.GOLD, false],
 		["角色与难度(引导后)" if tutorial_mode else "角色与难度", Color("48596B") if tutorial_mode else Display.DIM, false],
 		["返回主标题界面", Display.RED, false]

@@ -29,6 +29,9 @@ var budget := SandboxBudget.new()
 var sfx: Node
 var nl_modal: CanvasLayer
 var blueprints: Array = []
+var profile_path := Profile.runtime_path()
+var profile_data := {}
+var show_aim_guide := true
 var show_telemetry := false
 var res_guide_open := false
 var codex_layer: CanvasLayer = null
@@ -130,9 +133,16 @@ func _ready() -> void:
 		refresh_blueprints(ForgeModal.NlForge.load_library(nl_modal.library_path))
 		if DisplayServer.get_name() != "headless":
 			grant_lab_stock()
-			var pdata: Dictionary = refresh_profile_cache()
-			Sfx.selected_bgm = String(pdata.get("bgm_track", "starlight"))
-			sfx.set_bgm("title")
+			profile_data = refresh_profile_cache()
+		else:
+			# 无头试射沿用原有库存规则，仍继承测试档案的显示和音频偏好。
+			profile_data = Profile.load_profile(profile_path)
+		budget.set_tier(int(profile_data.perf_tier))
+		beam.max_paths = budget.effective_max_paths()
+		show_aim_guide = bool(profile_data.show_aim_guide)
+		show_telemetry = bool(profile_data.show_telemetry)
+		Sfx.apply_audio_prefs(profile_data, sfx)
+		sfx.set_bgm("title")
 		add_child(nl_modal)
 		codex_layer = CanvasLayer.new()
 		codex_draw = Node2D.new()
@@ -258,7 +268,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_P: modify("power")
 			KEY_DELETE, KEY_BACKSPACE: modify("remove")
 			KEY_T: reset_lab()
-			KEY_F3: show_telemetry = not show_telemetry
+			KEY_F3:
+				show_telemetry = not show_telemetry
+				if not simulation:
+					profile_data = Profile.save_settings({"show_telemetry": show_telemetry}, profile_path)
 			KEY_SPACE:
 				if not editing and dash_cd <= 0.0 and dash_t <= 0.0:
 					var mv := Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),
@@ -479,7 +492,7 @@ func modify(action: String) -> void:
 		tip = board.reason
 
 func refresh_profile_cache() -> Dictionary:
-	var pdata: Dictionary = Profile.load_profile()
+	var pdata := Profile.load_profile(profile_path)
 	var unlocked: Array = pdata.get("unlocked_modules", Circuit.all_modules())
 	_predict_unlocked_cache = Profile.is_predict_unlocked(pdata)
 	_unlocked_count_cache = unlocked.size()
@@ -1249,7 +1262,8 @@ func _draw() -> void:
 	# 实战战术瞄准引导线与动态准星
 	var mouse := get_global_mouse_position()
 	if not editing and FIELD.has_point(mouse) and pilot.distance_to(mouse)>14:
-		draw_dashed_line(pilot+aim*28,mouse-aim*10,Color(MINT,0.22),1.2,7.0)
+		if show_aim_guide:
+			draw_dashed_line(pilot+aim*28,mouse-aim*10,Color(MINT,0.22),1.2,7.0)
 		var r_aim := 10.0+sin(elapsed*6.0)*1.2
 		draw_arc(mouse,r_aim,0,TAU,24,Color(MINT,0.55),1.2,true)
 		for dir in [Vector2.RIGHT,Vector2.LEFT,Vector2.DOWN,Vector2.UP]:

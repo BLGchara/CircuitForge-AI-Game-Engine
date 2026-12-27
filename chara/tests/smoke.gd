@@ -12,6 +12,9 @@ func check(condition: bool, message: String) -> void:
 		printerr("FAIL ",message)
 
 func _initialize() -> void:
+	if "--v510-window" in OS.get_cmdline_user_args():
+		call_deferred("_v510_window")
+		return
 	if "--v54-bench" in OS.get_cmdline_user_args():
 		test_v54_laser()
 		quit(1 if failed else 0)
@@ -69,8 +72,336 @@ func run() -> void:
 	test_v57()
 	await test_v58()
 	await test_v59()
+	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
 	quit(1 if failed else 0)
+
+const V510Profile = preload("res://scripts/profile.gd")
+const V510Audio = preload("res://scripts/sfx.gd")
+const V510Prefs := {
+	"fullscreen": true, "perf_tier": 0, "show_telemetry": true,
+	"bgm_track": "rain_neon", "bgm_muted": true, "bgm_volume": 0.6,
+	"sfx_muted": true, "sfx_volume": 1.0, "show_aim_guide": false,
+	"shake_enabled": false, "blast_shake_enabled": false, "guide_enabled": true
+}
+
+func _v510_check_settings(actual: Dictionary, expected: Dictionary, stage: String) -> void:
+	for key in V510Prefs:
+		check(actual.has(key) and actual[key] == expected[key], stage + " · " + key)
+
+func _v510_profile(path: String, backup: String) -> void:
+	V510Profile.save_profile({}, path)
+	V510Profile.save_settings({"show_telemetry": true}, path)
+	check(V510Profile.load_profile(path).show_telemetry, "空 JSON 旧档可保存第一项偏好")
+	var old := {
+		"runs": 31, "victories": 7, "best_wave": 11, "best_dps": 89.5, "total_kills": 535,
+		"best_grade": "S+", "forged_count": 6, "tutorial_done": true, "cheat_unlocked": false,
+		"unlocked_modules": Circuit.STARTER_UNLOCKED + ["索敌"], "achievements": ["shop_vip", "first_boss"],
+		"future_field": ["保留"]
+	}
+	var defaults := V510Profile.empty_data()
+	check(V510Profile.SETTINGS_KEYS.size() == 12 and V510Prefs.has_all(V510Profile.SETTINGS_KEYS), "设置白名单仅包含指定十二项")
+	check(V510Profile.save_profile(old, path), "创建无设置项的旧档")
+	_v510_check_settings(V510Profile.load_profile(path), defaults, "旧档回填默认值")
+	var patch := V510Prefs.duplicate()
+	patch.merge({"runs": 0, "tutorial_done": false, "achievements": [], "cheat_unlocked": true, "unlocked_modules": [], "other": 42})
+	var saved := V510Profile.save_settings(patch, path)
+	check(saved.runs == 31 and not saved.cheat_unlocked and saved.tutorial_done and saved.achievements == old.achievements, "拒绝夹带进度和口令修改")
+	_v510_check_settings(saved, V510Prefs, "保存返回值")
+	_v510_check_settings(V510Profile.load_profile(path), V510Prefs, "十二项重新读盘")
+	var reset := V510Profile.reset_settings_to_default(path)
+	_v510_check_settings(reset, defaults, "默认设置返回值")
+	_v510_check_settings(V510Profile.load_profile(path), defaults, "重置后读盘")
+	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	for key in old:
+		check(raw.get(key) == old[key], "重置原样保留存盘字段 " + key)
+	check(not raw.has("other"), "设置补丁拒绝非白名单字段")
+	saved = V510Profile.save_settings({"perf_tier": 7, "bgm_volume": 99.0, "sfx_volume": -1.0}, path)
+	check(saved.perf_tier == 2 and saved.bgm_volume == 1.0 and saved.sfx_volume == 0.2, "档位上限、音乐上限与音效下限")
+	saved = V510Profile.save_settings({"perf_tier": -2, "bgm_volume": 0.0, "sfx_volume": 2.0}, path)
+	check(saved.perf_tier == 0 and saved.bgm_volume == 0.2 and saved.sfx_volume == 1.0, "档位下限、音乐下限与音效上限")
+	saved = V510Profile.save_settings({"bgm_volume": 0.38, "sfx_volume": 0.71, "perf_tier": null}, path)
+	check(saved.bgm_volume == 0.4 and saved.sfx_volume == 0.8 and saved.perf_tier == 0, "非整档音量就近取档，非法类型不覆盖有效值")
+	V510Profile.save_settings(V510Prefs, path)
+	var fresh := V510Profile.switch_to_newcomer(path, backup)
+	check(V510Profile.is_newcomer_state(fresh) and FileAccess.file_exists(backup), "新人体验档和原档备份独立")
+	_v510_check_settings(fresh, V510Prefs, "切到新人")
+	# 在新人档改动每一个偏好，确保恢复时不会从旧备份反向覆盖。
+	var changed := V510Profile.reset_settings_to_default(path)
+	var restored := V510Profile.restore_veteran_backup(path, backup)
+	check(restored.restored and not FileAccess.file_exists(backup) and restored.profile.runs == 31 and restored.profile.unlocked_modules == old.unlocked_modules, "原档进度恢复")
+	_v510_check_settings(V510Profile.load_profile(path), changed, "保留新人档最新设置")
+
+func _v510_audio() -> void:
+	var audio := V510Audio.new()
+	root.add_child(audio)
+	# 无头音频池默认为空，补两个测试播放器以验证现有实例也收到音量更新。
+	for i in 2:
+		var player := AudioStreamPlayer.new()
+		audio.add_child(player)
+		audio.players.append(player)
+	audio.bgm_player = AudioStreamPlayer.new()
+	audio.add_child(audio.bgm_player)
+	audio.set_bgm("title")
+	for i in 5:
+		var level := (i + 1) / 5.0
+		var db := -20.0 + i * 4.5
+		var music_db := -30.0 + i * 4.0
+		V510Audio.apply_audio_prefs({"sfx_volume": level, "bgm_volume": level, "bgm_track": "lounge",
+			"sfx_muted": i % 2 == 0, "bgm_muted": i % 2 == 1}, audio)
+		check(V510Audio.muted == (i % 2 == 0) and V510Audio.bgm_muted == (i % 2 == 1) and V510Audio.selected_bgm == "lounge", "音效与音乐独立静音 %d" % i)
+		check(V510Audio.sfx_level == level and is_equal_approx(V510Audio.volume_db, db) and is_equal_approx(audio.players[0].volume_db, db) and is_equal_approx(audio.players[1].volume_db, db), "音效池即时更新 %d" % i)
+		check(V510Audio.bgm_level == level and is_equal_approx(V510Audio.bgm_volume_db, music_db) and is_equal_approx(audio.bgm_player.volume_db, music_db), "配乐播放器即时更新 %d" % i)
+	audio.free()
+
+func _v510_item(game: Node2D, id: String) -> void:
+	_v53_click(game, game.settings_item_rect(id).get_center())
+
+func _v510_layout(game: Node2D) -> void:
+	check(game.SETTINGS_CARD == Rect2(130, 44, 1020, 632) and Rect2(0, 0, 1280, 720).encloses(game.SETTINGS_CARD), "设置外框单屏可见")
+	for i in 4:
+		check(game.title_btn(i) == Rect2(94, 398 + i * 62, 286, 50), "标题第 %d 个主按钮" % i)
+	var rects: Array[Rect2] = []
+	check(game.SETTINGS_ITEMS.size() == 21, "设置页全部交互区域可定位")
+	for id in game.SETTINGS_ITEMS:
+		var r: Rect2 = game.settings_item_rect(id)
+		check(r.has_area() and game.SETTINGS_CARD.encloses(r), "设置按钮在外框内 " + id)
+		var contained := 0
+		for section in game.SETTINGS_SECTIONS:
+			if section[0].encloses(r):
+				contained += 1
+		check(contained == (0 if id in ["close","done"] else 1), "设置按钮在对应分区内 " + id)
+		for prev in rects:
+			check(not prev.intersects(r), "设置按钮无重叠 %s 与 %s" % [id, prev])
+		rects.append(r)
+	for track in V510Audio.BGM_TRACKS:
+		check(game.font.get_string_size(track.desc, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x <= 206, "曲目副标不遮挡箭头 " + track.name)
+
+func _v510_dialogs(game: Node2D, api: String) -> void:
+	var modal: CanvasLayer = game.nl_modal
+	var esc := InputEventKey.new()
+	esc.pressed = true
+	esc.keycode = KEY_ESCAPE
+	check("未配置" in modal.api_status.text, "独立的 API 配置初始为空")
+	_v510_item(game, "api")
+	check(modal.is_open and modal.api_only and modal.subdialog.is_visible_in_tree() and not modal.card.is_visible_in_tree() and not modal.save_current_to_library(), "只开放配置，不暴露或允许打造")
+	modal.url_input.grab_focus()
+	root.push_input(esc, true)
+	check(not modal.is_open and not modal.api_only and not modal.visible and game.settings_open and not game.quit_prompt, "第一次 Esc 只关闭 API 子窗")
+	root.push_input(esc, true)
+	check(not game.settings_open and not game.quit_prompt, "第二次 Esc 关闭设置，未弹出退出确认")
+	_v53_click(game, game.title_btn(2).get_center())
+	_v510_item(game, "api")
+	modal._preset(4)
+	_v59_buttons(modal.subdialog)["取消   Esc"].pressed.emit()
+	check(not modal.is_open and not modal.api_only and game.settings_open and not FileAccess.file_exists(api), "取消独立配置不落盘")
+	for state in ["error", "connected"]:
+		_v510_item(game, "api")
+		modal._preset(4)
+		# 仅模拟连接结果，不发 HTTP 请求，不使用任何真实密钥。
+		modal.test_state = state
+		_v59_buttons(modal.subdialog)["保存并关闭"].pressed.emit()
+		check(not modal.is_open and not modal.api_only and game.settings_open and V59Api.load_config(api).status == state, "保存独立配置并回到设置 " + state)
+		check(("已连接" if state == "connected" else "异常") in modal.api_status.text, "API 状态即时刷新 " + state)
+	_v510_item(game, "cheat")
+	check(game.cheat_open and not game.settings_open and not game.quit_prompt, "从设置进入作弊码窗")
+	_v53_key(game, KEY_ESCAPE)
+	_v53_click(game, game.library_button().get_center())
+	check(modal.is_open and modal.mode == "library" and modal.lib_row.is_visible_in_tree() and not modal.forge_page.visible, "独立配置关闭后正常打开只读仓库")
+	modal.close_modal()
+	_v53_click(game, game.title_btn(2).get_center())
+	_v510_item(game, "done")
+	check(not game.settings_open and not game.quit_prompt, "完成返回标题")
+
+func _v510_modes(game: Node2D, path: String) -> void:
+	V510Audio.apply_audio_prefs({})
+	game.launch_campaign()
+	var arena: Node2D = game.active_mode
+	arena.set_physics_process(false)
+	check(arena.profile_path == path and arena.fullscreen and not arena.show_aim_guide and arena.show_telemetry and arena.guide_enabled, "战役继承显示及操作偏好")
+	check(arena.budget.tier_index == 0 and arena.beam.max_paths == 14 and not arena.high_fx, "战役启动即应用节能档与光路上限")
+	check(not arena.shake_enabled and not arena.blast_shake_enabled, "战役继承两个抖动开关")
+	arena.hurt_player(1.0)
+	check(arena.shake_trauma == 0.0 and arena.hitstop_t == 0.0, "总震屏关闭时受击没有震屏和顿帧")
+	check(V510Audio.muted and V510Audio.bgm_muted and V510Audio.selected_bgm == "rain_neon" and V510Audio.bgm_level == 0.6 and V510Audio.sfx_level == 1.0, "战役独立恢复音乐与音效")
+	_v53_key(arena, KEY_ESCAPE)
+	for i in [1, 2, 3, 4, 5, 6, 7]:
+		_v53_click(arena, arena.settings_btn(i).get_center())
+	_v53_click(arena, arena.settings_blast_shake_btn().get_center())
+	_v53_click(arena, arena.settings_bgm_btn().get_center())
+	check(not arena.fullscreen and arena.show_aim_guide and not arena.show_telemetry and not arena.guide_enabled, "暂停设置即时更新显示与辅助")
+	check(arena.shake_enabled and arena.blast_shake_enabled and arena.high_fx and arena.beam.max_paths == 24, "暂停设置即时更新手感与预算")
+	check(not V510Audio.muted and not V510Audio.bgm_muted and V510Audio.selected_bgm == "starlight", "暂停设置恢复音乐与音效")
+	_v510_check_settings(V510Profile.load_profile(path), V510Prefs, "无头战役禁止回写")
+	arena.setup_tutorial()
+	check(not arena.guide_enabled and not arena.show_aim_guide and arena.show_telemetry and arena.beam.max_paths == 14 and V510Audio.muted, "新手关继承偏好并屏蔽重复提示")
+	arena.setup_run(1, 2, 510)
+	check(arena.guide_enabled and not arena.tutorial_mode, "教程后重开战役恢复可选提示")
+	game.show_title()
+	V510Audio.apply_audio_prefs({})
+	_v53_click(game, game.title_btn(1).get_center())
+	var training: Node2D = game.active_mode
+	check(training.profile_path == path and training.budget.tier_index == 0 and training.beam.max_paths == 14, "靶场启动应用性能预算")
+	check(not training.show_aim_guide and training.show_telemetry, "靶场继承瞄准线与遥测")
+	check(V510Audio.muted and V510Audio.bgm_muted and V510Audio.selected_bgm == "rain_neon" and V510Audio.bgm_level == 0.6 and V510Audio.sfx_level == 1.0, "靶场独立恢复音乐与音效")
+	_v510_check_settings(training.profile_data, V510Prefs, "靶场读取完整档案")
+	_v53_key(training, KEY_F3)
+	check(not training.show_telemetry and not V510Profile.load_profile(path).show_telemetry, "靶场 F3 回写临时档案")
+	var esc := InputEventKey.new()
+	esc.pressed = true
+	esc.keycode = KEY_ESCAPE
+	game._input(esc)
+	var click := InputEventMouseButton.new()
+	click.pressed = true
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.position = game.lab_menu_btn(1).get_center()
+	game._input(click)
+	check(game.lab_menu and not game.profile_data.fullscreen and not V510Profile.load_profile(path).fullscreen, "靶场暂停菜单切换全屏并回写")
+	click.position = game.lab_menu_btn(2).get_center()
+	game._input(click)
+	check(game.mode_name == "title" and not game.profile_data.show_telemetry and not game.profile_data.fullscreen, "返回主页同步靶场改动")
+
+# 独立窗口回归覆盖无头模式明确跳过的战役写盘分支。
+func _v510_window() -> void:
+	if DisplayServer.get_name() == "headless":
+		quit(1)
+		return
+	root.gui_disable_input = true
+	var prefix := "user://smoke_v510_window_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var path := prefix + ".json"
+	var game: Node2D = preload("res://scenes/main.tscn").instantiate()
+	game.profile_path = path
+	root.add_child(game)
+	game.nl_modal.api_path = prefix + "_api.json"
+	game.nl_modal.library_path = prefix + "_library.json"
+	_v510_layout(game)
+	await _v510_frame()
+	_v53_click(game, game.title_btn(2).get_center())
+	_v510_item(game, "shake_enabled")
+	await _v510_frame()
+	_v510_item(game, "api")
+	await _v510_frame()
+	game.nl_modal.close_modal()
+	var title_audio: Node = game.title_sfx
+	var old_stream: AudioStream = title_audio.bgm_player.stream
+	_v510_item(game, "track_next")
+	_v510_item(game, "sfx_plus")
+	_v510_item(game, "bgm_minus")
+	check(title_audio.bgm_player.playing and title_audio.bgm_player.stream != old_stream, "实机换曲即时播放")
+	check(is_equal_approx(title_audio.bgm_player.volume_db, -22.0) and is_equal_approx(title_audio.players[-1].volume_db, -2.0), "实机播放器音量即时同步")
+	_v510_item(game, "fullscreen")
+	await _v510_frame()
+	check(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN and V510Profile.load_profile(path).fullscreen, "主页切全屏与持久化")
+	_v510_item(game, "reset")
+	await _v510_frame()
+	check(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED and not V510Profile.load_profile(path).fullscreen, "重置同步还原窗口模式")
+	_v510_item(game, "done")
+	game.launch_campaign()
+	var arena: Node2D = game.active_mode
+	arena.set_physics_process(false)
+	_v53_key(arena, KEY_ESCAPE)
+	arena.skip_profile_save = true
+	_v53_click(arena, arena.settings_btn(4).get_center())
+	check(arena.show_telemetry and not V510Profile.load_profile(path).show_telemetry, "禁写时仅改变战役运行状态")
+	_v53_click(arena, arena.settings_btn(4).get_center())
+	arena.skip_profile_save = false
+	for fullscreen in [true, false]:
+		_v53_click(arena, arena.settings_btn(1).get_center())
+		await _v510_frame()
+		check(arena.fullscreen == fullscreen and V510Profile.load_profile(path).fullscreen == fullscreen, "战役显示模式同步回写")
+	for i in [2, 3, 4, 5, 6, 7]:
+		_v53_click(arena, arena.settings_btn(i).get_center())
+	_v53_click(arena, arena.settings_blast_shake_btn().get_center())
+	_v53_click(arena, arena.settings_bgm_btn().get_center())
+	var saved := V510Profile.load_profile(path)
+	check(saved.perf_tier == 2 and saved.show_telemetry and not saved.show_aim_guide, "实机战役保存画面与性能")
+	check(saved.sfx_muted and saved.bgm_track == "rain_neon" and not saved.bgm_muted, "实机战役保存曲目和音效")
+	check(not saved.shake_enabled and not saved.blast_shake_enabled and saved.guide_enabled, "实机战役保存震屏与辅助")
+	for i in 3:
+		_v53_click(arena, arena.settings_bgm_btn().get_center())
+	check(V510Profile.load_profile(path).bgm_muted and not arena.sfx.bgm_player.playing, "实机静音立即停止配乐")
+	_v53_key(arena, KEY_ESCAPE)
+	_v53_key(arena, KEY_F3)
+	game.show_title()
+	check(not game.profile_data.show_telemetry and game.profile_data.bgm_muted and not game.title_sfx.bgm_player.playing, "返回标题读取战役最新音乐和 F3 设置")
+	game.free()
+	check(DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK, "清理窗口测试档案")
+	# 节点释放后留出混音周期，等待音频线程回收切曲时已停止的播放实例。
+	await create_timer(0.3).timeout
+	print("Window checks: ",total,"   Failures: ",failed)
+	quit(1 if failed else 0)
+
+func _v510_frame() -> void:
+	await process_frame
+	await RenderingServer.frame_post_draw
+
+func _test_v510_title_settings_and_persistence() -> void:
+	var prefix := "user://smoke_v510_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var path := prefix + ".json"
+	var backup := V510Profile.backup_for(path)
+	var api := prefix + "_api.json"
+	var library := prefix + "_store.json"
+	_v510_profile(path, backup)
+	_v510_audio()
+	var game: Node2D = preload("res://scenes/main.tscn").instantiate()
+	game.profile_path = path
+	root.add_child(game)
+	game.nl_modal.api_path = api
+	game.nl_modal.library_path = library
+	_v510_layout(game)
+	_v53_click(game, game.title_btn(2).get_center())
+	check(game.settings_open and not game.quit_prompt and game.mode_name == "title", "第三个主按钮进入设置中心")
+	await process_frame
+	await process_frame
+	_v53_click(game, game.library_button().get_center())
+	check(game.settings_open and not game.nl_modal.is_open, "设置遮罩阻止点击穿透到顶部仓库")
+	for id in ["fullscreen", "show_telemetry", "show_aim_guide", "shake_enabled", "blast_shake_enabled", "guide_enabled"]:
+		_v510_item(game, id)
+		check(game.profile_data[id] == V510Prefs[id] and V510Profile.load_profile(path)[id] == V510Prefs[id], "主页点击并立即写入 " + id)
+	for tier in [2, 0, 1, 2, 0]:
+		_v510_item(game, "perf_tier")
+		check(V510Profile.load_profile(path).perf_tier == tier, "性能档位循环到 %d" % tier)
+	_v510_item(game, "track_prev")
+	check(V510Audio.selected_bgm == "lounge", "首曲向左循环到末曲")
+	_v510_item(game, "bgm_muted")
+	check(V510Audio.bgm_muted, "配乐静音")
+	_v510_item(game, "track_next")
+	check(not V510Audio.bgm_muted and V510Audio.selected_bgm == "starlight", "静音时向右选曲恢复试听")
+	_v510_item(game, "track_next")
+	_v510_item(game, "bgm_muted")
+	for id in ["bgm_plus", "bgm_minus", "bgm_minus"]:
+		_v510_item(game, id)
+	var before: int = game.title_sfx.play_count
+	for id in ["sfx_minus", "sfx_plus", "sfx_plus"]:
+		_v510_item(game, id)
+	check(game.title_sfx.play_count == before + 3 and game.title_sfx.last_played.has("ui"), "快速调节音效每档即时试听")
+	_v510_item(game, "sfx_muted")
+	_v510_check_settings(V510Profile.load_profile(path), V510Prefs, "主页全部十二项落盘")
+	_v510_item(game, "newcomer")
+	check(V510Profile.is_newcomer_state(game.profile_data) and FileAccess.file_exists(backup), "设置页切换新人")
+	_v510_check_settings(game.profile_data, V510Prefs, "设置页切档")
+	_v510_item(game, "newcomer")
+	check(game.profile_data.runs == 31 and not FileAccess.file_exists(backup), "设置页恢复原档")
+	await process_frame
+	_v510_dialogs(game, api)
+	_v510_modes(game, path)
+	_v53_click(game, game.title_btn(2).get_center())
+	_v510_item(game, "reset")
+	_v510_check_settings(V510Profile.load_profile(path), V510Profile.empty_data(), "主页一键重置")
+	check(game.profile_data.runs == 31 and game.profile_data.tutorial_done and game.profile_data.achievements.size() == 2 and "索敌" in game.profile_data.unlocked_modules, "主页恢复默认保留战绩和解锁进度")
+	check(not V510Audio.muted and not V510Audio.bgm_muted and V510Audio.selected_bgm == "starlight" and game.toast_timer > 0.0, "恢复默认即时生效并显示提示")
+	_v510_item(game, "close")
+	check(not game.settings_open, "右上角关闭设置")
+	for i in 4:
+		_v53_click(game, game.bgm_badge_btn().get_center())
+	check(V510Profile.load_profile(path).bgm_muted and V510Profile.load_profile(path).bgm_track == "lounge", "标题配乐快捷按钮保存静音与曲目")
+	_v53_click(game, game.title_btn(3).get_center())
+	check(game.quit_prompt and not game.settings_open, "第四个主按钮打开退出确认")
+	game.free()
+	V510Audio.apply_audio_prefs(V510Profile.empty_data())
+	for file in [path, backup, api, library]:
+		if FileAccess.file_exists(file):
+			check(DirAccess.remove_absolute(ProjectSettings.globalize_path(file)) == OK, "清理 v5.10 独立测试文件")
 
 const V59Api = preload("res://scripts/api_auditor.gd")
 const V59Pattern = preload("res://scripts/pattern.gd")

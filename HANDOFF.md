@@ -21,11 +21,14 @@
 
 - **更新日期**：2026-12-27
 - **当前更新者**：Antigravity
-- **当前版本**：`v5.9`（局外纯只读试制仓库 + 双审核工坊〔本地 36 帧无头物理沙盒审核 / 未审核纯文本草稿 / 纯 GDScript 外接 OpenAI 兼容 API 双锁审核 + 5 厂商预设与连接测试〕+ 实测 DPS 动态定瓦定价与 85% 结构防压价保底 + 一键 AI 自动调平 + 15 动作白名单扩容 `nova/bounce/pierce` + 独立自命名与 15 术语可插入手册；全量 **4,204 项回归 + 9 张 RTX 4060 GPU 实拍全绿**）
+- **当前版本**：`v5.10`（主界面 4 按钮新增「⚙ 游戏设置中心」单屏 2×2 四大分类集成 + 12 项全局偏好持久化与 5 档独立音量 + 主页直开独立外接 API 配置 + 标题/战役/靶场双向实时同步；GPT 实现阶段全量 **4,701 项回归 + 275 项窗口实机验证全绿**，Gemini 全量审 diff 交付）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
+- **第 45 波 · v5.10 主界面「⚙ 游戏设置中心」、12 项全局偏好持久化与全模式双向同步（Gemini × GPT 协同）**：
+  - **GPT 核心实现与 497 项回归 + 275 项窗口验证（7 文件白名单）**（`profile.gd` + `sfx.gd` + `forge_modal.gd` + `game.gd` + `arena.gd` + `lab.gd` + `smoke.gd`）：① `profile.gd` 持久化 12 项 `SETTINGS_KEYS` 白名单设置，新增 `save_settings` / `reset_settings_to_default` / `apply_display_mode` / `runtime_path`（无头隔离），切新人/恢复原档完整保留 12 项偏好；② `sfx.gd` 新增 5 档独立音量曲线与 `apply_audio_prefs` / `cycle_bgm` 实时同步；③ `forge_modal.gd` 新增 `open_api_config_standalone()` 支持主页设置直开外接 API 配置并分层 `Esc` 返回；④ `game.gd` 主标题扩为 4 按钮（新增「游戏设置」）并落地单屏 2×2 四大分类设置中心（画面性能 / 音频配乐 / 手感辅助 / 档位 API 与重置）；⑤ `arena.gd` 与 `lab.gd` 全生命周期读写同步全部 12 项偏好；GPT 跑通 `smoke.gd` **4,470/4,470** + 其余 4 套件（总计 **4,701 项**）及 275 项窗口实机测试。
+  - **Gemini 架构规划、全量 7 文件 diff 逐行审计与文档/仓库同步**：核验白名单零越界、坐标零重叠、分层 `Esc` 闭环与离线存盘防覆盖保护，按用户指示跳过重复复跑与摄屏，同步更新文档并提交推送仓库。
 - **第 44 波 · v5.9 纯只读局外仓库、双审核工坊（36 帧实射 + 外接 API 双锁）、AI 自动调平、新原语与术语手册（Gemini × GPT 协同）**：
   - **GPT 核心实现与 233 项回归测试（10 文件白名单，新建 `api_auditor.gd`）**（`pattern.gd` + `circuit.gd` + `nl_forge.gd` + `api_auditor.gd` + `forge_modal.gd` + `lab.gd` + `arena.gd` + `roster.gd` + `smoke.gd` + `CircuitForge/sandbox.py`）：① 扩充 `nova`（原地 360° 环爆防递归）/ `bounce` / `pierce` 至 15 动作白名单并同步 `CircuitForge/sandbox.py`；② 口语解析原生支持「子弹过去后原地变成五颗子弹向外射击」，实装残余未识别词拦截；③ 36 帧隔离 `Lab` 实射 4 关审核、动态定瓦定价、超标迭代自动调平与 SHA-256 防篡改；④ 新增零 SDK 纯 GDScript `api_auditor.gd`（5 厂商预设、`⚡ 测试连接` 与外接编译+本地物理双锁终审）；⑤ 权限收口（`library` 纯只读、`lab` 完整工坊、`shop` 无改删且禁买未审核草稿）、独立命名框、15 术语手册与 3 层 `Esc` 子弹窗；`smoke.gd` 跃升至 **3,972/3,972**（含回环 HTTP 测试）。
   - **Gemini 审 diff、9 屏 GPU 实拍抓虫修复与全量验收**（`nl_forge.gd` + `forge_modal.gd` + `smoke.gd`）：GPU 实拍捕获「重弹低速导致 36 帧未触靶使高阶融合压价至 6W」的实战漏洞，补齐 85% 结构保底防压价机制与专项回归（`smoke.gd` → **3,973/3,973**），并高亮术语手册选中项；全量 **`3973 + 206 + 8 + 13 + 4 = 4204`** 项 0 失败 + 9 屏 GPU 实拍全绿。
@@ -227,11 +230,11 @@
   - `chara/scripts/arena.gd`：敌人改为**分批跃迁传送门入场**（先投前锋、后续按时间或清场节奏分波增援，带传送门预警光柱）；支持 **`R / F` 换弹**；大幅丰富敌方与 Boss 弹幕（重盾堡垒新增裂变子母弹，第 5 回合 Boss 扩展为 6 套花式弹幕：双螺旋星云、裂变子母星弹、三叉预警过载光束、能量莲花瓣环、交错网格弹墙、二阶段追踪弧弹）。
   - `chara/scripts/circuit.gd` / `panel.gd` / `lab.gd`：将「随机装配（`G`）」升级为 **「AI 智能预测（`G`）」**（`predict_best()`），在当前库存、互斥与供电预算内联合优化整枪配件 + 弹道芯片 + Ⅱ 级升级，一键装入理论最大伤害方案，同时靶场/战斗均支持 `R` 换弹。
 
-## 3. 最新基线复测结果（2026-12-27 · v5.9，全部通过）
+## 3. 最新基线复测结果（2026-12-27 · v5.10，全部通过）
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 只读仓库/双审核工坊/36帧实射调平/外接API双锁/nova新原语/术语手册全回归 | `chara/tests/smoke.gd` | `Checks: 3973   Failures: 0` |
+| 游戏本体 + 主页设置中心/12项持久化/5档音量/跨模式同步/只读仓库/双审核工坊全回归 | `chara/tests/smoke.gd` | `Checks: 4470   Failures: 0`（+ 275 项窗口实机全通过） |
 | 工作台模块与预设校验 | `CircuitForge/verify.gd` | `Module checks 206 / failures 0` |
 | Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
 | MCP 协议 + 15 Tools（含 Live RPC 热更/回滚）+ OS 沙盒测试 | `CircuitForge/test_mcp.py` | `Ran 13 tests ... OK` |

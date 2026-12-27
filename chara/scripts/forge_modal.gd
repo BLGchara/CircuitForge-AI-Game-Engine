@@ -11,6 +11,8 @@ const ApiAuditor = preload("res://scripts/api_auditor.gd")
 var name_input := LineEdit.new()
 var api_button: Button
 var api_path := ApiAuditor.CONFIG_PATH
+var api_only := false
+var api_status := ApiAuditor.status_summary({})
 var cfg := {}
 var review := {}
 var submitted := ""
@@ -181,6 +183,20 @@ func _inspire() -> void:
 			_use_prompt(syn.prompt)
 			status_lbl.text = syn.rationale
 
+func reload_api_config() -> void:
+	cfg = ApiAuditor.load_config(api_path)
+	_refresh_api_status()
+
+func open_api_config_standalone() -> void:
+	if is_open:
+		return
+	api_only = true
+	mode = "api"
+	is_open = true
+	reload_api_config()
+	show_api_config()
+	visible = true
+
 func open_modal(context := "lab") -> void:
 	if is_open or context not in ["lab", "shop", "library"]:
 		return
@@ -190,6 +206,7 @@ func open_modal(context := "lab") -> void:
 	elif context == "shop" or (context == "lab" and not host.has_method("install_lab_spec")):
 		return
 	mode = context
+	card.show()
 	is_open = true
 	visible = true
 	page = 0
@@ -198,8 +215,7 @@ func open_modal(context := "lab") -> void:
 	forge_tab.visible = mode != "library"
 	api_button.visible = mode != "library" and not _teaching()
 	if api_button.visible:
-		cfg = ApiAuditor.load_config(api_path)
-		_refresh_api_status()
+		reload_api_config()
 	if mode != "library":
 		host.stop_beam()
 		prev_editing = host.editing
@@ -283,8 +299,8 @@ func handle_escape() -> void:
 func close_modal() -> void:
 	if not is_open:
 		return
-	_close_subdialog()
 	is_open = false
+	_dispose_subdialog()
 	if busy:
 		busy = false
 		for child in get_children():
@@ -294,6 +310,9 @@ func close_modal() -> void:
 	if is_instance_valid(input):
 		input.release_focus()
 	visible = false
+	if api_only:
+		api_only = false
+		return
 	if mode != "library":
 		host.editing = prev_editing
 		if host.has_method("latch_fire_release"):
@@ -561,7 +580,7 @@ func save_current_to_library() -> bool:
 	_render_review()
 	status_lbl.text = "★ 已将「%s」保存到局外仓库。" % name
 	if not draft and DisplayServer.get_name() != "headless":
-		Profile.unlock_achievement("blueprint_smith")
+		Profile.unlock_achievement("blueprint_smith", host.profile_path)
 	return true
 
 func apply_to_host() -> bool:
@@ -580,7 +599,7 @@ func apply_to_host() -> bool:
 		status_lbl.add_theme_color_override("font_color", Display.RED)
 		return false
 	if DisplayServer.get_name() != "headless":
-		Profile.unlock_achievement("blueprint_smith")
+		Profile.unlock_achievement("blueprint_smith", host.profile_path)
 	close_modal()
 	return true
 
@@ -596,13 +615,19 @@ func _open_subdialog(title: String, back: String) -> void:
 	_button(subdialog, back, Rect2(806, 18, 166, 40), Display.DIM, _close_subdialog)
 
 func _close_subdialog() -> void:
+	if api_only:
+		close_modal()
+		return
+	_dispose_subdialog()
+	card.show()
+	if forge_page.visible:
+		input.grab_focus()
+
+func _dispose_subdialog() -> void:
 	if is_instance_valid(subdialog):
 		subdialog.hide()
 		subdialog.queue_free()
 		subdialog = null
-		card.show()
-		if forge_page.visible:
-			input.grab_focus()
 
 func show_details(item: Dictionary) -> void:
 	if not is_open or not lib_row.visible or is_instance_valid(subdialog) or item not in saved_library:
@@ -654,10 +679,10 @@ func _insert_term() -> void:
 	input.caret_column = input.text.length()
 
 func _refresh_api_status() -> void:
-	var status := ApiAuditor.status_summary(cfg)
-	api_button.text = status.text
-	api_button.add_theme_color_override("font_color", status.color)
-	api_button.add_theme_stylebox_override("normal", _box(Display.FIELD, status.color, 19))
+	api_status = ApiAuditor.status_summary(cfg)
+	api_button.text = api_status.text
+	api_button.add_theme_color_override("font_color", api_status.color)
+	api_button.add_theme_stylebox_override("normal", _box(Display.FIELD, api_status.color, 19))
 
 func show_api_config() -> void:
 	if not is_open or mode == "library" or _teaching() or busy or is_instance_valid(subdialog):
