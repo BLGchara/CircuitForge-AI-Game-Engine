@@ -8,6 +8,7 @@ extends RefCounted
 
 const Display = preload("res://scripts/instruments.gd")
 const Circuit = preload("res://scripts/circuit.gd")
+const Roster = preload("res://scripts/roster.gd")
 
 const BENCH_RECT := Rect2(320, 290, 176, 176)
 
@@ -30,6 +31,7 @@ func reset(arena) -> void:
 	did_dash = false
 	did_reload = false
 	did_skill = false
+	arena.skills_used = 0
 	killed_targets = 0
 	modified_weapon = false
 	turret_cd = 0.55
@@ -54,6 +56,10 @@ func _advance_to(arena, next_stage: int) -> void:
 	arena.props.clear()
 	arena.play_sfx("buy", 1.05, 80)
 	if stage == 1:
+		arena.skill_energy = arena.SKILL_ENERGY_MAX
+		arena.skill_ready_flash = 1.4
+		arena.skill_ready_tier = 2
+		arena.latch_fire_release()
 		var d1: Dictionary = arena.make_enemy("scout", Vector2(830, 270))
 		d1.hp = 34.0; d1.max_hp = 34.0; d1.speed = 22.0; d1.fire_cd = 2.8
 		var d2: Dictionary = arena.make_enemy("scout", Vector2(860, 490))
@@ -195,15 +201,17 @@ func draw_world(c: CanvasItem, arena, elapsed: float) -> void:
 		var cue1 := "按 E / 右键 释放大招！" if not did_skill else "左键击破剩余训练机"
 		_draw_pilot_cue(c, arena, cue1, Display.GOLD if not did_skill else Display.CYAN, elapsed)
 	elif stage == 2:
-		_draw_pilot_cue(c, arena, "走上改装台或按 Tab 拼装芯片", Display.MINT, elapsed)
+		_draw_pilot_cue(c, arena, "走上改装台按 F / Tab / 点击打开", Display.MINT, elapsed)
 		_draw_guide_arrow(c, arena.pilot, BENCH_RECT.get_center(), Display.MINT, elapsed)
-		var near := BENCH_RECT.grow(18.0).has_point(arena.pilot)
-		Display.rounded_box(c, BENCH_RECT, Color("0D202C", 0.90), Display.MINT if near else Color(Display.CYAN, 0.72), 12, 2.2, true)
-		Display.brackets(c, BENCH_RECT, Display.MINT, 12.0, 2.0)
-		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 62), "🔧 武器改装台", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 17, Display.MINT)
-		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 92), "按 F / Tab / 点击打开", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 12, Display.TEXT)
-		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 118), "点闪金「分裂/索敌」体验共振", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 11, Display.GOLD)
-		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 138), "装完点「返回引导战区」试射", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 11, Display.CYAN)
+		var near := BENCH_RECT.grow(28.0).has_point(arena.pilot)
+		Display.rounded_box(c, BENCH_RECT, Color("091724", 0.86), Display.MINT if near else Color(Display.CYAN, 0.68), 14, 2.2 if near else 1.5, true)
+		Display.brackets(c, BENCH_RECT, Display.GOLD if near else Display.MINT, 12.0, 2.2)
+		Display.pill(c, Rect2(BENCH_RECT.position.x + 26, BENCH_RECT.position.y - 12, BENCH_RECT.size.x - 52, 22), Color("081F2C", 0.96), Display.GOLD if near else Display.MINT)
+		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 3), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 12, Display.GOLD if near else Display.MINT)
+		Roster.draw_workbench(c, BENCH_RECT.get_center() + Vector2(0.0, -4.0), 144.0, elapsed, near)
+		var bcta := Rect2(BENCH_RECT.position.x + 14, BENCH_RECT.end.y - 30, BENCH_RECT.size.x - 28, 24)
+		Display.rounded_box(c, bcta, Display.MINT if near else Color("112333", 0.92), Display.MINT if near else Color(Display.CYAN, 0.65), 6, 1.3)
+		c.draw_string(font, Vector2(bcta.position.x, bcta.position.y + 16.5), "[F / 点击] 立即改装" if near else "走近按 F 或按 Tab", HORIZONTAL_ALIGNMENT_CENTER, bcta.size.x, 11, Display.BASE if near else Display.CYAN)
 	elif stage == 3:
 		_draw_pilot_cue(c, arena, "射击金色晶簇引爆清场！" if not arena.props.is_empty() else "清空残余敌机即可毕业！", Display.GOLD, elapsed)
 		if not arena.props.is_empty():
@@ -220,6 +228,43 @@ func draw_world(c: CanvasItem, arena, elapsed: float) -> void:
 
 func draw_hud(c: CanvasItem, arena) -> void:
 	var font: Font = arena.font
+	var t_now: float = float(arena.elapsed)
+	# 阶段 1 专属「初始机师 · 零式·霓虹」主动技图解卡片 + 指向左下四格技能槽的动态箭头
+	if stage == 1:
+		var ch: Dictionary = arena.char_data
+		var accent: Color = ch.accent
+		if not did_skill:
+			var scard := Rect2(36.0, 118.0, 412.0, 206.0)
+			Display.rounded_box(c, scard, Color("081422", 0.95), Display.GOLD, 11, 1.8, true)
+			Display.brackets(c, scard, accent, 10.0, 2.0)
+			# 左上初始机师立绘头像框
+			var pbox := Rect2(scard.position.x + 14.0, scard.position.y + 14.0, 68.0, 68.0)
+			Display.rounded_box(c, pbox, Color("0F2132"), accent, 9, 1.4, true)
+			Roster.draw_character(c, ch, pbox.get_center() + Vector2(2.0, 4.0), 0.0, false, t_now, 0.92, 0.0, false, Color.WHITE, false)
+			# 机师名称 + 主动技矢量徽章
+			c.draw_string(font, Vector2(scard.position.x + 94.0, scard.position.y + 34.0), "初始机师 · %s（%s）" % [String(ch.name), String(ch.role)], HORIZONTAL_ALIGNMENT_LEFT, 304.0, 14, accent)
+			var sk_ic := Vector2(scard.position.x + 105.0, scard.position.y + 58.0)
+			c.draw_circle(sk_ic, 12.0, Color(Display.GOLD, 0.18))
+			Display.skill_icon(c, String(ch.id), sk_ic, 8.5, Display.GOLD, t_now)
+			c.draw_string(font, Vector2(scard.position.x + 124.0, scard.position.y + 64.0), "专属技「%s」 · 按 E 或 鼠标右键" % String(ch.skill_name), HORIZONTAL_ALIGNMENT_LEFT, 276.0, 13, Display.GOLD)
+			c.draw_line(Vector2(scard.position.x + 14.0, scard.position.y + 92.0), Vector2(scard.end.x - 14.0, scard.position.y + 92.0), Display.GRID, 1.0)
+			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 116.0), "⚡ 2 段基础技：瞬间满弹 + 2.8s 速射 + 5 发自动追猎针", HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.CYAN)
+			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 142.0), "★ 4 段满能超载：4.4s 极限爆发 + 双扇 10 发高伤追猎针！", HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.GOLD)
+			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 166.0), "🔋 充能规则：时间自然回复，命中与击破敌机加速充能（左下4格显示）", HORIZONTAL_ALIGNMENT_LEFT, 382.0, 11, Display.DIM)
+			var cta_s := Rect2(scard.position.x + 14.0, scard.end.y - 30.0, scard.size.x - 28.0, 22.0)
+			Display.pill(c, cta_s, Color(Display.GOLD, 0.20), Display.GOLD)
+			c.draw_string(font, Vector2(cta_s.position.x, cta_s.position.y + 15.0), "★ 当前已 4/4 满能！现在按 E 或 鼠标右键 体验超载大招！", HORIZONTAL_ALIGNMENT_CENTER, cta_s.size.x, 11, Display.GOLD)
+			# 指向左下 4 格充能仪表盘的动态金光指示箭头（绕开任务框左侧边缘清晰直达）
+			var pulse_sk := 0.55 + 0.45 * sin(t_now * 7.0)
+			var a_from := Vector2(20.0, scard.end.y - 12.0)
+			var a_mid := Vector2(20.0, 654.0)
+			var a_to := Vector2(34.0, 654.0)
+			c.draw_dashed_line(a_from, a_mid, Color(Display.GOLD, pulse_sk), 2.4, 8.0)
+			c.draw_colored_polygon(PackedVector2Array([a_to, a_to + Vector2(-10.0, -6.0), a_to + Vector2(-10.0, 6.0)]), Color(Display.GOLD, pulse_sk))
+		else:
+			var done_pill := Rect2(36.0, 118.0, 368.0, 30.0)
+			Display.pill(c, done_pill, Color("0A1D28", 0.92), Display.MINT)
+			c.draw_string(font, Vector2(done_pill.position.x, done_pill.position.y + 20.0), "✓ 已掌握初始技「%s」！清空剩余靶机即可前往改装台" % String(ch.skill_name), HORIZONTAL_ALIGNMENT_CENTER, done_pill.size.x, 12, Display.MINT)
 	var box := Rect2(36, 482, 410, 128)
 	Display.rounded_box(c, box, Color("08121E", 0.92), Color(Display.MINT, 0.78), 10, 1.5, true)
 	c.draw_string(font, Vector2(box.position.x + 14, box.position.y + 24), "🎓 新兵实战引导  (%d / 4)  ·  温柔护航模式" % mini(4, stage + 1), HORIZONTAL_ALIGNMENT_LEFT, 380, 13, Display.MINT)
@@ -237,8 +282,8 @@ func draw_hud(c: CanvasItem, arena) -> void:
 		]
 	elif stage == 2:
 		lines = [
-			[modified_weapon, "按 Tab / 走上改装台，亲手点击槽位装入 1 枚芯片"],
-			[modified_weapon and not bench_open, "点「返回引导战区」感受改装后的弹道变化"]
+			[modified_weapon, "走上改装台按 F / Tab，按高亮步骤装入「分裂→索敌」并试射"],
+			[modified_weapon and not bench_open, "完成后点击「返回引导战区」用新武器实战清场"]
 		]
 	elif stage == 3:
 		lines = [

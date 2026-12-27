@@ -33,11 +33,16 @@ func is_dragging() -> bool:
 func cancel_drag() -> void:
 	drag.clear()
 
+func _tutorial_bench_locked() -> bool:
+	return lab.has_method("tutorial_bench_locked") and bool(lab.tutorial_bench_locked())
+
 func can_drop_on_slot(d: Dictionary, idx: int) -> bool:
 	if d.is_empty() or idx < 0 or idx >= 12:
 		return false
 	var d_inside: bool = bool(d.get("inside", false))
 	var kind: String = String(d.get("kind", ""))
+	if _tutorial_bench_locked():
+		return idx == int(lab.tutorial_expected_slot()) and kind == "fpart" and String(d.get("part", "")) == String(lab.tutorial_expected_part())
 	if not d_inside:
 		if idx == 0:
 			return false
@@ -63,8 +68,12 @@ func _chip_accent(part: String, is_inner: bool) -> Color:
 	return GOLD if tier == 3 else (BLUE if tier == 2 else MINT)
 
 func begin_pointer(mp: Vector2) -> bool:
-	drag.clear()
 	var act: String = action_at(mp)
+	if _tutorial_bench_locked():
+		var expected: String = String(lab.tutorial_expected_part())
+		if expected == "" or act != "fpart:" + expected:
+			return false
+	drag.clear()
 	if act == "":
 		return false
 	if act.begins_with("slot:"):
@@ -124,6 +133,8 @@ func begin_pointer(mp: Vector2) -> bool:
 	return false
 
 func begin_blueprint_pointer(mp: Vector2, bp_index: int, bp_spec: Dictionary) -> bool:
+	if _tutorial_bench_locked():
+		return false
 	drag.clear()
 	if lab.inside or bp_spec.is_empty():
 		return false
@@ -148,7 +159,7 @@ func update_drag(mp: Vector2) -> void:
 		drag.active = true
 		if lab.has_method("stop_beam"):
 			lab.stop_beam()
-		if lab.has_method("play_sfx"):
+		if not _tutorial_bench_locked() and lab.has_method("play_sfx"):
 			lab.play_sfx("ui", 1.16, 30)
 
 func _commit_board_change(snap: Dictionary, prev_rn: int, ok_tip: String, is_remove := false) -> void:
@@ -175,7 +186,16 @@ func end_pointer(mp: Vector2) -> bool:
 		return false
 	var d: Dictionary = drag.duplicate(true)
 	drag.clear()
-	if not bool(d.get("active", false)):
+	var active: bool = bool(d.get("active", false))
+	if _tutorial_bench_locked():
+		# 快速拖放可能在两次鼠标移动事件之间松手，按实际落点复核。
+		active = active or Vector2(d.start_pos).distance_to(mp) >= DRAG_THRESHOLD
+		if active:
+			if not can_drop_on_slot(d, slot_at(mp)):
+				return true
+		elif action_at(mp) != "fpart:" + String(d.part):
+			return true
+	if not active:
 		# 短点击（位移 < 7px）：完整保留原有「点一下自动串联/装卸」快捷体验
 		var kind_c: String = String(d.get("kind", ""))
 		if kind_c == "fpart":

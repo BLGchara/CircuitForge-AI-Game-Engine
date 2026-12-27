@@ -520,16 +520,56 @@ func setup_tutorial() -> void:
 	if is_instance_valid(sfx):
 		sfx.set_bgm("combat")
 
+func tutorial_bench_locked() -> bool:
+	return phase == "intermission" and return_to_tutorial
+
 func tutorial_spotlight_step() -> int:
-	if phase != "intermission" or not return_to_tutorial or inside:
+	if not tutorial_bench_locked() or inside:
 		return 0
-	if not board.grid.has("分裂"):
+	if board.grid[2] != "分裂":
 		return 1
-	if not board.grid.has("索敌"):
+	if board.grid[3] != "索敌":
 		return 2
 	if not tutorial_test_fired:
 		return 3
 	return 4
+
+func tutorial_expected_part() -> String:
+	match tutorial_spotlight_step():
+		1: return "分裂"
+		2: return "索敌"
+	return ""
+
+func tutorial_expected_slot() -> int:
+	match tutorial_spotlight_step():
+		1: return 2
+		2: return 3
+	return -1
+
+func tutorial_allows_bench_action(action: String) -> bool:
+	if not tutorial_bench_locked():
+		return true
+	match tutorial_spotlight_step():
+		1, 2: return action == "fpart:" + tutorial_expected_part()
+		4: return action == "play"
+	return false
+
+func tutorial_allows_bench_fire() -> bool:
+	return not tutorial_bench_locked() or tutorial_spotlight_step() >= 3
+
+func tutorial_allows_combat_action(kind: String) -> bool:
+	if not tutorial_mode or phase != "combat":
+		return true
+	match kind:
+		"weapon_switch", "stats": return false
+		"shoot", "reload", "skill": return tutorial.stage in [1, 3]
+		"open_bench": return tutorial.stage == 2
+	return true
+
+func _open_tutorial_bench() -> void:
+	return_to_tutorial = true
+	tutorial.bench_open = true
+	enter_intermission()
 
 func complete_tutorial() -> void:
 	if not skip_profile_save and DisplayServer.get_name() != "headless":
@@ -1215,9 +1255,11 @@ func undo_last_build() -> void:
 	tip = "已按事务快照回滚至上一次配装。"
 
 func modify(action: String) -> void:
-	overload_esc_warned = false
 	if phase != "intermission":
 		return
+	if not tutorial_allows_bench_action(action):
+		return
+	overload_esc_warned = false
 	if action.begins_with("weapon:"):
 		switch_weapon(int(action.get_slice(":", 1)))
 		return
@@ -1259,7 +1301,11 @@ func modify(action: String) -> void:
 	elif action.begins_with("fpart:"):
 		var fpart := action.get_slice(":", 1)
 		var prev_fn: int = plan.get("resonances", []).size()
-		var placed: int = board.smart_append_flight_part(fpart, selected)
+		var placed: int = tutorial_expected_slot()
+		if placed < 0:
+			placed = board.smart_append_flight_part(fpart, selected)
+		elif not board.equip(false, placed, fpart):
+			placed = -1
 		if placed >= 1:
 			var next_e: int = board.next_open_flight_slot(-1)
 			selected = next_e if next_e >= 1 else placed
@@ -1330,6 +1376,9 @@ func modify(action: String) -> void:
 						pylon_beams.clear()
 						obstacles = saved_tut_obs.duplicate()
 						pilot = saved_tut_pilot
+						# 同一帧再按 Tab 也不能重新打开改装台。
+						if tutorial_mode and tutorial.stage == 2:
+							tutorial.step(self, 0.0)
 						if is_instance_valid(panel_node):
 							panel_node.visible = false
 						if is_instance_valid(sfx):
@@ -1595,7 +1644,7 @@ func add_skill_energy(delta: float, allow_notify := true) -> void:
 		_notify_skill_ready(1)
 
 func trigger_skill() -> bool:
-	if phase != "combat" or skill_energy < SKILL_COST_BASIC - SKILL_EPSILON:
+	if phase != "combat" or not tutorial_allows_combat_action("skill") or skill_energy < SKILL_COST_BASIC - SKILL_EPSILON:
 		return false
 	var is_overcharged: bool = skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
 	var cost: float = SKILL_COST_OVERCHARGE if is_overcharged else SKILL_COST_BASIC
@@ -1892,7 +1941,13 @@ func _mark_input_handled() -> void:
 		get_viewport().set_input_as_handled()
 
 func _handle_escape() -> void:
-	if is_instance_valid(nl_modal) and nl_modal.is_open:
+	if tutorial_bench_locked():
+		if is_instance_valid(panel_node) and panel_node.is_dragging():
+			panel_node.cancel_drag()
+			latch_fire_release()
+		elif tutorial_spotlight_step() == 4 and board.can_fire():
+			modify("play")
+	elif is_instance_valid(nl_modal) and nl_modal.is_open:
 		nl_modal.close_modal()
 	elif res_guide_open:
 		res_guide_open = false
@@ -1909,7 +1964,7 @@ func _handle_escape() -> void:
 			latch_fire_release()
 		elif inside:
 			modify("back")
-		elif return_to_hub or return_to_shop or return_to_tutorial:
+		elif return_to_hub or return_to_shop:
 			if board.can_fire():
 				modify("play")
 			elif not overload_esc_warned:
@@ -1932,15 +1987,23 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		_handle_escape()
 		return
+	# 教学台先于通用快捷键和按钮分发，避免选槽、撤销或打开弹窗等副作用。
+	if tutorial_bench_locked() and event is InputEventKey:
+		if event.pressed and not event.echo and event.keycode in [KEY_ENTER, KEY_SPACE, KEY_TAB] and tutorial_spotlight_step() == 4:
+			modify("play")
+		return
 	if is_instance_valid(nl_modal) and nl_modal.is_open:
 		return
+	# 教学判定使用事件发生时的坐标，快速拖动时按下与松开仍能命中各自的目标。
+	var mp: Vector2 = Vector2.ZERO
+	if event is InputEventMouseButton or (phase == "intermission" and event is InputEventMouseMotion):
+		mp = get_canvas_transform().affine_inverse() * event.position if tutorial_mode or tutorial_bench_locked() else get_global_mouse_position()
 	if res_guide_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_H:
 			res_guide_open = false
 			latch_fire_release()
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			var mp_rg := get_global_mouse_position()
-			if PanelScript.RES_CODEX_CLOSE.has_point(mp_rg) or not PanelScript.RES_CODEX_CARD.has_point(mp_rg):
+			if PanelScript.RES_CODEX_CLOSE.has_point(mp) or not PanelScript.RES_CODEX_CARD.has_point(mp):
 				res_guide_open = false
 				latch_fire_release()
 		return
@@ -1949,14 +2012,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			stats_open = false
 			latch_fire_release()
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			var mp_st := get_global_mouse_position()
-			if stats_close_btn().has_point(mp_st) or not Rect2(246, 86, 788, 548).has_point(mp_st):
+			if stats_close_btn().has_point(mp) or not Rect2(246, 86, 788, 548).has_point(mp):
 				stats_open = false
 				latch_fire_release()
 		return
 	if settings_open:
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			var mp := get_global_mouse_position()
 			if settings_btn(0).has_point(mp):
 				settings_open = false
 				latch_fire_release()
@@ -2009,8 +2070,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				play_sfx("ui")
 			elif settings_btn(8).has_point(mp):
 				settings_open = false
-				setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
-			elif settings_btn(9).has_point(mp):
+				if tutorial_mode:
+					setup_tutorial()
+				else:
+					setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
+			elif settings_btn(9).has_point(mp) and not tutorial_mode:
 				settings_open = false
 				return_to_setup.emit()
 			elif settings_btn(10).has_point(mp):
@@ -2022,6 +2086,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			show_telemetry = not show_telemetry
 			return
 		if event.keycode == KEY_I and phase in ["combat", "hub", "shop"]:
+			if not tutorial_allows_combat_action("stats"):
+				return
 			stop_beam()
 			stats_open = not stats_open
 			latch_fire_release()
@@ -2029,15 +2095,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if phase == "combat":
 			match event.keycode:
-				KEY_1: switch_weapon(0)
-				KEY_2: switch_weapon(1)
-				KEY_R: start_reload()
-				KEY_F:
-					if tutorial_mode and tutorial.stage == 2 and TutorialStage.BENCH_RECT.grow(24.0).has_point(pilot):
-						return_to_tutorial = true
-						tutorial.bench_open = true
-						enter_intermission()
-					else:
+				KEY_1, KEY_2:
+					if tutorial_allows_combat_action("weapon_switch"):
+						switch_weapon(event.keycode - KEY_1)
+				KEY_R, KEY_F:
+					if event.keycode == KEY_F and tutorial_mode and tutorial_allows_combat_action("open_bench") and TutorialStage.BENCH_RECT.grow(24.0).has_point(pilot):
+						_open_tutorial_bench()
+					elif tutorial_allows_combat_action("reload"):
 						start_reload()
 				KEY_E: trigger_skill()
 				KEY_SPACE, KEY_SHIFT:
@@ -2047,12 +2111,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					)
 					trigger_dash(mv)
 				KEY_Q, KEY_TAB:
-					if tutorial_mode and tutorial.stage == 2:
-						return_to_tutorial = true
-						tutorial.bench_open = true
-						enter_intermission()
-					else:
+					if not tutorial_mode:
 						announce("战斗回合中禁止改装，清空本波敌人后可自由改装！", 1.5)
+					elif tutorial_allows_combat_action("open_bench"):
+						_open_tutorial_bench()
 		elif phase in ["hub", "shop"]:
 			match event.keycode:
 				KEY_1: switch_weapon(0)
@@ -2120,29 +2182,34 @@ func _unhandled_input(event: InputEvent) -> void:
 						modify("play")
 	if phase == "intermission" and is_instance_valid(panel_node):
 		if event is InputEventMouseMotion:
-			panel_node.update_drag(get_global_mouse_position())
+			panel_node.update_drag(mp)
 		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 			if panel_node.has_pointer():
-				panel_node.end_pointer(get_global_mouse_position())
+				panel_node.end_pointer(mp)
 				latch_fire_release()
 				return
 	if event is InputEventMouseButton and event.pressed:
-		var mp := get_global_mouse_position()
+		if tutorial_bench_locked():
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				match tutorial_spotlight_step():
+					1, 2:
+						if is_instance_valid(panel_node) and panel_node.begin_pointer(mp):
+							latch_fire_release()
+					4:
+						if next_wave_button().has_point(mp):
+							modify("play")
+			return
 		if phase in ["combat", "hub", "shop"] and event.button_index == MOUSE_BUTTON_LEFT and hud_stats_btn().has_point(mp):
+			if not tutorial_allows_combat_action("stats"):
+				return
 			stop_beam()
 			stats_open = true
 			latch_fire_release()
 			play_sfx("ui")
 			return
-		if phase == "combat" and event.button_index == MOUSE_BUTTON_LEFT and tutorial_mode and tutorial.stage == 2 and TutorialStage.BENCH_RECT.has_point(mp):
-			latch_fire_release()
+		if phase == "combat" and event.button_index == MOUSE_BUTTON_LEFT and tutorial_mode and tutorial_allows_combat_action("open_bench") and TutorialStage.BENCH_RECT.has_point(mp):
 			if TutorialStage.BENCH_RECT.grow(36.0).has_point(pilot):
-				return_to_tutorial = true
-				tutorial.bench_open = true
-				enter_intermission()
-			else:
-				announce("请先走到左侧「🔧 武器改装台」附近再点击打开！", 1.8)
-				play_sfx("deny", 1.0, 90)
+				_open_tutorial_bench()
 			return
 		if phase in ["hub", "shop"] and event.button_index == MOUSE_BUTTON_LEFT:
 			if try_room_click(mp):
@@ -2330,9 +2397,10 @@ func _physics_process(dt: float) -> void:
 			return
 		advance_weapon(dt)
 		var bmouse := get_global_mouse_position()
-		if TEST_BAY.has_point(bmouse) and pilot.distance_to(bmouse) > 4.0:
+		var in_bay: bool = tutorial_allows_bench_fire() and TEST_BAY.has_point(bmouse)
+		if in_bay and pilot.distance_to(bmouse) > 4.0:
 			aim = pilot.direction_to(bmouse)
-		var b_trig: bool = TEST_BAY.has_point(bmouse) and not require_fire_release and not (is_instance_valid(panel_node) and bool(panel_node.has_pointer())) and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		var b_trig: bool = in_bay and not require_fire_release and not (is_instance_valid(panel_node) and bool(panel_node.has_pointer())) and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		if plan.laser:
 			if b_trig and cooldown <= 0 and reload_left <= 0:
 				sustain_beam(dt)
@@ -2429,7 +2497,8 @@ func _physics_process(dt: float) -> void:
 	var mouse := Vector2.ZERO if bot_control else get_global_mouse_position()
 	if not bot_control and FIELD.has_point(mouse) and pilot.distance_to(mouse) > 2.0:
 		aim = pilot.direction_to(mouse)
-	var trigger := (bot_fire and board.can_fire()) if bot_control else (FIELD.has_point(mouse) and not require_fire_release and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	var holding_fire: bool = bot_fire if bot_control else (FIELD.has_point(mouse) and not require_fire_release and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	var trigger: bool = tutorial_allows_combat_action("shoot") and holding_fire and board.can_fire()
 	if guide_enabled and not guide_done.combat and (move.length_squared() > 0 or trigger):
 		combat_guide_t += dt
 		if combat_guide_t >= 4.5:
@@ -2646,6 +2715,8 @@ func advance_weapon(dt: float) -> void:
 			bursts.remove_at(i)
 
 func fire() -> void:
+	if not tutorial_allows_bench_fire() or not tutorial_allows_combat_action("shoot"):
+		return
 	if plan.laser or not board.can_fire() or cooldown > 0 or reload_left > 0:
 		return
 	if ammo < plan.cost:
@@ -2704,6 +2775,8 @@ func stop_beam() -> void:
 		beam_fused_logged = false
 
 func sustain_beam(dt: float) -> void:
+	if not tutorial_allows_bench_fire() or not tutorial_allows_combat_action("shoot"):
+		return
 	if not plan.laser or not board.can_fire() or reload_left > 0 or ammo <= 0:
 		stop_beam()
 		return
@@ -4649,7 +4722,7 @@ func draw_tutorial_spotlight(c: CanvasItem) -> void:
 		c.draw_string(font, Vector2(callout.position.x + 96.0, callout.position.y + 46.0), title_s, HORIZONTAL_ALIGNMENT_LEFT, 504.0, 19, Display.GOLD)
 		c.draw_string(font, Vector2(callout.position.x + 96.0, callout.position.y + 74.0), body1, HORIZONTAL_ALIGNMENT_LEFT, 504.0, 13, Display.TEXT)
 		c.draw_string(font, Vector2(callout.position.x + 24.0, callout.position.y + 114.0), body2, HORIZONTAL_ALIGNMENT_LEFT, 576.0, 13, Display.CYAN)
-		c.draw_string(font, Vector2(callout.position.x + 24.0, callout.position.y + 148.0), "💡 提示：引导关只保留 3 枚精简核心芯片，正式战役可逐步收集全 24 枚模块自由构筑。", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 12, Display.DIM)
+		c.draw_string(font, Vector2(callout.position.x + 24.0, callout.position.y + 148.0), "🔒 引导步进锁定：仅可操作高亮芯片，按步骤一步步完成（不可跳过）。", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 12, Display.DIM)
 		_draw_spot_arrow(c, Vector2(callout.end.x + 8.0, callout.get_center().y + 56.0), Vector2(chip_r.position.x - 8.0, chip_r.get_center().y), Display.GOLD)
 	elif step == 3:
 		var bay_hole := TEST_BAY.grow(5.0)
@@ -4660,7 +4733,7 @@ func draw_tutorial_spotlight(c: CanvasItem) -> void:
 		Display.rounded_box(c, callout3, Color("0A1726", 0.96), Display.CYAN, 12, 1.8, true)
 		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 38.0), "步骤 3 / 4  ·  ✦【聚焦裂变】共振已激活！快试试手感！", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 18, Display.CYAN)
 		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 70.0), "把鼠标移进上方高亮的「即时试射调试舱」，按住鼠标左键开火——", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 13, Display.TEXT)
-		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 98.0), "亲眼看看原本的直线子弹，如何先加速、再一分为三并自动拐弯锁定标靶！", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 13, Display.GOLD)
+		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 98.0), "亲眼看看原本的直线子弹，如何先加速、再一分为三并自动拐弯锁定标靶！（试射后解锁返回）", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 12, Display.GOLD)
 		_draw_spot_arrow(c, Vector2(callout3.get_center().x, callout3.position.y - 6.0), Vector2(TEST_BAY.get_center().x, TEST_BAY.end.y - 24.0), Display.CYAN)
 	else:
 		var nb_hole := next_wave_button().grow(7.0)
@@ -4712,8 +4785,8 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		["程序化音效：" + ("静音" if Sfx.muted else "开"), Display.MINT, false],
 		["总震屏顿帧：" + ("开" if shake_enabled else "关"), Display.BLUE, false],
 		["局内操作提示条： " + ("开启（可选）" if guide_enabled else "已关闭（仅新手关引导）"), Display.BLUE, false],
-		["重新开始本局", Display.GOLD, false],
-		["角色与难度", Display.DIM, false],
+		["重新开始新手引导" if tutorial_mode else "重新开始本局", Display.GOLD, false],
+		["角色与难度(引导后)" if tutorial_mode else "角色与难度", Color("48596B") if tutorial_mode else Display.DIM, false],
 		["返回主标题界面", Display.RED, false]
 	]
 	var mp := get_global_mouse_position()

@@ -413,19 +413,16 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	var dps_v: float = float(arena.shop_dummy_dps)
 	c.draw_string(font, Vector2(dbox.position.x, dbox.end.y - 11), "实时 DPS: %.1f  ·  累计 %.0f" % [dps_v, float(arena.shop_dummy_total)], HORIZONTAL_ALIGNMENT_CENTER, dbox.size.x, 11, Display.MINT if dps_v > 0.1 else Display.DIM)
 
-	# 3. 左侧实体「武器改装台」（必须走近才可按 F 或点击交互）
+	# 3. 左侧实体「武器改装台」（2D 赛博全息工作台专属立绘，必须走近才可按 F 或点击交互）
 	var wb_in_range := is_near_workbench(pilot)
 	var wb_hov := WORKBENCH_RECT.has_point(mp)
-	Display.rounded_box(c, WORKBENCH_RECT, Color("0D1E2C", 0.92), Display.MINT if wb_in_range else (Color(Display.GOLD, 0.70) if wb_hov else Color(Display.CYAN, 0.48)), 12, 2.2 if wb_in_range else 1.3, wb_in_range)
+	Display.rounded_box(c, WORKBENCH_RECT, Color("0A1724", 0.90), Display.MINT if wb_in_range else (Color(Display.GOLD, 0.70) if wb_hov else Color(Display.CYAN, 0.45)), 12, 2.2 if wb_in_range else 1.3, wb_in_range)
 	Display.brackets(c, WORKBENCH_RECT, Display.MINT if wb_in_range else Display.CYAN, 12.0, 1.8)
 	var wbc := WORKBENCH_RECT.get_center()
-	Display.rounded_box(c, Rect2(wbc.x - 68, wbc.y - 44, 136, 68), Color("0A1420"), Color(Display.MINT, 0.65), 8, 1.2)
-	c.draw_line(wbc + Vector2(-42, -10), wbc + Vector2(42, -10), Display.MINT, 2.6, true)
-	for gi in 3:
-		c.draw_rect(Rect2(wbc.x - 42 + gi * 32, wbc.y - 24, 20, 20), Color(Display.CYAN, 0.35), false, 1.5)
-	c.draw_string(font, Vector2(WORKBENCH_RECT.position.x, WORKBENCH_RECT.position.y + 30), "🔧 武器改装台", HORIZONTAL_ALIGNMENT_CENTER, WORKBENCH_RECT.size.x, 16, Display.MINT)
-	c.draw_string(font, Vector2(WORKBENCH_RECT.position.x, WORKBENCH_RECT.position.y + 52), "装芯片 · 4目标预测 · 试制工坊", HORIZONTAL_ALIGNMENT_CENTER, WORKBENCH_RECT.size.x, 11, Display.DIM)
-	var wb_cta := Rect2(WORKBENCH_RECT.position.x + 20, WORKBENCH_RECT.end.y - 48, WORKBENCH_RECT.size.x - 40, 32)
+	Display.pill(c, Rect2(WORKBENCH_RECT.position.x + 36, WORKBENCH_RECT.position.y + 10, WORKBENCH_RECT.size.x - 72, 24), Color("0B202C", 0.96), Display.MINT if wb_in_range else Color(Display.CYAN, 0.65))
+	c.draw_string(font, Vector2(WORKBENCH_RECT.position.x, WORKBENCH_RECT.position.y + 27), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, WORKBENCH_RECT.size.x, 13, Display.MINT)
+	Roster.draw_workbench(c, wbc + Vector2(0.0, -6.0), 172.0, elapsed, wb_in_range or wb_hov)
+	var wb_cta := Rect2(WORKBENCH_RECT.position.x + 20, WORKBENCH_RECT.end.y - 44, WORKBENCH_RECT.size.x - 40, 32)
 	Display.rounded_box(c, wb_cta, Display.MINT if wb_in_range else Color("162432"), Display.MINT if wb_in_range else Display.BORDER, 7, 1.3)
 	c.draw_string(font, Vector2(wb_cta.position.x, wb_cta.position.y + 21), "[F / 点击] 打开改装" if wb_in_range else "走近此处改装", HORIZONTAL_ALIGNMENT_CENTER, wb_cta.size.x, 12, Display.BASE if wb_in_range else Display.DIM)
 

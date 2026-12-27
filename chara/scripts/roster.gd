@@ -426,6 +426,31 @@ static func get_enemy_sprite(kind: String) -> Texture2D:
 static func get_merchant_sprite() -> Texture2D:
 	return _load_tex("res://assets/chars/merchant.png")
 
+static func get_workbench_sprite() -> Texture2D:
+	return _load_tex("res://assets/props/workbench.png")
+
+static func draw_workbench(c: CanvasItem, center: Vector2, sz: float, elapsed: float, highlight := false) -> void:
+	var pulse := 0.5 + 0.5 * sin(elapsed * 4.5)
+	var bob := sin(elapsed * 2.8) * 1.6
+	# 地面全息投影光晕与底部阴影，让 2D 赛博改装台自然贴地
+	c.draw_set_transform(center + Vector2(0.0, sz * 0.28), 0.0, Vector2(1.0, 0.38))
+	c.draw_circle(Vector2.ZERO, sz * 0.44, Color("040910", 0.58))
+	c.draw_arc(Vector2.ZERO, sz * 0.46, 0.0, TAU, 28, Color("4FEAC8", (0.58 if highlight else 0.26) + 0.16 * pulse), 2.0 if highlight else 1.3, true)
+	c.draw_set_transform(Vector2.ZERO)
+	c.draw_circle(center + Vector2(0.0, -sz * 0.08), sz * 0.36, Color("5DEAFF", (0.14 if highlight else 0.08) + 0.05 * pulse))
+	var tex := get_workbench_sprite()
+	if tex != null:
+		var draw_c := center + Vector2(0.0, bob * 0.4)
+		var rect := Rect2(draw_c - Vector2(sz * 0.5, sz * 0.5), Vector2(sz, sz))
+		var tint := Color(1.08, 1.10, 1.12, 1.0) if highlight else Color.WHITE
+		c.draw_texture_rect(tex, rect, false, tint)
+		return
+	# 兜底矢量改装台（无贴图时）
+	var base := Rect2(center + Vector2(-sz * 0.36, -sz * 0.06), Vector2(sz * 0.72, sz * 0.34))
+	c.draw_rect(base, Color("162636"))
+	c.draw_rect(base, Color("4FEAC8"), false, 2.0)
+	c.draw_arc(center + Vector2(0.0, -sz * 0.18 + bob), sz * 0.18, 0.0, TAU, 24, Color("5DEAFF", 0.8), 2.0, true)
+
 static func draw_merchant(c: CanvasItem, p: Vector2, elapsed: float, scale := 1.0) -> void:
 	var bob := sin(elapsed * 3.4) * 2.2 * scale
 	var dp := p + Vector2(0.0, bob)

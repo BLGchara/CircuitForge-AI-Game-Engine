@@ -12,6 +12,7 @@ func check(condition: bool, message: String) -> void:
 		printerr("FAIL ",message)
 
 func _initialize() -> void:
+	call_deferred("test_v53_strict_tutorial_lock")
 	call_deferred("test_v52_four_segment_skill")
 	call_deferred("run")
 
@@ -2528,7 +2529,7 @@ func _test_v51_tutorial(arena: Node2D, esc: InputEventKey) -> void:
 	arena._unhandled_input(tab)
 	check(arena.tutorial_spotlight_step() == 1, "教学改装第一步提示安装分裂")
 	arena.modify("open")
-	check(arena.tutorial_spotlight_step() == 0, "整枪内层隐藏教学指引")
+	check(not arena.inside and arena.tutorial_spotlight_step() == 1, "教学第一步禁止进入整枪内层")
 	arena._unhandled_input(esc)
 	arena.modify("fpart:分裂")
 	check(arena.board.grid[2] == "分裂" and arena.tutorial_spotlight_step() == 2, "分裂装入第 2 格后提示索敌")
@@ -2546,8 +2547,13 @@ func _test_v51_tutorial(arena: Node2D, esc: InputEventKey) -> void:
 	check(arena.tutorial.stage == 3 and arena.props.size() == 1, "返回后进入晶簇演练")
 
 	arena.setup_run(1, 1, 5151)
+	arena.tutorial._advance_to(arena, 2)
 	arena.return_to_tutorial = true
 	arena.enter_intermission()
+	arena.sustain_beam(0.02)
+	check(not arena.tutorial_test_fired and arena.beam.paths.is_empty(), "教学装配完成前激光也不能提前试射")
+	arena.modify("fpart:分裂")
+	arena.modify("fpart:索敌")
 	arena.sustain_beam(0.02)
 	check(arena.tutorial_test_fired and not arena.beam.paths.is_empty(), "激光实际发射同样记录教学试射")
 	arena.enter_intermission()
@@ -2751,3 +2757,236 @@ func _test_v52_striker(arena: Node2D) -> void:
 		arena.enemies = [arena.make_enemy("boss", arena.pilot)]
 		arena.advance_shots(0.01)
 		check(arena.skill_damage > before and arena.proj_damage == 0.0 and arena.skill_energy == 0.0, "斩击、火花及其爆炸均计入技能伤害且不回充")
+
+func _v53_key(arena: Node2D, code: Key) -> void:
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = code
+	event.ctrl_pressed = code == KEY_Z
+	arena._unhandled_input(event)
+
+func _v53_mouse(arena: Node2D, pos: Vector2, pressed: bool, button: MouseButton = MOUSE_BUTTON_LEFT) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = arena.get_canvas_transform() * pos
+	event.pressed = pressed
+	event.button_index = button
+	arena._unhandled_input(event)
+
+func _v53_click(arena: Node2D, pos: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT) -> void:
+	_v53_mouse(arena, pos, true, button)
+	_v53_mouse(arena, pos, false, button)
+
+func _v53_drag_to(arena: Node2D, pos: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = arena.get_canvas_transform() * pos
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	arena._unhandled_input(motion)
+
+func _v53_hold_fire(arena: Node2D, pos: Vector2) -> void:
+	# 无头窗口没有系统光标。注入实际按键状态，并把瞄准点对齐视口鼠标。
+	var viewport: Viewport = arena.get_viewport()
+	var original: Transform2D = viewport.canvas_transform
+	arena._physics_process(0.0)
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = pos
+	event.pressed = true
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+	viewport.canvas_transform = Transform2D(0.0, viewport.get_mouse_position() - pos)
+	check(Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not arena.require_fire_release and arena.get_global_mouse_position().is_equal_approx(pos), "教学试射模拟按住左键且光标命中测试位置")
+	for tick in 3:
+		arena._physics_process(1.0 / 60.0)
+	viewport.canvas_transform = original
+	var release: InputEventMouseButton = event.duplicate()
+	release.pressed = false
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+
+func _v53_bench_state(arena: Node2D) -> Array:
+	return [
+		arena.phase, arena.return_to_tutorial, arena.tutorial_spotlight_step(), arena.tutorial_test_fired,
+		arena.tutorial.bench_open, arena.tutorial.modified_weapon, arena.inside, arena.settings_open,
+		arena.res_guide_open, arena.stats_open, arena.nl_modal.is_open, arena.show_telemetry,
+		arena.board.snapshot(), arena.board.owned.duplicate(), arena.board.reason, arena.undo_snapshot.duplicate(true),
+		arena.selected, arena.selected_gun, arena.predict_goal_idx, arena.tip, arena.banner_text,
+		arena.overload_esc_warned, arena.ammo, arena.shots.size(), arena.sfx.play_count, arena.panel_node.has_pointer()
+	]
+
+func _v53_check_bench_lock(arena: Node2D, step: int) -> void:
+	var panel: Node2D = arena.panel_node
+	var before: Array = _v53_bench_state(arena)
+	var label: String = "教学工作台第 %d 步" % step
+	check(arena.tutorial_bench_locked() and arena.tutorial_spotlight_step() == step and not arena.inside and not arena.settings_open and not arena.res_guide_open and not arena.nl_modal.is_open, label + "只显示外层电路")
+	var allowed: String = ["", "fpart:分裂", "fpart:索敌", "", "play"][step]
+	for action in ["fpart:分裂", "fpart:索敌", "fpart:加速", "part:分裂", "slot:0", "slot:4", "open", "clear", "remove", "upgrade", "rotate", "core", "predict", "play", "pause", "weapon:1"]:
+		if action != allowed:
+			arena.modify(action)
+			check(_v53_bench_state(arena) == before, label + "静默拦截 " + action)
+	var keys: Array[Key] = [KEY_I, KEY_1, KEY_2, KEY_Q, KEY_X, KEY_U, KEY_R, KEY_C, KEY_G, KEY_H, KEY_N, KEY_Z, KEY_DELETE, KEY_BACKSPACE, KEY_F3]
+	if step < 4:
+		keys.append_array([KEY_ESCAPE, KEY_ENTER, KEY_SPACE, KEY_TAB])
+	for code in keys:
+		_v53_key(arena, code)
+		check(_v53_bench_state(arena) == before, label + "静默拦截按键 " + OS.get_keycode_string(code))
+	var buttons: Array[Rect2] = [
+		arena.res_guide_btn(), arena.undo_btn(), arena.intermission_forge_btn(), arena.predict_goal_btn(0),
+		arena.blueprint_button(0), arena.weapon_button(1), panel.layer_tab(true), panel.layer_tab(false),
+		panel.button(0), panel.button(1), panel.button(2), panel.cell_box(0), panel.cell_box(1), panel.cell_box(4)
+	]
+	if step < 4:
+		buttons.append(arena.next_wave_button())
+	for rect in buttons:
+		_v53_click(arena, rect.get_center())
+		check(_v53_bench_state(arena) == before, label + "静默拦截点击 " + str(rect.get_center()))
+	_v53_click(arena, panel.cell(1), MOUSE_BUTTON_RIGHT)
+	check(_v53_bench_state(arena) == before, label + "右键不选槽、不旋转")
+	check(not panel.begin_blueprint_pointer(Vector2.ZERO, 0, arena.blueprints[0]), label + "禁拖蓝图")
+	for i in Circuit.FLIGHT_PARTS.size():
+		if "fpart:" + Circuit.FLIGHT_PARTS[i] != allowed:
+			check(not panel.begin_pointer(panel.shelf(i).get_center()), label + "禁止拖动 " + Circuit.FLIGHT_PARTS[i])
+	check(not panel.begin_pointer(panel.cell(1)) and not panel.begin_pointer(panel.cell(2)) and _v53_bench_state(arena) == before, label + "禁止拖出已装芯片或更改选中槽")
+
+func _v53_install_chip(arena: Node2D, part: String, slot: int, by_drag: bool) -> void:
+	var panel: Node2D = arena.panel_node
+	var source: Vector2 = panel.shelf(Circuit.FLIGHT_PARTS.find(part)).get_center()
+	var target: Vector2 = panel.cell(slot)
+	check(arena.tutorial_expected_part() == part and arena.tutorial_expected_slot() == slot and not arena.tutorial_allows_bench_fire(), "高亮目标与试射锁一致 " + part)
+	var before: Array = _v53_bench_state(arena)
+	arena.fire()
+	_v53_hold_fire(arena, arena.TEST_BAY.get_center())
+	check(_v53_bench_state(arena) == before and arena.board.grid[slot] == "" and not arena.tutorial_test_fired, "装入前禁止试射 " + part)
+	_v53_mouse(arena, source, true)
+	_v53_drag_to(arena, panel.cell(4))
+	check(panel.is_dragging() and panel.can_drop_on_slot(panel.drag, slot) and not panel.can_drop_on_slot(panel.drag, 4), "仅目标槽允许落下 " + part)
+	check(not panel.can_drop_on_slot({"kind": "slot", "part": part}, slot) and not panel.can_drop_on_slot({"kind": "fpart", "part": "加速"}, slot), "目标槽拒绝非指定来源和芯片")
+	_v53_mouse(arena, panel.cell(4), false)
+	check(_v53_bench_state(arena) == before, "拖错到第 4 格保持原状 " + part)
+	_v53_mouse(arena, source, true)
+	_v53_drag_to(arena, target)
+	_v53_key(arena, KEY_ESCAPE)
+	_v53_mouse(arena, target, false)
+	check(_v53_bench_state(arena) == before and arena.require_fire_release, "Esc 仅取消拖动，松开不安装 " + part)
+	_v53_mouse(arena, source, true)
+	_v53_mouse(arena, Vector2.ZERO, false)
+	check(_v53_bench_state(arena) == before, "无移动事件的快速拖出不算点击 " + part)
+	if by_drag:
+		_v53_mouse(arena, source, true)
+		_v53_drag_to(arena, target)
+		_v53_mouse(arena, target, false)
+	else:
+		_v53_click(arena, source)
+	check(arena.board.grid[slot] == part and arena.tutorial_spotlight_step() == slot and not panel.has_pointer(), "指定槽安装成功并推进一步 " + part)
+
+func _v53_combat_controls(arena: Node2D, stage: int) -> void:
+	var label: String = "教学战斗阶段 %d " % stage
+	var banner: String = arena.banner_text
+	var tip: String = arena.tip
+	var allowed: bool = stage in [1, 3]
+	check(arena.tutorial.stage == stage and arena.tutorial_allows_combat_action("shoot") == allowed and arena.tutorial_allows_combat_action("skill") == allowed and arena.tutorial_allows_combat_action("reload") == allowed, label + "射击、技能和换弹权限")
+	check(not arena.tutorial_allows_combat_action("stats") and not arena.tutorial_allows_combat_action("weapon_switch") and arena.tutorial_allows_combat_action("open_bench") == (stage == 2), label + "统计、切枪和改装权限")
+	_v53_key(arena, KEY_1)
+	_v53_key(arena, KEY_2)
+	_v53_key(arena, KEY_I)
+	check(not arena.stats_open and arena.board.model == 0, label + "按键不能切枪或查属性")
+	_v53_click(arena, arena.hud_stats_btn().get_center())
+	if stage != 2:
+		_v53_key(arena, KEY_Q)
+		_v53_key(arena, KEY_TAB)
+	check(not arena.stats_open and arena.phase == "combat" and arena.banner_text == banner and arena.tip == tip, label + "误触无弹窗和横幅")
+	# 令武器可立即发射，避免上次开火的冷却掩盖输入错误。
+	arena.cooldown = 0.0
+	if allowed:
+		var prior_ammo: int = arena.ammo
+		_v53_hold_fire(arena, Vector2(980, 380))
+		check(arena.ammo < prior_ammo and not arena.shots.is_empty(), label + "允许持续左键开火")
+		_v53_key(arena, KEY_R if stage == 1 else KEY_F)
+		check(arena.reload_left > 0.0, label + "开火后允许换弹")
+	else:
+		arena.skill_energy = 4.0
+		arena.ammo -= 1
+		var ammo: int = arena.ammo
+		var used: int = arena.skills_used
+		var count: int = arena.shots.size()
+		check(not arena.trigger_skill(), label + "直接施放失败")
+		_v53_key(arena, KEY_E)
+		_v53_click(arena, arena.FIELD.get_center(), MOUSE_BUTTON_RIGHT)
+		_v53_key(arena, KEY_R)
+		_v53_key(arena, KEY_F)
+		check(arena.skill_energy == 4.0 and arena.skills_used == used and arena.reload_left == 0.0 and arena.phase == "combat", label + "禁止施放、换弹和远处 F 开台")
+		_v53_hold_fire(arena, arena.FIELD.get_center())
+		check(arena.shots.size() == count and arena.ammo == ammo and arena.cooldown == 0.0, label + "持续按住左键不消耗弹药")
+	_v53_key(arena, KEY_ESCAPE)
+	check(arena.settings_open and arena.tutorial.stage == stage, label + "Esc 仍可暂停")
+	_v53_click(arena, arena.settings_btn(9).get_center())
+	check(arena.settings_open and arena.tutorial_mode, label + "设置不能跳到角色选择")
+	_v53_key(arena, KEY_ESCAPE)
+	check(not arena.settings_open and arena.tutorial.stage == stage, label + "Esc 恢复当前阶段")
+
+func test_v53_strict_tutorial_lock() -> void:
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	root.add_child(arena)
+	arena.set_physics_process(false)
+	arena.setup_tutorial()
+	check(arena.skills_used == 0 and arena.skill_energy == 4.0, "新兵开局满能且未施放")
+	_v53_combat_controls(arena, 0)
+	arena.skill_energy = 0.25
+	arena.tutorial.moved_dist = 90.0
+	_v53_key(arena, KEY_SPACE)
+	arena.tutorial.step(arena, 0.016)
+	check(arena.tutorial.stage == 1 and arena.skill_energy == 4.0 and arena.skill_ready_tier == 2 and is_equal_approx(arena.skill_ready_flash, 1.4), "阶段 1 强制充满并提示超载技")
+	_v53_combat_controls(arena, 1)
+	arena.enemies.clear()
+	arena.tutorial.step(arena, 0.016)
+	check(arena.tutorial.stage == 1 and not arena.tutorial.did_skill, "清场不能跳过首次技能教学")
+	_v53_key(arena, KEY_E)
+	check(arena.skills_used == 1 and arena.last_skill_overcharged, "E 成功释放零式满能超载")
+	arena.enemies.clear()
+	arena.shots.clear()
+	arena.tutorial.step(arena, 0.016)
+	arena.pilot = Vector2(120, 380)
+	_v53_combat_controls(arena, 2)
+	var bench: Rect2 = arena.TutorialStage.BENCH_RECT
+	_v53_click(arena, bench.get_center())
+	check(arena.phase == "combat" and not arena.tutorial.bench_open, "远处点教学台不能打开")
+	_v53_key(arena, KEY_TAB)
+	arena.blueprints.append(preload("res://scripts/roster.gd").CUSTOM_BLUEPRINTS[0].spec)
+	_v53_check_bench_lock(arena, 1)
+	_v53_install_chip(arena, "分裂", 2, true)
+	_v53_check_bench_lock(arena, 2)
+	_v53_install_chip(arena, "索敌", 3, false)
+	check(arena.plan.resonances.any(func(r): return r.id == "cascade") and arena.tutorial_allows_bench_fire(), "分裂和索敌串联激活聚焦裂变并解锁试射")
+	_v53_check_bench_lock(arena, 3)
+	_v53_hold_fire(arena, arena.next_wave_button().get_center())
+	check(not arena.tutorial_test_fired and arena.shots.is_empty(), "试射舱外按住左键不能推进")
+	_v53_hold_fire(arena, arena.TEST_BAY.get_center())
+	check(arena.tutorial_test_fired and not arena.shots.is_empty(), "试射舱内实际发射后才解锁返回")
+	_v53_check_bench_lock(arena, 4)
+	_v53_click(arena, arena.next_wave_button().get_center())
+	check(arena.phase == "combat" and not arena.tutorial.bench_open and arena.tutorial.stage == 3 and arena.props.size() == 1, "点击返回直达晶簇演练")
+	_v53_combat_controls(arena, 3)
+	_v53_click(arena, arena.FIELD.get_center(), MOUSE_BUTTON_RIGHT)
+	check(arena.skills_used == 2, "毕业演练可右键施放技能")
+	_v53_key(arena, KEY_ESCAPE)
+	_v53_click(arena, arena.settings_btn(8).get_center())
+	check(arena.tutorial_mode and arena.tutorial.stage == 0 and arena.skills_used == 0, "教学设置重开仍从新兵阶段 0 开始")
+	for exit_key in [KEY_ESCAPE, KEY_ENTER, KEY_SPACE, KEY_TAB]:
+		arena.setup_tutorial()
+		arena.tutorial._advance_to(arena, 2)
+		arena.pilot = bench.get_center()
+		if exit_key == KEY_ESCAPE:
+			arena.pilot.x = bench.position.x - 35.0
+			_v53_click(arena, bench.get_center())
+		else:
+			_v53_key(arena, KEY_F if exit_key == KEY_ENTER else KEY_Q)
+		check(arena.tutorial_spotlight_step() == 1, "近处点击、F 或 Q 可进入教学装配")
+		var panel: Node2D = arena.panel_node
+		_v53_click(arena, panel.shelf(Circuit.FLIGHT_PARTS.find("分裂")).get_center())
+		_v53_mouse(arena, panel.shelf(Circuit.FLIGHT_PARTS.find("索敌")).get_center(), true)
+		_v53_drag_to(arena, panel.cell(3))
+		_v53_mouse(arena, panel.cell(3), false)
+		arena.fire()
+		_v53_key(arena, exit_key)
+		check(arena.phase == "combat" and arena.tutorial.stage == 3 and not arena.settings_open and not arena.return_to_tutorial and arena.require_fire_release, "第 4 步可安全返回 " + OS.get_keycode_string(exit_key))
+	arena.queue_free()
