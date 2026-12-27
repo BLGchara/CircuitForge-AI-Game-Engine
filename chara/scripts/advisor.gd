@@ -7,11 +7,18 @@ extends RefCounted
 const Circuit = preload("res://scripts/circuit.gd")
 const Pattern = preload("res://scripts/pattern.gd")
 
-static func wave_profile(next_wave: int) -> Dictionary:
-	if next_wave >= 5:
+const Roster = preload("res://scripts/roster.gd")
+
+static func _is_boss_wave(wave: int, max_waves: int) -> bool:
+	if wave > max_waves:
+		return (wave - max_waves) % 5 == 0
+	return Roster.is_campaign_boss_wave(wave, max_waves)
+
+static func wave_profile(next_wave: int, max_waves := 7) -> Dictionary:
+	if _is_boss_wave(next_wave, max_waves):
 		return {
 			"kind": "boss",
-			"title": "第 5 回合 · 主脑核心攻坚",
+			"title": "第 %d 回合 · 主脑核心攻坚" % next_wave,
 			"threat": "高血量单体 Boss + 6 套花式弹幕 + 四角柱掩体",
 			"strategy": "建议强化单点持续输出与穿透/索敌绕柱能力，缩短换弹空窗稳过二阶段。"
 		}
@@ -136,8 +143,8 @@ static func format_summary(b: Circuit) -> String:
 	var res_str := (" · %d共振" % res_n) if res_n > 0 else ""
 	return "%s(%s) | %s%s · %d/%dW" % [head, g_str, f_str, res_str, b.power(), b.limit()]
 
-static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp_ratio := 1.0) -> Dictionary:
-	var prof := wave_profile(next_wave)
+static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp_ratio := 1.0, max_waves := 7) -> Dictionary:
+	var prof := wave_profile(next_wave, max_waves)
 	var kind: String = prof.kind
 	var cur_score := score_for_wave(board, kind, hp_ratio)
 	var best_board: Circuit = board.copy_board()
@@ -220,7 +227,7 @@ static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp
 	}
 
 # 战后 AI 复盘分析报告：统计本局输出结构、沙盒执行效率，并生成 2 条可执行的下局构筑建议。
-static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, diff_level: int) -> Dictionary:
+static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, diff_level: int, max_waves := 7) -> Dictionary:
 	var total_dmg: float = maxf(0.0, float(stats.get("total_damage", 0.0)))
 	var run_t: float = maxf(1.0, float(stats.get("run_time", 1.0)))
 	var avg_dps := total_dmg / run_t
@@ -246,7 +253,7 @@ static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, dif
 		grade = "A"
 
 	var insights: Array[String] = []
-	if not won and wave == 5:
+	if not won and _is_boss_wave(wave, max_waves):
 		insights.append("主脑核心二阶段弹幕密集：善用 Space 无敌冲刺穿弹，并用「分裂 + 索敌」或激光穿透绕柱稳打输出。")
 	elif not won:
 		insights.append("第 %d 回合失守：优先在整备页点击「4 目标智能预测」，并注意绕到棱镜护卫背后避开 60%% 减伤光盾。" % wave)
@@ -294,6 +301,9 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 		var score := 10.0
 		var reason := "综合属性稳健提升。"
 		match k:
+			"armor_dmg":
+				score = 88.0 if hp_ratio < 0.80 else 76.0
+				reason = "最大护甲和当前护甲各加 18，同时提升 8% 伤害。"
 			"medkit":
 				if hp_ratio < 0.60:
 					score = 96.0
@@ -309,10 +319,10 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 				reason = "当前供电接近满载（%d/%dW），扩容 +2W 能立刻塞入更多芯片！" % [board.power(), board.limit()]
 			"dmg":
 				score = 80.0
-				reason = "永久 +12% 全局伤害乘区，对实弹、激光与主动技同时生效！"
+				reason = "星弧与主动技伤害 +%d%%。" % roundi(float(it.dmg_add) * 100.0)
 			"rate":
 				score = 78.0
-				reason = "永久 +14% 射速/蓄能提速，显著拉高持续 DPS 与手感。"
+				reason = "射速与激光蓄能速度 +%d%%，提高持续输出。" % roundi((float(it.rate_mult) - 1.0) * 100.0)
 			"cd":
 				score = 72.0
 				reason = "同时缩短冲刺与主动技 15% 冷却，攻防循环更丝滑。"
@@ -347,7 +357,7 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 					reason = "核心整枪配件「%s」，可显著质变武器输出形态！" % gp
 				else:
 					score = 60.0
-					reason = "新整枪配件「%s」，扩展双枪差异化构筑空间。" % gp
+					reason = "新整枪配件「%s」，拓展星弧的改装选择。" % gp
 		# 性价比微调 + 优先推荐当前买得起的商品
 		var eff_score := score * (1.28 if can_afford else 0.52) - float(price) * 0.12 + float(wave) * 0.5
 		if eff_score > best_score:

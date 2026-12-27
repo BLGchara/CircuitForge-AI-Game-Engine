@@ -440,7 +440,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 				ray_dir = ray_dir.bounce(mn).normalized()
 				ray_seek_dir = ray_dir
 				grace = 24.0
-				ray_p += ray_dir * 2.0
+				ray_p += mn * 1.4 + ray_dir * 1.5
 				continue
 			if seg_hit_wall and ray_bounces > 0:
 				ray_bounces -= 1
@@ -773,6 +773,7 @@ func hit_targets(end_at: float, head_speed: float, grace: float,
 				if boundary < end_at:
 					end_at = boundary
 					seg_wall_axis = -1
+					seg_hit_mirror = false
 			if hit_count == 0:
 				first_at = at
 				first_j = j

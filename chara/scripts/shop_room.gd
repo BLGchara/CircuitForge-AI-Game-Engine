@@ -68,16 +68,9 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	var items: Array = []
 	var scale := 1.0 + maxf(0.0, float(wave - 2) * 0.12)
 
-	# 1. 稀缺弹道芯片（严格过滤已满上限的模块，包括上限 1 的索敌/命散与上限 3 的叠加件；若全满转为强化核）
-	var max_t: int = 2 if wave <= 2 else 3
-	var fpool: Array = []
-	for p in Circuit.FLIGHT_PARTS:
-		if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < Circuit.module_collect_cap(p):
-			fpool.append(p)
-	if fpool.is_empty():
-		for p in Circuit.FLIGHT_PARTS:
-			if int(board.owned.get(p, 0)) < Circuit.module_collect_cap(p):
-				fpool.append(p)
+	# 本阶段可售模块全满时，分别提供射速和伤害强化。
+	var max_t: int = Roster.max_module_tier_for_wave(wave)
+	var fpool: Array = Roster.module_pool(board, Circuit.FLIGHT_PARTS, max_t, Roster.ModuleSource.SHOP)
 	if not fpool.is_empty():
 		var fp: String = fpool[rng.randi() % fpool.size()]
 		var fp_new: String = "【新解锁】" if not board.is_unlocked(fp) else ""
@@ -99,8 +92,8 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 			"kind": "rate",
 			"rate_mult": 1.12,
 			"name": "超频谐振晶元",
-			"tag": "全满配替代",
-			"desc": "全武器射速与激光蓄能速度永久 +12%（你已集齐全部弹道模块上限）。",
+			"tag": "阶段满配",
+			"desc": "星弧射速与激光蓄能速度永久 +12%（当前可售弹道模块已满）。",
 			"price": roundi(rng.randi_range(28, 38) * scale),
 			"color": Display.MINT,
 			"pos": ITEM_SPOTS[0],
@@ -108,14 +101,7 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		})
 
 	# 2. 枪械核心配件（不含激光；仅刷尚未拥有的配件，若全齐则自动转为过载强化件，绝不浪费货位）
-	var gpool: Array = []
-	for p in Circuit.GUN_PARTS:
-		if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < 1:
-			gpool.append(p)
-	if gpool.is_empty():
-		for p in Circuit.GUN_PARTS:
-			if int(board.owned.get(p, 0)) < 1:
-				gpool.append(p)
+	var gpool: Array = Roster.module_pool(board, Circuit.GUN_PARTS, max_t, Roster.ModuleSource.SHOP)
 	if not gpool.is_empty():
 		var gp: String = gpool[rng.randi() % gpool.size()]
 		var gp_new: String = "【新解锁】" if not board.is_unlocked(gp) else ""
@@ -137,8 +123,8 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 			"kind": "dmg",
 			"dmg_add": 0.10,
 			"name": "精密膛线调校",
-			"tag": "全配件达成替代",
-			"desc": "全武器基础伤害永久 +10%（你已集齐全部枪械配件）。",
+			"tag": "阶段满配",
+			"desc": "星弧基础伤害永久 +10%（当前可售配件已集齐）。",
 			"price": roundi(rng.randi_range(30, 40) * scale),
 			"color": Display.BLUE,
 			"pos": ITEM_SPOTS[1],
@@ -164,17 +150,27 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	var boost_roll := rng.randi() % 4
 	var b_item := {"id": "boost", "pos": ITEM_SPOTS[3], "sold": false, "tag": "机体强化", "color": Display.GOLD}
 	if boost_roll == 0:
-		b_item.merge({"kind": "watts", "watts": 2, "name": "高能增压电池", "desc": "所有武器核心供电上限永久 +2 W。", "price": roundi(rng.randi_range(34, 46) * scale)})
+		b_item.merge({"kind": "watts", "watts": 2, "name": "高能增压电池", "desc": "星弧核心供电上限永久 +2 W。", "price": roundi(rng.randi_range(34, 46) * scale)})
 	elif boost_roll == 1:
-		b_item.merge({"kind": "dmg", "dmg_add": 0.12, "name": "过载增幅核心", "desc": "全武器与主动技基础伤害永久 +12%。", "price": roundi(rng.randi_range(36, 48) * scale)})
+		b_item.merge({"kind": "dmg", "dmg_add": 0.12, "name": "过载增幅核心", "desc": "星弧与主动技基础伤害永久 +12%。", "price": roundi(rng.randi_range(36, 48) * scale)})
 	elif boost_roll == 2:
-		b_item.merge({"kind": "rate", "rate_mult": 1.14, "name": "超导射控电容", "desc": "全武器射速与激光蓄能速度永久 +14%。", "price": roundi(rng.randi_range(34, 46) * scale)})
+		b_item.merge({"kind": "rate", "rate_mult": 1.14, "name": "超导射控电容", "desc": "星弧射速与激光蓄能速度永久 +14%。", "price": roundi(rng.randi_range(34, 46) * scale)})
 	else:
 		b_item.merge({"kind": "cd", "cd_mult": 0.85, "name": "相位冷却线圈", "desc": "相位冲刺与专属主动技冷却永久缩短 15%。", "price": roundi(rng.randi_range(32, 44) * scale)})
 	items.append(b_item)
 
-	# 5. 黑市传说/紫晶单次试制蓝图
-	var bp_pool: Array = Roster.all_blueprints(include_bonus_bps)
+	# 首次黑市提供战术核心，后续黑市再出售试制蓝图。
+	var bp_pool: Array = Roster.available_blueprints_for_wave(wave, include_bonus_bps, true)
+	if bp_pool.is_empty():
+		items.append({
+			"id": "armor_dmg", "kind": "armor_dmg",
+			"name": "重装护盾增幅核", "tag": "战术核心",
+			"desc": "最大护甲 +18，立即回复 18 护甲，伤害 +8%。",
+			"max_hp": 18.0, "heal": 18.0, "dmg_add": 0.08,
+			"price": rng.randi_range(32, 42), "color": Display.CYAN,
+			"pos": ITEM_SPOTS[4], "sold": false
+		})
+		return items
 	var bp: Dictionary = bp_pool[rng.randi() % bp_pool.size()]
 	var is_once := Roster.is_single_use_blueprint(bp.spec)
 	items.append({
@@ -271,7 +267,7 @@ static func _draw_loot_icon(c: CanvasItem, icon_p: Vector2, kind: String, col: C
 			icon_p + Vector2(-8, 13), icon_p + Vector2(-11, -3), icon_p + Vector2(0, -14)
 		]), col, 2.2, true)
 		c.draw_circle(icon_p, 4.2, Color.WHITE if is_once else col)
-	elif kind in ["armor_kit", "vamp_relic", "medkit"]:
+	elif kind in ["armor_kit", "vamp_relic", "medkit", "armor_dmg"]:
 		c.draw_rect(Rect2(icon_p - Vector2(10, 4), Vector2(20, 8)), col)
 		c.draw_rect(Rect2(icon_p - Vector2(4, 10), Vector2(8, 20)), col)
 	elif kind in ["overclock", "capacitor", "watts", "dmg", "rate", "cd"]:

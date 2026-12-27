@@ -20,8 +20,8 @@ const WAVE_UNLOCK_GROUPS := {
 }
 
 const ACHIEVEMENTS := [
-	{"id": "first_boss", "name": "初破主脑", "desc": "通关第 5 回合，摧毁主脑核心"},
-	{"id": "endless_push", "name": "无尽突围者", "desc": "在无尽过载模式抵达第 7 回合及以上"},
+	{"id": "first_boss", "name": "初破主脑", "desc": "通关终极回合，摧毁主脑核心"},
+	{"id": "endless_push", "name": "无尽突围者", "desc": "在无尽过载模式抵达第 2 波"},
 	{"id": "abyss_clear", "name": "深渊征服者", "desc": "在难度 4 或 5 击败主脑核心"},
 	{"id": "condense_master", "name": "过载合束大师", "desc": "单局触发过载合束 5 次以上"},
 	{"id": "triple_res", "name": "多重共鸣学者", "desc": "通关或结算时同时激活 3 项回路共振"},
@@ -216,6 +216,9 @@ static func record_run(summary: Dictionary, path := DEFAULT_PATH) -> Dictionary:
 	var won: bool = bool(summary.get("won", false))
 	var wave: int = int(summary.get("wave", 1))
 	var diff_lv: int = int(summary.get("diff_level", 1))
+	const Roster = preload("res://scripts/roster.gd")
+	var difficulty: Dictionary = Roster.DIFFICULTIES[clampi(diff_lv - 1, 0, Roster.DIFFICULTIES.size() - 1)]
+	var endless_waves: int = wave - int(difficulty.max_waves)
 	var dps: float = float(summary.get("avg_dps", 0.0))
 	var kills: int = int(summary.get("kills", 0))
 	var grade: String = String(summary.get("grade", "B"))
@@ -230,9 +233,9 @@ static func record_run(summary: Dictionary, path := DEFAULT_PATH) -> Dictionary:
 
 	var newly := []
 	var checks := {
-		"first_boss": won or wave > 5,
-		"endless_push": wave >= 7,
-		"abyss_clear": (won or wave > 5) and diff_lv >= 4,
+		"first_boss": won or endless_waves > 0,
+		"endless_push": endless_waves >= 2,
+		"abyss_clear": (won or endless_waves > 0) and diff_lv >= 4,
 		"condense_master": int(summary.get("condensed", 0)) >= 5,
 		"triple_res": int(summary.get("resonances", 0)) >= 3,
 		"skill_ace": int(summary.get("skills_used", 0)) >= 5,

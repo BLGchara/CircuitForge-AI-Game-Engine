@@ -21,12 +21,15 @@
 
 - **更新日期**：2026-12-27
 - **当前更新者**：Antigravity
-- **当前版本**：`v5.4`（修复战后复盘 `第 %d 回合失守` 格式化 Bug + 无限制/预测激光 CPU/GPU 全链路性能优化〔RTX 4060 实测 `19 → 71+ FPS`、CPU 仿真提速 `4.7×`、障碍索敌 24 束压测 `12.06 → 5.44 ms/帧`〕+ 星焰燃烧区 DoT 数值平衡〔实弹星环 `35.44` 总伤、激光末端 `0.72×`、24px 重叠续时增温、上限 6 区、飘字阈值 2.0〕；全量 **1,470 项回归 + 压测 + 2 张 GPU 实拍全绿**）
+- **当前版本**：`v5.5`（无模块激光异常折射根治〔清幽灵折射镜 + 修复截断残标 + 掠射法线脱离〕+ 统一单武器「星弧」+ 5 档难度扩容至 `7/8/9/10/12` 波与严格阶梯掉落/黑市发育池〔第 3 波黑市零 T3/试制〕+ 主动技缩放/继承上限收敛 + 修复标题切靶场底图层级残影；全量 **2,383 项回归 + 3 机师试玩 + 4 张 GPU 实拍全绿**）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
-- **第 39 波 · v5.4 战后复盘 `%d` 修复、无限制预测激光全链路优化与星焰燃烧区 DoT 平衡（Gemini × GPT 协同）**：
+- **第 40 波 · v5.5 无模块激光异常折射根治、单武器「星弧」统一、7–12 波扩容与阶梯发育池、主动技上限收敛（Gemini × GPT 协同）**：
+  - **GPT 核心实现与 913 项回归测试（12 文件白名单）**（`beam.gd` + `circuit.gd` + `roster.gd` + `shop_room.gd` + `arena.gd` + `lab.gd` + `panel.gd` + `advisor.gd` + `tutorial_stage.gd` + `game.gd` + `profile.gd` + `smoke.gd`）：① 清理试射舱泄漏的幽灵折射镜、修复 `hit_targets()` 截断漏清 `seg_hit_mirror` 并按入射法线推出掠射光束；② 移除「折线」与战役双枪切换，统一为「星弧 · 突击实弹 / 专属激光」（靶场切实弹/激光模式，底层 `model=0/1` 兼容 `verify.gd`）；③ 5 档难度扩容至 `7/8/9/10/12` 波并落地严格阶梯掉落/黑市池（Wave 1 仅 T1、Wave 2–3 仅 T1–T2 且首家黑市 5 号位换为重装护盾增幅核、Wave 4 解锁 T3/基础试制、Wave 5+/6+ 解锁高阶试制）；④ 收敛 `weapon_skill_profile()`（`dmg<=1.55`、`rate<=1.30`、限制暴击/爆炸/链雷/穿甲/反弹继承）、下调三机师主动技与星织 1 塔上限、波次起手 `2/4` 能量；完成全部编辑并通过 5 套件后触达 ChatGPT Plus 5h 额度（15:16 恢复），无缝交棒 Gemini 收尾。
+  - **Gemini 全量审 diff、独立验证、GPU 实拍抓虫修复与交付**（`game.gd` + `lab.gd` + `arena.gd`）：实机 GPU 截图意外捕获 `v5.4` 遗留的标题页切靶场画布残留遮盖 `_static_bg` 的真 Bug，以 `show_behind_parent = true` + `move_child(_static_bg, 0)` 及 `game.gd` 切模式主动 `queue_redraw()` 根治，并微调整备试射舱左上胶囊宽度避免与 `◇折射镜` 标签贴边；独立复跑全量 **`2152 + 206 + 8 + 13 + 4 = 2383`** 项 0 失败 + 3 机师试玩均衡 + 4 张 GPU 实拍全通过。
+- **第 39 波 · v5.4 战后复盘 `%d` 修复、无限制预测激光全链路优化与星焰燃烧区 DoT 平衡（Gemini × GPT 协同）**（提交 `fa36d18`）：
   - **GPT 核心修复、光路求解与 63 项回归测试（6 文件白名单）**（`advisor.gd` + `beam.gd` + `circuit.gd` + `lab.gd` + `arena.gd` + `smoke.gd`）：转义 `60%%` 并更新「4 目标智能预测」文案修复 `%d` 漏洞；`beam.gd` 实现空白直跳、共线合点（`694 → 156` 顶点）、成员热字段与收束枪口缓存使 CPU 仿真降至 `2.3–3.5 ms/帧`；`lab.gd` 缓存档案解锁、单帧音效去重、闲置面板脏标 8 Hz 节流；`circuit.gd` 优化 `predict_best()` 并抽离 `spawn_burn_zone` / `advance_burn_zone`（`0.25s` 跳伤、`1.35×` 系数、激光 `0.72×`、24px 重叠续时增温、`≤6` 区上限），`smoke.gd` 跃升至 **1,239/1,239**。
   - **Gemini 全链路剖析、2D 渲染重构与 GPU 验收**（`instruments.gd` + `lab.gd`）：`Display.glow()` 单贴图 GPU 四边形、`Display.grid()` `draw_multiline` 合批（22×）、`Display.module_icon()` 小图标去 CPU AA 羽化（43×）、`Display.rounded_box()` 复用低面数样式、`Display.beam()` 高密多分支合批与 `Display.burn_zone()` 6 火舌轻量化、`lab.gd` 拆出静态底图节点与合批火花；RTX 4060 实测 `idle 26→151.8 FPS`、63 束无限制双星超新星 AoE `19.2→71.7 FPS`；全量 **`1239 + 206 + 8 + 13 + 4 = 1470`** 项 0 失败 + `BENCHMARK_REPORT.md` 刷新 + 2 张 GPU 实拍全通过。
 - **第 38 波 · v5.3 严格分步锁定新手引导、初始机师技能图解与 2D 赛博武器改装台形象（Gemini × GPT × Image-Generator 协同）**（提交 `115da22`）：
@@ -212,18 +215,17 @@
   - `chara/scripts/arena.gd`：敌人改为**分批跃迁传送门入场**（先投前锋、后续按时间或清场节奏分波增援，带传送门预警光柱）；支持 **`R / F` 换弹**；大幅丰富敌方与 Boss 弹幕（重盾堡垒新增裂变子母弹，第 5 回合 Boss 扩展为 6 套花式弹幕：双螺旋星云、裂变子母星弹、三叉预警过载光束、能量莲花瓣环、交错网格弹墙、二阶段追踪弧弹）。
   - `chara/scripts/circuit.gd` / `panel.gd` / `lab.gd`：将「随机装配（`G`）」升级为 **「AI 智能预测（`G`）」**（`predict_best()`），在当前库存、互斥与供电预算内联合优化整枪配件 + 弹道芯片 + Ⅱ 级升级，一键装入理论最大伤害方案，同时靶场/战斗均支持 `R` 换弹。
 
-## 3. 最新基线复测结果（2026-12-25，全部通过）
+## 3. 最新基线复测结果（2026-12-27 · v5.5，全部通过）
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 关卡 + 新人实时预览/共振预检/高光引导 + 全功能回归 | `chara/tests/smoke.gd` | `Checks: 350   Failures: 0` |
-| 工作台模块与 16+ 预设校验 | `CircuitForge/verify.gd` | `Module checks 207 / failures 0` |
+| 游戏本体 + 激光修补/单武器星弧/7–12波/阶梯池/技能限幅全回归 | `chara/tests/smoke.gd` | `Checks: 2152   Failures: 0` |
+| 工作台模块与预设校验 | `CircuitForge/verify.gd` | `Module checks 206 / failures 0` |
 | Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
-| MCP 协议 + 12 Tools（含进化合成器与平衡审计官）+ 攻防测试 | `CircuitForge/test_mcp.py` | `Ran 11 tests ... OK` |
+| MCP 协议 + 15 Tools（含 Live RPC 热更/回滚）+ OS 沙盒测试 | `CircuitForge/test_mcp.py` | `Ran 13 tests ... OK` |
 | 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
-| 7 阶段实时 MCP 现场演示脚本（`demo_mcp_pipeline.py`） | stdio JSON-RPC 2.0 实机全链路（含 `evolve_module`） | `ALL 7 LIVE MCP STAGES PASSED`（`3.63s`） |
-| 双人格全维度 AI 平衡审计（`balance_auditor.py --write-report`） | `human` vs `pro` 30 场全 5 波 + 9 模块 + 8 蓝图 + 黑市经济 | **`verdict: HEALTHY`（0 异常）** · 黑市均持 `162.4G` · 三角色 `human` DPS 极差 `18.6%` |
-| 极端多分裂 120 帧压力基准（`benchmark_suite.py`） | 激光 / 实体弹 3×分裂+索敌+融合+4掩体+8靶 | 激光均值 `2.746 ms/帧` · 实体弹 `1.056 ms/帧` · 合束误差 `0.0%` · 攻击拦截 `7/7 (100%)` |
+| 3 机师无头 AI 试玩复核（`playtest_runner.gd` · 难度 1） | 零式 / 星织 / 绯刃 | 零式至第 4 波（`11.7 DPS`）、星织通关（`28.8 DPS`）、绯刃通关（`25.6 DPS`） |
+| 极端压力 & OS 级沙盒基准（`benchmark_suite.py`） | 24 束障碍索敌激光 + Live RPC + 10 项攻防 | 激光 `5.44 ms/帧` · 合束误差 `0.000%` · Live RPC 提速 `455.7×` · 攻防 `10/10 (100%)` |
 
 ## 4. 下一阶段可选进阶方向（简历冲刺 / 面试加分）
 

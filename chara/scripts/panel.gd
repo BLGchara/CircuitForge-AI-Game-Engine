@@ -330,10 +330,14 @@ func actions() -> Dictionary:
 		return {"remove":"X   快拆","predict":pred_lbl,"back":"Q   返回弹道板","play":"Tab   继续试射"}
 	return {"remove":"X   快拆","rotate":"R   旋转输出","predict":pred_lbl,"pause":"Tab   继续试射" if lab.editing else "Tab   暂停改装"}
 
+func _single_weapon_mode() -> bool:
+	return lab.has_method("single_weapon_mode") and bool(lab.single_weapon_mode())
+
 func action_at(p: Vector2) -> String:
-	for index in 2:
-		if lab.weapon_button(index).has_point(p):
-			return "weapon:"+str(index)
+	if not _single_weapon_mode():
+		for index in 2:
+			if lab.weapon_button(index).has_point(p):
+				return "weapon:"+str(index)
 	if layer_tab(false).has_point(p):
 		return "tab:outer"
 	if layer_tab(true).has_point(p):
@@ -650,7 +654,7 @@ func draw_specs() -> void:
 	Display.pill(self, Rect2(336, 151, 146, 28), Color(acol, 0.16), Color(acol, 0.78))
 	label(Vector2(336, 170), String(arch[0]), 12, acol, 146)
 	Display.pill(self,Rect2(492,151,202,28),Color("122132"),Display.BORDER)
-	label(Vector2(492,170),"实时构型预览 · 1/2 切枪",12,DIM,202)
+	label(Vector2(492,170),"实时构型预览 · 整枪改装" if _single_weapon_mode() else "实时构型预览 · 1/2 切换模式",12,DIM,202)
 	draw_sketch(spec)
 	var base_cap: int = 12 if lab.board.model == 1 else 8
 	var base_int: float = 0.35 if lab.board.model == 1 else 0.43

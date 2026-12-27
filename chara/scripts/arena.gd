@@ -30,7 +30,7 @@ const MAX_BURSTS := 14
 const MAX_POPUPS := 22
 const MAX_ENEMY_SHOTS := 140
 const BLAST_RADIUS := 92.0
-const MAX_WAVES := 5
+const MAX_WAVES := 7
 const SKILL_ENERGY_MAX := 4.0
 const SKILL_COST_BASIC := 2.0
 const SKILL_COST_OVERCHARGE := 4.0
@@ -69,6 +69,7 @@ var ammo_bounce_cd := 0.0
 var reload_left := 0.0
 var reload_duration := 0.0
 var cooldown := 0.0
+# 共用的 Fusion.resolve 会查询备用全局规则。战役只有一套配置，此表始终为空。
 var standby_world := {}
 var pair_id := 0
 var fusions := 0
@@ -107,7 +108,6 @@ var return_to_tutorial := false
 var tutorial_test_fired := false
 var tutorial := TutorialStage.new()
 var quick_swap_t := 0.0
-var quick_swap_icd := 0.0
 var hurt_flash := 0.0
 var transition_t := 0.0
 var bonus_bps_unlocked := false
@@ -216,8 +216,11 @@ var guide_enabled := false
 var guide_done := {"combat": false, "intermission": false, "gun": false}
 var combat_guide_t := 0.0
 
-func weapon_button(index: int) -> Rect2:
-	return Rect2(46 + 168 * index, 14, 158, 34)
+func single_weapon_mode() -> bool:
+	return true
+
+func weapon_button(_index: int) -> Rect2:
+	return Rect2(46, 14, 214, 34)
 
 func active_field() -> Rect2:
 	return TEST_BAY if phase == "intermission" else FIELD
@@ -289,8 +292,6 @@ func apply_profile_progression(pdata: Dictionary) -> void:
 	Sfx.selected_bgm = String(pdata.get("bgm_track", "starlight"))
 	if board != null:
 		board.set_unlocked_list(unlocked_modules_cache)
-	for m in stored:
-		stored[m].board.set_unlocked_list(unlocked_modules_cache)
 
 func is_predict_unlocked() -> bool:
 	return predict_unlocked
@@ -306,15 +307,13 @@ func _unlock_runtime_module(part: String) -> void:
 	if not unlocked_modules_cache.is_empty() and part not in unlocked_modules_cache:
 		unlocked_modules_cache.append(part)
 		board.set_unlocked_list(unlocked_modules_cache)
-		for m in stored:
-			stored[m].board.set_unlocked_list(unlocked_modules_cache)
 		if not predict_unlocked and unlocked_modules_cache.size() >= Profile.PREDICT_UNLOCK_COUNT:
 			predict_unlocked = true
 			announce("★ 已解锁 14 枚模块！AI 智能预测与参谋正式开放！", 3.0)
 	if not skip_profile_save and DisplayServer.get_name() != "headless":
 		Profile.unlock_modules([part])
 
-# 双枪共用本局库存，各自从空板挂载角色初始件。切枪不发放库存。
+# 星弧只挂载当前机师的初始组件。
 func _mount_starter_parts(target: Circuit) -> void:
 	target.grid.fill("")
 	target.grid[0] = "枪械"
@@ -361,7 +360,8 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	player_max_hp = maxf(50.0, float(char_data.max_hp) + float(diff_data.player_hp_bonus))
 	player_hp = player_max_hp
 	stored.clear()
-	standby_world = {}
+	standby_world.clear()
+	mirrors.clear()
 	undo_snapshot = {}
 	blueprints.clear()
 	var starter_model: int = int(char_data.default_gun)
@@ -408,7 +408,6 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	tutorial_test_fired = false
 	skill_ready_flash = 0.0
 	quick_swap_t = 0.0
-	quick_swap_icd = 0.0
 	hurt_flash = 0.0
 	transition_t = 0.0
 	combo_count = 0
@@ -455,30 +454,20 @@ func armed_single_use_name() -> String:
 	return ""
 
 func consume_single_use_blueprints() -> Array:
-	var consumed: Array = []
-	var boards_to_check: Array = [board]
-	for m in stored:
-		var sb = stored[m].get("board", null)
-		if sb != null and sb != board:
-			boards_to_check.append(sb)
-	for bd in boards_to_check:
-		if bd == null:
-			continue
-		var idx: int = bd.grid.find(Circuit.CUSTOM)
-		if idx >= 1 and Roster.is_single_use_blueprint(bd.design):
-			var nm: String = String(bd.design.get("name", "紫晶芯片"))
-			bd.grid[idx] = ""
-			bd.boosted[0].erase(idx)
-			bd.design = {}
-			consumed.append(nm)
-			for bi in range(blueprints.size() - 1, -1, -1):
-				if String(blueprints[bi].get("name", "")) == nm:
-					blueprints.remove_at(bi)
-					break
-	if not consumed.is_empty():
-		plan = board.compile_plan()
-		ammo = mini(ammo, plan.capacity)
-	return consumed
+	var nm: String = armed_single_use_name()
+	if nm.is_empty():
+		return []
+	var idx: int = board.grid.find(Circuit.CUSTOM)
+	board.grid[idx] = ""
+	board.boosted[0].erase(idx)
+	board.design = {}
+	for bi in range(blueprints.size() - 1, -1, -1):
+		if String(blueprints[bi].get("name", "")) == nm:
+			blueprints.remove_at(bi)
+			break
+	plan = board.compile_plan()
+	ammo = mini(ammo, plan.capacity)
+	return [nm]
 
 func _ready() -> void:
 	latch_fire_release()
@@ -718,14 +707,14 @@ func buy_shop_item(index: int) -> bool:
 			var p_name: String = String(it.part)
 			var gres: Dictionary = grant_module_or_gold(p_name, Vector2(it.pos), false)
 			conv_gold = int(gres.gold)
-		"medkit":
+		"medkit", "armor_dmg":
 			player_max_hp += float(it.max_hp)
 			player_hp = minf(player_max_hp, player_hp + float(it.heal))
+			if k == "armor_dmg":
+				damage_mult += float(it.dmg_add)
 		"watts":
 			bonus_watts += int(it.watts)
 			board.bonus_watts = bonus_watts
-			for m in stored:
-				stored[m].board.bonus_watts = bonus_watts
 		"dmg":
 			damage_mult += float(it.dmg_add)
 		"rate":
@@ -836,9 +825,7 @@ func is_boss_wave(w: int) -> bool:
 	var mw := campaign_max_waves()
 	if endless_mode:
 		return w > mw and ((w - mw) % 5 == 0)
-	if mw >= 10 and w == 5:
-		return true
-	return w == mw
+	return Roster.is_campaign_boss_wave(w, mw)
 
 func is_midboss_wave(w: int) -> bool:
 	return w >= 3 and not is_boss_wave(w) and (w % 3 == 0)
@@ -855,14 +842,14 @@ func start_wave(w: int) -> void:
 	latch_fire_release()
 	if is_instance_valid(panel_node):
 		panel_node.visible = false
-	theme = Roster.theme_for_wave(wave)
+	theme = Roster.theme_for_wave(wave, is_boss_wave(wave))
 	pilot = Vector2(148, FIELD.get_center().y)
 	aim = Vector2.RIGHT
 	invuln = 0.9
 	dash_cd = 0.0
 	dash_t = 0.0
 	dash_ghosts.clear()
-	skill_energy = SKILL_ENERGY_MAX
+	skill_energy = SKILL_COST_BASIC
 	skill_ready_flash = 0.0
 	skill_ready_tier = 0
 	last_skill_overcharged = false
@@ -965,7 +952,7 @@ func spawn_tactical_props(w: int) -> void:
 
 func setup_sector_event(w: int) -> void:
 	in_overcharge_zone = false
-	var kind := "overcharge" if (w % 2 == 1 or w == MAX_WAVES) else "repair_beacon"
+	var kind := "overcharge" if (w % 2 == 1 or is_boss_wave(w)) else "repair_beacon"
 	var pos := free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 86.0 if kind == "overcharge" else 56.0)
 	if kind == "overcharge":
 		sector_event = {"kind": "overcharge", "name": "过载充能圈 (+25% 伤/速)", "p": pos, "radius": 82.0, "timer": 14.0}
@@ -1057,7 +1044,9 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		fire_cd = 1.65
 		elite_mod = ""
 	elif kind == "boss":
-		var boss_tier := 1.0 + maxf(0.0, float(wave - MAX_WAVES) * 0.14)
+		var boss_tier := 1.0 + maxf(0.0, float(wave - campaign_max_waves()) * 0.14)
+		if wave < campaign_max_waves() and is_boss_wave(wave):
+			boss_tier *= 0.78
 		base_hp = 620.0 * float(diff_data.enemy_hp_mult) * boss_tier
 		hp_mult = 1.0
 		radius = 46.0
@@ -1131,7 +1120,7 @@ func spawn_wave_enemies(w: int) -> void:
 			else:
 				pending_spawns.append({"kind": ek, "elite": "swift" if i == esc_n - 1 else "", "at": 4.2 + float(i - 2) * 3.4})
 		return
-	var total := mini(12, 3 + w + int(diff_data.extra_enemies))
+	var total := mini(12, 3 + mini(w, 6) + int(diff_data.extra_enemies))
 	var kinds := ["scout", "bastion", "sniper", "warden"]
 	var elite_mods := ["swift", "shielded", "splitter"]
 	var list := []
@@ -1167,47 +1156,12 @@ func announce(text: String, duration := 2.0) -> void:
 	banner_text = text
 	banner_timer = duration
 
-func switch_weapon(index: int) -> void:
-	if index == board.model:
-		return
-	if is_instance_valid(panel_node):
-		panel_node.cancel_drag()
-	stop_beam()
-	stored[board.model] = {"board": board, "ammo": ammo, "fuel": fuel_used, "cool": cooldown, "reload": reload_left, "duration": reload_duration}
-	if not stored.has(index):
-		var is_laser_char: int = 1 if bool(char_data.get("laser_exclusive", false)) else 0
-		var other := Circuit.new(index, is_laser_char)
-		# 同局共享库存与临时解锁，教学借用的芯片在已切换过的枪上也可装配。
-		other.owned = board.owned
-		other.unlocked_set = board.unlocked_set
-		other.bonus_watts = bonus_watts
-		_mount_starter_parts(other)
-		stored[index] = {"board": other, "ammo": other.compile_plan().capacity, "fuel": 0.0, "cool": 0.0, "reload": 0.0, "duration": 0.0}
-	var state: Dictionary = stored[index]
-	standby_world = plan.rule if plan.rule.get("scope", "") == "world" else {}
-	board = state.board
-	board.bonus_watts = bonus_watts
-	plan = board.compile_plan()
-	ammo = mini(int(state.ammo), plan.capacity)
-	cooldown = float(state.cool)
-	fuel_used = float(state.fuel)
-	reload_left = float(state.reload)
-	reload_duration = float(state.duration)
-	shot_clock = -1.0
-	undo_snapshot = {}
-	tip = "已切换至" + Circuit.GUN_NAMES[index]
-	if phase == "combat" and quick_swap_icd <= 0.0:
-		quick_swap_t = 1.8
-		quick_swap_icd = 3.5
-		spawn_popup(pilot + Vector2(0, -24), "✦ 速切增幅 +25%", Display.CYAN, 12)
-		play_sfx("split", 1.15, 70)
-	if phase == "intermission":
-		refresh_advisor()
-	elif phase == "shop":
-		refresh_shop_advisor()
+# 保留共用面板调用接口，战役中的星弧型号由机师固定。
+func switch_weapon(_index: int) -> void:
+	pass
 
 func refresh_advisor() -> void:
-	advisor_brief = Advisor.recommend(board, wave + 1, blueprints, player_hp / maxf(1.0, player_max_hp))
+	advisor_brief = Advisor.recommend(board, wave + 1, blueprints, player_hp / maxf(1.0, player_max_hp), campaign_max_waves())
 
 func apply_advisor_plan() -> void:
 	if phase != "intermission":
@@ -1244,7 +1198,7 @@ func undo_last_build() -> void:
 		return
 	if undo_snapshot.get("model", board.model) != board.model:
 		undo_snapshot = {}
-		tip = "不可跨枪撤销改装。"
+		tip = "不可跨模式撤销改装。"
 		return
 	stop_beam()
 	board.restore(undo_snapshot)
@@ -1254,15 +1208,24 @@ func undo_last_build() -> void:
 	refresh_advisor()
 	tip = "已按事务快照回滚至上一次配装。"
 
+func _clear_test_bay() -> void:
+	stop_beam()
+	beam.reset()
+	fade_paths.clear()
+	fade_t = 0.0
+	shots.clear()
+	enemies.clear()
+	obstacles.clear()
+	mirrors.clear()
+	popups.clear()
+	pylon_beams.clear()
+
 func modify(action: String) -> void:
 	if phase != "intermission":
 		return
-	if not tutorial_allows_bench_action(action):
+	if action.begins_with("weapon:") or not tutorial_allows_bench_action(action):
 		return
 	overload_esc_warned = false
-	if action.begins_with("weapon:"):
-		switch_weapon(int(action.get_slice(":", 1)))
-		return
 	if is_instance_valid(panel_node):
 		panel_node.cancel_drag()
 	stop_beam()
@@ -1346,13 +1309,7 @@ func modify(action: String) -> void:
 						inside = false
 						editing = false
 						latch_fire_release()
-						stop_beam()
-						beam.reset()
-						shots.clear()
-						enemies.clear()
-						obstacles.clear()
-						popups.clear()
-						pylon_beams.clear()
+						_clear_test_bay()
 						pilot = Vector2(318, 396)
 						if is_instance_valid(panel_node):
 							panel_node.visible = false
@@ -1368,12 +1325,7 @@ func modify(action: String) -> void:
 						inside = false
 						editing = false
 						latch_fire_release()
-						stop_beam()
-						beam.reset()
-						shots.clear()
-						enemies.clear()
-						popups.clear()
-						pylon_beams.clear()
+						_clear_test_bay()
 						obstacles = saved_tut_obs.duplicate()
 						pilot = saved_tut_pilot
 						# 同一帧再按 Tab 也不能重新打开改装台。
@@ -1506,7 +1458,7 @@ func build_debrief(won: bool) -> void:
 		"skills_used": skills_used, "dashes_used": dashes_used,
 		"condensed": total_condensed, "ema_ms": budget.ema_ms, "peak_ms": budget.peak_ms,
 		"peak_shots": peak_shots_run, "peak_beams": peak_beams_run, "throttle_trips": budget.throttle_trips
-	}, board, won, wave, int(diff_data.level))
+	}, board, won, wave, int(diff_data.level), campaign_max_waves())
 	if not skip_profile_save and DisplayServer.get_name() != "headless":
 		var rec := Profile.record_run({
 			"won": won, "wave": wave, "diff_level": int(diff_data.level),
@@ -1594,9 +1546,15 @@ func weapon_skill_profile() -> Dictionary:
 	var rc: int = int(plan.get("ricochet", 0))
 	var trait_bonus: float = 1.0 + 0.08 * float(mini(3, bl)) + 0.09 * float(mini(3, ch)) + (0.08 if bool(plan.armed) else 0.0) + 0.06 * float(mini(3, ap))
 	var ratio: float = (base_dps / maxf(1.0, ref_dps)) * trait_bonus
-	var dmg_scale: float = clampf(pow(maxf(1.0, ratio), 0.58), 1.0, 2.60)
+	var dmg_scale: float = clampf(pow(maxf(1.0, ratio), 0.38), 1.0, 1.55)
 	var base_iv := 0.35 if board.model == 1 else 0.43
-	var rate_scale: float = clampf(eff_rate * (base_iv / maxf(0.16, float(plan.interval))), 1.0, 1.70)
+	var rate_scale: float = clampf(eff_rate * (base_iv / maxf(0.16, float(plan.interval))), 1.0, 1.30)
+	# 伤害估算使用完整武器面板，技能与属性页只继承下列封顶值。
+	crit_p = minf(0.15, crit_p * 0.60)
+	bl = mini(1, bl)
+	ch = mini(1, ch)
+	ap = mini(2, ap)
+	rc = mini(1, rc)
 	var traits: Array[String] = []
 	if crit_p > 0.0:
 		traits.append("暴击%d%%" % roundi(crit_p * 100.0))
@@ -1667,8 +1625,8 @@ func trigger_skill() -> bool:
 		ammo = plan.capacity
 		reload_left = 0.0
 		fuel_used = 0.0
-		overdrive_t = minf(5.8, 4.4 + (s_dmg - 1.0) * 0.85) if is_overcharged else minf(3.6, 2.8 + (s_dmg - 1.0) * 0.50)
-		var needle_dmg := (20.0 if is_overcharged else 14.0) * damage_mult * s_dmg
+		overdrive_t = minf(4.0, 3.2 + (s_dmg - 1.0) * 0.90) if is_overcharged else minf(2.8, 2.2 + (s_dmg - 1.0) * 0.70)
+		var needle_dmg := (11.5 if is_overcharged else 9.0) * damage_mult * s_dmg
 		var needle_spec: Dictionary = {
 			"damage_src": "skill", "shard": true, "seek": 1, "life": 0.9, "distance": 420.0,
 			"blast": int(sp.blast), "ricochet": int(sp.ricochet),
@@ -1676,27 +1634,28 @@ func trigger_skill() -> bool:
 			"crit_chance": float(sp.crit_chance)
 		}
 		var fans := 2 if is_overcharged else 1
+		var per_fan := 4 if is_overcharged else 5
 		for fan in fans:
 			var side := float(fan * 2 - 1) if is_overcharged else 0.0
 			var origin := pilot + dir.orthogonal() * side * 8.0
-			for k in 5:
-				var needle_dir := dir.rotated((k - 2) * 0.22 - side * 0.055)
+			for k in per_fan:
+				var needle_dir := dir.rotated((k - (per_fan - 1) * 0.5) * 0.22 - side * 0.055)
 				launch(origin + needle_dir * 20.0, needle_dir * (Circuit.SPEED * 1.5), needle_spec, needle_dmg)
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": pilot, "life": 0.35, "max_life": 0.35, "radius": 86.0 if is_overcharged else 58.0,
 				"color": Display.GOLD if is_overcharged else Display.MINT})
 		play_sfx("fusion", 1.18, 60)
 		if is_overcharged:
-			announce("★ 超载·相位风暴 [4/4]！%.1fs 极限爆发 · 10 发追猎针 ×%.2f 伤！" % [overdrive_t, s_dmg], 1.7)
+			announce("★ 超载·相位风暴 [4/4]！%.1fs 极限爆发 · 8 发追猎针 ×%.2f 伤！" % [overdrive_t, s_dmg], 1.7)
 		else:
 			announce("✦ 相位过载 [2/4]！%.1fs 速射爆发 · 武器赋能 ×%.2f 伤" % [overdrive_t, s_dmg], 1.7)
 	elif cid == "prism":
 		# 星织 · 每次部署一座塔，独立保留施放时的档位。
 		var deploy_p := push_out_of_obstacles(pilot + dir * 108.0, 20.0)
-		var py_life := minf(9.5, 7.5 + (s_dmg - 1.0) * 1.30) if is_overcharged else minf(6.8, 5.2 + (s_dmg - 1.0) * 0.90)
+		var py_life := minf(7.2, 6.0 + (s_dmg - 1.0) * 1.40) if is_overcharged else minf(5.5, 4.5 + (s_dmg - 1.0) * 1.10)
 		pylons.append({"p": deploy_p, "life": py_life, "max_life": py_life,
 			"fire_cd": 0.10 if is_overcharged else 0.15, "overcharged": is_overcharged})
-		if pylons.size() > 2:
+		if pylons.size() > 1:
 			pylons.pop_front()
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": deploy_p, "life": 0.32, "max_life": 0.32, "radius": 72.0 if is_overcharged else 52.0,
@@ -1716,10 +1675,10 @@ func trigger_skill() -> bool:
 			if _step % 2 == 0:
 				dash_ghosts.append({"p": cur_p, "angle": dir.angle(), "life": 0.28, "max_life": 0.28})
 		pilot = cur_p
-		invuln = maxf(invuln, 0.50 if is_overcharged else 0.34)
+		invuln = maxf(invuln, 0.44 if is_overcharged else 0.30)
 		slash_trails.append({"a": start_p, "b": pilot, "life": 0.32, "max_life": 0.32, "overcharged": is_overcharged})
-		var slash_dmg := (68.0 if is_overcharged else 42.0) * damage_mult * s_dmg
-		var corridor := 54.0 if is_overcharged else 42.0
+		var slash_dmg := (44.0 if is_overcharged else 28.0) * damage_mult * s_dmg
+		var corridor := 48.0 if is_overcharged else 38.0
 		for ei in range(enemies.size() - 1, -1, -1):
 			var ep: Vector2 = enemies[ei].p
 			var closest := Geometry2D.get_closest_point_to_segment(ep, start_p, pilot)
@@ -1731,12 +1690,12 @@ func trigger_skill() -> bool:
 			if prp.distance_to(clp) <= float(props[pi].radius) + corridor:
 				damage_prop(pi, slash_dmg, clp)
 		var spark_spec: Dictionary = {
-			"damage_src": "skill", "shard": true, "blast": 1 + int(sp.blast), "ricochet": int(sp.ricochet),
+			"damage_src": "skill", "shard": true, "blast": 1, "ricochet": int(sp.ricochet),
 			"armor_pierce": int(sp.armor_pierce), "chain_lightning": int(sp.chain_lightning),
 			"crit_chance": float(sp.crit_chance), "life": 0.65, "distance": 180.0
 		}
-		var spark_count := 10 if is_overcharged else 5
-		var spark_dmg := (19.0 if is_overcharged else 14.0) * damage_mult * s_dmg
+		var spark_count := 7 if is_overcharged else 4
+		var spark_dmg := (10.5 if is_overcharged else 8.5) * damage_mult * s_dmg
 		for k in spark_count:
 			var ang := dir.angle() + TAU * float(k) / float(spark_count)
 			launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.45), spark_spec, spark_dmg)
@@ -1805,8 +1764,6 @@ func claim_reward(index: int) -> void:
 		"overclock":
 			bonus_watts += int(choice.watts)
 			board.bonus_watts = bonus_watts
-			for m in stored:
-				stored[m].board.bonus_watts = bonus_watts
 			damage_mult += float(choice.dmg_mult)
 		"armor_kit":
 			player_max_hp += float(choice.max_hp)
@@ -2095,9 +2052,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if phase == "combat":
 			match event.keycode:
-				KEY_1, KEY_2:
-					if tutorial_allows_combat_action("weapon_switch"):
-						switch_weapon(event.keycode - KEY_1)
 				KEY_R, KEY_F:
 					if event.keycode == KEY_F and tutorial_mode and tutorial_allows_combat_action("open_bench") and TutorialStage.BENCH_RECT.grow(24.0).has_point(pilot):
 						_open_tutorial_bench()
@@ -2117,8 +2071,6 @@ func _unhandled_input(event: InputEvent) -> void:
 						_open_tutorial_bench()
 		elif phase in ["hub", "shop"]:
 			match event.keycode:
-				KEY_1: switch_weapon(0)
-				KEY_2: switch_weapon(1)
 				KEY_R: start_reload()
 				KEY_F, KEY_E: interact_shop()
 				KEY_TAB, KEY_Q:
@@ -2148,8 +2100,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_3: claim_reward(2)
 		elif phase == "intermission":
 			match event.keycode:
-				KEY_1: switch_weapon(0)
-				KEY_2: switch_weapon(1)
 				KEY_Q: modify("back" if inside else "open")
 				KEY_X, KEY_U:
 					var act := "remove" if event.keycode == KEY_X else "upgrade"
@@ -2324,8 +2274,6 @@ func _physics_process(dt: float) -> void:
 	interact_ping_t = maxf(0.0, interact_ping_t - dt)
 	transition_t = maxf(0.0, transition_t - dt)
 	hurt_flash = maxf(0.0, hurt_flash - dt)
-	quick_swap_t = maxf(0.0, quick_swap_t - dt)
-	quick_swap_icd = maxf(0.0, quick_swap_icd - dt)
 	for m in motes:
 		m.p += m.v * dt
 		if not FIELD.has_point(m.p):
@@ -2598,7 +2546,7 @@ func advance_pylons(dt: float) -> void:
 		var py_p: Vector2 = py.p
 		var py_oc: bool = bool(py.get("overcharged", false))
 		var buff_radius := 62.0 if py_oc else 46.0
-		var ally_boost: float = (1.55 + (s_dmg - 1.0) * 0.20) if py_oc else (1.35 + (s_dmg - 1.0) * 0.15)
+		var ally_boost: float = minf(1.38, 1.26 + (s_dmg - 1.0) * 0.16) if py_oc else minf(1.28, 1.18 + (s_dmg - 1.0) * 0.14)
 		# 友方弹丸穿过折光塔附近时获得武器联动增伤与能量环特效
 		for b in shots:
 			if not b.get("pylon_buffed", false) and Vector2(b.p).distance_to(py_p) <= buff_radius:
@@ -2609,7 +2557,7 @@ func advance_pylons(dt: float) -> void:
 		if float(py.fire_cd) > 0.0 or (props.is_empty() and enemies.is_empty()):
 			continue
 		var max_targets := 2 if py_oc else 1
-		var py_dmg := (19.0 if py_oc else 13.0) * damage_mult * s_dmg
+		var py_dmg := (12.5 if py_oc else 9.0) * damage_mult * s_dmg
 		var previous: Dictionary = {}
 		for _beam in max_targets:
 			var idx := _nearest_pylon_target(py_p, props, previous)
@@ -2626,7 +2574,7 @@ func advance_pylons(dt: float) -> void:
 			else:
 				_damage_skill_target(idx, py_dmg, tp, sp)
 		if not previous.is_empty():
-			py.fire_cd = maxf(0.18, 0.34 / s_rate) if py_oc else maxf(0.24, 0.48 / s_rate)
+			py.fire_cd = maxf(0.34, 0.46 / s_rate) if py_oc else maxf(0.42, 0.58 / s_rate)
 			play_sfx("laser_hit_full", 1.18, 95)
 
 func advance_sector_event(dt: float) -> void:
@@ -2686,22 +2634,6 @@ func advance_weapon(dt: float) -> void:
 			reload_left = 0.0
 			ammo = plan.capacity
 			fuel_used = 0.0
-	# 副枪后台自动慢速换弹（鼓励双枪速切配合！）
-	for mid in stored.keys():
-		if int(mid) == int(board.model):
-			continue
-		var st_bg: Dictionary = stored[mid]
-		var bg_plan: Dictionary = st_bg.board.compile_plan()
-		var bg_cap: int = int(bg_plan.capacity)
-		if float(st_bg.reload) > 0.0:
-			st_bg.reload = maxf(0.0, float(st_bg.reload) - dt * 0.55)
-			if float(st_bg.reload) <= 0.001:
-				st_bg.reload = 0.0
-				st_bg.ammo = bg_cap
-				st_bg.fuel = 0.0
-		elif int(st_bg.ammo) < bg_cap:
-			st_bg.duration = maxf(0.4, float(bg_plan.reload) * float(char_data.reload_mult))
-			st_bg.reload = float(st_bg.duration) * (1.0 - float(st_bg.ammo) / maxf(1.0, float(bg_cap)))
 	for k in proc_wait.keys():
 		proc_wait[k] = maxf(0.0, float(proc_wait[k]) - dt)
 	beam_orbit_wait = maxf(0.0, beam_orbit_wait - dt)
@@ -2724,9 +2656,8 @@ func fire() -> void:
 		return
 	var rmod: Dictionary = resonance_mods()
 	var combo_surge := 1.12 if combo_count >= 4 else 1.0
-	var swap_surge := 1.25 if quick_swap_t > 0.0 else 1.0
-	var zone_mult := (1.25 if in_overcharge_zone else 1.0) * (1.35 if overdrive_t > 0.0 else 1.0) * combo_surge * swap_surge
-	var eff_mult: float = damage_mult * float(rmod.dmg) * (1.25 if in_overcharge_zone else 1.0) * (1.25 if overdrive_t > 0.0 else 1.0) * swap_surge
+	var zone_mult := (1.25 if in_overcharge_zone else 1.0) * (1.22 if overdrive_t > 0.0 else 1.0) * combo_surge
+	var eff_mult: float = damage_mult * float(rmod.dmg) * (1.25 if in_overcharge_zone else 1.0) * (1.15 if overdrive_t > 0.0 else 1.0)
 	var damage: float = float(plan.damage) * eff_mult
 	if plan.first and ammo == plan.capacity:
 		damage *= 1.25
@@ -2785,9 +2716,9 @@ func sustain_beam(dt: float) -> void:
 	beam_time += used
 	var rmod: Dictionary = resonance_mods()
 	var combo_surge := 1.12 if combo_count >= 4 else 1.0
-	var swap_surge := 1.25 if quick_swap_t > 0.0 else 1.0
-	var zone_mult := (1.25 if in_overcharge_zone else 1.0) * (1.35 if overdrive_t > 0.0 else 1.0) * combo_surge * swap_surge
-	var eff_charge: float = maxf(0.2, float(plan.charge) * float(rmod.charge) / maxf(0.5, fire_rate_bonus * zone_mult))
+	var zone_mult := (1.25 if in_overcharge_zone else 1.0) * combo_surge
+	var charge_rate := fire_rate_bonus * zone_mult * (1.22 if overdrive_t > 0.0 else 1.0)
+	var eff_charge: float = maxf(0.2, float(plan.charge) * float(rmod.charge) / maxf(0.5, charge_rate))
 	beam_ratio = minf(1.0, (beam_time + 0.0000001) / eff_charge)
 	beam_width = lerpf(1.5, 10.0, beam_ratio)
 	beam_power = lerpf(0.25, 1.0, beam_ratio)
@@ -2808,7 +2739,7 @@ func sustain_beam(dt: float) -> void:
 		for e in enemies:
 			positions.append(e.p)
 			health.append(e.hp)
-	beam.trace(plan, pilot, aim, beam_time, positions, health, active_field(), false, used, obstacles, mirrors, prop_count)
+	beam.trace(plan, pilot, aim, beam_time, positions, health, active_field(), false, used, obstacles, [] if phase in ["hub", "shop"] else mirrors, prop_count)
 	if phase == "intermission" and return_to_tutorial and used > 0.0 and not beam.paths.is_empty():
 		tutorial_test_fired = true
 	play_sfx("laser_tick", lerpf(0.85, 1.25, beam_ratio), 125)
@@ -2822,7 +2753,7 @@ func sustain_beam(dt: float) -> void:
 				spawn_popup(Vector2(fev.p), "✦ 反弹超强紫光 +35%!", Display.GOLD, 13)
 				break
 		play_sfx("fusion", 1.18 if any_super else 1.0, 120)
-	var eff_mult: float = damage_mult * float(rmod.dmg) * zone_mult * (1.0 + float(plan.get("crit_chance", 0.0)) * 0.75)
+	var eff_mult: float = damage_mult * float(rmod.dmg) * zone_mult * (1.15 if overdrive_t > 0.0 else 1.0) * (1.0 + float(plan.get("crit_chance", 0.0)) * 0.75)
 	var dps: float = Circuit.beam_dps(plan, beam_ratio) * eff_mult * fire_rate_bonus
 	if plan.first and ammo == plan.capacity:
 		dps *= 1.25
@@ -3166,9 +3097,9 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 	e.hp = maxf(0.0, e.hp - eff_amt)
 	if phase == "combat" and e.kind != "dummy" and src != "skill":
 		if dealt > 0.0:
-			add_skill_energy(clampf(dealt / 180.0, 0.012, 0.14), true)
+			add_skill_energy(clampf(dealt / 260.0, 0.008, 0.09), true)
 		if e.hp <= 0.0001:
-			var kill_gain: float = 0.90 if (String(e.get("elite", "")) != "" or e.kind in ["commander", "boss"]) else 0.45
+			var kill_gain: float = 0.65 if (String(e.get("elite", "")) != "" or e.kind in ["commander", "boss"]) else 0.32
 			add_skill_energy(kill_gain, true)
 	e.flash = 0.08
 	total_damage += dealt
@@ -3231,22 +3162,10 @@ func spawn_coin_drop(e: Dictionary) -> void:
 func maybe_drop(e: Dictionary) -> void:
 	if e.kind == "boss":
 		return
-	var max_t: int = 2 if wave <= 2 else 3
+	var max_t: int = Roster.max_module_tier_for_wave(wave)
 	if e.kind == "commander":
 		pickups.append({"p": e.p + Vector2(-16, 0), "life": 0.35, "type": "heal", "label": "修复 +18", "color": Display.MINT})
-		var cp: Array = []
-		for p in Circuit.FLIGHT_PARTS:
-			if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < Circuit.module_collect_cap(p):
-				cp.append(p)
-		if cp.is_empty():
-			for p in Circuit.FLIGHT_PARTS:
-				if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t:
-					cp.append(p)
-		if cp.is_empty():
-			cp = Circuit.FLIGHT_PARTS
-		var fp_c: String = cp[rng.randi() % cp.size()]
-		pickups.append({"p": e.p + Vector2(16, 0), "life": 0.35, "type": "part", "kind": fp_c, "label": fp_c, "color": Display.GOLD})
-		wave_part_drops += 1
+		_drop_module(e.p + Vector2(16, 0), false, max_t)
 		return
 	var is_elite := String(e.get("elite", "")) != ""
 	var chance: float = 0.45 if is_elite else float(diff_data.drop_chance)
@@ -3261,33 +3180,17 @@ func maybe_drop(e: Dictionary) -> void:
 		var amount: int = rng.randi_range(4, 7)
 		pickups.append({"p": e.p, "life": 0.35, "type": "coin", "amount": amount, "label": "+%dG" % amount, "color": Display.GOLD})
 		return
+	_drop_module(e.p, roll < 0.46, max_t)
+
+func _drop_module(pos: Vector2, gun_part: bool, max_tier: int) -> void:
+	var parts: Array = Circuit.GUN_PARTS if gun_part else Circuit.FLIGHT_PARTS
+	var pool: Array = Roster.module_pool(board, parts, max_tier, Roster.ModuleSource.DROP)
+	if pool.is_empty():
+		return
+	var part: String = pool[rng.randi() % pool.size()]
 	wave_part_drops += 1
-	if roll < 0.46:
-		var gpool := []
-		for p in Circuit.GUN_PARTS:
-			if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < Circuit.module_collect_cap(p):
-				gpool.append(p)
-		if gpool.is_empty():
-			for p in Circuit.GUN_PARTS:
-				if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t:
-					gpool.append(p)
-		if gpool.is_empty():
-			gpool = Circuit.GUN_PARTS
-		var gp: String = gpool[rng.randi() % gpool.size()]
-		pickups.append({"p": e.p, "life": 0.35, "type": "part", "kind": gp, "label": gp, "color": Display.BLUE})
-	else:
-		var fpool := []
-		for p in Circuit.FLIGHT_PARTS:
-			if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t and int(board.owned.get(p, 0)) < Circuit.module_collect_cap(p):
-				fpool.append(p)
-		if fpool.is_empty():
-			for p in Circuit.FLIGHT_PARTS:
-				if int(Circuit.MODULE_TIER.get(p, 1)) <= max_t:
-					fpool.append(p)
-		if fpool.is_empty():
-			fpool = Circuit.FLIGHT_PARTS
-		var fp: String = fpool[rng.randi() % fpool.size()]
-		pickups.append({"p": e.p, "life": 0.35, "type": "part", "kind": fp, "label": fp, "color": Display.GOLD})
+	pickups.append({"p": pos, "life": 0.35, "type": "part", "kind": part, "label": part,
+		"color": Display.BLUE if gun_part else Display.GOLD})
 
 # 折光塔、闪刃及其继承的溅射和链雷都算技能伤害，不能回充自身。
 func _damage_skill_target(j: int, damage: float, hit_pt: Vector2, sp: Dictionary, effect_scale := 1.0) -> void:
@@ -3412,7 +3315,7 @@ func advance_shots(dt: float) -> void:
 		b.remaining -= speed * step
 		b.effect = maxf(0.0, b.effect - dt)
 		# 45° 光学反射镜柱反射玩家实弹（+15% 聚焦增伤，最多反射 2 次）
-		if not mirrors.is_empty() and int(b.get("mirror_bounces", 0)) < 2:
+		if not (phase in ["hub", "shop"]) and not mirrors.is_empty() and int(b.get("mirror_bounces", 0)) < 2:
 			for m in mirrors:
 				var hit_m = Geometry2D.segment_intersects_segment(prev_p, b.p, Vector2(m.a), Vector2(m.b))
 				if hit_m != null:
@@ -4120,7 +4023,7 @@ func draw_combat_hud() -> void:
 	# 武器与弹匣
 	Display.rounded_box(self, Rect2(288, 9, 252, 38), Color("0E1926"), Color(Display.GOLD, 0.42), 7, 1.0, true)
 	var mag_txt := "装填 %.1fs" % reload_left if reload_left > 0 else "弹匣 %02d/%02d" % [ammo, plan.capacity]
-	label(Vector2(300, 26), "[1/2] %s · %s   %s" % [Circuit.GUN_NAMES[board.model], "激光" if plan.laser else "实弹", mag_txt], 13, Display.GOLD)
+	label(Vector2(300, 26), "%s · %s   %s" % [Circuit.GUN_NAMES[board.model], "激光" if plan.laser else "实弹", mag_txt], 13, Display.GOLD)
 	var m_bar := Rect2(300, 33, 228, 6)
 	draw_rect(m_bar, Display.GRID)
 	var m_prog: float = 1.0 - reload_left / maxf(0.01, reload_duration) if reload_left > 0 else (ammo - fuel_used / Circuit.SECONDS_PER_ROUND) / maxf(1.0, float(plan.capacity))
@@ -4284,14 +4187,12 @@ func draw_reward_overlay() -> void:
 
 func draw_intermission_left() -> void:
 	draw_rect(Rect2(0, 0, 808, 720), Display.BASE)
-	# 顶栏：双枪切换 + 护甲弹匣 + 试制工坊小胶囊（干净清爽无杂项）
 	var mp := get_global_mouse_position()
-	for index in 2:
-		var box := weapon_button(index)
-		var active: bool = (index == board.model)
-		Display.rounded_box(self, box, Color("133436") if active else Display.PANEL, Display.MINT if active else Display.BORDER, 7, 1.4 if active else 1.0, active)
-		label(box.position + Vector2(12, 22), "%d  %s · %s" % [index + 1, Circuit.GUN_NAMES[index], "专属激光" if board.innate_laser else ("重击实弹" if index == 0 else "高速实弹")], 13, Display.MINT if active else Display.DIM)
-	label(Vector2(384, 36), "护甲 %d/%d  ·  弹匣 %02d/%02d" % [ceili(player_hp), roundi(player_max_hp), ammo, plan.capacity], 13, Display.TEXT)
+	var box := weapon_button(board.model)
+	Display.pill(self, box, Color("133436"), Display.MINT)
+	label(box.position + Vector2(0, 22), "✦ 星弧 · 专属激光" if plan.laser else "✦ 星弧 · 突击实弹", 13, Display.MINT, box.size.x)
+	var stats_width: float = intermission_forge_btn().position.x - box.end.x
+	label(Vector2(box.end.x, 36), "护甲 %d/%d  ·  弹匣 %02d/%02d" % [ceili(player_hp), roundi(player_max_hp), ammo, plan.capacity], 13, Display.TEXT, stats_width)
 	if not inside:
 		var fb := intermission_forge_btn()
 		var fhov := fb.has_point(mp)
@@ -4304,8 +4205,8 @@ func draw_intermission_left() -> void:
 	Display.grid(self, TEST_BAY.grow(-2), 32)
 	Display.brackets(self, TEST_BAY, Color(Display.MINT, 0.70), 12.0, 1.8)
 	# 试射舱顶部状态胶囊
-	Display.pill(self, Rect2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 10, 316, 24), Color("0D1E2E", 0.92), Color(Display.CYAN, 0.60))
-	label(Vector2(TEST_BAY.position.x + 22, TEST_BAY.position.y + 26), "🎯 即时试射调试舱 · 按住左键当场开火验证改装", 11, Display.CYAN)
+	Display.pill(self, Rect2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 10, 264, 24), Color("0D1E2E", 0.92), Color(Display.CYAN, 0.60))
+	label(Vector2(TEST_BAY.position.x + 22, TEST_BAY.position.y + 26), "🎯 即时试射调试舱 · 按住左键当场验枪", 11, Display.CYAN)
 	var dps_col := Display.GOLD if bench_dps > 1.0 else Display.DIM
 	Display.pill(self, Rect2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 10, 154, 24), Color("16151C", 0.92), Color(dps_col, 0.65))
 	label(Vector2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 26), "实时 DPS: %.1f" % bench_dps, 12, dps_col, 154)
@@ -4916,7 +4817,7 @@ func _draw() -> void:
 	# 敌人
 	for e in enemies:
 		draw_enemy_unit(e)
-	# 玩家弹丸（高密弹幕自动切换单折线 LOD，保持流畅帧率）
+	# 玩家弹丸（高密弹幕自动切换单次 draw_polyline 绘制，保持流畅帧率）
 	var lod_cut: int = budget.effective_lod_shots()
 	var dense_shots := shots.size() > lod_cut
 	var very_dense_shots := shots.size() > lod_cut + 20
@@ -5040,8 +4941,6 @@ func _draw() -> void:
 	# 相位冲刺残影（使用角色真实 2D 小人透明幻影）
 	if overdrive_t > 0.0:
 		draw_arc(pilot, 36.0 + sin(elapsed * 14.0) * 2.5, elapsed * 3.0, elapsed * 3.0 + TAU * 0.8, 28, Color(Display.MINT, 0.72), 2.2, true)
-	if quick_swap_t > 0.0:
-		draw_arc(pilot, 32.0, -elapsed * 4.5, -elapsed * 4.5 + TAU * 0.7, 24, Color(Display.CYAN, 0.65), 1.8, true)
 	if combo_count >= 5:
 		draw_arc(pilot + Vector2(0, 22), 24.0, elapsed * 2.5, elapsed * 2.5 + TAU * 0.85, 24, Color(Display.GOLD, 0.58), 2.0, true)
 	for gh in dash_ghosts:

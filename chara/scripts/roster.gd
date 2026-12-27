@@ -24,7 +24,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["速射"],
 		"skill_name": "相位过载",
 		"skill_cd": 9.0,
-		"skill_desc": "2 段基础技·满弹速射 5 针　4 段满能超载·延长速射 10 针",
+		"skill_desc": "2 段基础技·满弹速射 5 针　4 段满能超载·延长速射 8 针",
 		"sprite_path": "res://assets/chars/vanguard.png",
 		"portrait_path": "res://assets/chars/vanguard.png"
 	},
@@ -72,7 +72,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["速射"],
 		"skill_name": "绯红闪刃",
 		"skill_cd": 7.0,
-		"skill_desc": "2 段基础技·突斩 5 枚火花　4 段满能超载·远斩 10 枚火花",
+		"skill_desc": "2 段基础技·突斩 4 枚火花　4 段满能超载·远斩 7 枚火花",
 		"sprite_path": "res://assets/chars/striker.png",
 		"portrait_path": "res://assets/chars/striker.png"
 	}
@@ -81,11 +81,11 @@ const CHARACTERS := [
 const DIFFICULTIES := [
 	{
 		"level": 1,
-		"max_waves": 5,
+		"max_waves": 7,
 		"name": "Ⅰ · 标准演习",
-		"tag": "入门 · 5波",
+		"tag": "入门 · 7波",
 		"pros": ["最大护甲 +20，回合结束回复 30 点", "开局金币 +0", "普通敌机掉落率 12%"],
-		"cons": ["总计 5 回合（第 3 波指挥官 / 第 5 波主脑）", "敌方维持基础血量与弹速"],
+		"cons": ["总计 7 回合（第 3/6 波指挥官+黑市 / 第 7 波主脑）", "敌方维持基础血量与弹速"],
 		"player_hp_bonus": 20.0,
 		"player_watts_bonus": 0,
 		"player_dmg_mult": 1.0,
@@ -102,11 +102,11 @@ const DIFFICULTIES := [
 	},
 	{
 		"level": 2,
-		"max_waves": 6,
+		"max_waves": 8,
 		"name": "Ⅱ · 高压协议",
-		"tag": "进阶 · 6波",
+		"tag": "进阶 · 8波",
 		"pros": ["供电上限 +2 W", "开局金币 +12", "普通敌机掉落率 14%"],
-		"cons": ["关卡扩容至 6 波（第 6 波最终主脑）", "敌方耐久 +22%，弹速与射频 +12%"],
+		"cons": ["关卡扩容至 8 波（第 3/6 波指挥官+黑市 / 第 8 波主脑）", "敌方耐久 +22%，弹速与射频 +12%"],
 		"player_hp_bonus": 0.0,
 		"player_watts_bonus": 2,
 		"player_dmg_mult": 1.04,
@@ -123,11 +123,11 @@ const DIFFICULTIES := [
 	},
 	{
 		"level": 3,
-		"max_waves": 7,
+		"max_waves": 9,
 		"name": "Ⅲ · 过载频段",
-		"tag": "高压 · 7波",
+		"tag": "高压 · 9波",
 		"pros": ["供电上限 +3 W，武器伤害 +10%", "开局金币 +14", "普通敌机掉落率 16%"],
-		"cons": ["关卡扩容至 7 波（第 3/6 波指挥官+黑市，第 7 波主脑）", "敌方耐久 +45%，伤害 +20%，每波增派 1 敌"],
+		"cons": ["关卡扩容至 9 波（第 3/6 波指挥官+黑市 / 第 9 波主脑）", "敌方耐久 +45%，伤害 +20%，每波增派 1 敌"],
 		"player_hp_bonus": 0.0,
 		"player_watts_bonus": 3,
 		"player_dmg_mult": 1.10,
@@ -144,11 +144,11 @@ const DIFFICULTIES := [
 	},
 	{
 		"level": 4,
-		"max_waves": 8,
+		"max_waves": 10,
 		"name": "Ⅳ · 裂变灾域",
-		"tag": "高危 · 8波",
+		"tag": "高危 · 10波",
 		"pros": ["供电上限 +4 W，武器伤害 +18%", "开局金币 +18", "普通敌机掉落率 19%"],
-		"cons": ["关卡扩容至 8 波（第 3/6 波指挥官+黑市，第 8 波主脑）", "敌方耐久 +78%，伤害 +40%，射频 +45%"],
+		"cons": ["关卡扩容至 10 波（第 5 波先遣主脑 / 第 10 波深渊主脑）", "敌方耐久 +78%，伤害 +40%，射频 +45%"],
 		"player_hp_bonus": -5.0,
 		"player_watts_bonus": 4,
 		"player_dmg_mult": 1.18,
@@ -165,11 +165,11 @@ const DIFFICULTIES := [
 	},
 	{
 		"level": 5,
-		"max_waves": 10,
+		"max_waves": 12,
 		"name": "Ⅴ · 深渊过载",
-		"tag": "深渊 · 10波",
+		"tag": "深渊 · 12波",
 		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +24", "普通敌机掉落率 22%"],
-		"cons": ["关卡扩容至 10 波（第 5 波先遣主脑 / 第 10 波深渊主脑）", "敌方耐久 +128%，伤害 +66%，Boss 二阶段过载盾"],
+		"cons": ["关卡扩容至 12 波（第 6 波先遣主脑 / 第 12 波终极主脑）", "敌方耐久 +128%，伤害 +66%，Boss 二阶段过载盾"],
 		"player_hp_bonus": -10.0,
 		"player_watts_bonus": 6,
 		"player_dmg_mult": 1.26,
@@ -264,8 +264,48 @@ static func all_blueprints(include_bonus := false) -> Array:
 		out.append_array(BONUS_BLUEPRINTS)
 	return out
 
-static func theme_for_wave(wave: int) -> Dictionary:
-	if wave % 5 == 0:
+static func is_campaign_boss_wave(wave: int, max_waves: int) -> bool:
+	if max_waves >= 12:
+		return wave == 6 or wave == 12
+	if max_waves >= 10:
+		return wave == 5 or wave == 10
+	return wave == max_waves
+
+static func max_module_tier_for_wave(wave: int) -> int:
+	if wave <= 1:
+		return 1
+	return 2 if wave <= 3 else 3
+
+static func available_blueprints_for_wave(wave: int, include_bonus := false, for_shop := false) -> Array:
+	if wave <= 3:
+		return []
+	var pool: Array = all_blueprints(include_bonus)
+	if wave >= (6 if for_shop else 5):
+		return pool
+	return pool.filter(func(bp: Dictionary) -> bool:
+		return int(bp.watts) <= 5 and not is_single_use_blueprint(bp.spec)
+	)
+
+enum ModuleSource { DROP, REWARD, SHOP }
+
+# 掉落和奖励在本阶段全满时可折现，商店则改售属性强化。仅奖励限已解锁件。
+static func module_pool(board, parts: Array, max_tier: int, source: ModuleSource) -> Array:
+	const CircuitRef = preload("res://scripts/circuit.gd")
+	var available: Array = []
+	var capped: Array = []
+	for part in parts:
+		if int(CircuitRef.MODULE_TIER[part]) > max_tier:
+			continue
+		if source == ModuleSource.REWARD and not board.is_unlocked(part):
+			continue
+		if int(board.owned.get(part, 0)) < CircuitRef.module_collect_cap(part):
+			available.append(part)
+		elif source != ModuleSource.SHOP:
+			capped.append(part)
+	return capped if available.is_empty() else available
+
+static func theme_for_wave(wave: int, boss := false) -> Dictionary:
+	if boss:
 		return MAP_THEMES[2]
 	var cycle := (wave - 1) % 4
 	if cycle >= 2:
@@ -273,55 +313,39 @@ static func theme_for_wave(wave: int) -> Dictionary:
 	return MAP_THEMES[0]
 
 static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false) -> Array:
-	var CircuitRef = preload("res://scripts/circuit.gd")
-	var max_tier: int = 2 if wave <= 2 else 3
+	const CircuitRef = preload("res://scripts/circuit.gd")
+	var max_tier: int = max_module_tier_for_wave(wave)
 	var pool := []
 	# 1. 弹道芯片组合包（按波次渐进，优先发尚未达上限的模块；若已有满配则拾取时自动转化为金币！）
-	var flight_picks := []
-	for p in CircuitRef.FLIGHT_PARTS:
-		if int(CircuitRef.MODULE_TIER.get(p, 1)) <= max_tier and board.is_unlocked(p) and int(board.owned.get(p, 0)) < CircuitRef.module_collect_cap(p):
-			flight_picks.append(p)
-	if flight_picks.is_empty():
-		for p in CircuitRef.FLIGHT_PARTS:
-			if board.is_unlocked(p):
-				flight_picks.append(p)
-	if flight_picks.is_empty():
-		flight_picks = CircuitRef.STARTER_UNLOCKED.slice(0, 4)
-	var f1: String = flight_picks[rng.randi() % flight_picks.size()]
-	var f2: String = flight_picks[rng.randi() % flight_picks.size()]
-	if flight_picks.size() > 1 and f2 == f1:
-		f2 = flight_picks[(flight_picks.find(f1) + 1) % flight_picks.size()]
-	pool.append({
-		"kind": "flight_pack",
-		"rarity": "稀有",
-		"color": Color("4FEAC8"),
-		"title": "弹道芯片补给",
-		"subtitle": "%s ×1  +  %s ×1" % [f1, f2],
-		"desc": "将两枚弹道芯片加入仓库，可在整备阶段自由装入两把武器（同款每枪限 3 枚）。",
-		"parts": [f1, f2]
-	})
+	var flight_picks: Array = module_pool(board, CircuitRef.FLIGHT_PARTS, max_tier, ModuleSource.REWARD)
+	if not flight_picks.is_empty():
+		var f1: String = flight_picks[rng.randi() % flight_picks.size()]
+		var f2: String = flight_picks[rng.randi() % flight_picks.size()]
+		if flight_picks.size() > 1 and f2 == f1:
+			f2 = flight_picks[(flight_picks.find(f1) + 1) % flight_picks.size()]
+		pool.append({
+			"kind": "flight_pack",
+			"rarity": "稀有",
+			"color": Color("4FEAC8"),
+			"title": "弹道芯片补给",
+			"subtitle": "%s ×1  +  %s ×1" % [f1, f2],
+			"desc": "将两枚弹道芯片加入仓库，可在整备阶段自由装入星弧武器（同款限 3 枚）。",
+			"parts": [f1, f2]
+		})
 	# 2. 枪械组件 + 修复（按波次渐进，绝不掉落已移除的激光模块）
-	var gun_picks := []
-	for p in CircuitRef.GUN_PARTS:
-		if int(CircuitRef.MODULE_TIER.get(p, 1)) <= max_tier and board.is_unlocked(p) and int(board.owned.get(p, 0)) < 1:
-			gun_picks.append(p)
-	if gun_picks.is_empty():
-		for p in CircuitRef.GUN_PARTS:
-			if board.is_unlocked(p):
-				gun_picks.append(p)
-	if gun_picks.is_empty():
-		gun_picks = ["扩容", "快换", "速射", "高速"]
-	var g1: String = gun_picks[rng.randi() % gun_picks.size()]
-	pool.append({
-		"kind": "gun_and_heal",
-		"rarity": "精良",
-		"color": Color("65AEFF"),
-		"title": "枪械改装 + 维护",
-		"subtitle": "%s ×1  +  回复 35 护甲" % g1,
-		"desc": "获得枪械内部组件并立刻修复机体护甲，适合稳扎稳打推进。",
-		"parts": [g1],
-		"heal": 35.0
-	})
+	var gun_picks: Array = module_pool(board, CircuitRef.GUN_PARTS, max_tier, ModuleSource.REWARD)
+	if not gun_picks.is_empty():
+		var g1: String = gun_picks[rng.randi() % gun_picks.size()]
+		pool.append({
+			"kind": "gun_and_heal",
+			"rarity": "精良",
+			"color": Color("65AEFF"),
+			"title": "枪械改装 + 维护",
+			"subtitle": "%s ×1  +  回复 35 护甲" % g1,
+			"desc": "获得枪械内部组件并立刻修复机体护甲，适合稳扎稳打推进。",
+			"parts": [g1],
+			"heal": 35.0
+		})
 	# 3. 电源超频 / 最大护甲提升
 	pool.append({
 		"kind": "overclock",
@@ -329,7 +353,7 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		"color": Color("FFC262"),
 		"title": "反应堆超频",
 		"subtitle": "供电上限 +3 W  ·  伤害 +10%",
-		"desc": "永久提升本局所有核心的供电上限，并强化全部武器的基础出力。",
+		"desc": "永久提升本局所有核心的供电上限，并强化星弧的基础出力。",
 		"watts": 3,
 		"dmg_mult": 0.10
 	})
@@ -340,24 +364,25 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		"color": Color("5DEAFF"),
 		"title": "纳米装甲修复",
 		"subtitle": "最大护甲 +25  ·  立即回血 55",
-		"desc": "大幅增强容错率，备战后续高危回合与第 5 回合 Boss 战。",
+		"desc": "大幅增强容错率，备战后续高危回合与主脑 Boss 战。",
 		"max_hp": 25.0,
 		"heal": 55.0
 	})
 	# 5. 试制芯片蓝图（强力「紫晶/融合」模组为元气骑士风单次过载限定：实战 1 回合后熔毁）
-	var bp_pool: Array = all_blueprints(include_bonus_bps)
-	var bp: Dictionary = bp_pool[rng.randi() % bp_pool.size()]
-	var is_once := is_single_use_blueprint(bp.spec)
-	pool.append({
-		"kind": "blueprint",
-		"rarity": "紫晶·单次" if is_once else "传说",
-		"color": Color("D47BFF") if is_once else Color("B38CFF"),
-		"title": ("💎 " if is_once else "试制 · ") + bp.name,
-		"subtitle": ("%d W 紫晶过载 · 限实战 1 回合" if is_once else "%d W 联动模组 · 永久入库") % bp.watts,
-		"desc": bp.desc + ("（💎 单次限定：安全屋可无限试枪，带入实战打完 1 波后自动熔毁）" if is_once else "（可于整备改装台自由装卸复用）"),
-		"single_use": is_once,
-		"spec": bp.spec.duplicate(true)
-	})
+	var bp_pool: Array = available_blueprints_for_wave(wave, include_bonus_bps)
+	if not bp_pool.is_empty():
+		var bp: Dictionary = bp_pool[rng.randi() % bp_pool.size()]
+		var is_once := is_single_use_blueprint(bp.spec)
+		pool.append({
+			"kind": "blueprint",
+			"rarity": "紫晶·单次" if is_once else "传说",
+			"color": Color("D47BFF") if is_once else Color("B38CFF"),
+			"title": ("💎 " if is_once else "试制 · ") + bp.name,
+			"subtitle": ("%d W 紫晶过载 · 限实战 1 回合" if is_once else "%d W 联动模组 · 永久入库") % bp.watts,
+			"desc": bp.desc + ("（💎 单次限定：安全屋可无限试枪，带入实战打完 1 波后自动熔毁）" if is_once else "（可于整备改装台自由装卸复用）"),
+			"single_use": is_once,
+			"spec": bp.spec.duplicate(true)
+		})
 	# 6. 战术核心遗物：纳米汲取（击破回甲 + 冲刺冷却缩减）
 	pool.append({
 		"kind": "vamp_relic",
@@ -369,21 +394,22 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		"heal_on_kill": 6.0,
 		"dash_mult": 0.85
 	})
-	# 7. 战术核心遗物：超导电容阵列（全武器射速/充能 +15% + 伤害 +8%）
+	# 7. 战术核心遗物：超导电容阵列（星弧射速/充能 +15% + 伤害 +8%）
 	pool.append({
 		"kind": "capacitor",
 		"rarity": "稀有",
 		"color": Color("5DEAFF"),
 		"title": "超导电容阵列",
-		"subtitle": "全武器射速/充能 +15%  ·  伤害 +8%",
+		"subtitle": "星弧射速/充能 +15%  ·  伤害 +8%",
 		"desc": "直接强化整机供能频率，激光满蓄更快、实弹射速更高，与所有构筑完美叠加。",
 		"rate_mult": 1.15,
 		"dmg_add": 0.08
 	})
-	# 洗牌并选出 3 个不重复选项，第 2/4 回合保底包含 1 个传说或史诗选项
-	pool.shuffle()
-	var choices := pool.slice(0, 3)
-	if (wave == 2 or wave == 4) and not choices.any(func(x): return x.kind == "blueprint"):
+	# 使用本局随机数，确保同种子可复现。第 4 波保底一张基础蓝图。
+	var choices: Array = []
+	for i in 3:
+		choices.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
+	if wave == 4:
 		for item in pool:
 			if item.kind == "blueprint":
 				choices[2] = item

@@ -102,7 +102,7 @@ func weapon_button(index: int) -> Rect2:
 	return Rect2(37+168*index,76,158,34)
 
 func grant_lab_stock() -> void:
-	# 自由训练靶场慷慨提供每个弹道模块 3 枚（满上限）与每个枪械配件 2 枚（双枪可同时装配），畅快测试任意叠加组合！
+	# 自由训练靶场慷慨提供每个弹道模块 3 枚（满上限）与每个枪械配件 2 枚（两种模式可独立装配），畅快测试任意叠加组合！
 	for fp in Circuit.FLIGHT_PARTS:
 		board.owned[fp] = Circuit.MAX_SAME_MODULE
 	for gp in Circuit.GUN_PARTS:
@@ -137,8 +137,9 @@ func _ready() -> void:
 		)
 		# 靶场静态底图层（网格、测距标尺、轨道底线、标题栏与底部键帽）：仅初始化绘制一次，避免每帧重复排版 20+ 处中文字与网格！
 		_static_bg = Node2D.new()
-		_static_bg.z_index = -1
+		_static_bg.show_behind_parent = true
 		add_child(_static_bg)
+		move_child(_static_bg, 0)
 		_static_bg.draw.connect(_draw_static_chrome)
 		_static_bg.queue_redraw()
 	plan = board.compile_plan()
@@ -316,9 +317,9 @@ func switch_weapon(index: int) -> void:
 	fuel_used = state.fuel
 	reload_left = state.reload
 	reload_duration = state.duration
-	tip = "已切换至"+Circuit.GUN_NAMES[index]+"，两把枪分别保留配置。"
+	tip = "已切换至星弧 · %s模式（两套试射配置分别保留）。" % ("激光" if plan.laser else "实弹")
 	shot_clock = -1
-	status = "武器已切换"
+	status = "试射模式已切换"
 
 func modify(action: String) -> void:
 	if action.begins_with("weapon:"):
@@ -464,7 +465,7 @@ func undo_last_build() -> void:
 		return
 	if undo_snapshot.get("model", board.model) != board.model:
 		undo_snapshot = {}
-		tip = "不可跨枪撤销改装。"
+		tip = "不可跨模式撤销改装。"
 		return
 	stop_beam()
 	board.restore(undo_snapshot)
@@ -1173,7 +1174,7 @@ func _draw() -> void:
 	for i in TARGETS.size():
 		draw_target(i)
 
-	# 实体弹与拖尾（同屏高密弹幕自动切换单折线 LOD，防止 draw call 暴涨掉帧）
+	# 实体弹与拖尾（同屏高密弹幕自动切换单次 draw_polyline 绘制，防止 draw call 暴涨掉帧）
 	var lod_cut: int = budget.effective_lod_shots()
 	var dense_shots := shots.size() > lod_cut
 	var very_dense_shots := shots.size() > lod_cut + 20
@@ -1264,14 +1265,14 @@ func _draw() -> void:
 			draw_string(font,Vector2(pause_box.position.x,357),"改装模式   /   模拟已暂停",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,20,MINT)
 			draw_string(font,Vector2(pause_box.position.x,383),"按 Tab 继续试射，或按 Q 进入整枪改装",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,14,DIM)
 
-	# 武器切换标签页与武器概要条
+	# 星弧试射模式与当前配置概要
 	for index in 2:
 		var box := weapon_button(index)
 		var active: bool = index==board.model
 		Display.rounded_box(self,box,Color("133436") if active else Display.PANEL,MINT if active else Display.BORDER,7,1.4 if active else 1.0,active)
 		if active:
 			draw_rect(Rect2(box.position+Vector2(2,5),Vector2(3.5,box.size.y-10)),MINT)
-		label(box.position+Vector2(14,23),"%d  %s · %s" % [index+1,Circuit.GUN_NAMES[index],"重击实弹" if index==0 else "星织激光"],15,MINT if active else DIM)
+		label(box.position+Vector2(14,23),"%d  %s · %s" % [index+1,Circuit.GUN_NAMES[index],"实弹模式" if index==0 else "激光模式"],15,MINT if active else DIM)
 	var mode := ("实体弹 %d发/次" % plan.cost) if not plan.laser else "激光 %.1fs/匣" % (plan.capacity*Circuit.SECONDS_PER_ROUND/maxf(1.0,float(plan.cost)))
 	var dmg_txt := ("%.1f/s" % plan.dps) if plan.laser else "%d 基伤" % plan.damage
 	Display.pill(self,Rect2(378,78,168,30),Color("0E1824"),Display.GRID)

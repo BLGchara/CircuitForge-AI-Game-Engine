@@ -39,6 +39,7 @@ func reset(arena) -> void:
 	bench_open = false
 	skill_bonus_spawned = false
 	arena.obstacles = [Rect2(560, 168, 52, 118), Rect2(560, 466, 52, 118)]
+	arena.mirrors.clear()
 	arena.enemies.clear()
 	arena.pending_spawns.clear()
 	arena.spawn_portals.clear()
@@ -130,14 +131,14 @@ func step(arena, dt: float) -> void:
 		if arena.enemies.is_empty() and did_skill:
 			_advance_to(arena, 2)
 		elif arena.enemies.is_empty() and not did_skill:
-			# 消除空场尴尬等待：自动投放 3 台全息靶机供玩家一招大招爽快全清！
+			# 补充靶机，供玩家练习超载与后续射击。
 			if not skill_bonus_spawned:
 				skill_bonus_spawned = true
 				for off in [Vector2(0, -48), Vector2(36, 0), Vector2(0, 48)]:
 					var bd: Dictionary = arena.make_enemy("scout", Vector2(760, 380) + off)
 					bd.hp = 24.0; bd.max_hp = 24.0; bd.speed = 14.0; bd.fire_cd = 3.5
 					arena.enemies.append(bd)
-				arena.announce("全息靶群已投放！按 E 或右键释放大招「相位过载」一举清场！", 2.8)
+				arena.announce("全息靶群已投放！按 E 或右键释放「相位过载」，再用星弧清场！", 2.8)
 			elif float(arena.banner_timer) <= 0.05:
 				arena.announce("按 E 或鼠标右键释放大招即可进入下一步~", 2.0)
 	elif stage == 2:
@@ -248,8 +249,16 @@ func draw_hud(c: CanvasItem, arena) -> void:
 			Display.skill_icon(c, String(ch.id), sk_ic, 8.5, Display.GOLD, t_now)
 			c.draw_string(font, Vector2(scard.position.x + 124.0, scard.position.y + 64.0), "专属技「%s」 · 按 E 或 鼠标右键" % String(ch.skill_name), HORIZONTAL_ALIGNMENT_LEFT, 276.0, 13, Display.GOLD)
 			c.draw_line(Vector2(scard.position.x + 14.0, scard.position.y + 92.0), Vector2(scard.end.x - 14.0, scard.position.y + 92.0), Display.GRID, 1.0)
-			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 116.0), "⚡ 2 段基础技：瞬间满弹 + 2.8s 速射 + 5 发自动追猎针", HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.CYAN)
-			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 142.0), "★ 4 段满能超载：4.4s 极限爆发 + 双扇 10 发高伤追猎针！", HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.GOLD)
+			var basic := "瞬间满弹 + 至少 2.2s 速射 + 5 发追猎针"
+			var charged := "至少 3.2s 速射 + 双扇 8 发追猎针"
+			if ch.id == "striker":
+				basic = "突进斩击 + 4 枚爆炸火花"
+				charged = "远距斩击 + 7 枚爆炸火花"
+			elif ch.id == "prism":
+				basic = "部署一座单束折光塔，增幅友弹"
+				charged = "部署双束折光塔，同时锁定两个目标"
+			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 116.0), "⚡ 2 段基础技：%s" % basic, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.CYAN)
+			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 142.0), "★ 4 段满能超载：%s" % charged, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.GOLD)
 			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 166.0), "🔋 充能规则：时间自然回复，命中与击破敌机加速充能（左下4格显示）", HORIZONTAL_ALIGNMENT_LEFT, 382.0, 11, Display.DIM)
 			var cta_s := Rect2(scard.position.x + 14.0, scard.end.y - 30.0, scard.size.x - 28.0, 22.0)
 			Display.pill(c, cta_s, Color(Display.GOLD, 0.20), Display.GOLD)
