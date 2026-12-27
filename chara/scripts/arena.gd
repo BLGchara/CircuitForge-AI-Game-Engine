@@ -1979,6 +1979,10 @@ func claim_reward(index: int) -> void:
 			bonus_watts += int(choice.watts)
 			board.bonus_watts = bonus_watts
 			damage_mult += float(choice.dmg_mult)
+		"power_cell":
+			bonus_watts += int(choice.watts)
+			board.bonus_watts = bonus_watts
+			player_hp = minf(player_max_hp, player_hp + float(choice.heal))
 		"armor_kit":
 			player_max_hp += float(choice.max_hp)
 			player_hp = minf(player_max_hp, player_hp + float(choice.heal))

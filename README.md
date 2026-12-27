@@ -42,7 +42,7 @@
 | OS 级 Windows Job 沙盒 & 攻防拦截 | `python CircuitForge/benchmark_suite.py` | 10 类注入 / 穿越 / 未鉴权 / 并发 / OS 内存与进程配额 **`10 / 10 (100%)` 拦截**（峰值 `101.6 MB / 512 MB`） |
 | 8 阶段实时 MCP + 热更新现场演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B / 优化 / 进化 / AI 试玩 / **Live 热更与回滚**全通过 |
 | 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：拟人三角色 DPS 极差 **`18.6%`**，黑市均持 **`162.4 G`** |
-| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`2865 + 206 + 8 + 13 + 4 = 3096` 全部 `0` 失败** |
+| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`3503 + 206 + 8 + 13 + 4 = 3734` 全部 `0` 失败** |
 
 ---
 
@@ -77,4 +77,4 @@ python .\CircuitForge\balance_auditor.py --write-report
 > **《过载回路 / Overload Circuit》× CircuitForge · AI 原生游戏引擎与弹道构筑原型（Godot 4.8 / Python / C++20）**
 > - **引擎↔AI 低延迟通信与实时热更新**：基于零第三方依赖 Python 实现标准 MCP（JSON-RPC 2.0 over stdio）15 工具服务端与可插拔跨项目 `EngineAdapter`；设计 `127.0.0.1` Bearer Token 鉴权常驻 Live Engine TCP RPC 守护进程，支持运行态实时 `hot_patch`、违规自动事务回滚与 32 步 `hot_rollback`，将 `validate / simulate` 端到端延迟由 **`1.18s / 1.54s` 压降至 `2.59ms / 4.24ms`（最高提速 455×）**。
 > - **OS 级与引擎级纵深安全沙盒**：使用纯 `ctypes` 以 `CREATE_SUSPENDED → AssignProcessToJobObject → ResumeThread` 零竞态接入 Windows Job Object 内核级内存硬上限（512 MB）、进程数限制（4）、关闭即杀整树与并发槽位池，叠加声明式 12 动作白名单 DSL、路径穿越隔离与过载合束能量守恒算法（10 类安全攻防 100% 拦截，合束能量误差 0.000%），并提供与热路径对齐的 C++20 GDExtension 核心原型。
-> - **AI 辅助开发工具链与闭环验证**：实现进化式 DSL 芯片合成器（`evolve_module`）、双人格（`human` vs `pro`）30 场全自动平衡审计官（`audit_game_balance`，拟人角色极差 `64.6% → 18.6%`，审计评级 `HEALTHY`）与 3096 项全自动回归门禁。
+> - **AI 辅助开发工具链与闭环验证**：实现进化式 DSL 芯片合成器（`evolve_module`）、双人格（`human` vs `pro`）30 场全自动平衡审计官（`audit_game_balance`，拟人角色极差 `64.6% → 18.6%`，审计评级 `HEALTHY`）与 3734 项全自动回归门禁。

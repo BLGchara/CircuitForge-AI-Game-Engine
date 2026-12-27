@@ -153,9 +153,9 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		"sold": false
 	})
 
-	# 4. 永久强化芯片
+	# 4. 永久强化芯片（常规波用青蓝边框，避免在 6 波前与金色稀缺品视觉混淆；无尽核心保留金色）
 	var boost_roll := rng.randi() % 4
-	var b_item := {"id": "boost", "pos": ITEM_SPOTS[3], "sold": false, "tag": "机体强化", "color": Display.GOLD}
+	var b_item := {"id": "boost", "pos": ITEM_SPOTS[3], "sold": false, "tag": "机体强化", "color": Display.GOLD if wave > max_waves else Display.CYAN}
 	if wave > max_waves:
 		b_item.merge({"kind":"endless_core", "name":"无尽过载微核", "price":90,
 			"desc":"伤害 +9%（超过 2 倍后 +5%），最大护甲 +18，立即回复 48。"})
@@ -280,7 +280,7 @@ static func _draw_loot_icon(c: CanvasItem, icon_p: Vector2, kind: String, col: C
 	elif kind in ["armor_kit", "vamp_relic", "medkit", "armor_dmg"]:
 		c.draw_rect(Rect2(icon_p - Vector2(10, 4), Vector2(20, 8)), col)
 		c.draw_rect(Rect2(icon_p - Vector2(4, 10), Vector2(8, 20)), col)
-	elif kind in ["endless_core", "endless_reactor", "overclock", "capacitor", "watts", "dmg", "rate", "cd"]:
+	elif kind in ["endless_core", "endless_reactor", "overclock", "power_cell", "capacitor", "watts", "dmg", "rate", "cd"]:
 		c.draw_colored_polygon(PackedVector2Array([
 			icon_p + Vector2(2, -13), icon_p + Vector2(-8, 1), icon_p + Vector2(0, 1),
 			icon_p + Vector2(-2, 13), icon_p + Vector2(8, -1), icon_p + Vector2(0, -1)

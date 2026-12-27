@@ -3429,8 +3429,8 @@ func _test_v55_loot(arena: Node2D) -> void:
 	var t3_reward := false
 	for w in range(1, 8):
 		arena.start_wave(w)
-		var tier: int = [1, 2, 2, 2, 2, 2, 3][w - 1]
-		var shop_tier: int = [1, 2, 2, 2, 2, 3, 3][w - 1]
+		var tier: int = [1, 1, 1, 2, 2, 2, 3][w - 1]
+		var shop_tier: int = [1, 1, 2, 2, 2, 3, 3][w - 1]
 		check(Roster.max_module_tier_for_wave(w) == tier, "第 %d 波掉落等级上限" % w)
 		for shop in [false, true]:
 			var pool: Array = Roster.available_blueprints_for_wave(w, true, shop)
@@ -4234,8 +4234,60 @@ func _test_v57_tier_waves_and_gold_odds(a: Node2D) -> void:
 		for shop in [true, false]:
 			var pool := V57Roster.available_blueprints_for_wave(wave, true, shop)
 			var gold: bool = wave >= (6 if shop else 7)
-			var size: int = 8 if gold else (4 if wave >= (3 if shop else 4) else 0)
-			check(pool.size() == size and V57Roster.max_module_tier_for_wave(wave, shop) == (3 if gold else (1 if wave == 1 else 2)), "黑市与常规池开放边界 %d / %s" % [wave,shop])
+			var purple: bool = wave >= (3 if shop else 4)
+			var size: int = 8 if gold else (4 if purple else 0)
+			var want_tier: int = 3 if gold else (2 if purple else 1)
+			check(pool.size() == size and V57Roster.max_module_tier_for_wave(wave, shop) == want_tier, "黑市与常规池开放边界 %d / %s" % [wave, shop])
+	# 方案 A：全奖励池与黑市严格统一「紫≥3黑市/4常规、金与史诗≥6黑市/7常规」，1–3波零紫零金零史诗！
+	a.setup_run(0, 1, 5708)
+	var seen_power_cell := false
+	var seen_vamp_w4 := false
+	var seen_overclock_w7 := false
+	var overclock_hits := 0
+	var armor_hits := 0
+	for w_chk in range(1, 8):
+		for t_i in 35:
+			rng.seed = 5800 + w_chk * 100 + t_i
+			var r_list: Array = V57Roster.build_rewards(a.board, rng, w_chk, true)
+			for card in r_list:
+				var r_str := String(card.get("rarity", ""))
+				var k_str := String(card.get("kind", ""))
+				if w_chk <= 3:
+					check(not ("紫" in r_str) and not ("金" in r_str) and not ("史诗" in r_str) and k_str != "overclock" and k_str != "vamp_relic" and k_str != "blueprint" and card.color != Color("FFC262"), "第 %d 波奖励绝不出现紫/金/史诗 (%s)" % [w_chk, k_str])
+				elif w_chk <= 6:
+					check(not ("金" in r_str) and not ("史诗" in r_str) and k_str != "overclock" and not bool(card.get("single_use", false)) and card.color != Color("FFC262"), "第 %d 波奖励绝不出现金色/史诗 (%s)" % [w_chk, k_str])
+				if k_str == "power_cell":
+					seen_power_cell = true
+				elif k_str == "vamp_relic" and w_chk >= 4:
+					seen_vamp_w4 = true
+				elif k_str == "overclock" and w_chk >= 7:
+					seen_overclock_w7 = true
+					overclock_hits += 1
+				elif k_str == "armor_kit" and w_chk >= 7:
+					armor_hits += 1
+	check(seen_power_cell and seen_vamp_w4 and seen_overclock_w7, "便携储能电芯(W1–6)、紫色纳米汲取(W4+)、金色史诗反应堆超频(W7+)按波次开放")
+	# 验证第 7 波反应堆超频按金色低权重刷新（远低于常规卡）
+	overclock_hits = 0
+	armor_hits = 0
+	for t_g in 800:
+		rng.seed = 7000 + t_g
+		for card in V57Roster.build_rewards(a.board, rng, 7, true):
+			if card.kind == "overclock":
+				overclock_hits += 1
+			elif card.kind == "armor_kit":
+				armor_hits += 1
+	check(overclock_hits > 0 and float(overclock_hits) / maxf(1.0, float(armor_hits)) < 0.60, "反应堆超频遵循金色低权重刷新 (%d vs %d)" % [overclock_hits, armor_hits])
+	# 验证第 3 波黑市货架零金色卡片，且便携储能电芯可正常拾取生效
+	var s3: Array = preload("res://scripts/shop_room.gd").generate_stock(a.board, rng, 3, true, 7)
+	for it3 in s3:
+		check(it3.color != Color("FFC262"), "第 3 波黑市货架不含金色外观卡片 (%s)" % String(it3.name))
+	a.player_hp = 80.0
+	var w_before: int = a.bonus_watts
+	a.reward_choices = [{"kind":"power_cell","rarity":"精良","color":Color("4FEAC8"),"title":"便携储能电芯","watts":1,"heal":25.0}]
+	a.reward_claimed = false
+	a.phase = "hub"
+	a.claim_reward(0)
+	check(a.bonus_watts == w_before + 1 and a.board.bonus_watts == w_before + 1 and is_equal_approx(a.player_hp, 105.0), "便携储能电芯拾取正确增加 +1W 供电与 +25 护甲")
 	var gold_parts := 0
 	var gold_bps := 0
 	var sample := [bps[0], bps[3]]

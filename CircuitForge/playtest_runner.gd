@@ -52,6 +52,7 @@ func _choose_reward(arena) -> int:
 		match kind:
 			"blueprint": score = 5.0
 			"overclock": score = 4.6
+			"power_cell": score = 3.7
 			"vamp_relic": score = 4.5 if hp_ratio < 0.85 else 3.8
 			"capacitor": score = 4.2
 			"armor_kit": score = 5.4 if hp_ratio < 0.55 else 2.6

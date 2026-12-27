@@ -272,9 +272,11 @@ static func is_campaign_boss_wave(wave: int, max_waves: int) -> bool:
 	return wave == max_waves
 
 static func max_module_tier_for_wave(wave: int, for_shop := false) -> int:
-	if wave <= 1:
-		return 1
-	return 3 if wave >= (6 if for_shop else 7) else 2
+	if wave >= (6 if for_shop else 7):
+		return 3
+	if wave >= (3 if for_shop else 4):
+		return 2
+	return 1
 
 static func available_blueprints_for_wave(wave: int, include_bonus := false, for_shop := false) -> Array:
 	if wave < (3 if for_shop else 4):
@@ -402,17 +404,29 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 			"parts": [g1],
 			"heal": 35.0
 		})
-	# 3. 电源超频 / 最大护甲提升
-	pool.append({
-		"kind": "overclock",
-		"rarity": "史诗",
-		"color": Color("FFC262"),
-		"title": "反应堆超频",
-		"subtitle": "供电上限 +3 W  ·  伤害 +10%",
-		"desc": "永久提升本局所有核心的供电上限，并强化星弧的基础出力。",
-		"watts": 3,
-		"dmg_mult": 0.10
-	})
+	# 3. 供电成长：第 1–6 波提供精良级「便携储能电芯 (+1W)」；第 7 波起解锁金色史诗「反应堆超频 (+3W · 伤 +10%)」
+	if wave >= 7:
+		pool.append({
+			"kind": "overclock",
+			"rarity": "金色史诗",
+			"color": Color("FFC262"),
+			"title": "反应堆超频",
+			"subtitle": "供电上限 +3 W  ·  伤害 +10%",
+			"desc": "永久提升本局所有核心的供电上限，并强化星弧的基础出力。",
+			"watts": 3,
+			"dmg_mult": 0.10
+		})
+	else:
+		pool.append({
+			"kind": "power_cell",
+			"rarity": "精良",
+			"color": Color("4FEAC8"),
+			"title": "便携储能电芯",
+			"subtitle": "供电上限 +1 W  ·  回复 25 护甲",
+			"desc": "轻量化前期储能组件，小幅扩充星弧核心供电并修补护甲。",
+			"watts": 1,
+			"heal": 25.0
+		})
 	# 4. 机体扩容 + 全面修复
 	pool.append({
 		"kind": "armor_kit",
@@ -439,17 +453,18 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 			"single_use": is_once,
 			"spec": bp.spec.duplicate(true)
 		})
-	# 6. 战术核心遗物：纳米汲取（击破回甲 + 冲刺冷却缩减）
-	pool.append({
-		"kind": "vamp_relic",
-		"rarity": "史诗",
-		"color": Color("FF7184"),
-		"title": "纳米汲取核心",
-		"subtitle": "击破回甲 +6  ·  冲刺冷却 -15%",
-		"desc": "每摧毁一台敌机即汲取纳米粒子回复护甲，并加快相位冲刺循环，续航拉满。",
-		"heal_on_kill": 6.0,
-		"dash_mult": 0.85
-	})
+	# 6. 紫色遗物：纳米汲取核心（第 4 波起随紫色阶位同步开放，避免前期越级）
+	if wave >= 4:
+		pool.append({
+			"kind": "vamp_relic",
+			"rarity": "紫色遗物",
+			"color": Color("B38CFF"),
+			"title": "纳米汲取核心",
+			"subtitle": "击破回甲 +6  ·  冲刺冷却 -15%",
+			"desc": "每摧毁一台敌机即汲取纳米粒子回复护甲，并加快相位冲刺循环，续航拉满。",
+			"heal_on_kill": 6.0,
+			"dash_mult": 0.85
+		})
 	# 7. 战术核心遗物：超导电容阵列（星弧射速/充能 +15% + 伤害 +8%）
 	pool.append({
 		"kind": "capacitor",
@@ -473,10 +488,21 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		if tier >= 2:
 			card.color = Color("FFC262") if tier == 3 else Color("B38CFF")
 			card.rarity = "金色 T3" if tier == 3 else "紫色 T2"
-	# 使用本局随机数，确保同种子可复现。第 4 波保底一张基础蓝图。
+	# 使用本局随机数加权抽 3 张（独立金色史诗卡「反应堆超频」按 0.35 权重降低刷新率）；第 4 波保底一张基础紫色蓝图。
 	var choices: Array = []
 	for i in 3:
-		choices.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
+		var total_w := 0.0
+		for c_it in pool:
+			total_w += 0.35 if String(c_it.kind) == "overclock" else 1.0
+		var r_pick := rng.randf() * total_w
+		var pick_i := pool.size() - 1
+		var acc_w := 0.0
+		for pi in pool.size():
+			acc_w += 0.35 if String(pool[pi].kind) == "overclock" else 1.0
+			if r_pick < acc_w:
+				pick_i = pi
+				break
+		choices.append(pool.pop_at(pick_i))
 	if wave == 4:
 		for item in pool:
 			if item.kind == "blueprint":
