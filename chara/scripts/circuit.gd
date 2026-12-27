@@ -924,6 +924,30 @@ static func launch_shards(launch: Callable, origin: Vector2, source: int, direct
 		for angle in angles:
 			launch.call(origin, direction.rotated(angle) * speed, spec, damage * ratio, source)
 
+# 只复制战斗属性。子弹有全新的射程、命中记录和空动作链，仍走宿主的同屏预算。
+static func launch_nova(launch: Callable, origin: Vector2, parent: Dictionary, damage: float, laser := false) -> void:
+	var op: Dictionary = parent.get("nova", {})
+	if op.is_empty() or parent.get("nova_child", false):
+		return
+	var child := {"nova_child": true, "nova": {}, "shard": laser, "seek": shot_seek_level(parent)}
+	if laser and "索敌Ⅱ" in parent.get("steps", []):
+		child.seek = maxi(2, child.seek)
+	for key in ["star", "blast", "chain_lightning", "ricochet", "armor_pierce", "crit_chance", "pierce", "stack_counts"]:
+		if parent.has(key):
+			child[key] = parent[key]
+	var speed := SPEED * (1.8 if laser else 1.0)
+	for angle in Pattern.offsets(int(op.count), 360.0):
+		launch.call(origin, Vector2.from_angle(angle) * speed, child, damage * float(op.ratio))
+
+static func beam_nova(launch: Callable, tips: Array, plan: Dictionary, power: float, cooldown: float) -> float:
+	if cooldown > 0.000001 or plan.get("nova", {}).is_empty():
+		return cooldown
+	for tip in tips:
+		if tip.complete:
+			launch_nova(launch, tip.p, plan, power * float(tip.scale) * 0.45, true)
+			cooldown = 0.65
+	return cooldown
+
 static func natural_range(steps: Array, life: float, speed:=SPEED) -> float:
 	var distance := 0.0
 	for chip in steps:
@@ -962,6 +986,8 @@ func compile_plan() -> Dictionary:
 	var rule := {}
 	var cost := 1
 	var orbit := {}
+	var nova := {}
+	var custom_pierce := 0
 	var muzzle_speed := (240.0 if model==1 else SPEED) + (100 if gun.has("高速") else 0)
 	var capacity := 12 if model==1 else 8
 	if gun.has("扩容"):
@@ -986,6 +1012,15 @@ func compile_plan() -> Dictionary:
 						continue
 					if action.op=="ammo":
 						cost = int(action.cost)
+						continue
+					if action.op=="nova":
+						nova = action.duplicate()
+						continue
+					if action.op=="bounce":
+						ricochet += int(action.count)
+						continue
+					if action.op=="pierce":
+						custom_pierce += int(action.count)
 						continue
 					if action.op=="orbit":
 						orbit = action.duplicate()
@@ -1018,7 +1053,7 @@ func compile_plan() -> Dictionary:
 	var armed: bool = armed_level > 0
 	var slow_level: int = int(stack_counts.get("减速", 0))
 	var turn_level: int = int(stack_counts.get("偏折", 0))
-	var pierce: int = int(gun.has("穿透")) + armor_pierce
+	var pierce: int = int(gun.has("穿透")) + armor_pierce + custom_pierce
 	if int(stack_counts.get("加速", 0)) >= 3:
 		pierce += 1
 	var masteries: Array = []
@@ -1086,6 +1121,7 @@ func compile_plan() -> Dictionary:
 			split_count += 1
 			split_product = mini(999, split_product * 3)
 	var max_branches: int = rays.size() * (2 if tone == "dual" else 1) * split_product
+	max_branches *= int(nova.get("count", 1))
 	var condensed: bool = (split_count > 2 or max_branches > (24 if laser else 48))
 	var resonances := detect_resonances(steps, laser, blast, armed, ricochet, armor_pierce, chain_lightning, seek)
 	var crit_chance := 0.25 if gun.has("暴击") else 0.0
@@ -1096,7 +1132,7 @@ func compile_plan() -> Dictionary:
 		"life":life, "armed":armed, "distance":distance, "reach":limit,
 		"stack_counts":stack_counts, "masteries":masteries, "armed_level":armed_level,
 		"slow_level":slow_level, "turn_level":turn_level, "turn_boosted":turn_boosted,
-		"laser":laser, "speed":muzzle_speed, "pierce":pierce,
+		"laser":laser, "speed":muzzle_speed, "pierce":pierce, "nova":nova,
 		"capacity":capacity, "reload":RELOAD[core]*(0.75 if gun.has("快换") else 1.0),
 		"interval":interval,
 		"damage":eff_damage, "first":gun.has("首击"), "last":gun.has("尾弹"),

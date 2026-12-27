@@ -14,18 +14,37 @@ const EXAMPLES := [
 	"「炎星」星形，分裂3发，48度，每发45%，爆炸",
 	"「折光」加速1.5倍，偏折-20度，索敌，爆炸",
 	"「星环雨」星形，消耗2发，5颗小星星环绕，半径58，转速110，持续1.2秒",
-	"「紫晶链」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍"
+	"「紫晶链」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍",
+	"飞过去后原地变成五颗子弹向外射击，索敌"
+]
+
+const GLOSSARY := [
+	{"op":"star","name":"星形","category":"形态","summary":"将弹丸外形切换为星形。","params":"无参数","example":"星形子弹","insert_snippet":"星形"},
+	{"op":"heavy","name":"重弹","category":"形态","summary":"提高单发伤害，降低弹速和射程。","params":"无参数","example":"重弹，加速1.5倍","insert_snippet":"重弹"},
+	{"op":"speed","name":"变速","category":"轨迹","summary":"调节弹速与射程，悬停按慢速处理。","params":"倍率 0.25–3","example":"减速0.4倍","insert_snippet":"加速1.5倍"},
+	{"op":"turn","name":"偏折","category":"轨迹","summary":"正角度顺时针，负角度逆时针。","params":"角度 −180–180°","example":"偏折-20度","insert_snippet":"偏折20度"},
+	{"op":"seek","name":"索敌","category":"轨迹","summary":"转向附近目标并持续追踪。","params":"无参数","example":"飞过去后索敌","insert_snippet":"索敌"},
+	{"op":"bounce","name":"自制弹射","category":"轨迹","summary":"在墙面或掩体上反射。","params":"1–4 次","example":"反弹两次","insert_snippet":"弹射2次"},
+	{"op":"split","name":"分裂","category":"分裂与环爆","summary":"飞行途中展开扇形弹幕，360 度可环射。","params":"2–9 发 · 1–360° · 每发 5–100%","example":"分裂3发，48度，每发45%","insert_snippet":"分裂3发，48度，每发45%"},
+	{"op":"nova","name":"原地环爆","category":"分裂与环爆","summary":"在弹丸终点向四周均匀放射，激光末端射出光碎针。","params":"2–9 颗 · 每颗 5–100% · 默认 36%","example":"子弹过去后原地变成五颗子弹向外射击","insert_snippet":"环爆5颗"},
+	{"op":"orbit","name":"星焰燃烧","category":"命中与穿透","summary":"命中和终结时留下持续灼烧区。","params":"2–9 颗 · 半径 16–100 · 转速 15–180\n持续 0.3–2 秒 · 每颗 5–100%","example":"5颗小星星环绕，半径58，转速110，持续1.2秒","insert_snippet":"5颗小星星环绕"},
+	{"op":"blast","name":"爆炸","category":"命中与穿透","summary":"命中时溅射附近的敌人。","params":"无参数","example":"命中敌人后爆炸","insert_snippet":"爆炸"},
+	{"op":"pierce","name":"自制穿透","category":"命中与穿透","summary":"穿过目标继续飞行，也适用于激光。","params":"1–4 次","example":"穿刺三次","insert_snippet":"穿透2个"},
+	{"op":"trail","name":"光幕","category":"红蓝融合","summary":"留下可反弹的光幕，红蓝双发计两支。","params":"红色 / 蓝色 / 紫色 / 红蓝双发","example":"蓝色光幕","insert_snippet":"红蓝双发"},
+	{"op":"fusion","name":"红蓝融合","category":"红蓝融合","summary":"两色光幕相遇时融合成紫光，自动添加光幕。","params":"拖尾交叉 / 弹体相撞 / 触尾 · 指定弹对 / 同模块 / 同枪 / 世界\n伤害 1–3 倍 · 射程 1–5 倍","example":"红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍","insert_snippet":"红蓝融合"},
+	{"op":"wait","name":"等待","category":"时序与代价","summary":"空过一个弹道步骤，延后执行后续动作。","params":"每步 0.2 秒","example":"等待，分裂3发","insert_snippet":"等待"},
+	{"op":"ammo","name":"耗弹","category":"时序与代价","summary":"调整每次开火的弹药消耗。","params":"1–8 发","example":"每次消耗2发","insert_snippet":"消耗2发"}
 ]
 
 # 仅评估白名单中的动作。命名和手写功耗不影响定价。
-static func evaluate_balance(spec: Dictionary, wave := 3) -> Dictionary:
+static func _struct_score(spec: Dictionary) -> float:
 	var power_score := 2.0
 	var branches := 1
-	var terms := PackedStringArray(["基础 2"])
 	for step in spec.get("steps", []):
 		var delta := 0.0
 		match step.op:
-			"split":
+			"bounce", "pierce": delta = 1.0 + 0.6 * int(step.count)
+			"split", "nova":
 				var count := int(step.count)
 				delta = 2.0 * count * float(step.ratio) + 0.05 * (branches * count - 1)
 				branches *= count
@@ -46,19 +65,155 @@ static func evaluate_balance(spec: Dictionary, wave := 3) -> Dictionary:
 			"turn": delta = 0.4
 			"ammo": delta = -minf(1.2, 0.4 * float(step.cost - 1))
 		power_score += delta
-		terms.append("%s %+.2f" % [Pattern.title(step), delta])
-	var watts := clampi(roundi(power_score), 6, 14)
+	return power_score
+
+# 只缓存与弹道相关的测量值。命名、来源、波次和外接说明不共享。
+static var _measurements := {}
+const CACHE_SIZE := 48
+
+static func spec_hash(spec: Dictionary) -> String:
+	# Godot JSON 读回数字为浮点，规范化后再散列，键序不影响结果。
+	return JSON.stringify(JSON.parse_string(JSON.stringify(spec, "", true, true)), "", true, true).sha256_text()
+
+static func prompt_hash(name: String, prompt: String) -> String:
+	return JSON.stringify([name.strip_edges(), prompt.strip_edges()]).sha256_text()
+
+static func _trial(script: Script, spec: Dictionary) -> Dictionary:
+	var sim = script.new()
+	sim.simulation = true
+	sim.board.clear_layer(false)
+	sim.board.clear_layer(true)
+	sim.board.unlimited = true
+	if not spec.is_empty() and sim.board.install(1, spec) != "":
+		sim.free()
+		return {}
+	sim.plan = sim.board.compile_plan()
+	# 枪口 (225,361)，主靶在第 33 帧接触。两侧靶覆盖扇射与末端溅射。
+	sim.targets = [Vector2(358,361), Vector2(337,330), Vector2(337,392)]
+	sim.hp = [10000.0, 10000.0, 10000.0]
+	sim.fire()
+	var peak: int = sim.shots.size()
+	for frame in 36:
+		sim.advance_shots(1.0 / 60.0)
+		peak = maxi(peak, sim.shots.size())
+	var result := {"single": 10000.0 - sim.hp[0], "total": 30000.0 - sim.hp[0] - sim.hp[1] - sim.hp[2], "peak": peak}
+	sim.free()
+	return result
+
+static func _measure(spec: Dictionary) -> Dictionary:
+	var key := spec_hash({"steps": spec.steps})
+	if _measurements.has(key):
+		var hit: Dictionary = _measurements[key]
+		_measurements.erase(key)
+		_measurements[key] = hit
+		return hit.duplicate()
+	# 延迟加载以避开 Lab → ForgeModal → NlForge 预加载环。实例始终留在场景树外。
+	var script: Script = load("res://scripts/lab.gd")
+	var start := Time.get_ticks_usec()
+	var base := _trial(script, {})
+	var mod := _trial(script, spec)
+	if mod.is_empty() or base.total <= 0:
+		return {}
+	var data := {"frames": 36, "base_total_dmg": base.total, "mod_total_dmg": mod.total,
+		"base_single_dmg": base.single, "mod_single_dmg": mod.single,
+		"aoe_ratio": mod.total / maxf(1.0, base.total), "single_ratio": mod.single / maxf(1.0, base.single),
+		"peak_shots": mod.peak, "sim_ms": (Time.get_ticks_usec() - start) / 1000.0}
+	if _measurements.size() >= CACHE_SIZE:
+		_measurements.erase(_measurements.keys()[0])
+	_measurements[key] = data.duplicate()
+	return data
+
+static func evaluate_balance(spec: Dictionary, wave := 3) -> Dictionary:
+	var err := Pattern.validate(spec)
+	if err != "":
+		return {"error": err}
+	var data := _measure(spec)
+	if data.is_empty():
+		return {"error": "裸枪对照实射失败。"}
+	var structure := _struct_score(spec)
+	var sim_score := 2.0 + clampf((data.aoe_ratio - 1.0) * 3.8 + (data.single_ratio - 1.0) * 1.6, 0.0, 12.0)
+	var raw_blend: float = structure * 0.4 + sim_score * 0.6
+	var floor_score: float = structure * 0.85
+	var floored: bool = data.mod_total_dmg <= 0.001 and raw_blend < floor_score
+	var score: float = floor_score if floored else raw_blend
+	var watts := clampi(roundi(score), 6, 14)
 	var scale := 1.0 + maxf(0.0, float(wave - 3)) * 0.06
-	var price := roundi((34.0 + float(watts) * 9.5 + maxf(0.0, power_score - 6.0) * 6.5) * scale)
+	var price := roundi((34.0 + watts * 9.5 + maxf(0.0, score - 6.0) * 6.5) * scale)
 	var calibrated := spec.duplicate()
 	calibrated.watts = watts
-	return {"watts": watts, "price": price, "score": snappedf(power_score, 0.2),
-		"single_use": Roster.is_single_use_blueprint(calibrated),
-		"breakdown": "%s ＝ %.2f 分 · 取整限 6–14W\n估价按基础 34G、每瓦 9.5G、超 6 分每分 6.5G，波次倍率 ×%.2f" % [" · ".join(terms), power_score, scale]}
+	var distinct := {}
+	for step in spec.steps:
+		distinct[step.op] = true
+	var grade := "S" if distinct.size() >= 5 else ("A" if distinct.size() >= 3 else "B")
+	var bd_note := ("结构 %.2f × 85%% 保底（36 帧未触靶防压价）＝ %.2f 分 · 波次价格 ×%.2f" % [structure, score, scale]) if floored else ("结构 %.2f × 40%% ＋ 实射 %.2f × 60%% ＝ %.2f 分 · 波次价格 ×%.2f" % [structure, sim_score, score, scale])
+	data.merge({"struct_score": structure, "sim_score": sim_score, "blended_score": score, "score": score,
+		"watts": watts, "price": price, "wave": wave, "innovation": grade, "grade": grade,
+		"single_use": data.aoe_ratio > 2.45 or Roster.is_single_use_blueprint(calibrated),
+		"breakdown": bd_note})
+	return data
+
+static func _review(spec: Dictionary, wave: int, source: String, note: String) -> Dictionary:
+	var report := evaluate_balance(spec, wave)
+	if report.has("error"):
+		return {"ok": false, "audit_status": "rejected", "error": report.error, "reason": report.error}
+	var copy := spec.duplicate(true)
+	copy.watts = report.watts
+	var failures := PackedStringArray()
+	if report.peak_shots > 48:
+		failures.append("峰值超过 48 颗")
+	if report.sim_ms > 25.0:
+		failures.append("耗时超过 25 ms")
+	if report.aoe_ratio > 3.60:
+		failures.append("群伤超过 3.60 倍")
+	if report.single_ratio > 3.10:
+		failures.append("单体超过 3.10 倍")
+	var over := not failures.is_empty()
+	var reason := "、".join(failures) + "，需调平后复审。" if over else ""
+	var result := report.duplicate()
+	result.merge({"ok": not over, "spec": copy, "spec_hash": spec_hash(copy), "audit_report": report,
+		"audit_status": "overpowered" if over else "approved", "error": reason, "reason": reason,
+		"audit_source": "api" if source == "api" else "local", "ai_note": note})
+	if not over and report.aoe_ratio > 2.45 and copy.watts < 9:
+		Roster.register_measured_rarity(copy)
+	return result
+
+static func audit_spec(spec: Dictionary, wave := 3, source := "local", ai_note := "") -> Dictionary:
+	var result := _review(spec, wave, source, ai_note)
+	if result.audit_status == "overpowered":
+		var tuned := auto_balance_spec(spec, wave, source, ai_note)
+		result.merge({"tuned_spec": tuned.spec, "tuned_audit": tuned.audit, "changes_text": tuned.changes_text})
+	return result
+
+static func auto_balance_spec(spec: Dictionary, wave := 3, source := "local", ai_note := "") -> Dictionary:
+	var copy := spec.duplicate(true)
+	var review := _review(copy, wave, source, ai_note)
+	var changes := PackedStringArray()
+	for i in 4:
+		if review.audit_status != "overpowered":
+			break
+		var before := spec_hash(copy)
+		for step in copy.steps:
+			if step.op in ["split", "nova", "orbit"]:
+				step.ratio = maxf(0.05, float(step.ratio) * 0.72)
+				step.count = maxi(2, int(step.count) - 1)
+			elif step.op == "fusion":
+				step.gain = maxf(1.0, float(step.gain) * 0.85)
+		if (before == spec_hash(copy) or i == 3) and copy.steps.size() < 6 and not copy.steps.any(func(s): return s.op == "ammo"):
+			copy.steps.append({"op":"ammo","cost":2})
+		if before == spec_hash(copy):
+			break
+		var old: float = review.aoe_ratio
+		review = _review(copy, wave, source, ai_note)
+		if review.has("aoe_ratio"):
+			changes.append("第%d轮 群伤 %.2f→%.2f 倍" % [i+1, old, review.aoe_ratio])
+	var note := " · ".join(changes)
+	if not changes.is_empty():
+		review.ai_note = (ai_note + "　自动调平 " + note).strip_edges()
+	return {"ok": review.ok, "spec": review.get("spec", copy), "audit": review, "changes_text": note}
 
 static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 	var balance := evaluate_balance(spec, wave)
-	var single := Roster.is_single_use_blueprint(spec)
+	var single: bool = balance.single_use or Roster.is_single_use_blueprint(spec)
 	var chain := PackedStringArray()
 	var effects := PackedStringArray()
 	for step in spec.steps:
@@ -67,6 +222,12 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 			"split":
 				title = "分裂%d发(%d°·%d%%)" % [step.count, step.angle, roundi(float(step.ratio) * 100)]
 				effects.append("扇形分裂覆盖多目标")
+			"nova":
+				title = "原地环爆%d颗(%d%%)" % [step.count, roundi(step.ratio * 100)]
+				effects.append("终点向四周均匀发射%d颗子弹" % step.count)
+			"bounce", "pierce":
+				title += "%d次" % step.count
+				effects.append(("碰壁弹射" if step.op == "bounce" else "穿透目标") + "%d次" % step.count)
 			"fusion":
 				effects.append("%s红蓝光%s时融合，伤害×%s、射程×%s" % [Fusion.SCOPES[step.scope], Fusion.MODES[step.contact], step.gain, step.range_scale])
 			"trail":
@@ -98,67 +259,96 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 static func balance_summary(balance: Dictionary) -> String:
 	return "AI 平衡定瓦：%dW（原输入仅作参考，自制最低 6W）｜ 商店估价：%dG" % [balance.watts, balance.price]
 
+static func is_entry_usable(entry: Variant) -> bool:
+	if not entry is Dictionary or entry.get("audit_status") != "approved" or Pattern.validate(entry.get("spec")) != "":
+		return false
+	if entry.has("spec_hash") and entry.spec_hash != spec_hash(entry.spec):
+		return false
+	if entry.has("name") and entry.name != entry.spec.name:
+		return false
+	return not entry.has("prompt_hash") or entry.prompt_hash == prompt_hash(entry.spec.name, str(entry.get("prompt", "")))
+
+static func _entry(audit: Dictionary, prompt: String) -> Dictionary:
+	return {"name": audit.spec.name, "spec": audit.spec.duplicate(true), "prompt": prompt,
+		"audit_status": "approved", "audit_source": audit.audit_source, "audit_report": audit.audit_report,
+		"ai_note": audit.ai_note, "spec_hash": audit.spec_hash, "prompt_hash": prompt_hash(audit.spec.name, prompt)}
+
+static func _draft(name: String, prompt: String, terms: PackedStringArray) -> Dictionary:
+	return {"name": name, "spec": {}, "prompt": prompt, "unknown_terms": terms,
+		"audit_status": "unaudited", "audit_source": "none", "prompt_hash": prompt_hash(name, prompt)}
+
 static func load_library(path := LIBRARY_PATH) -> Array:
 	var out: Array = []
 	if not FileAccess.file_exists(path):
 		return out
-	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if not (parsed is Array):
+	var parser := JSON.new()
+	if parser.parse(FileAccess.get_file_as_string(path)) != OK or not parser.data is Array:
 		return out
-	for item in parsed:
-		if not (item is Dictionary):
+	for item in parser.data:
+		if not item is Dictionary or not item.get("prompt", "") is String:
 			continue
-		var spec_raw = item.get("spec", item)
-		if not (spec_raw is Dictionary):
-			continue
-		var spec: Dictionary = spec_raw.duplicate(true)
-		if Pattern.validate(spec) != "":
-			continue
-		# 校准旧自制品的副本，读取时保留原始文件与提示词。
-		spec.watts = evaluate_balance(spec).watts
-		var prompt_s: String = String(item.get("prompt", ""))
-		out.append({"spec": spec, "prompt": prompt_s})
+		var prompt: String = item.get("prompt", "")
+		if item.get("audit_status") == "unaudited":
+			var terms: Variant = item.get("unknown_terms", [])
+			if not terms is Array or not item.get("name") is String or prompt.is_empty():
+				continue
+			out.append(_draft(clean_name(item.name), prompt, PackedStringArray(terms)))
+		else:
+			var spec: Variant = item.get("spec", item)
+			if Pattern.validate(spec) != "" or ((item.has("audit_status") or item.has("spec_hash") or item.has("prompt_hash")) and not is_entry_usable(item)):
+				continue
+			var audit := _review(spec, 3, str(item.get("audit_source", "local")), str(item.get("ai_note", "")))
+			if audit.ok:
+				out.append(_entry(audit, prompt))
+			else:
+				# 旧版超标件只保留可读文本，避免在下一次保存时丢失无提示词的旧配方。
+				var original := prompt if not prompt.is_empty() else JSON.stringify(spec.steps)
+				out.append(_draft(spec.name, original, PackedStringArray([audit.error])))
 		if out.size() >= MAX_SAVED:
 			break
 	return out
 
-static func _write_library(items: Array, path := LIBRARY_PATH) -> bool:
+static func _write_library(items: Array, path: String) -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify(items, "  "))
+	f.store_string(JSON.stringify(items, "  ", true, true))
+	f.flush()
+	var ok := f.get_error() == OK
 	f.close()
-	return true
+	return ok
 
-static func save_blueprint(spec: Dictionary, prompt_text := "", path := LIBRARY_PATH) -> Dictionary:
-	var copy: Dictionary = spec.duplicate(true)
-	var err: String = Pattern.validate(copy)
-	if err != "":
-		return {"ok": false, "error": err, "library": load_library(path)}
-	copy.watts = evaluate_balance(copy).watts
-	var lib: Array = load_library(path)
-	var target_name: String = String(copy.get("name", ""))
-	var filtered: Array = []
-	for item in lib:
-		var s: Dictionary = item.spec
-		if String(s.get("name", "")) != target_name:
-			filtered.append(item)
-	filtered.push_front({"spec": copy, "prompt": prompt_text.strip_edges().substr(0, 300)})
-	if filtered.size() > MAX_SAVED:
-		filtered = filtered.slice(0, MAX_SAVED)
+static func _save(entry: Dictionary, path: String) -> Dictionary:
+	var lib := load_library(path)
+	var filtered := lib.filter(func(item): return item.name != entry.name)
+	filtered.push_front(entry)
+	filtered = filtered.slice(0, MAX_SAVED)
 	if not _write_library(filtered, path):
 		return {"ok": false, "error": "本地芯片库写入失败", "library": lib}
 	return {"ok": true, "error": "", "library": filtered}
 
+static func save_blueprint(spec: Dictionary, prompt_text := "", path := LIBRARY_PATH, audit_meta := {}) -> Dictionary:
+	# 直接调用存储层也不能把无法翻译的文字贴到本地过审配方上。
+	if prompt_text.length() > 300:
+		return {"ok": false, "error": "描述最多 300 字。", "library": load_library(path)}
+	if audit_meta.get("audit_source", "local") != "api" and not detect_unknown_terms(prompt_text).is_empty():
+		return {"ok": false, "error": "含未识别词，请保存为未审核草稿。", "library": load_library(path)}
+	var review := _review(spec, int(audit_meta.get("wave", 3)), str(audit_meta.get("audit_source", "local")), str(audit_meta.get("ai_note", "")))
+	var wrong_prompt: bool = audit_meta.has("prompt_hash") and audit_meta.prompt_hash != prompt_hash(str(spec.get("name", "")), prompt_text)
+	if wrong_prompt or not review.ok or (audit_meta.has("spec_hash") and review.spec_hash != audit_meta.spec_hash) or audit_meta.get("audit_status", "approved") != "approved":
+		return {"ok": false, "error": review.error if not review.ok else "审核指纹或状态无效", "library": load_library(path)}
+	return _save(_entry(review, prompt_text.strip_edges().left(300)), path)
+
+static func save_draft(custom_name: String, prompt_text: String, unknown_terms, path := LIBRARY_PATH) -> Dictionary:
+	var prompt := prompt_text.strip_edges()
+	if prompt.is_empty() or prompt.length() > 300:
+		return {"ok": false, "error": "请输入 1 至 300 字的草稿。"}
+	return _save(_draft(resolve_name(custom_name, prompt, "未审稿"), prompt, PackedStringArray(unknown_terms)), path)
+
 static func delete_blueprint(name_key: String, path := LIBRARY_PATH) -> Array:
-	var lib: Array = load_library(path)
-	var filtered: Array = []
-	for item in lib:
-		var s: Dictionary = item.spec
-		if String(s.get("name", "")) != name_key:
-			filtered.append(item)
-	_write_library(filtered, path)
-	return filtered
+	var lib := load_library(path)
+	var filtered := lib.filter(func(item): return item.name != name_key)
+	return filtered if _write_library(filtered, path) else lib
 
 static func _regex_first(pattern_s: String, text: String) -> RegExMatch:
 	var rx := RegEx.new()
@@ -168,7 +358,7 @@ static func _regex_first(pattern_s: String, text: String) -> RegExMatch:
 static func _normalize_cn_digits(text: String) -> String:
 	var map := {"一": "1", "二": "2", "两": "2", "三": "3", "四": "4", "五": "5", "六": "6", "七": "7", "八": "8", "九": "9"}
 	var rx := RegEx.new()
-	rx.compile("[一二两三四五六七八九](?=[发枚颗个次])")
+	rx.compile("[一二两三四五六七八九](?=[发枚颗个次倍度])")
 	var out := text
 	var ms := rx.search_all(text)
 	for i in range(ms.size() - 1, -1, -1):
@@ -177,17 +367,68 @@ static func _normalize_cn_digits(text: String) -> String:
 		out = out.substr(0, m.get_start()) + String(map.get(ch, ch)) + out.substr(m.get_end())
 	return out
 
-static func parse(prompt: String) -> Dictionary:
+const NAME_RX := "[「『“《]([^」』”》]+)[」』”》]"
+const WAIT_RX := "飞过去后?|过去后|飞一段|停顿后|延迟|延时|等待"
+const NOVA_RX := "原地(?:变成|炸出)|环爆|向外散射|变成(?=\\s*\\d+\\s*颗(?:子弹)?向外射击)|四面八方(?=\\s*\\d+)"
+const ACTION_RX := WAIT_RX + "|" + NOVA_RX + "|原地停住|悬停|慢速|弹射|反弹|穿透|穿刺|分裂|偏折|加速|减速|索敌|追踪|重弹|爆炸"
+const UNSUPPORTED := "黑洞|回旋|吸引|穿墙|附着|闪电|雷电|追踪玩家|召唤|传导|冰冻|冻结|秒杀|无敌|隐身|毒雾|吸血|传染|分身"
+const FILLER := "子弹|弹丸|激光|射出|射击|过去|飞|以后|之后|然后|并且|同时|自动|原地|变成|化作|成为|向外|四周|四面八方|周围|敌人|敌机|目标|命中|到达|终点|造成|伤害|效果|每发|每颗|单颗|一次|每次|让|把|会|的|了|并|再|后|在|向|成|为"
+
+static func _strip(pattern: String, text: String) -> String:
+	var rx := RegEx.new()
+	rx.compile(pattern)
+	return rx.sub(text, " ", true)
+
+static func clean_name(text: String) -> String:
+	var name := ""
+	for c in text:
+		var code := c.unicode_at(0)
+		if code >= 32 and (code < 127 or code >= 160):
+			name += c
+	return name.strip_edges().left(5)
+
+static func resolve_name(custom: String, prompt: String, fallback := "") -> String:
+	var name := clean_name(custom)
+	if name.is_empty():
+		var quoted := _regex_first(NAME_RX, prompt)
+		if quoted != null:
+			name = clean_name(quoted.get_string(1))
+	return fallback if name.is_empty() else name
+
+static func detect_unknown_terms(text: String) -> PackedStringArray:
+	var words := _normalize_cn_digits(_strip(NAME_RX, text))
+	var terms := PackedStringArray()
+	var rx := RegEx.new()
+	rx.compile(UNSUPPORTED)
+	for m in rx.search_all(words):
+		if m.get_string() not in terms:
+			terms.append(m.get_string())
+	words = _strip(UNSUPPORTED, words)
+	# 参数词只有在对应动作存在时才可消去，避免宽泛的 .* 吞掉额外意图。
+	if _regex_first("环绕|星环|圆环|公转|小星星|燃烧|灼烧|火焰区", words):
+		words = _strip("小星星|环绕|星环|圆环|公转|燃烧|灼烧|火焰区|半径(?:设为|为|是)?|转速|每分钟|持续", words)
+	if _regex_first("融合|合体|红蓝合|合并成紫", words):
+		words = _strip("红蓝融合|融合|合体|红蓝合|合并成紫|弹体触尾|触尾|弹体相撞|相撞|相碰|拖尾交叉|指定弹对|世界|全局|全场|同枪|同一把枪|同模块|同一模块|射程|倍率|改成|改为|[xX×]", words)
+	words = _strip("星形|星型|五角星|星星弹|星状|(?:消耗|耗弹|扣除|扣|耗费)(?=\\s*\\d)|红蓝双发|(?:红蓝|[红蓝紫]色?)?(?:光幕|拖尾)", words)
+	words = _strip(ACTION_RX, words)
+	words = _strip("[-+]?\\d+(?:\\.\\d+)?\\s*(?:[发枚颗个次倍度°秒瓦Ww%％])?", words)
+	words = _strip(FILLER, words)
+	rx.compile("[\\p{L}\\p{M}]{2,}")
+	for m in rx.search_all(words):
+		if m.get_string() not in terms:
+			terms.append(m.get_string())
+	return terms
+
+static func parse(prompt: String, custom_name := "") -> Dictionary:
 	var raw := prompt.strip_edges()
 	if raw == "" or raw.length() > 300:
-		return {"ok": false, "error": "请输入 1 至 300 字的中文模块描述。"}
-	if _regex_first("黑洞|回旋|吸引|穿墙|附着|闪电|雷电|追踪玩家|召唤|传导", raw) != null:
-		return {"ok": false, "error": "该效果不在安全指令集内，试试：分裂、偏折、加速、索敌、重弹、爆炸、星形、环绕、红蓝融合。"}
-
-	var words := _normalize_cn_digits(raw)
+		return {"ok": false, "audit_status":"rejected", "error": "请输入 1 至 300 字的中文模块描述。"}
+	var unknown := detect_unknown_terms(raw)
+	if not unknown.is_empty():
+		return {"ok": false, "audit_status":"needs_external", "unknown_terms":unknown,
+			"error":"发现本地规则无法识别的词汇：%s。可保存为未审核草稿，或申请外接 API 审核。" % "、".join(unknown)}
+	var words := _normalize_cn_digits(_strip(NAME_RX, raw))
 	var steps: Array = []
-
-	var name_m := _regex_first("[「『“](.{1,5}?)[」』”]", raw)
 
 	if _regex_first("星形|星型|五角星|星星弹|星状", words) != null:
 		steps.append({"op": "star"})
@@ -211,21 +452,21 @@ static func parse(prompt: String) -> Dictionary:
 			"ratio": clampf((float(rat_m.get_string(1)) / 100.0) if rat_m != null else 0.32, 0.05, 1.0)
 		})
 
-	if _regex_first("融合|合体|红蓝合|合并成紫", raw) != null:
+	if _regex_first("融合|合体|红蓝合|合并成紫", words) != null:
 		var contact := "cross"
-		if _regex_first("弹体触尾|触尾", raw) != null:
+		if _regex_first("弹体触尾|触尾", words) != null:
 			contact = "touch"
-		elif _regex_first("弹体相撞|相撞|相碰", raw) != null:
+		elif _regex_first("弹体相撞|相撞|相碰", words) != null:
 			contact = "body"
 		var scope := "pair"
-		if _regex_first("世界|全局|全场", raw) != null:
+		if _regex_first("世界|全局|全场", words) != null:
 			scope = "world"
-		elif _regex_first("同枪|同一把枪", raw) != null:
+		elif _regex_first("同枪|同一把枪", words) != null:
 			scope = "gun"
-		elif _regex_first("同模块|同一模块", raw) != null:
+		elif _regex_first("同模块|同一模块", words) != null:
 			scope = "module"
-		var gain_m := _regex_first("伤害(?:倍率)?(?:为|改成|改为)?\\s*(\\d+(?:\\.\\d+)?)\\s*[倍xX×]?", raw)
-		var rng_m := _regex_first("射程(?:倍率)?(?:为|改成|改为)?\\s*(\\d+(?:\\.\\d+)?)\\s*[倍xX×]?", raw)
+		var gain_m := _regex_first("伤害(?:倍率)?(?:为|改成|改为)?\\s*(\\d+(?:\\.\\d+)?)\\s*[倍xX×]?", words)
+		var rng_m := _regex_first("射程(?:倍率)?(?:为|改成|改为)?\\s*(\\d+(?:\\.\\d+)?)\\s*[倍xX×]?", words)
 		steps.append({"op": "trail", "tone": "dual"})
 		steps.append({
 			"op": "fusion",
@@ -234,27 +475,35 @@ static func parse(prompt: String) -> Dictionary:
 			"gain": clampf(float(gain_m.get_string(1)) if gain_m != null else 1.6, 1.0, 3.0),
 			"range_scale": clampf(float(rng_m.get_string(1)) if rng_m != null else 3.2, 1.0, 5.0)
 		})
-	elif _regex_first("光幕|拖尾|红蓝双发", raw) != null:
-		var tone := "dual" if ("红" in raw and "蓝" in raw) else ("blue" if "蓝" in raw else ("purple" if "紫" in raw else "red"))
+	elif _regex_first("光幕|拖尾|红蓝双发", words) != null:
+		var tone := "dual" if ("红" in words and "蓝" in words) else ("blue" if "蓝" in words else ("purple" if "紫" in words else "red"))
 		steps.append({"op": "trail", "tone": tone})
 
 	var op_rx := RegEx.new()
-	op_rx.compile("分裂|偏折|加速|减速|索敌|追踪|重弹|爆炸|等待")
+	op_rx.compile(ACTION_RX)
 	for m in op_rx.search_all(words):
-		if steps.size() >= 6:
-			break
 		var tok := m.get_string()
 		var tail := words.substr(m.get_end())
-		if tok == "分裂":
-			var n_m := _regex_first("^(?:成|为)?\\s*(\\d+)", tail)
-			var a_m := _regex_first("(\\d+)\\s*[度°]", tail.substr(0, mini(24, tail.length())))
-			var r_m := _regex_first("(\\d+)\\s*[%％]", tail.substr(0, mini(28, tail.length())))
-			steps.append({
-				"op": "split",
-				"count": clampi(int(n_m.get_string(1)) if n_m != null else 3, 2, 9),
-				"angle": clampi(int(a_m.get_string(1)) if a_m != null else 45, 1, 360),
-				"ratio": clampf((float(r_m.get_string(1)) / 100.0) if r_m != null else 0.42, 0.05, 1.0)
-			})
+		var n_m := _regex_first("^(?:成|为)?\\s*(\\d+)", tail)
+		var n := int(n_m.get_string(1)) if n_m else 0
+		if tok in ["弹射","反弹","穿透","穿刺"]:
+			steps.append({"op": "bounce" if tok in ["弹射","反弹"] else "pierce", "count":clampi(n,1,4)})
+		elif tok in ["原地停住","悬停","慢速"]:
+			steps.append({"op":"speed","factor":0.4})
+		elif tok == "分裂" or _regex_first("^("+NOVA_RX+")", words.substr(m.get_start())):
+			var split := tok == "分裂"
+			var next := op_rx.search(tail)
+			var args := tail.left(next.get_start()) if next else tail
+			var r_m := _regex_first("(\\d+(?:\\.\\d+)?)\\s*[%％]", args)
+			var ratio := float(r_m.get_string(1)) / 100.0 if r_m else (0.42 if split else 0.36)
+			var factor := _regex_first("(\\d+(?:\\.\\d+)?)\\s*倍", args)
+			if not r_m and factor:
+				ratio = float(factor.get_string(1))
+			var step := {"op":"split" if split else "nova", "count":clampi(n if n_m else (3 if split else 5),2,9), "ratio":clampf(ratio,0.05,1.0)}
+			if split:
+				var a_m := _regex_first("(\\d+)\\s*[度°]", args)
+				step.angle = clampi(int(a_m.get_string(1)), 1, 360) if a_m else (360 if _regex_first("向外|四周", args) else 45)
+			steps.append(step)
 		elif tok == "偏折":
 			var d_m := _regex_first("^\\s*(-?\\d+)", tail)
 			steps.append({"op": "turn", "degrees": clampi(int(d_m.get_string(1)) if d_m != null else 20, -180, 180)})
@@ -269,28 +518,22 @@ static func parse(prompt: String) -> Dictionary:
 			steps.append({"op": "seek"})
 		elif tok == "重弹":
 			steps.append({"op": "heavy"})
-		elif tok == "等待":
-			steps.append({"op": "wait"})
-
+		else:
+			steps.append({"op":"wait"})
 	if steps.is_empty():
-		return {"ok": false, "error": "未能识别有效动作。示例：「炎星」星形，分裂3发，48度，索敌，爆炸，6W"}
-
-	var auto_name := "自制芯"
-	if name_m != null:
-		auto_name = name_m.get_string(1).strip_edges()
-	elif steps.any(func(s): return s.op == "fusion"):
-		auto_name = "紫晶芯"
-	elif steps.any(func(s): return s.op == "orbit"):
-		auto_name = "星环芯"
-	elif steps.any(func(s): return s.op == "split"):
-		auto_name = "棱镜芯"
-	var spec := {"name": auto_name.substr(0, 5), "watts": 6, "steps": steps.slice(0, 6)}
-	var err := Pattern.validate(spec)
-	if err != "":
-		return {"ok": false, "error": "未通过沙盒白名单校验：" + err, "spec": spec}
-	var balance := evaluate_balance(spec)
-	spec.watts = balance.watts
-	return {"ok": true, "spec": spec, "summary": "「%s」 %s\n%s" % [spec.name, describe_spec(spec).chain_text, balance_summary(balance)]}
+		return {"ok": false, "audit_status":"rejected", "error":"未能识别有效动作。试试「炎星」星形，分裂3发，爆炸。"}
+	var fallback := "自制芯"
+	for pair in [["fusion","紫晶芯"], ["orbit","星环芯"], ["nova","环爆芯"], ["split","棱镜芯"]]:
+		if steps.any(func(s): return s.op == pair[0]):
+			fallback = pair[1]
+			break
+	var name := resolve_name(custom_name, raw, fallback)
+	var audit := audit_spec({"name":name, "watts":6, "steps":steps})
+	audit.prompt = raw
+	audit.prompt_hash = prompt_hash(name, raw)
+	if audit.ok:
+		audit.summary = "「%s」 %s\n%s" % [name, describe_spec(audit.spec).chain_text, balance_summary(audit)]
+	return audit
 
 # ECHO 语境感知自动灵感芯片合成器：读取玩家当前枪械类型、剩余电力余量与已有共振，一键量身定制可装入的高协同试制芯片。
 static func synthesize_for_board(board, seed_i := 0) -> Dictionary:
@@ -318,7 +561,7 @@ static func synthesize_for_board(board, seed_i := 0) -> Dictionary:
 			break
 		var other: String = pool[(absi(seed_i) + offset) % pool.size()]
 		var candidate := parse(other)
-		if candidate.ok and candidate.spec.watts < parsed.spec.watts:
+		if candidate.ok and (not parsed.ok or candidate.spec.watts < parsed.spec.watts):
 			parsed = candidate
 			chosen = other
 	parsed["prompt"] = chosen

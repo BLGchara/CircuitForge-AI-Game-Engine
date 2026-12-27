@@ -7,11 +7,15 @@ const RULES := {
 	"star":{}, "ammo":{"cost":[1,8]},
 	"orbit":{"count":[2,9],"radius":[16,100],"rpm":[15,180],"seconds":[0.3,2.0],"ratio":[0.05,1.0]},
 	"split":{"count":[2,9],"angle":[1,360],"ratio":[0.05,1.0]},
+	"nova":{"count":[2,9],"ratio":[0.05,1.0]},
+	"bounce":{"count":[1,4]}, "pierce":{"count":[1,4]},
 	"turn":{"degrees":[-180,180]},
 	"speed":{"factor":[0.25,3.0]},
 	"seek":{}, "blast":{}, "wait":{}, "heavy":{}
 }
-const TITLES := {"trail":"光幕","fusion":"红蓝融合","star":"星形","ammo":"耗弹","orbit":"星焰燃烧","split":"分裂","turn":"偏折","speed":"变速","seek":"索敌Ⅱ","blast":"爆炸","wait":"等待","heavy":"重弹"}
+const TITLES := {"trail":"光幕","fusion":"红蓝融合","star":"星形","ammo":"耗弹","orbit":"星焰燃烧","split":"分裂","turn":"偏折","speed":"变速","seek":"索敌Ⅱ","blast":"爆炸","wait":"等待","heavy":"重弹",
+	"nova":"原地环爆", "bounce":"自制弹射", "pierce":"自制穿透"}
+const UNIQUE := ["fusion","trail","star","ammo","orbit","blast","nova","bounce","pierce"]
 
 static func number(v: Variant, low: float, high: float, whole:=false) -> bool:
 	return (v is float or v is int) and is_finite(v) and v>=low and v<=high and (not whole or floorf(v)==v)
@@ -46,11 +50,11 @@ static func validate(data: Variant) -> String:
 				return "%s 范围 %s 至 %s" % [key,span[0],span[1]]
 		if step.op=="trail" and step.tone=="dual":
 			branches *= 2
-		if step.op in ["split","orbit"]:
+		if step.op in ["split","orbit","nova"]:
 			branches *= int(step.count)
 			if branches>12:
 				return "单模块最多产生 12 支。请降低分裂数量。"
-		if step.op in ["fusion","trail","star","ammo","orbit","blast"]:
+		if step.op in UNIQUE:
 			if attributes.has(step.op):
 				return TITLES[step.op]+"只能出现一次。"
 			attributes[step.op] = true

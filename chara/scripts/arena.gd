@@ -60,6 +60,7 @@ var beam_ratio := 0.0
 var beam_width := 0.0
 var beam_power := 0.0
 var beam_orbit_wait := 0.0
+var beam_nova_wait := 0.0
 var beam_fused_logged := false
 var fade_paths := []
 var fade_width := 0.0
@@ -151,6 +152,7 @@ var pickups: Array = []
 var proc_wait: Dictionary = {}
 var reward_choices: Array = []
 var blueprints: Array = []
+var shop_blueprints: Array = []
 var banner_text := ""
 var banner_timer := 0.0
 var kills := 0
@@ -410,6 +412,7 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	mirrors.clear()
 	undo_snapshot = {}
 	blueprints.clear()
+	shop_blueprints.clear()
 	var starter_model: int = int(char_data.default_gun)
 	var is_laser_char: int = 1 if bool(char_data.get("laser_exclusive", false)) else 0
 	board = Circuit.new(starter_model, is_laser_char)
@@ -736,12 +739,19 @@ func open_shop_forge() -> bool:
 	nl_modal.open_modal("shop")
 	return nl_modal.is_open
 
+func refresh_blueprints(saved: Array) -> void:
+	# 局外库存只同步到购买目录，当前战役的掉落和已购数量单独维护。
+	shop_blueprints.clear()
+	for entry in saved:
+		if NlForge.is_entry_usable(entry):
+			shop_blueprints.append(entry.spec.duplicate(true))
+
 func purchase_custom_blueprint(spec: Dictionary, price: int) -> bool:
 	if not can_use_forge() or Pattern.validate(spec) != "":
 		return false
 	# 交易端重新计算，拒绝过期报价、伪造功耗或重复提交的教学订单。
-	var balance := NlForge.evaluate_balance(spec, maxi(3, wave))
-	if price != balance.price or int(spec.watts) != balance.watts or credits < price:
+	var balance := NlForge.audit_spec(spec, maxi(3, wave))
+	if not balance.ok or price != balance.price or int(spec.watts) != balance.watts or credits < price:
 		return false
 	credits -= price
 	shop_buys += 1
@@ -2266,7 +2276,7 @@ func _handle_escape() -> void:
 		elif tutorial_spotlight_step() == 4 and board.can_fire():
 			modify("play")
 	elif is_instance_valid(nl_modal) and nl_modal.is_open:
-		nl_modal.close_modal()
+		nl_modal.handle_escape()
 	elif res_guide_open:
 		res_guide_open = false
 		latch_fire_release()
@@ -3007,6 +3017,7 @@ func advance_weapon(dt: float) -> void:
 	for k in proc_wait.keys():
 		proc_wait[k] = maxf(0.0, float(proc_wait[k]) - dt)
 	beam_orbit_wait = maxf(0.0, beam_orbit_wait - dt)
+	beam_nova_wait = maxf(0.0, beam_nova_wait - dt)
 	if fade_t > 0.0:
 		fade_t = maxf(0.0, fade_t - dt)
 		if fade_t <= 0.0:
@@ -3160,6 +3171,7 @@ func sustain_beam(dt: float) -> void:
 				proc_wait[eid] = 0.45
 				on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
 					ch_lv, plan.armed_level, plan.seek, ch_lv, plan.stack_counts)
+	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait)
 	var op: Dictionary = plan.orbit
 	if plan.laser and not op.is_empty() and beam_orbit_wait <= 0.000001:
 		var points := Lab.beam_orbit_points(beam, prop_count)
@@ -3184,6 +3196,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 		"gun_id": spec.get("model", -1), "module_id": spec.get("module_id", ""), "bounces": 0,
 		"base_range": spec.get("reach", spec.get("distance", 400.0)), "hit_wait": {},
 		"star": spec.get("star", false), "orbit": spec.get("orbit", {}), "shard": spec.get("shard", false),
+		"nova": spec.get("nova", {}), "nova_child": spec.get("nova_child", false),
 		"delay": Circuit.INTERVAL, "damage": damage, "source": source, "damage_src": spec.get("damage_src", "proj"),
 		"armed": spec.get("armed", false), "blast": spec.get("blast", 0), "seek": sk_lv,
 		"armed_level": int(spec.get("armed_level", 1 if bool(spec.get("armed", false)) else 0)),
@@ -3764,9 +3777,10 @@ func refund_bounce_ammo(b: Dictionary) -> void:
 		ammo = mini(plan.capacity, ammo + 1)
 		ammo_bounce_cd = 0.25
 
-func end_shot(index: int) -> void:
+func end_shot(index: int, impact := -1.0) -> void:
 	var b: Dictionary = shots[index]
 	shots.remove_at(index)
+	Circuit.launch_nova(launch, b.p, b, impact if impact >= 0 else float(b.damage))
 	var op: Dictionary = b.orbit
 	if not op.is_empty():
 		spawn_orbit_ring(b.p, b.damage * op.ratio, op)
@@ -3928,7 +3942,7 @@ func advance_shots(dt: float) -> void:
 				if ripples.size() < budget.effective_max_ripples():
 					ripples.append({"p": b.p, "life": 0.16, "max_life": 0.16, "radius": 18.0, "color": Display.GOLD})
 				if not _pierce_hit(b, impact):
-					end_shot(i)
+					end_shot(i, impact)
 					collided = true
 			if expired and not collided and not Circuit.try_boomerang(b):
 				end_shot(i)
@@ -3946,7 +3960,7 @@ func advance_shots(dt: float) -> void:
 					if Circuit.shot_seek_level(b) >= 3:
 						retarget(b)
 					continue
-				end_shot(i)
+				end_shot(i, impact)
 				collided = true
 				break
 		if collided:
@@ -3975,7 +3989,7 @@ func advance_shots(dt: float) -> void:
 				if sk_lv >= 3:
 					retarget(b)
 				continue
-			end_shot(i)
+			end_shot(i, impact)
 			collided = true
 			break
 		if expired and not collided and not Circuit.try_boomerang(b):

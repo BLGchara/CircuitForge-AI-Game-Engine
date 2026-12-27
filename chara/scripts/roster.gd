@@ -254,9 +254,15 @@ static func is_single_use_blueprint(spec: Dictionary) -> bool:
 			var op := String(st.get("op", ""))
 			if op == "fusion":
 				return true
-			if op == "split" and int(st.get("count", 0)) >= 5:
+			if (op == "split" and int(st.get("count", 0)) >= 5) or (op == "nova" and int(st.get("count", 0)) >= 6):
 				return true
-	return false
+	return not _measured_single_use.is_empty() and _measured_single_use.has(JSON.stringify(spec, "", true, true).sha256_text())
+
+# 审核结果独立于白名单 DSL，保持试装、复制和每波熔毁时的三字段结构。
+static var _measured_single_use := {}
+
+static func register_measured_rarity(spec: Dictionary) -> void:
+	_measured_single_use[JSON.stringify(spec, "", true, true).sha256_text()] = true
 
 static func all_blueprints(include_bonus := false) -> Array:
 	var out: Array = CUSTOM_BLUEPRINTS.duplicate()

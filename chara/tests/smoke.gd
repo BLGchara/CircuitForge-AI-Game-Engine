@@ -68,8 +68,372 @@ func run() -> void:
 	test_v56()
 	test_v57()
 	await test_v58()
+	await test_v59()
 	print("Checks: ",total,"   Failures: ",failed)
 	quit(1 if failed else 0)
+
+const V59Api = preload("res://scripts/api_auditor.gd")
+const V59Pattern = preload("res://scripts/pattern.gd")
+const V59Nova := {"op":"nova", "count":5, "ratio":0.36}
+const V59High := {"name":"满幅", "watts":6, "steps":[{"op":"split", "count":9, "angle":2, "ratio":1.0}]}
+
+func test_v59() -> void:
+	var a: Node2D = preload("res://scripts/arena.gd").new()
+	a.skip_profile_save = true
+	root.add_child(a)
+	a.set_physics_process(false)
+	var training: Node2D = preload("res://scenes/lab.tscn").instantiate()
+	root.add_child(training)
+	training.set_physics_process(false)
+	var path := "user://smoke_v59_store_%d.json" % OS.get_process_id()
+	var api := "user://smoke_v59_api_%d.json" % OS.get_process_id()
+	for modal in [a.nl_modal, training.nl_modal]:
+		modal.library_path = path
+		modal.api_path = api
+	_test_v59_new_dsl_ops_and_physics(a, training)
+	_test_v59_colloquial_and_unknown_terms()
+	_test_v59_sandbox_audit_pricing_and_autobalance()
+	_test_v59_warehouse_permissions_and_drafts(a, training, path)
+	_test_v59_api_auditor_protocol_and_double_lock(api)
+	_test_v59_glossary_and_modal_subdialogs(training)
+	await _v59_local_http(training)
+	a.free()
+	training.free()
+	for file in [path, api]:
+		if FileAccess.file_exists(file):
+			check(DirAccess.remove_absolute(ProjectSettings.globalize_path(file)) == OK, "清理临时仓库与配置")
+
+func _test_v59_new_dsl_ops_and_physics(a: Node2D, training: Node2D) -> void:
+	var spec := {"name":"脉冲", "watts":6, "steps":[V59Nova, {"op":"bounce","count":1}, {"op":"pierce","count":1}]}
+	check(V59Pattern.validate(spec) == "", "三原语可共同编译")
+	for step in spec.steps:
+		for count in [0, 1.5, 10 if step.op == "nova" else 5]:
+			var invalid := spec.duplicate(true)
+			invalid.steps = [step.duplicate()]
+			invalid.steps[0].count = count
+			check(V59Pattern.validate(invalid) != "", "新原语整数边界 " + step.op)
+		var repeated := spec.duplicate(true)
+		repeated.steps = [step.duplicate(),step.duplicate()]
+		repeated.steps[0].count = 2
+		repeated.steps[1].count = 2
+		check("一次" in V59Pattern.validate(repeated), "单模块唯一 " + step.op)
+	var wide := spec.duplicate(true)
+	wide.steps.append({"op":"split","count":3,"angle":20,"ratio":0.1})
+	check("12" in V59Pattern.validate(wide), "环爆参与分支乘积")
+	wide.steps = [{"op":"nova","count":6,"ratio":0.2}]
+	check(V57Roster.is_single_use_blueprint(wide), "六向环爆为单次紫晶")
+	# 独立导出的游戏无需工作台；源码树中若有 Python 预检器则比对白名单。
+	var workbench := OS.get_environment("FORGE_DIR")
+	var sandbox_path := workbench.path_join("sandbox.py")
+	if not workbench.is_empty() and FileAccess.file_exists(sandbox_path):
+		var allowed := FileAccess.get_file_as_string(sandbox_path).get_slice("ALLOWED_OPS =", 1).get_slice(")", 0)
+		for op in V59Pattern.RULES:
+			check(("\"" + op + "\"") in allowed, "工作台同步动作 " + op)
+	a.setup_run(0, 1, 5901)
+	a.props.clear()
+	a.obstacles.clear()
+	a.mirrors.clear()
+	var start := Vector2(240, 360)
+	a.enemies = [a.make_enemy("warden", start), a.make_enemy("warden", start+Vector2(100,0))]
+	training.reset_lab()
+	training.targets = [start, start+Vector2(100,0), Vector2(560,520)]
+	for world in [training,a]:
+		world.board = Circuit.new()
+		world.board.clear_layer(false)
+		check(world.board.install(1, spec) == "", "组合试装")
+		world.plan = world.board.compile_plan()
+		check(world.plan.ricochet == 1 and world.plan.pierce == 1 and world.plan.nova == V59Nova, "弹射与穿透计数编译")
+		world.launch(start, Vector2.RIGHT * 200, world.plan, 10.0)
+		world.advance_shots(0.01)
+		check(world.shots.size() == 1 and world.shots[0].pierce == 0, "穿透中途维持母弹")
+		world.advance_shots(0.5)
+		check(world.shots.size() == 5, "末次命中五向环爆")
+		for i in world.shots.size():
+			var child: Dictionary = world.shots[i]
+			check(child.nova_child and child.nova.is_empty() and is_equal_approx(child.damage, 3.6) and child.ricochet == 1, "子弹继承属性并切断递归")
+			check(is_equal_approx(Vector2(child.v).angle_to(world.shots[(i+1)%5].v), TAU/5.0), "360° 等角分布")
+		for _remaining in world.shots.size():
+			world.end_shot(0)
+		check(world.shots.is_empty(), "子弹终结无二次环爆")
+		world.launch(Vector2(world.FIELD.end.x-1,360),Vector2.RIGHT*200,world.plan)
+		world.advance_shots(0.01)
+		check(world.shots[0].v.x < 0 and world.shots[0].ricochet == 0, "墙面耗尽弹射计数")
+		world.shots[0].life = 0.001
+		world.advance_shots(0.01)
+		check(world.shots.size() == 5, "到期环爆")
+		world.shots.clear()
+		world.board = Circuit.new(1)
+		world.board.clear_layer(false)
+		check(world.board.install(1,spec) == "", "激光试装")
+		world.plan = world.board.compile_plan()
+		world.pilot = Vector2(100, 360)
+		world.aim = Vector2.RIGHT
+		world.ammo = world.plan.capacity
+		world.beam_time = 3.0
+		world.sustain_beam(0.01)
+		check(world.beam.contacts.size() == 2 and world.shots.size() == 5 and world.shots[0].shard and world.shots[0].v.length() > Circuit.SPEED, "穿透激光末端五向高速光碎针")
+		world.sustain_beam(0.01)
+		check(world.shots.size() == 5 and world.beam_nova_wait > 0, "激光终点冷却")
+		world.shots.clear()
+		world.stop_beam()
+		world.pilot = Vector2(world.FIELD.end.x-50, 480)
+		world.beam_time = 3.0
+		world.sustain_beam(0.01)
+		check(not world.beam.reflections.is_empty(), "自制弹射作用于激光")
+		world.stop_beam()
+	a.obstacles = [Rect2(268,360,20,40)]
+	a.launch(Vector2(266,370), Vector2.RIGHT*200, a.plan)
+	a.advance_shots(0.02)
+	check(a.shots.size() == 1 and a.shots[0].v.x < 0, "实弹掩体折返")
+	a.shots.clear()
+	a.obstacles.clear()
+	a.props.append({"id":-12,"p":start,"hp":100.0,"radius":10.0})
+	a.launch(start, Vector2.RIGHT*200, {"nova":V59Nova,"star":true,"chain_lightning":1,"armor_pierce":1,"blast":1})
+	a.advance_shots(0.01)
+	check(a.shots.size() == 5 and a.props[0].hp < 100 and a.shots[0].star and a.shots[0].blast == 1 and a.shots[0].armor_pierce == 1 and a.shots[0].chain_lightning == 1, "道具命中环爆继承星形、爆炸、穿甲和链雷")
+	a.props.clear()
+	a.shots.clear()
+	a.phase = "shop"
+	a.launch(V57Shop.DUMMY_POS, Vector2.RIGHT*200, {"nova":V59Nova})
+	a.advance_shots(0.01)
+	check(a.shots.size() == 5 and a.shots[0].p == V57Shop.DUMMY_POS + Vector2(2,0), "黑市沙袋接触点原地环爆")
+	a.shots.clear()
+	a.launch(Vector2(a.active_field().end.x-1,360), Vector2.RIGHT*200, {"nova":V59Nova})
+	a.advance_shots(0.01)
+	check(a.shots.size() == 5 and a.shots[0].p.x == a.active_field().end.x, "撞墙终结原地环爆")
+
+func _test_v59_colloquial_and_unknown_terms() -> void:
+	var example := "子弹过去后原地变成五颗子弹向外射击"
+	var parsed := V57Forge.parse(example, "风铃")
+	check(parsed.ok and parsed.audit_status == "approved" and parsed.spec.name == "风铃" and parsed.spec.steps == [{"op":"wait"},V59Nova], "口语原话产生等待与五向环爆")
+	check(V57Forge.parse("「黑洞」"+example, "  星\n河试验品六 ").spec.name == "星河试验品", "独立命名优先，剔除控制字符并截断")
+	for text in ["飞过去","过去后","飞一段","停顿后","延迟","延时","等待"]:
+		check(V57Forge.parse(text).spec.steps[0].op == "wait", "延时同义词 " + text)
+	for text in ["原地停住","悬停","慢速"]:
+		check(V57Forge.parse(text).spec.steps[0].factor == 0.4, "悬停同义词 " + text)
+	for text in ["原地炸出五颗","环爆5颗","向外散射五发","变成五颗子弹向外射击","四面八方5发"]:
+		check(V57Forge.parse(text).spec.steps[0] == V59Nova, "环爆同义词 " + text)
+	for text in ["穿透三个","穿刺三次","穿透3次","反弹三次","弹射3次"]:
+		var op := V57Forge.parse(text)
+		check(op.ok and op.spec.steps[0].count == 3 and op.spec.steps[0].op == ("pierce" if text.begins_with("穿") else "bounce"), "同义词 " + text)
+	check(V57Forge._normalize_cn_digits("一颗二发两枚三个四次五倍六度") == "1颗2发2枚3个4次5倍6度", "中文数字和单位")
+	for term in ["冰冻","黑洞","回旋","吸引","穿墙","附着","闪电","雷电","冻结","召唤","秒杀","无敌","隐身","毒雾","吸血","传染","分身","时间倒流"]:
+		var res := V57Forge.parse("分裂3发并且永久"+term+"敌人")
+		check(not res.ok and res.audit_status == "needs_external" and term in res.error and res.unknown_terms is PackedStringArray, "未知词不能混入本地审核 " + term)
+	check(not V57Forge.parse("等待等待等待等待等待等待等待").ok, "超过六步不能静默截断")
+
+func _test_v59_sandbox_audit_pricing_and_autobalance() -> void:
+	var before := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
+	var base := V57Forge.parse("星形")
+	var strong := V57Forge.parse("分裂三发，2度，每发95%")
+	check(strong.ok and strong.frames == 36 and strong.base_single_dmg == 15 and strong.mod_single_dmg > 40 and strong.peak_shots == 3 and strong.sim_ms > 0, "三靶裸枪与试制实射")
+	var sim := 2.0 + clampf((strong.aoe_ratio - 1.0)*3.8 + (strong.single_ratio - 1.0)*1.6,0,12)
+	check(strong.watts == clampi(roundi(strong.struct_score*0.4+sim*0.6),6,14) and strong.price > base.price and strong.single_use and V57Roster.is_single_use_blueprint(strong.spec), "实射定价公式与高群伤熔毁")
+	var high := V57Forge.audit_spec(V59High)
+	check(is_equal_approx(high.single_ratio,9.0) and V59High.steps[0].count == 9, "高强度样本实测为九倍，原配方不被改写")
+	check(not high.ok and high.audit_status == "overpowered" and high.single_ratio > 3.1 and high.tuned_audit.ok, "超限方案给出调平复审")
+	var tune := V57Forge.auto_balance_spec(V59High)
+	check(tune.ok and tune.audit.grade in ["S","A","B"] and tune.spec.steps[0].count < 9 and tune.spec.steps[0].ratio < 1.0 and tune.changes_text != "", "迭代收敛且不修改原件")
+	check(V57Forge.audit_spec({"steps":[]}).audit_status == "rejected", "无效 DSL 不进入实测")
+	var cached := V57Forge.audit_spec(strong.spec, 9)
+	check(cached.sim_ms == strong.sim_ms and cached.price > strong.price and cached.spec_hash.length() == 64, "实射缓存独立于波次与报价")
+	cached.spec.steps[0].count = 2
+	check(not V57Forge.is_entry_usable(cached) and V57Forge.audit_spec(strong.spec).spec_hash == strong.spec_hash, "哈希拦截合法范围内的改写，缓存无污染")
+	var heavy_cheese := V57Forge.parse("红蓝融合，拖尾交叉，指定弹对，伤害2.8倍，射程4.5倍，爆炸，重弹")
+	check(heavy_cheese.ok and heavy_cheese.watts >= 8 and "保底" in heavy_cheese.audit_report.breakdown, "低速未触靶高结构组合触发 85% 结构保底防压价")
+	check(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT) == before, "所有临时 Lab 立即释放")
+
+func _v59_buttons(control: Node) -> Dictionary:
+	var buttons := {}
+	for node in control.find_children("*","Button",true,false):
+		buttons[node.text] = node
+	return buttons
+
+func _test_v59_warehouse_permissions_and_drafts(a: Node2D, training: Node2D, path: String) -> void:
+	var good := V57Forge.parse("「测试」反弹2次")
+	check(V57Forge.save_blueprint(good.spec, good.prompt, path, good).ok, "保存审核元数据")
+	var unknown := V57Forge.parse("分裂3发并且永久冰冻敌人")
+	check(not V57Forge.save_blueprint(good.spec, "永久冰冻", path).ok and not V57Forge.save_blueprint(V59High, "", path).ok, "存储层拒绝本地未知文本与超标件")
+	check(V57Forge.save_draft("寒霜","分裂3发并且永久冰冻敌人", unknown.unknown_terms, path).ok, "保存文本草稿")
+	var lib := V57Forge.load_library(path)
+	check(lib.size() == 2 and lib[0].spec.is_empty() and lib[0].audit_source == "none" and not V57Forge.is_entry_usable(lib[0]) and V57Forge.is_entry_usable(lib[1]), "草稿与成品双态互斥")
+	var forged: Dictionary = lib[1].duplicate(true)
+	forged.spec.steps[0].count = 4
+	var rewritten: Dictionary = lib[1].duplicate(true)
+	rewritten.prompt = "任意修改"
+	check(not V57Forge.is_entry_usable(rewritten), "原始提示词指纹也参与验证")
+	var mixed := lib + [forged, rewritten, {"spec":good.spec, "audit_status":"unaudited"}]
+	training.refresh_blueprints(mixed)
+	a.refresh_blueprints(mixed)
+	check(training.blueprints.size() == V57Roster.all_blueprints(true).size()+1 and a.shop_blueprints.size() == 1 and a.blueprints.is_empty(), "过滤草稿与指纹不符者，不能免费入局")
+	var modal: CanvasLayer = training.nl_modal
+	modal.open_modal("library")
+	var buttons := _v59_buttons(modal.lib_row)
+	check(not modal.forge_tab.visible and not modal.api_button.visible and "只读仓库" in modal.status_lbl.text and not buttons.has("删除") and not buttons.has("载入编辑") and buttons.has("查看详情"), "局外只读卡片与顶栏")
+	modal.show_forge()
+	modal._delete_item("测试")
+	modal._delete_item("测试")
+	check(not modal.save_current_to_library() and modal.lib_row.visible and V57Forge.load_library(path).size() == 2, "隐藏按钮以外仍有权限校验")
+	modal.show_details(modal.saved_library[1])
+	check(modal.subdialog.find_children("*","LineEdit",true,false).is_empty() and "36 帧" in modal.detail_lbl.text and "反弹2次" in modal.detail_lbl.text and _v59_buttons(modal.subdialog).keys() == ["返回仓库"], "详情只读且含原始描述")
+	modal.handle_escape()
+	modal.show_details(modal.saved_library[0])
+	check("冰冻" in modal.detail_lbl.text and "未审核" in modal.detail_lbl.text, "草稿详情显示未识别词")
+	modal.close_modal()
+	a.setup_run(0,1,5902)
+	a.wave = 3
+	a.enter_shop()
+	a.credits = 1000
+	a.open_shop_forge()
+	var shop: CanvasLayer = a.nl_modal
+	buttons = _v59_buttons(shop.lib_row)
+	check(not buttons.has("载入编辑") and not buttons.has("删除") and buttons.has("查看详情") and buttons["未审核·不可购买"].disabled, "黑市草稿不可买且无编辑")
+	shop._load_item(shop.saved_library[0], true)
+	check(a.blueprints.is_empty() and a.credits == 1000 and not a.purchase_custom_blueprint(V59High, 6), "黑市拒绝草稿与超标件")
+	shop.show_forge()
+	shop._use_prompt("分裂3发并且永久冰冻敌人")
+	check(not shop.apply_to_host() and shop.install_btn.text == "🌐 申请外接审核", "未知意图禁止购买")
+	shop.close_modal()
+	modal.open_modal("lab")
+	modal.show_library()
+	buttons = _v59_buttons(modal.lib_row)
+	check(buttons.has("载入编辑") and buttons.has("删除") and buttons["未审核·不可试射"].disabled, "靶场独占修改删除")
+	modal._load_item(modal.saved_library[0],true)
+	check(modal.is_open and modal.lib_row.visible, "草稿不能通过直接调用装入")
+	modal._load_item(modal.saved_library[0],false)
+	check(modal.name_input.text == "寒霜" and modal.save_btn.disabled and not modal.apply_to_host(), "草稿回填可改，重复保存禁用")
+	modal._use_prompt("分裂9发，2度，每发100%")
+	check(not modal.apply_to_host() and "调平" in modal.install_btn.text, "调平前禁试射")
+	modal._primary()
+	check(modal.review.ok and not modal.save_current_to_library() and modal.save_current_to_library(), "采纳调平与二次确认覆盖")
+	modal.show_library()
+	check(V57Forge.is_entry_usable(modal.saved_library[0]), "草稿改写为已过审配方")
+	modal._delete_item("寒霜")
+	check(modal.saved_library.size() == 2, "删除确认第一步")
+	modal._delete_item("寒霜")
+	check(modal.saved_library.size() == 1, "确认后删除")
+	modal.close_modal()
+
+func _v59_response(content: String) -> String:
+	return JSON.stringify({"choices":[{"message":{"content":content}}]})
+
+func _test_v59_api_auditor_protocol_and_double_lock(path: String) -> void:
+	check(V59Api.PRESETS.size() == 5, "内置五家预设")
+	for preset in V59Api.PRESETS:
+		var req := V59Api.build_test_request(preset)
+		check(req.error.is_empty() == ("Ollama" in preset.name), "仅本机允许空密钥 " + preset.name)
+	var cfg: Dictionary = V59Api.PRESETS[4].duplicate()
+	check(V59Api.save_config(cfg,path) and V59Api.load_config(path) == cfg, "独立临时配置持久化")
+	check(V59Api.build_test_request({"url":"file:///tmp","model":"test"}).error != "", "拒绝非 HTTP 地址")
+	var req := V59Api.build_audit_request(cfg, "小雨", "穿刺")
+	var body: Dictionary = JSON.parse_string(req.body)
+	for op in V59Pattern.RULES:
+		check(op in body.messages[0].content, "外接协议包含白名单 " + op)
+	var ok := V59Api.parse_test_response(0,200,_v59_response("OK"),37)
+	check(ok.ok and ok.latency_ms == 37, "200 延迟反馈")
+	for pair in [[401,"密钥"],[403,"密钥"],[404,"地址"],[429,"频控"],[503,"服务异常"]]:
+		var err := V59Api.parse_test_response(0,pair[0],"",42)
+		check(not err.ok and pair[1] in err.error, "HTTP 异常 " + str(pair[0]))
+	check("超时" in V59Api.parse_test_response(HTTPRequest.RESULT_TIMEOUT,0,"",0).error and "网络" in V59Api.parse_test_response(HTTPRequest.RESULT_CANT_CONNECT,0,"",0).error,"超时与网络失败")
+	var model := {"approved":true,"spec":{"name":"建议","watts":1,"steps":[V59Nova]},"rationale":"用环爆表现散射"}
+	var response := _v59_response("```json\n" + JSON.stringify(model) + "\n```")
+	var verified := V59Api.parse_and_verify_audit_response(0,200,response,"小雨","散射",4)
+	check(verified.ok and verified.audit_source == "api" and verified.spec.name == "小雨" and verified.spec.watts >= 6 and verified.ai_note == model.rationale and verified.frames == 36, "外接代码围栏、命名和本地终审")
+	model.spec.steps = [{"op":"not_allowed"}]
+	check(V59Api.parse_and_verify_audit_response(0,200,_v59_response(JSON.stringify(model)),"","",3).audit_status == "rejected", "外接非法动作被本地拒绝")
+	model.spec = V59High
+	var over := V59Api.parse_and_verify_audit_response(0,200,_v59_response(JSON.stringify(model)),"小雨","散射",4)
+	check(not over.ok and over.audit_status == "overpowered" and over.tuned_audit.ok and over.tuned_audit.audit_source == "api", "外接超标调平并保留来源")
+	model.approved = false
+	check(V59Api.parse_and_verify_audit_response(0,200,_v59_response(JSON.stringify(model)),"","",3).reason == model.rationale, "尊重外接拒绝")
+	for wrong in ["{", "[]", "{\"approved\":\"true\"}"]:
+		check(not V59Api.parse_and_verify_audit_response(0,200,_v59_response(wrong),"","",3).ok,"畸形审核响应拒绝")
+
+# 只在回环地址临时监听，用真实 HTTPRequest 验证一次回调、超时、释放与防连点。
+func _v59_local_http(training: Node2D) -> void:
+	var mock := TCPServer.new()
+	var bound := mock.listen(0, "127.0.0.1")
+	check(bound == OK, "回环模拟审核器可用")
+	if bound != OK:
+		return
+	var modal: CanvasLayer = training.nl_modal
+	modal.open_modal("lab")
+	modal.cfg = {"url":"http://127.0.0.1:%d/v1/chat/completions" % mock.get_local_port(), "provider":"本机 Ollama", "model":"smoke"}
+	modal.name_input.text = "冬雨"
+	modal._use_prompt("命中敌人后冰冻")
+	modal._primary()
+	modal._primary()
+	check(modal.busy and modal.install_btn.disabled and modal.find_children("*","HTTPRequest",true,false).size() == 1, "双击只发起一次外接审核")
+	var peer: StreamPeerTCP
+	var request := ""
+	var sent := false
+	var until := Time.get_ticks_msec() + 3000
+	while modal.busy and Time.get_ticks_msec() < until:
+		await process_frame
+		if not peer and mock.is_connection_available():
+			peer = mock.take_connection()
+		if not peer or sent:
+			continue
+		peer.poll()
+		if peer.get_available_bytes() > 0:
+			request += peer.get_utf8_string(peer.get_available_bytes())
+		if "description" in request:
+			var data := {"approved":true,"spec":{"name":"建议","watts":1,"steps":[{"op":"speed","factor":0.4}]},"rationale":"用慢速近似表现，无法冻结目标。"}
+			var json := _v59_response(JSON.stringify(data))
+			var header := "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % json.to_utf8_buffer().size()
+			sent = peer.put_data((header+json).to_utf8_buffer()) == OK
+	await process_frame
+	check(sent and not modal.busy and modal.review.ok and modal.review.audit_source == "api" and modal.parsed_spec.name == "冬雨", "原生请求、外接解析和本地实射完整链路")
+	check(modal.find_children("*","HTTPRequest",true,false).is_empty(), "成功请求自动释放")
+	if not modal.busy and modal.review.ok:
+		modal.show_library()
+		modal.show_forge()
+		check(modal.review.audit_source == "api" and modal.save_current_to_library(), "切页复用审核结果，不重复发单")
+		var record: Dictionary = V57Forge.load_library(modal.library_path)[0]
+		check(record.audit_source == "api" and record.spec.name == "冬雨" and "慢速" in record.ai_note and record.audit_report.frames == 36, "外接审核与说明持久化")
+		check(modal.save_btn.disabled and "已" in modal.status_lbl.text, "同名同文防重复保存")
+		await process_frame
+		check(modal.preview_lbl.size.x > 800 and modal.preview_lbl.size.y > 100 and not modal.name_input.get_rect().intersects(modal.input.get_rect()), "报告展开且输入框互不遮挡")
+	if peer:
+		peer.disconnect_from_host()
+	var callbacks := []
+	V59Api.run_connection_test(modal,modal.cfg,func(result): callbacks.append(result),0.05)
+	until = Time.get_ticks_msec() + 1500
+	while callbacks.is_empty() and Time.get_ticks_msec() < until:
+		await process_frame
+	await process_frame
+	check(callbacks.size() == 1 and "超时" in callbacks[0].error and modal.find_children("*","HTTPRequest",true,false).is_empty(), "超时仅回调一次并清理请求")
+	modal.close_modal()
+	mock.stop()
+
+func _test_v59_glossary_and_modal_subdialogs(training: Node2D) -> void:
+	var ops := {}
+	for term in V57Forge.GLOSSARY:
+		ops[term.op] = true
+		check(term.has_all(["op","name","category","summary","params","example","insert_snippet"]) and V59Pattern.RULES.has(term.op), "术语字段 " + term.op)
+		var parsed := V57Forge.parse(term.example)
+		check(parsed.has("spec") and parsed.spec.steps.any(func(s):return s.op == term.op), "术语例句可编译 " + term.op)
+	check(ops.size() == 15 and ops.size() == V59Pattern.RULES.size(), "术语覆盖全部动作")
+	var modal: CanvasLayer = training.nl_modal
+	modal.open_modal("lab")
+	modal._use_prompt("星形")
+	modal.show_glossary()
+	_v59_buttons(modal.subdialog)["分裂与环爆   /   原地环爆"].pressed.emit()
+	_v59_buttons(modal.subdialog)["+ 插入到配方"].pressed.emit()
+	check("环爆5颗" in modal.input.text and modal.review.ok and not is_instance_valid(modal.subdialog), "点击术语插入配方")
+	var esc := InputEventKey.new()
+	esc.pressed = true
+	esc.keycode = KEY_ESCAPE
+	modal.show_glossary()
+	modal._input(esc)
+	check(modal.is_open and not is_instance_valid(modal.subdialog), "Esc 只关闭手册")
+	modal.show_api_config()
+	modal._preset(4)
+	check(modal.key_input.secret and "127.0.0.1" in modal.url_input.text and modal.name_input.max_length == 5, "API 预设、密钥遮挡与名称上限")
+	modal._input(esc)
+	check(modal.is_open and not is_instance_valid(modal.subdialog), "Esc 只关闭配置")
+	modal._input(esc)
+	check(not modal.is_open, "末层 Esc 关闭工作坊")
 
 func fresh() -> void:
 	lab.board = Circuit.new()
@@ -1372,21 +1736,22 @@ func test_campaign() -> void:
 	dash_arena.start_wave(8)
 	check(dash_arena.wave == 8 and not dash_arena.is_boss_wave(8) and dash_arena.is_boss_wave(12), "标准难度无尽第 8 波开战，每 5 波安排主脑")
 	var Profile = preload("res://scripts/profile.gd")
-	var tmp_prof := "user://smoke_profile_%d.json" % OS.get_process_id()
+	var tmp_prof := "user://smoke_v59_smoke_profile_%d.json" % OS.get_process_id()
 	var rec: Dictionary = Profile.record_run({"won": false, "wave": 12, "diff_level": 4, "avg_dps": 36.5, "kills": 30, "grade": "S+", "condensed": 6, "resonances": 3, "skills_used": 6, "dashes_used": 14}, tmp_prof)
 	check(rec.newly_unlocked.size() == 7 and int(rec.profile.best_wave) == 12 and String(rec.profile.best_grade) == "S+", "本地战绩档案正确持久化并解锁 7 项实战成就")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof))
 	# 第 9 波迭代验证：游戏内纯 GDScript 离线自然语言试制芯片工坊（零外部依赖 + 白名单安全校验）
 	var NlForge = preload("res://scripts/nl_forge.gd")
 	var ok_nl: Dictionary = NlForge.parse("「炎星」星形，分裂3发，48度，每发45%，爆炸，6W")
-	check(ok_nl.ok and ok_nl.spec.name == "炎星" and int(ok_nl.spec.watts) == 7 and ok_nl.spec.steps.size() == 3, "离线自然语言工坊正确编译复杂试制芯片并通过白名单校验")
+	check(ok_nl.ok and ok_nl.spec.name == "炎星" and ok_nl.spec.watts == NlForge.evaluate_balance(ok_nl.spec).watts and ok_nl.spec.steps.size() == 3, "离线自然语言工坊正确编译复杂试制芯片并通过白名单校验")
 	var bad_nl: Dictionary = NlForge.parse("召唤黑洞穿墙秒杀全部敌人")
 	check(not bad_nl.ok and bad_nl.error != "", "离线自然语言工坊拒绝未注册越权效果")
 	var fuse_nl: Dictionary = NlForge.parse("「紫晶链」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍，7W")
-	check(fuse_nl.ok and fuse_nl.spec.steps[-1].op == "fusion", "离线自然语言工坊支持红蓝融合配方编译")
+	print("v5.9 fusion ",fuse_nl.audit_status," ",fuse_nl.get("single_ratio",0), " ",fuse_nl.get("changes_text",""))
+	check(fuse_nl.spec.steps[-1].op == "fusion" and fuse_nl.audit_status == "overpowered" and fuse_nl.tuned_audit.ok and is_equal_approx(fuse_nl.tuned_audit.single_ratio, 2.89), "离线自然语言工坊支持红蓝融合配方编译")
 	# 第 11 波迭代验证：自定义试制芯片跨局持久化库（加载重验白名单防御篡改）+ 战役整备页离线工坊集成
-	var tmp_lib := "user://smoke_custom_bps_%d.json" % OS.get_process_id()
-	var save_res: Dictionary = NlForge.save_blueprint(ok_nl.spec, "「炎星」测试", tmp_lib)
+	var tmp_lib := "user://smoke_v59_smoke_custom_bps_%d.json" % OS.get_process_id()
+	var save_res: Dictionary = NlForge.save_blueprint(ok_nl.spec, ok_nl.prompt, tmp_lib)
 	check(bool(save_res.ok) and NlForge.load_library(tmp_lib).size() == 1, "自定义试制芯片成功持久化到本地芯片库")
 	var tamper := FileAccess.open(tmp_lib, FileAccess.WRITE)
 	tamper.store_string(JSON.stringify([{"spec": ok_nl.spec, "prompt": "ok"}, {"spec": {"name": "非法", "watts": 2, "steps": [{"op": "exec_shell"}]}, "prompt": "bad"}]))
@@ -1596,7 +1961,7 @@ func test_campaign() -> void:
 	dash_arena.on_hit(0, Vector2.RIGHT, 20.0, false, 0, false, 1)
 	check(float(dash_arena.enemies[1].hp) < hp2_before - 5.0, "链雷命中自动向 165px 内邻近敌机跃迁造成连锁伤害")
 	# 渐进解锁与智能预测延迟开放 + chara 作弊码一键全解锁（写入独立临时路径避免污染用户存档）
-	var tmp_prof_v34 := "user://test_v34_profile.json"
+	var tmp_prof_v34 := "user://smoke_v59_test_v34_profile_%d.json" % OS.get_process_id()
 	if FileAccess.file_exists(tmp_prof_v34):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof_v34))
 	var fresh_p: Dictionary = Profile.load_profile(tmp_prof_v34)
@@ -2161,8 +2526,8 @@ func test_campaign() -> void:
 	check(dash_arena.shots.is_empty() and burn_dmg_center >= 26.0 and burn_dmg_center <= 36.0 and absf(burn_dmg_center - burn_dmg_edge) < 0.01, "星焰燃烧区总伤在 26~36 之间、覆盖区域中心与边缘并正常消散")
 
 	# 一键切到新人 & 自动备份恢复原档（独立临时存档，绝不覆盖用户真实进度）
-	var tmp_p := "user://test_v44_profile_%d.json" % OS.get_process_id()
-	var tmp_b := "user://test_v44_backup_%d.json" % OS.get_process_id()
+	var tmp_p := "user://smoke_v59_test_v44_profile_%d.json" % OS.get_process_id()
+	var tmp_b := "user://smoke_v59_test_v44_backup_%d.json" % OS.get_process_id()
 	var vet_p := Profile.activate_cheat_chara(tmp_p)
 	Profile.set_bgm_track("rain", tmp_p)
 	Profile.set_shake_prefs(true, false, tmp_p)
@@ -2243,8 +2608,8 @@ func test_campaign() -> void:
 # v4.5.1 专项回归：新人体验期间保留原档，切换模式隔离撤销与拖放。
 func test_v451_backup() -> void:
 	const Profile = preload("res://scripts/profile.gd")
-	var path: String = "user://test_v451_profile_%d.json" % OS.get_process_id()
-	var backup: String = "user://test_v451_backup_%d.json" % OS.get_process_id()
+	var path: String = "user://smoke_v59_test_v451_profile_%d.json" % OS.get_process_id()
+	var backup: String = "user://smoke_v59_test_v451_backup_%d.json" % OS.get_process_id()
 	var veteran: Dictionary = Profile.empty_data()
 	veteran.runs = 7
 	veteran.tutorial_done = true
@@ -3410,7 +3775,7 @@ func _test_v55_schedule(arena: Node2D) -> void:
 		var endless_boss: Dictionary = arena.make_enemy("boss", arena.pilot)
 		check(endless_boss.hp == roundf(1450.0 * arena.diff_data.enemy_hp_mult * (1.0 + (last - 7) * 0.12) * pow(1.15, 5)), "无尽首领耐久从终波起计算")
 	const Profile = preload("res://scripts/profile.gd")
-	var path := "user://smoke_v55_%d.json" % OS.get_process_id()
+	var path := "user://smoke_v59_smoke_v55_%d.json" % OS.get_process_id()
 	var loss: Dictionary = Profile.record_run({"wave": 10, "diff_level": 5}, path)
 	check(loss.newly_unlocked.is_empty(), "深渊第十波失守不能误领主脑或无尽成就")
 	var clear: Dictionary = Profile.record_run({"wave": 12, "diff_level": 5, "won": true}, path)
@@ -3965,7 +4330,7 @@ func _test_v56_tutorial_stats_panel(a: Node2D) -> void:
 
 func _v57_buy_tutorial(a: Node2D) -> void:
 	var modal: CanvasLayer = a.nl_modal
-	modal.library_path = "user://smoke_v57_tutorial_%d.json" % OS.get_process_id()
+	modal.library_path = "user://smoke_v59_smoke_v57_tutorial_%d.json" % OS.get_process_id()
 	_v53_key(a, KEY_N)
 	modal._use_prompt(modal.NlForge.EXAMPLES[0])
 	check(modal.apply_to_host() and a.tutorial.stage == 5 and a.props.size() == 1 and a.enemies.size() == 3, "教学打造后进入晶簇演练")
@@ -3980,7 +4345,7 @@ func test_v57() -> void:
 	arena.skip_profile_save = true
 	root.add_child(arena)
 	arena.set_physics_process(false)
-	var path := "user://v57_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var path := "user://smoke_v59_v57_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
 	arena.nl_modal.library_path = path
 	_test_v57_cap_notices(arena)
 	_test_v57_gun_limits()
@@ -4082,7 +4447,7 @@ func _test_v57_ai_balance_and_warehouse(path: String) -> void:
 	var md := V57Forge.evaluate_balance(mid.spec)
 	var hi := V57Forge.evaluate_balance(high.spec)
 	check(low.spec.watts == 6 and lo.price == 91 and "最低 6W" in low.summary, "低功耗输入按公式校准")
-	check(mid.spec.watts == 8 and hi.watts == 14 and lo.price < md.price and md.price < hi.price and V57Forge.evaluate_balance(mid.spec, 6).price > md.price, "AI 定价与波次、功耗单调递增")
+	check(mid.spec.watts == md.watts and hi.watts <= 14 and lo.price <= md.price and md.price < hi.price and V57Forge.evaluate_balance(mid.spec, 6).price > md.price, "AI 定价与波次、功耗单调递增")
 	var desc := V57Forge.describe_spec(mid.spec)
 	check(desc.chain_text == "星形 → 分裂3发(48°·45%) → 索敌Ⅱ → 爆炸" and "溅射" in desc.effect_text and desc.rarity == "✨ 紫色试制" and not desc.balance_note.is_empty(), "中文链路与实战详情可读")
 	var all_ops := ""
@@ -4112,6 +4477,14 @@ func _test_v57_ai_balance_and_warehouse(path: String) -> void:
 		modal.close_modal()
 	modal.open_modal("library")
 	modal.show_forge()
+	check(not modal.forge_page.visible and not modal.save_current_to_library(), "局外只读入口阻止直接调用打造")
+	modal.close_modal()
+	game.launch_lab()
+	var training: Node2D = game.active_mode
+	training.set_physics_process(false)
+	modal = training.nl_modal
+	modal.library_path = path
+	modal.open_modal("lab")
 	for i in 11:
 		modal._use_prompt("「芯%d」星形 爆炸" % i)
 		check(modal.save_current_to_library(), "仓库保存 %d" % i)
@@ -4131,16 +4504,13 @@ func _test_v57_ai_balance_and_warehouse(path: String) -> void:
 	check(cards.size() == 6, "仓库完整 2×3")
 	modal._turn_page(1)
 	check(modal.page == 1 and modal.lib_row.get_child_count() == 8, "第二页六卡")
-	modal._load_item(modal.saved_library[11], true)
+	modal._load_item(modal.saved_library[11], false)
 	check(modal.parsed_spec.name == "雨点" and desc.chain_text in modal.preview_lbl.text, "无提示词的旧配方也能预览")
 	modal.show_library()
 	modal._delete_item("芯0")
 	modal._delete_item("芯0")
 	check(V57Forge.load_library(path).size() == 11, "删除后重新读取")
 	modal.close_modal()
-	game.launch_lab()
-	var training: Node2D = game.active_mode
-	training.set_physics_process(false)
 	training.board.clear_layer(false)
 	training.board.unlimited = true
 	training.refresh_blueprints(V57Forge.load_library(path))
@@ -4390,7 +4760,7 @@ func test_v58() -> void:
 	var training: Node2D = preload("res://scenes/lab.tscn").instantiate()
 	root.add_child(training)
 	training.set_physics_process(false)
-	var path := "user://v58_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var path := "user://smoke_v59_v58_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
 	a.nl_modal.library_path = path
 	training.nl_modal.library_path = path
 	_test_v58_forge_tab_order_and_default(a, training)

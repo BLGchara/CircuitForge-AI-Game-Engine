@@ -52,6 +52,7 @@ var beam_ratio := 0.0
 var beam_width := 0.0
 var beam_power := 0.0
 var beam_orbit_wait := 0.0
+var beam_nova_wait := 0.0
 var beam_fused_logged := false
 var fade_paths := []
 var fade_width := 0.0
@@ -126,7 +127,7 @@ func _ready() -> void:
 		sfx = Sfx.new()
 		add_child(sfx)
 		nl_modal = ForgeModal.new(self)
-		refresh_blueprints(ForgeModal.NlForge.load_library())
+		refresh_blueprints(ForgeModal.NlForge.load_library(nl_modal.library_path))
 		if DisplayServer.get_name() != "headless":
 			grant_lab_stock()
 			var pdata: Dictionary = refresh_profile_cache()
@@ -156,7 +157,8 @@ func refresh_blueprints(saved: Array) -> void:
 	for bp in Roster.all_blueprints(true):
 		blueprints.append(bp.spec.duplicate(true))
 	for item in saved:
-		blueprints.append(item.spec.duplicate(true))
+		if ForgeModal.NlForge.is_entry_usable(item):
+			blueprints.append(item.spec.duplicate(true))
 
 func install_blueprint(index: int) -> void:
 	if index >= 0 and index < blueprints.size():
@@ -193,7 +195,7 @@ func play_sfx(kind: String, pitch := 1.0, gap_ms := 40) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(nl_modal) and nl_modal.is_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-			nl_modal.close_modal()
+			nl_modal.handle_escape()
 			if get_viewport() != null:
 				get_viewport().set_input_as_handled()
 		return
@@ -634,6 +636,7 @@ func advance_weapon(dt: float) -> void:
 	for j in proc_wait.size():
 		proc_wait[j] = maxf(0,proc_wait[j]-dt)
 	beam_orbit_wait = maxf(0.0,beam_orbit_wait-dt)
+	beam_nova_wait = maxf(0.0, beam_nova_wait - dt)
 	if fade_t > 0.0:
 		fade_t = maxf(0.0, fade_t - dt)
 		if fade_t <= 0.0:
@@ -677,7 +680,8 @@ func fire() -> void:
 		elif FIELD.has_point(origin):
 			launch(origin,direction*plan.speed,plan,damage)
 	status = "出膛 × %d" % (plan.rays.size()*(2 if plan.tone=="dual" else 1))
-	play_sfx("shoot_heavy" if board.model == 0 else "shoot", randf_range(0.95, 1.08), 45)
+	if not simulation:
+		play_sfx("shoot_heavy" if board.model == 0 else "shoot", randf_range(0.95, 1.08), 45)
 
 func stop_beam() -> void:
 	if beam_time>0:
@@ -770,6 +774,7 @@ func sustain_beam(dt: float) -> void:
 				plan.armed_level, plan.seek, plan.chain_lightning, plan.stack_counts)
 	if any_beam_hit and not simulation:
 		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.92, 1.24, beam_ratio), 95)
+	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait)
 	var op: Dictionary = plan.orbit
 	if plan.laser and not op.is_empty() and beam_orbit_wait <= 0.000001:
 		var points := beam_orbit_points(beam)
@@ -806,6 +811,8 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"gun_id":spec.get("model",-1),"module_id":spec.get("module_id",""),"bounces":0,
 		"base_range":spec.get("reach",spec.get("distance",400.0)),"hit_wait":{},
 		"star":spec.get("star",false),"orbit":spec.get("orbit",{}),"shard":spec.get("shard",false),
+		"nova":spec.get("nova",{}), "nova_child":spec.get("nova_child",false),
+		"ricochet":int(spec.get("ricochet",0)), "armor_pierce":int(spec.get("armor_pierce",0)),
 		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"armed":spec.get("armed",false),"blast":spec.get("blast",0),"seek":sk_lv,
 		"armed_level": int(spec.get("armed_level", 1 if bool(spec.get("armed", false)) else 0)),
 		"slow_level": int(spec.get("slow_level", 0)), "turn_level": int(spec.get("turn_level", 0)),
@@ -1024,9 +1031,10 @@ func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> 
 	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
 	Circuit.spawn_burn_zone(shots, shot_cap, center_p, star_damage, op)
 
-func end_shot(index: int) -> void:
+func end_shot(index: int, impact := -1.0) -> void:
 	var b := shots[index]
 	shots.remove_at(index)
+	Circuit.launch_nova(launch, b.p, b, impact if impact >= 0 else float(b.damage))
 	var op: Dictionary = b.orbit
 	if op.is_empty():
 		return
@@ -1085,6 +1093,11 @@ func advance_shots(dt: float) -> void:
 			Fusion.reflect(b,FIELD)
 			for j in b.hit_wait:
 				b.hit_wait[j] -= dt
+		elif not FIELD.has_point(b.p) and int(b.get("ricochet", 0)) > 0:
+			Fusion.reflect(b, FIELD)
+			b.ricochet -= 1
+			b.damage *= 1.15
+			b.effect = 0.18
 		if not FIELD.has_point(b.p):
 			b.p = b.p.clamp(FIELD.position, FIELD.end)
 			end_shot(i)
@@ -1115,7 +1128,7 @@ func advance_shots(dt: float) -> void:
 				if Circuit.shot_seek_level(b) >= 3:
 					retarget(b)
 				continue
-			end_shot(i)
+			end_shot(i, impact)
 			collided = true
 			break
 		if expired and not collided and not Circuit.try_boomerang(b):

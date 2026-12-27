@@ -34,7 +34,8 @@ DEFAULT_MAX_PROCESSES = 4
 
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_\-\u4e00-\u9fff]{1,32}$")
 ALLOWED_OPS = frozenset(
-    {"trail", "fusion", "star", "ammo", "orbit", "split", "turn", "speed", "seek", "blast", "wait", "heavy"}
+    {"trail", "fusion", "star", "ammo", "orbit", "split", "turn", "speed", "seek", "blast", "wait", "heavy",
+     "nova", "bounce", "pierce"}
 )
 
 
