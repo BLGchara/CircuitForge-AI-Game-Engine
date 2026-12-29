@@ -452,9 +452,9 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			Display.rounded_box(c, sb, Color("131A29", 0.94), Color(Display.GOLD, 0.72), 9, 1.2, true)
 			c.draw_string(font, Vector2(sb.position.x, sb.position.y + 19), speech, HORIZONTAL_ALIGNMENT_CENTER, sb.size.x, 12, Display.TEXT)
 
-	# 2.5 左上角全息试枪靶（安全屋与黑市通用，左键验枪 / 按 E 测主动技看实时 DPS）
+	# 2.5 左上角全息试枪靶（A 骨哑光钛灰仪）
 	var dbox := Rect2(62, 72, 206, 100)
-	Display.chamfer_box(c, dbox, Color("0A1422", 0.90), Color(Display.GOLD, 0.55), 10.0, 1.3, Display.GOLD)
+	Display.chamfer_box(c, dbox, Color("161A21", 0.94), Display.BORDER, 0.0, 1.2, Display.SOLAR)
 	var dflash: float = float(arena.shop_dummy_flash)
 	var dcol := Display.TEXT if dflash > 0.0 else Display.GOLD
 	var wobble := sin(dflash * 48.0) * 4.5 if dflash > 0.0 else 0.0
@@ -714,22 +714,23 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 		c.draw_dashed_line(pilot, pp, Color(Display.GOLD, pt_t * 0.78), 2.0, 8.0)
 		c.draw_arc(pp, 26.0 + (1.0 - pt_t) * 28.0, 0.0, TAU, 28, Color(Display.GOLD, pt_t * 0.92), 2.4, true)
 
-	# 8. 底部信息与靠近交互浮窗卡（统一斜切赛博风格，自动两行折行）
+	# 8. 底部信息与靠近交互浮窗卡（B 润瓷白高对比检视卡 + A 骨实心交互按钮）
 	if not focus_card.is_empty():
 		var card := Rect2(356, 604, 594, 78)
 		var fcol: Color = focus_card.color
 		var in_r: bool = bool(focus_card.get("in_range", false))
 		var can_act: bool = in_r and bool(focus_card.get("can_buy", true))
-		Display.chamfer_box(c, card, Color("09111E", 0.96), fcol if in_r else Color(fcol, 0.55), 10.0, 1.5, fcol if in_r else Color.TRANSPARENT)
-		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 21), String(focus_card.head), HORIZONTAL_ALIGNMENT_LEFT, 424, 13, fcol)
+		Display.porcelain_card(c, card, Display.SOLAR if in_r else fcol)
+		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 21), String(focus_card.head), HORIZONTAL_ALIGNMENT_LEFT, 424, 13, Display.INK_SLATE)
 		var body_s := String(focus_card.body)
 		var cap_info: Dictionary = focus_card.get("notice", {})
 		var has_cap_badge: bool = cap_info.get("badge", "") != ""
 		if has_cap_badge:
 			body_s = cap_info.detail
 			var npill := Rect2(card.end.x - 148, card.position.y + 7, 136, 18)
-			Display.pill(c, npill, Color("2B1F09", 0.96), Color(Display.GOLD, 0.84))
-			c.draw_string(font, Vector2(npill.position.x, npill.position.y + 13), cap_info.badge, HORIZONTAL_ALIGNMENT_CENTER, npill.size.x, 10, Display.GOLD)
+			c.draw_rect(npill, Display.CHAMPAGNE_SOFT)
+			c.draw_rect(npill, Display.CHAMPAGNE, false, 1.0)
+			c.draw_string(font, Vector2(npill.position.x, npill.position.y + 13), cap_info.badge, HORIZONTAL_ALIGNMENT_CENTER, npill.size.x, 10, Display.CHAMPAGNE_INK)
 		var l1 := ""
 		var l2 := ""
 		for ch_c in body_s:
@@ -737,11 +738,12 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 				l1 += ch_c
 			else:
 				l2 += ch_c
-		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 44), l1, HORIZONTAL_ALIGNMENT_LEFT, 424, 11, Display.TEXT)
+		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 44), l1, HORIZONTAL_ALIGNMENT_LEFT, 424, 11, Color("3A4960"))
 		if l2 != "":
-			c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 62), l2, HORIZONTAL_ALIGNMENT_LEFT, 424, 11, Display.DIM)
+			c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 62), l2, HORIZONTAL_ALIGNMENT_LEFT, 424, 11, Display.INK_MUTED)
 		var bpill := Rect2(card.end.x - 138, card.position.y + (31 if has_cap_badge else 22), 122, 34)
-		var btn_fill := (Display.MINT if String(focus_card.kind) == "loot" else Display.GOLD) if can_act else (Color("172230") if not in_r else Color("2A161D"))
-		var btn_bd := (Display.MINT if String(focus_card.kind) == "loot" else Display.GOLD) if can_act else (Display.GOLD if not in_r else Display.RED)
-		Display.chamfer_box(c, bpill, btn_fill, btn_bd, 7.0, 1.2)
-		c.draw_string(font, Vector2(bpill.position.x, bpill.position.y + 22), String(focus_card.cta), HORIZONTAL_ALIGNMENT_CENTER, bpill.size.x, 12, Display.BASE if can_act else (Display.GOLD if not in_r else Display.RED))
+		var btn_fill := Display.SOLAR if can_act else (Display.PORCELAIN_SOFT if not in_r else Color("FDECEF"))
+		var btn_bd := Display.SOLAR if can_act else (Display.PORCELAIN_BORDER if not in_r else Display.RED)
+		c.draw_rect(bpill, btn_fill)
+		c.draw_rect(bpill, btn_bd, false, 1.2)
+		c.draw_string(font, Vector2(bpill.position.x, bpill.position.y + 22), String(focus_card.cta), HORIZONTAL_ALIGNMENT_CENTER, bpill.size.x, 12, Display.INK_DARK if can_act else (Display.INK_MUTED if not in_r else Color("B82538")))

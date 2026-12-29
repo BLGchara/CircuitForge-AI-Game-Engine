@@ -67,12 +67,12 @@ func _init(owner_node: Node) -> void:
 		library_path = "user://smoke_v59_default_%d.json" % OS.get_process_id()
 		api_path = "user://smoke_v59_config_%d.json" % OS.get_process_id()
 
-func _box(bg: Color, border: Color, rad := 8) -> StyleBoxFlat:
+func _box(bg: Color, border: Color, rad := 2) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
 	s.border_color = border
 	s.set_border_width_all(1)
-	s.set_corner_radius_all(rad)
+	s.set_corner_radius_all(mini(rad, 3))
 	s.content_margin_left = 10
 	s.content_margin_right = 10
 	return s
@@ -84,10 +84,11 @@ func _button(parent: Control, caption: String, rect: Rect2, color: Color, callba
 	b.text = caption
 	b.add_theme_font_override("font", host.font)
 	b.add_theme_font_size_override("font_size", 13)
-	b.add_theme_color_override("font_color", color)
-	b.add_theme_stylebox_override("normal", _box(Color("101D2D"), Color(color, 0.55)))
-	b.add_theme_stylebox_override("hover", _box(Color("20344B"), color))
-	b.add_theme_stylebox_override("disabled", _box(Display.FIELD, Display.BORDER))
+	b.add_theme_color_override("font_color", Display.PORCELAIN)
+	b.add_theme_color_override("font_hover_color", Display.INK_DARK)
+	b.add_theme_stylebox_override("normal", _box(Display.CARD, Color(color, 0.72), 2))
+	b.add_theme_stylebox_override("hover", _box(Display.PORCELAIN, Display.PORCELAIN, 2))
+	b.add_theme_stylebox_override("disabled", _box(Display.FIELD, Display.GRID, 2))
 	b.pressed.connect(callback)
 	parent.add_child(b)
 	return b
@@ -106,12 +107,12 @@ func _label(parent: Control, caption: String, rect: Rect2, color: Color, size_px
 
 func _ready() -> void:
 	visible = false
-	backdrop.color = Color("040811df")
+	backdrop.color = Color("0B0D11e4")
 	backdrop.size = Vector2(1280, 720)
 	add_child(backdrop)
 	card.position = Vector2(140, 38)
 	card.size = Vector2(1000, 644)
-	card.add_theme_stylebox_override("panel", _box(Display.PANEL, Color(Display.IRIS, 0.72), 12))
+	card.add_theme_stylebox_override("panel", _box(Display.PANEL, Display.BORDER, 3))
 	backdrop.add_child(card)
 	default_tab = _button(card, "🏛 默认试制库（4）", Rect2(24, 20, 174, 40), Display.GOLD, show_default_library)
 	library_tab = _button(card, "", Rect2(206, 20, 212, 40), Display.IRIS, show_library)
@@ -160,10 +161,11 @@ func _report_area(parent: Control, rect: Rect2) -> Label:
 	var scroll := ScrollContainer.new()
 	scroll.position = rect.position
 	scroll.size = rect.size
-	scroll.add_theme_stylebox_override("panel", _box(Display.FIELD, Display.GRID))
+	# B 润瓷白阅读视口，方便清晰阅读审核细则、功耗构成与自然语言配方
+	scroll.add_theme_stylebox_override("panel", _box(Display.PORCELAIN, Display.PORCELAIN_BORDER, 2))
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	parent.add_child(scroll)
-	var label := _label(scroll, "", Rect2(), Display.TEXT, 15)
+	var label := _label(scroll, "", Rect2(), Display.INK_SLATE, 14)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.add_theme_constant_override("line_spacing", 5)
 	return label

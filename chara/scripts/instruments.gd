@@ -1,21 +1,38 @@
 extends RefCounted
 
-# 试射记录、靶场与工作台共用视觉与基础绘制规范。仅影响呈现，不修改判定。
-const MINT := Color("4FEAC8")
-const CYAN := Color("5DEAFF")
-const BLUE := Color("65AEFF")
-const IRIS := Color("B38CFF")
-const HOT := Color("FFE3A7")
-const GOLD := Color("FFC262")
-const TEXT := Color("EAF3FF")
-const DIM := Color("8FA4B8")
-const BASE := Color("070C14")
-const PANEL := Color("0F1824")
-const CARD := Color("131F2E")
-const GRID := Color("1E3042")
-const BORDER := Color("2A4156")
-const FIELD := Color("09121C")
-const RED := Color("FF6B7E")
+# 「A 为骨（工业机能白灰）+ B 为润（星穹瓷白光洁）」统一视觉 Token 与程序化绘制规范。仅影响呈现，不修改判定。
+# ── 功能与战斗高可读语义色（去廉价霓虹刺眼感，保战场辨识） ──
+const MINT := Color("38D8B2")
+const CYAN := Color("4AD3F2")
+const BLUE := Color("4E9EFF")
+const IRIS := Color("9E7BFF")
+const HOT := Color("FFE2A3")
+const GOLD := Color("F6C90E")
+const RED := Color("F2525E")
+
+# ── A 骨：哑光冷钛工业骨架（彻底告别暗蓝底+荧光青边） ──
+const TEXT := Color("F1F4F8")
+const DIM := Color("8C96A6")
+const BASE := Color("121418")
+const PANEL := Color("181B21")
+const CARD := Color("20242C")
+const GRID := Color("282D37")
+const BORDER := Color("3A414E")
+const FIELD := Color("0E1116")
+const SOLAR := Color("F6C90E")
+const INK_DARK := Color("141619")
+
+# ── B 润：星穹瓷白光洁阅读面 + 香槟星轨金 + 冰晶天蓝 ──
+const PORCELAIN := Color("F3F6FA")
+const PORCELAIN_SOFT := Color("E7EDF5")
+const PORCELAIN_BORDER := Color("CAD4E3")
+const INK_SLATE := Color("1A2436")
+const INK_MUTED := Color("56657E")
+const CHAMPAGNE := Color("C8A252")
+const CHAMPAGNE_SOFT := Color("FBF4E2")
+const CHAMPAGNE_INK := Color("6E5017")
+const CERULEAN := Color("2B8CFF")
+const CERULEAN_SOFT := Color("E8F2FF")
 
 static var _box_sb: StyleBoxFlat = null
 static var _glow_tex: ImageTexture = null
@@ -58,29 +75,92 @@ static func rounded_box(c:CanvasItem, r:Rect2, fill:Color, border:=Color.TRANSPA
 		c.draw_line(Vector2(r.position.x + radius, r.position.y + 1), Vector2(r.end.x - radius, r.position.y + 1), Color(1, 1, 1, 0.08), 1.0)
 
 static func pill(c:CanvasItem, r:Rect2, fill:Color, border:Color) -> void:
-	rounded_box(c, r, fill, border, int(minf(r.size.y * 0.5, 10.0)), 1.0)
+	rounded_box(c, r, fill, border, int(minf(r.size.y * 0.5, 4.0)), 1.0)
 
-# 二游赛博机能风斜切多边形面板（45°切角 + 顶边微光 + 可选左侧荧光饰条）
+# 「A 为骨」哑光工业结构块（0 发光硬朗建筑直角 + 左侧实心色标 + 右上精准工程刻点）
 static func chamfer_box(c:CanvasItem, r:Rect2, fill:Color, border:=Color.TRANSPARENT, cut:=10.0, width:=1.4, accent_col:=Color.TRANSPARENT) -> void:
-	var k := clampf(cut, 2.0, minf(r.size.x, r.size.y) * 0.42)
 	var x0 := r.position.x; var y0 := r.position.y
 	var x1 := r.end.x; var y1 := r.end.y
+	var k := clampf(cut * 0.22, 0.0, minf(r.size.x, r.size.y) * 0.14) if cut >= 12.0 else 0.0
+	if k >= 1.5:
+		var pts := PackedVector2Array([
+			Vector2(x0, y0), Vector2(x1 - k, y0), Vector2(x1, y0 + k),
+			Vector2(x1, y1), Vector2(x0 + k, y1), Vector2(x0, y1 - k)
+		])
+		c.draw_colored_polygon(pts, fill)
+		if border.a > 0.001:
+			var loop := pts.duplicate()
+			loop.append(pts[0])
+			c.draw_polyline(loop, border, width, true)
+	else:
+		c.draw_rect(r, fill)
+		if border.a > 0.001:
+			c.draw_rect(r, border, false, width)
+	# 极克制的左上微弱高光边（无霓虹光晕）
+	if r.size.x > 24.0 and fill.a > 0.35:
+		c.draw_line(Vector2(x0 + 1.0, y0 + 1.0), Vector2(x1 - k - 1.0, y0 + 1.0), Color(1.0, 1.0, 1.0, 0.05), 1.0)
+	# 左侧实心工业色标条
+	if accent_col.a > 0.001:
+		c.draw_rect(Rect2(x0, y0, 3.5, maxf(2.0, r.size.y - k)), accent_col)
+	# 大面板右下精密建筑标尺微刻点
+	if r.size.x >= 120.0 and r.size.y >= 44.0 and border.a > 0.001:
+		c.draw_line(Vector2(x1 - 7.0, y1 - 3.0), Vector2(x1 - 3.0, y1 - 3.0), Color(border, 0.72), 1.2)
+		c.draw_line(Vector2(x1 - 3.0, y1 - 7.0), Vector2(x1 - 3.0, y1 - 3.0), Color(border, 0.72), 1.2)
+
+# 「B 为润」星穹瓷白光洁阅读卡（高对比深墨蓝正字基底 + 顶边细星轨色带 + 香槟菱形微标）
+static func porcelain_card(c:CanvasItem, r:Rect2, accent:=CHAMPAGNE, header_h:=0.0, bg:=PORCELAIN) -> void:
+	# 极轻硬边底影增强层次（零模糊）
+	c.draw_rect(Rect2(r.position.x + 2.0, r.position.y + 2.0, r.size.x, r.size.y), Color(0.03, 0.04, 0.07, 0.24))
+	c.draw_rect(r, bg)
+	if header_h > 0.0 and header_h < r.size.y:
+		c.draw_rect(Rect2(r.position.x, r.position.y, r.size.x, header_h), PORCELAIN_SOFT)
+		c.draw_line(Vector2(r.position.x, r.position.y + header_h), Vector2(r.end.x, r.position.y + header_h), PORCELAIN_BORDER, 1.0)
+	c.draw_rect(r, PORCELAIN_BORDER, false, 1.2)
+	if accent.a > 0.001:
+		c.draw_rect(Rect2(r.position.x, r.position.y, r.size.x, 2.5), accent)
+	if r.size.x >= 160.0 and r.size.y >= 64.0:
+		diamond(c, Vector2(r.end.x - 12.0, r.end.y - 12.0), 3.2, Color(CHAMPAGNE, 0.65), false)
+
+# B 润星轨菱形几何标徽（◇ / ◆）
+static func diamond(c:CanvasItem, center:Vector2, r:float, col:Color, filled:=true) -> void:
 	var pts := PackedVector2Array([
-		Vector2(x0 + k, y0), Vector2(x1, y0),
-		Vector2(x1, y1 - k), Vector2(x1 - k, y1),
-		Vector2(x0, y1), Vector2(x0, y0 + k)
+		center + Vector2(0.0, -r), center + Vector2(r, 0.0),
+		center + Vector2(0.0, r), center + Vector2(-r, 0.0)
 	])
-	c.draw_colored_polygon(pts, fill)
-	if border.a > 0.001:
+	if filled:
+		c.draw_colored_polygon(pts, col)
+	else:
 		var loop := pts.duplicate()
 		loop.append(pts[0])
-		c.draw_polyline(loop, border, width, true)
-	c.draw_line(Vector2(x0 + k + 2.0, y0 + 1.0), Vector2(x1 - 4.0, y0 + 1.0), Color(1.0, 1.0, 1.0, 0.09), 1.0)
-	if accent_col.a > 0.001:
-		c.draw_line(Vector2(x0 + 2.5, y0 + k + 4.0), Vector2(x0 + 2.5, y1 - 6.0), accent_col, 3.0)
+		c.draw_polyline(loop, col, 1.2, true)
 
-# 分段式霓虹战术进度条（含高光扫光与可选阈值刻度）
-static func segmented_bar(c:CanvasItem, r:Rect2, ratio:float, col:Color, bg:=Color("0D1928"), segs:=8, threshold:=-1.0, pulse_t:=0.0) -> void:
+# A 骨精密十字坐标锚点 (+)
+static func crosshair_mark(c:CanvasItem, p:Vector2, arm:=4.0, col:=Color("4A5260")) -> void:
+	c.draw_line(p - Vector2(arm, 0.0), p + Vector2(arm, 0.0), col, 1.0)
+	c.draw_line(p - Vector2(0.0, arm), p + Vector2(0.0, arm), col, 1.0)
+
+# A 骨微型工业条形码装饰条
+static func barcode_strip(c:CanvasItem, r:Rect2, col:=Color("F1F4F8", 0.36)) -> void:
+	var widths := [2.0, 1.0, 3.0, 1.0, 2.0, 4.0, 1.0, 2.0, 1.0, 3.0, 2.0, 1.0, 2.0, 3.0]
+	var x := r.position.x
+	var idx := 0
+	while x + 2.0 < r.end.x:
+		var w: float = minf(float(widths[idx % widths.size()]), r.end.x - x)
+		c.draw_rect(Rect2(x, r.position.y, w, r.size.y), col)
+		x += w + (2.0 if idx % 3 == 0 else 1.5)
+		idx += 1
+
+# A 骨实心反相主按钮（常态警示黄/主色 + 纯黑字；悬停瓷白反相 + 纯黑字；零发光）
+static func solid_cta(c:CanvasItem, r:Rect2, hovered:bool, primary_col:=SOLAR) -> void:
+	var bg := PORCELAIN if hovered else primary_col
+	c.draw_rect(r, bg)
+	if not hovered:
+		diagonal_bg(c, r.grow(-2.0), 14.0, Color(INK_DARK, 0.08))
+	c.draw_rect(Rect2(r.position.x, r.position.y, 4.0, r.size.y), primary_col if hovered else Color.WHITE)
+	c.draw_rect(r, PORCELAIN if hovered else primary_col, false, 1.4)
+
+# 分段式工业战术进度条（锐利清晰，无浑浊底色）
+static func segmented_bar(c:CanvasItem, r:Rect2, ratio:float, col:Color, bg:=Color("1D222B"), segs:=8, threshold:=-1.0, pulse_t:=0.0) -> void:
 	var clamped := clampf(ratio, 0.0, 1.0)
 	c.draw_rect(r, bg)
 	var gap := 2.0
@@ -130,9 +210,9 @@ static func brackets(c:CanvasItem, r:Rect2, col:Color, side:=11.0, width:=1.6) -
 static func grid(c:CanvasItem, r:Rect2, space:=32.0) -> void:
 	c.draw_rect(r, FIELD)
 	var mid := r.get_center().round()
-	# 微弱中心聚光层次（单贴图 GPU 渲染，零多边形扇形开销）
-	var spot_r := minf(r.size.x, r.size.y) * 0.62
-	c.draw_texture_rect(_ensure_glow_tex(), Rect2(mid - Vector2(spot_r, spot_r), Vector2(spot_r * 2.0, spot_r * 2.0)), false, Color("1A3854", 0.55))
+	# 极淡中性冷灰聚光（彻底去廉价深蓝泛光，让彩弹与 Q 版角色对比度拉满）
+	var spot_r := minf(r.size.x, r.size.y) * 0.58
+	c.draw_texture_rect(_ensure_glow_tex(), Rect2(mid - Vector2(spot_r, spot_r), Vector2(spot_r * 2.0, spot_r * 2.0)), false, Color("2A303C", 0.34))
 	var minor_pts := PackedVector2Array()
 	var major_pts := PackedVector2Array()
 	var tick_pts := PackedVector2Array()
@@ -153,7 +233,7 @@ static func grid(c:CanvasItem, r:Rect2, space:=32.0) -> void:
 			for j in range(-ny, ny + 1):
 				if j % 2 == 0:
 					var y := mid.y + space * float(j)
-					var cr := 2.2 if (major and j % 4 == 0) else 1.4
+					var cr := 2.4 if (major and j % 4 == 0) else 1.4
 					cross_pts.append(Vector2(x - cr, y)); cross_pts.append(Vector2(x + cr, y))
 					cross_pts.append(Vector2(x, y - cr)); cross_pts.append(Vector2(x, y + cr))
 	for j in range(-ny, ny + 1):
@@ -167,17 +247,17 @@ static func grid(c:CanvasItem, r:Rect2, space:=32.0) -> void:
 		tick_pts.append(Vector2(r.position.x, y)); tick_pts.append(Vector2(r.position.x + tl2, y))
 		tick_pts.append(Vector2(r.end.x, y)); tick_pts.append(Vector2(r.end.x - tl2, y))
 	if not minor_pts.is_empty():
-		c.draw_multiline(minor_pts, Color(GRID, 0.34), 1.0)
+		c.draw_multiline(minor_pts, Color(GRID, 0.36), 1.0)
 	if not major_pts.is_empty():
-		c.draw_multiline(major_pts, Color(GRID, 0.72), 1.0)
+		c.draw_multiline(major_pts, Color(GRID, 0.78), 1.0)
 	if not cross_pts.is_empty():
-		c.draw_multiline(cross_pts, Color("3A5268", 0.72), 1.0)
+		c.draw_multiline(cross_pts, Color("485060", 0.65), 1.0)
 	if not tick_pts.is_empty():
-		c.draw_multiline(tick_pts, Color("4B6780", 0.78), 1.0)
-	# 细微中心轴十字线
-	c.draw_line(Vector2(r.position.x + 12, mid.y), Vector2(r.end.x - 12, mid.y), Color(MINT, 0.08), 1.0)
+		c.draw_multiline(tick_pts, Color("565F70", 0.72), 1.0)
+	# 细微香槟金中轴校准线 + 四角工业 L 型角标
+	c.draw_line(Vector2(r.position.x + 12, mid.y), Vector2(r.end.x - 12, mid.y), Color(CHAMPAGNE, 0.08), 1.0)
 	c.draw_rect(r, BORDER, false, 1.2)
-	brackets(c, r, Color(MINT, 0.82), 13.0, 1.8)
+	brackets(c, r, Color(SOLAR, 0.78), 12.0, 1.8)
 
 static func glow(c:CanvasItem, p:Vector2, r:float, col:Color) -> void:
 	var outer := r * 2.75

@@ -2,12 +2,12 @@ extends Node2D
 
 const Display = preload("res://scripts/instruments.gd")
 const MINT := Display.MINT
-const GOLD := Color("ffc263")
-const TEXT := Color("e0ebf6")
-const DIM := Color("99b1c4")
+const GOLD := Display.GOLD
+const TEXT := Display.TEXT
+const DIM := Display.DIM
 const LINE := Display.GRID
 const DARK := Display.FIELD
-const BLUE := Color("6bcaff")
+const BLUE := Display.BLUE
 const DRAG_THRESHOLD := 7.0
 const NlForge = preload("res://scripts/nl_forge.gd")
 const Roster = preload("res://scripts/roster.gd")
@@ -600,25 +600,27 @@ func _draw_inspect_card(hover: String) -> void:
 	var layout := inspect_layout(info)
 	var compact := rect.size.y < 80.0
 	var col: Color = info.color
-	Display.rounded_box(self, rect, DARK, Display.BORDER, 8, 1.2, true)
+	# B 润瓷白芯片检视卡：深墨蓝正文 + 香槟金满叠/强化行，改装时阅读极度清晰
+	Display.porcelain_card(self, rect, col)
 	var head_y := rect.position.y + (10.0 if compact else 16.0)
-	Display.module_icon(self, info.part if info.part != "" else "枪口", Vector2(849, head_y), 5.5 if compact else 7.0, col)
-	_inspect_label(info.header, Vector2(865, head_y + 5), 264, 12 if compact else 14, col)
+	Display.module_icon(self, info.part if info.part != "" else "枪口", Vector2(849, head_y), 5.5 if compact else 7.0, Display.INK_SLATE)
+	_inspect_label(info.header, Vector2(865, head_y + 5), 264, 12 if compact else 14, Display.INK_SLATE)
 	var badge_h := 16.0 if compact else 21.0
 	var badge := Rect2(1139, head_y - badge_h * 0.5, 111, badge_h)
-	Display.pill(self, badge, Color(col, 0.12), Color(col, 0.65))
-	label(Vector2(badge.position.x, head_y + 4), info.status, 10 if compact else 11, col, badge.size.x)
+	draw_rect(badge, Display.PORCELAIN_SOFT)
+	draw_rect(badge, Display.PORCELAIN_BORDER, false, 1.0)
+	label(Vector2(badge.position.x, head_y + 4), info.status, 10 if compact else 11, Display.INK_SLATE, badge.size.x)
 	var y: float = rect.position.y + layout.top + layout.size_px
 	for line in layout.effect:
-		label(Vector2(841, y), line, layout.size_px, TEXT)
+		label(Vector2(841, y), line, layout.size_px, Color("2B394F"))
 		y += layout.step
 	var bonus_y: float = rect.position.y + layout.bottom - layout.bonus.size() * layout.step + layout.size_px
 	for line in layout.bonus:
-		label(Vector2(841, bonus_y), line, layout.size_px, GOLD)
+		label(Vector2(841, bonus_y), line, layout.size_px, Display.CHAMPAGNE_INK)
 		bonus_y += layout.step
 	var sep: float = rect.position.y + layout.bottom + (1 if compact else 3)
-	draw_line(Vector2(841, sep), Vector2(1248, sep), LINE, 1.0)
-	_inspect_label(info.footer, Vector2(841, rect.end.y - (5 if compact else 9)), 407, 10 if compact else 11, Display.RED if info.warning else DIM)
+	draw_line(Vector2(841, sep), Vector2(1248, sep), Display.PORCELAIN_BORDER, 1.0)
+	_inspect_label(info.footer, Vector2(841, rect.end.y - (5 if compact else 9)), 407, 10 if compact else 11, Color("B82538") if info.warning else Display.INK_MUTED)
 
 func power_box() -> Rect2:
 	return Rect2(1095, 10, 155, 46)
@@ -731,15 +733,15 @@ func draw_layer_tabs() -> void:
 		var r := layer_tab(inner)
 		var active: bool = (lab.inside == inner)
 		var hov: bool = (hover == ("tab:inner" if inner else "tab:outer"))
-		var col := GOLD if inner else MINT
-		Display.rounded_box(self, r, Color(col, 0.20 if active else (0.10 if hov else 0.04)), col if (active or hov) else Display.BORDER, 8, 1.5 if active else 1.0, active)
-		if active:
-			draw_rect(Rect2(r.position.x + 12, r.end.y - 3, r.size.x - 24, 2.5), col)
-		label(r.position + Vector2(0, 23), "② 整枪改装 Q" if inner else "① 弹道电路", 13, col if active else (TEXT if hov else DIM), r.size.x)
+		var col := Display.SOLAR if inner else Display.PORCELAIN
+		draw_rect(r, col if active else (Display.CARD if hov else Color("161A21")))
+		draw_rect(r, col if (active or hov) else Display.BORDER, false, 1.4 if active else 1.0)
+		label(r.position + Vector2(0, 23), "② 整枪改装 Q" if inner else "① 弹道电路", 13, Display.INK_DARK if active else (Display.PORCELAIN if hov else DIM), r.size.x)
 
 func draw_grid() -> void:
 	draw_layer_tabs()
-	Display.pill(self,Rect2(827,59,435,28),Color("0C1521"),Display.GRID)
+	draw_rect(Rect2(827,59,435,28), Display.FIELD)
+	draw_rect(Rect2(827,59,435,28), Display.GRID, false, 1.0)
 	var top_cond: bool = lab.plan.get("condensed", false)
 	var sep := " · " if top_cond else "  ·  "
 	if lab.plan.laser:
@@ -1192,8 +1194,10 @@ func _draw() -> void:
 		var p_lim: int = lab.board.limit()
 		var p_ok: bool = lab.board.can_fire()
 		var p_col := MINT if p_ok else Display.RED
-		Display.rounded_box(self, toggle, Color("0D1A26"), Color(p_col, 0.65), 7, 1.2, not p_ok)
-		label(toggle.position + Vector2(0, 19), "⚡ 电力 %d / %d W" % [p_used, p_lim], 13, p_col, toggle.size.x)
+		draw_rect(toggle, Display.CARD)
+		draw_rect(toggle, p_col if not p_ok else Display.BORDER, false, 1.2)
+		draw_rect(Rect2(toggle.position.x, toggle.position.y, 3.0, toggle.size.y), p_col)
+		label(toggle.position + Vector2(0, 19), "电力 %d / %d W" % [p_used, p_lim], 13, p_col, toggle.size.x)
 		var pbar := Rect2(toggle.position.x + 12, toggle.position.y + 30, toggle.size.x - 24, 6)
 		draw_rect(pbar, Display.GRID)
 		draw_rect(Rect2(pbar.position, Vector2(pbar.size.x * clampf(float(p_used) / maxf(1.0, float(p_lim)), 0.0, 1.0), pbar.size.y)), p_col)

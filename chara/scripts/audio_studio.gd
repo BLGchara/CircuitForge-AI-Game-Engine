@@ -298,25 +298,28 @@ func _txt(pos: Vector2, text: String, size: int, color: Color, width := -1.0, al
 
 func _draw_studio() -> void:
 	var mp := canvas.get_global_mouse_position()
-	canvas.draw_rect(Rect2(0, 0, 1280, 720), Color("030711", 0.90))
-	Display.chamfer_box(canvas, PANEL_RECT, Display.PANEL, Color(Display.CYAN, 0.62), 14.0, 1.8, Display.CYAN)
-	Display.brackets(canvas, PANEL_RECT, Display.CYAN, 16.0, 2.0)
+	canvas.draw_rect(Rect2(0, 0, 1280, 720), Color("0B0D11", 0.90))
+	Display.chamfer_box(canvas, PANEL_RECT, Display.PANEL, Display.BORDER, 14.0, 1.5, Display.SOLAR)
 
 	# 顶部标题
-	_txt(Vector2(56, 68), "声画试听台", 22, Display.TEXT)
-	_txt(Vector2(196, 67), "放入 .ogg / .wav 自动热重载", 12, Display.DIM)
+	canvas.draw_rect(Rect2(56, 48, 46, 22), Display.SOLAR)
+	_txt(Vector2(56, 64), "SFX", 11, Display.INK_DARK, 46, HORIZONTAL_ALIGNMENT_CENTER)
+	_txt(Vector2(114, 67), "声画联动试听台", 21, Display.PORCELAIN)
+	_txt(Vector2(276, 66), "放入 .ogg / .wav 自动热重载", 12, Display.DIM)
 	var cr := _close_btn()
-	Display.chamfer_box(canvas, cr, Color(Display.RED, 0.24 if cr.has_point(mp) else 0.10), Color(Display.RED, 0.72), 7.0, 1.2)
-	_txt(Vector2(cr.position.x, cr.position.y + 24), "关闭", 13, Display.TEXT, cr.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var chov := cr.has_point(mp)
+	canvas.draw_rect(cr, Display.RED if chov else Display.CARD)
+	canvas.draw_rect(cr, Display.RED if chov else Display.BORDER, false, 1.1)
+	_txt(Vector2(cr.position.x, cr.position.y + 24), "关闭", 13, Color.WHITE if chov else Display.TEXT, cr.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
-	# 左侧分类标签
+	# 左侧分类标签（A 骨硬朗反相）
 	for i in CATEGORIES.size():
 		var r := _cat_btn(i)
 		var sel := i == category_idx
 		var hov := r.has_point(mp)
-		var col := Display.MINT if sel else (Display.CYAN if hov else Display.DIM)
-		Display.rounded_box(canvas, r, Color(col, 0.24 if sel else (0.12 if hov else 0.05)), Color(col, 0.85 if sel else 0.35), 7, 1.2)
-		_txt(Vector2(r.position.x, r.position.y + 19), CATEGORIES[i], 12, Display.TEXT if sel else col, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		canvas.draw_rect(r, Display.SOLAR if sel else (Display.PORCELAIN if hov else Display.CARD))
+		canvas.draw_rect(r, Display.SOLAR if sel else (Display.PORCELAIN if hov else Display.BORDER), false, 1.1)
+		_txt(Vector2(r.position.x, r.position.y + 19), CATEGORIES[i], 12, Display.INK_DARK if (sel or hov) else Display.TEXT, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 	# 左侧音频条目列表
 	var items := _all_entries()
@@ -332,71 +335,85 @@ func _draw_studio() -> void:
 		var hov := r.has_point(mp)
 		var info: Dictionary = Sfx.bgm_info(String(it.id)) if bool(it.is_bgm) else Sfx.sample_info(String(it.id))
 		var is_custom := String(info.get("source", "builtin")) == "custom"
-		var accent := Display.MINT if is_custom else (Display.GOLD if bool(it.is_bgm) else Display.CYAN)
-		Display.rounded_box(canvas, r, Color(accent, 0.22 if sel else (0.11 if hov else 0.04)), Color(accent, 0.90 if sel else (0.45 if hov else 0.22)), 8, 1.5 if sel else 1.0)
-		if sel:
-			canvas.draw_rect(Rect2(r.position.x + 2, r.position.y + 6, 4, r.size.y - 12), accent)
-		_txt(Vector2(r.position.x + 14, r.position.y + 24), String(it.name), 14, Display.TEXT)
-		_txt(Vector2(r.position.x + 118, r.position.y + 23), "%s.ogg/.wav" % it.id, 11, Display.DIM)
+		var accent := Display.MINT if is_custom else (Display.CHAMPAGNE if bool(it.is_bgm) else Display.CERULEAN)
+		canvas.draw_rect(r, Display.PORCELAIN if sel else (Color("242934") if hov else Display.CARD))
+		canvas.draw_rect(r, Display.SOLAR if sel else (Display.BORDER if not hov else Display.PORCELAIN), false, 1.4 if sel else 1.0)
+		canvas.draw_rect(Rect2(r.position.x, r.position.y, 3.5, r.size.y), Display.SOLAR if sel else accent)
+		_txt(Vector2(r.position.x + 14, r.position.y + 24), String(it.name), 14, Display.INK_SLATE if sel else Display.TEXT)
+		_txt(Vector2(r.position.x + 118, r.position.y + 23), "%s.ogg/.wav" % it.id, 11, Display.INK_MUTED if sel else Display.DIM)
 		var dur := float(info.get("duration_sec", 0.0))
-		_txt(Vector2(r.end.x - 146, r.position.y + 23), "%.2fs" % dur, 11, Display.DIM, 52, HORIZONTAL_ALIGNMENT_RIGHT)
+		_txt(Vector2(r.end.x - 146, r.position.y + 23), "%.2fs" % dur, 11, Display.INK_MUTED if sel else Display.DIM, 52, HORIZONTAL_ALIGNMENT_RIGHT)
 		var tag_r := Rect2(r.end.x - 84, r.position.y + 8, 74, 22)
-		Display.pill(canvas, tag_r, Color(Display.MINT if is_custom else Display.BLUE, 0.22), Color(Display.MINT if is_custom else Display.BLUE, 0.72))
-		_txt(Vector2(tag_r.position.x, tag_r.position.y + 15), "✦ 自定义" if is_custom else "内置合成", 11, Display.MINT if is_custom else Display.DIM, tag_r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		canvas.draw_rect(tag_r, Display.CHAMPAGNE_SOFT if is_custom else (Display.PORCELAIN_SOFT if sel else Color("171A22")))
+		canvas.draw_rect(tag_r, Display.CHAMPAGNE if is_custom else (Display.PORCELAIN_BORDER if sel else Display.GRID), false, 1.0)
+		_txt(Vector2(tag_r.position.x, tag_r.position.y + 15), "◆ 自定义" if is_custom else "内置合成", 11, Display.CHAMPAGNE_INK if is_custom else (Display.INK_MUTED if sel else Display.DIM), tag_r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 	# 分页控制
 	var p_prev := _page_btn(false)
 	var p_next := _page_btn(true)
-	Display.rounded_box(canvas, p_prev, Color(Display.CYAN, 0.14 if page > 0 else 0.04), Color(Display.CYAN, 0.55 if page > 0 else 0.18), 7)
-	Display.rounded_box(canvas, p_next, Color(Display.CYAN, 0.14 if page < total_pages - 1 else 0.04), Color(Display.CYAN, 0.55 if page < total_pages - 1 else 0.18), 7)
+	canvas.draw_rect(p_prev, Display.CARD if page > 0 else Display.FIELD)
+	canvas.draw_rect(p_prev, Display.BORDER if page > 0 else Display.GRID, false, 1.0)
+	canvas.draw_rect(p_next, Display.CARD if page < total_pages - 1 else Display.FIELD)
+	canvas.draw_rect(p_next, Display.BORDER if page < total_pages - 1 else Display.GRID, false, 1.0)
 	_txt(Vector2(p_prev.position.x, p_prev.position.y + 22), "◀ 上一页", 12, Display.TEXT if page > 0 else Display.DIM, p_prev.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 	_txt(Vector2(p_next.position.x, p_next.position.y + 22), "下一页 ▶", 12, Display.TEXT if page < total_pages - 1 else Display.DIM, p_next.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 	_txt(Vector2(160, 650), "第 %d / %d 页  ·  共 %d 项" % [page + 1, total_pages, items.size()], 12, Display.DIM, 220, HORIZONTAL_ALIGNMENT_CENTER)
 
-	# 右侧：选中音效元数据卡
+	# 右侧：B 润瓷白音频参数卡（清晰护眼）
 	var cur := current_entry()
 	var meta_r := Rect2(510, 94, 706, 98)
-	Display.rounded_box(canvas, meta_r, Display.CARD, Color(Display.CYAN, 0.35), 10)
+	Display.porcelain_card(canvas, meta_r, Display.CHAMPAGNE)
 	if not cur.is_empty():
 		var info: Dictionary = Sfx.bgm_info(String(cur.id)) if bool(cur.is_bgm) else Sfx.sample_info(String(cur.id))
 		var folder_hint := "bgm/%s.ogg (或 .wav)" % cur.id if bool(cur.is_bgm) else "sfx/%s.ogg (或 .wav)" % cur.id
-		_txt(Vector2(528, 120), "%s   [%s]" % [cur.name, folder_hint], 16, Display.MINT)
-		_txt(Vector2(528, 144), "触发时机：%s   ｜   播放方式：%s   ｜   建议时长：%.2fs" % [cur.trigger, cur.play_mode, float(cur.rec_dur)], 13, Display.TEXT)
+		_txt(Vector2(528, 120), "%s   [%s]" % [cur.name, folder_hint], 16, Display.INK_SLATE)
+		_txt(Vector2(528, 144), "触发时机：%s   ｜   播放方式：%s   ｜   建议时长：%.2fs" % [cur.trigger, cur.play_mode, float(cur.rec_dur)], 13, Color("384862"))
 		var pr: Array = cur.pitch_range
 		var src_str := ("当前使用自定义文件：%s" % String(info.path).get_file()) if String(info.get("source", "")) == "custom" else "当前使用内置合成音（放入同名 .ogg 或 .wav 后点「热重载」立即替换）"
-		_txt(Vector2(528, 168), "防爆音冷却：%d ms  ·  音高浮动：%.2f–%.2f×  ｜  %s" % [int(cur.min_gap_ms), float(pr[0]), float(pr[1]), src_str], 12, Display.GOLD if String(info.get("source", "")) == "custom" else Display.DIM)
+		_txt(Vector2(528, 168), "防爆音冷却：%d ms  ·  音高浮动：%.2f–%.2f×  ｜  %s" % [int(cur.min_gap_ms), float(pr[0]), float(pr[1]), src_str], 12, Display.CHAMPAGNE_INK if String(info.get("source", "")) == "custom" else Display.INK_MUTED)
 
 	# 右侧中部：实机同步动画舞台
 	_draw_stage(cur)
 
 	# 右侧底栏控制按钮
-	_draw_ctrl_btn("play", "▶ 声画试听  (Space)", Display.MINT, mp, true)
-	_draw_ctrl_btn("repeat", "🔁 自动连放：开" if auto_repeat else "🔁 自动连放：关", Display.GOLD if auto_repeat else Display.CYAN, mp, auto_repeat)
-	_draw_ctrl_btn("stop_bgm", "⏹ 停止配乐", Display.RED, mp, false)
-	_draw_ctrl_btn("reload", "🔄 热重载本地音效 & 角色图 (F5)", Display.CYAN, mp, false)
-	_draw_ctrl_btn("folder", "📂 打开本地素材目录", Display.IRIS, mp, false)
+	_draw_ctrl_btn("play", "▶ 声画试听  (Space)", Display.SOLAR, mp, true)
+	_draw_ctrl_btn("repeat", "自动连放：开" if auto_repeat else "自动连放：关", Display.SOLAR if auto_repeat else Display.CERULEAN, mp, auto_repeat)
+	_draw_ctrl_btn("stop_bgm", "停止配乐", Display.RED, mp, false)
+	_draw_ctrl_btn("reload", "热重载本地音效 & 角色图 (F5)", Display.CERULEAN, mp, false)
+	_draw_ctrl_btn("folder", "打开本地素材目录", Display.CHAMPAGNE, mp, false)
 
 	for ci in 3:
 		var cdata: Dictionary = Roster.CHARACTERS[ci]
 		var is_sel := ci == preview_char_idx
 		var r := _ctrl_btn("char_%d" % ci)
 		var col: Color = cdata.accent
-		Display.rounded_box(canvas, r, Color(col, 0.28 if is_sel else 0.08), Color(col, 0.90 if is_sel else 0.35), 7, 1.4 if is_sel else 1.0)
-		var custom_mark := " ★" if not String(custom_char_sources.get(cdata.id, "res://")).begins_with("res://") else ""
-		_txt(Vector2(r.position.x, r.position.y + 20), String(cdata.name).split(" ")[0] + custom_mark, 12, Display.TEXT if is_sel else col, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		canvas.draw_rect(r, Display.PORCELAIN if is_sel else Display.CARD)
+		canvas.draw_rect(r, Display.SOLAR if is_sel else Display.BORDER, false, 1.4 if is_sel else 1.0)
+		if not is_sel:
+			canvas.draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), col)
+		var custom_mark := " ◆" if not String(custom_char_sources.get(cdata.id, "res://")).begins_with("res://") else ""
+		_txt(Vector2(r.position.x, r.position.y + 20), String(cdata.name).split(" ")[0] + custom_mark, 12, Display.INK_DARK if is_sel else Display.TEXT, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 	# 底部状态条
 	var foot_msg := toast_text if toast_timer > 0.0 else "详见 chara/AUDIO_AND_ASSET_GUIDE.md ｜ 角色 PNG：user://custom_chars/{vanguard,prism,striker}.png"
-	_txt(Vector2(510, 658), foot_msg, 12, Display.GOLD if toast_timer > 0.0 else Display.DIM, 706)
+	_txt(Vector2(510, 658), foot_msg, 12, Display.SOLAR if toast_timer > 0.0 else Display.DIM, 706)
 
 func _draw_ctrl_btn(id: String, caption: String, accent: Color, mp: Vector2, primary: bool) -> void:
 	var r := _ctrl_btn(id)
 	var hov := r.has_point(mp)
-	Display.rounded_box(canvas, r, Color(accent, 0.32 if (hov or primary) else 0.11), Color(accent, 0.92 if (hov or primary) else 0.48), 9, 1.5 if primary else 1.1)
-	_txt(Vector2(r.position.x, r.get_center().y + 5), caption, 13, Display.TEXT if (hov or primary) else accent, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	if primary:
+		Display.solid_cta(canvas, r, hov, Display.SOLAR)
+		_txt(Vector2(r.position.x, r.get_center().y + 5), caption, 13, Display.INK_DARK, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	else:
+		canvas.draw_rect(r, Display.PORCELAIN if hov else Display.CARD)
+		canvas.draw_rect(r, Display.PORCELAIN if hov else Display.BORDER, false, 1.2)
+		if not hov:
+			canvas.draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), accent)
+		_txt(Vector2(r.position.x, r.get_center().y + 5), caption, 13, Display.INK_DARK if hov else Display.TEXT, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 func _draw_stage(cur: Dictionary) -> void:
-	Display.rounded_box(canvas, STAGE_RECT, Color("07101C"), Color(Display.CYAN, 0.40), 10)
+	canvas.draw_rect(STAGE_RECT, Display.FIELD)
+	canvas.draw_rect(STAGE_RECT, Display.BORDER, false, 1.2)
 	Display.grid(canvas, STAGE_RECT.grow(-4), 40.0)
 	var u := clampf(anim_t / maxf(0.01, anim_dur), 0.0, 1.0)
 	var playing := anim_tag != "" and anim_t < anim_dur
@@ -405,10 +422,10 @@ func _draw_stage(cur: Dictionary) -> void:
 	var cdata: Dictionary = Roster.CHARACTERS[preview_char_idx]
 
 	# 舞台标题角标
-	_txt(Vector2(STAGE_RECT.position.x + 14, STAGE_RECT.position.y + 24), "LIVE STAGE  ·  实机动画与音效同步预览", 12, Display.CYAN)
+	_txt(Vector2(STAGE_RECT.position.x + 14, STAGE_RECT.position.y + 24), "LIVE STAGE  //  实机动画与音效同步预览", 12, Display.CHAMPAGNE)
 	if playing:
-		Display.pill(canvas, Rect2(STAGE_RECT.end.x - 118, STAGE_RECT.position.y + 8, 106, 22), Color(Display.MINT, 0.20), Display.MINT)
-		_txt(Vector2(STAGE_RECT.end.x - 118, STAGE_RECT.position.y + 23), "● 正在演绎", 11, Display.MINT, 106, HORIZONTAL_ALIGNMENT_CENTER)
+		canvas.draw_rect(Rect2(STAGE_RECT.end.x - 118, STAGE_RECT.position.y + 8, 106, 22), Display.SOLAR)
+		_txt(Vector2(STAGE_RECT.end.x - 118, STAGE_RECT.position.y + 23), "● 正在演绎", 11, Display.INK_DARK, 106, HORIZONTAL_ALIGNMENT_CENTER)
 
 	# 冲刺残影
 	var draw_pilot := pilot_p

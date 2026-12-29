@@ -1,4 +1,4 @@
-# 开发日志 · DEVLOG（v0.8 → v8.4 完整演进记录）
+# 开发日志 · DEVLOG（v0.8 → v9.0 完整演进记录）
 
 > **项目**：《过载回路 / Overload Circuit》（`chara/`）× **CircuitForge AI 引擎控制面**（`CircuitForge/`）  
 > **技术栈**：Godot 4.8（GDScript）· Python 3.12 · Standard MCP（JSON-RPC 2.0 over stdio）· C++20 原型  

@@ -4,10 +4,10 @@ const Circuit = preload("res://scripts/circuit.gd")
 const FIELD := Rect2(48, 126, 726, 470)
 const Display = preload("res://scripts/instruments.gd")
 const MINT := Display.MINT
-const GOLD := Color("ffc263")
-const RED := Color("ff646e")
+const GOLD := Display.GOLD
+const RED := Display.RED
 const INK := Display.BASE
-const PAPER := Color("e7f4ff")
+const PAPER := Display.TEXT
 const DIM := Display.DIM
 const CAP := 84
 const MAX_SPLIT_DEPTH := 2
@@ -1632,16 +1632,13 @@ func label(p: Vector2, value: String, size: int, color: Color) -> void:
 func _draw_static_chrome() -> void:
 	var c := _static_bg
 	c.draw_rect(Rect2(0,0,1280,720),INK)
-	# 顶部战术仪表栏底板与标题徽标
-	c.draw_rect(Rect2(0,0,808,68),Color("0C1420"))
-	c.draw_line(Vector2(0,68),Vector2(808,68),Display.GRID,1.5)
-	for i in 3:
-		var x := 34+i*11
-		var col := MINT if i<2 else Display.CYAN
-		c.draw_line(Vector2(x,50),Vector2(x+9,22),col,5.5,true)
-	c.draw_string(font,Vector2(78,46),"过载回路",HORIZONTAL_ALIGNMENT_LEFT,-1,26,PAPER)
+	# A 骨哑光钛灰顶部仪表栏
+	c.draw_rect(Rect2(0,0,808,68),Color("161920"))
+	c.draw_line(Vector2(0,68),Vector2(808,68),Display.BORDER,1.4)
+	c.draw_rect(Rect2(34,20,6,28),Display.SOLAR)
+	c.draw_string(font,Vector2(50,43),"自由靶场",HORIZONTAL_ALIGNMENT_LEFT,-1,24,PAPER)
 	# 靶场容器与精密光学实验室网格 + 射程测距标尺
-	Display.chamfer_box(c,FIELD.grow(11),Color("08101C"),Display.BORDER,10.0,1.2,Display.MINT)
+	Display.chamfer_box(c,FIELD.grow(11),Display.FIELD,Display.BORDER,0.0,1.2,Display.SOLAR)
 	Display.grid(c,FIELD,36)
 	for dist_m in [100, 200, 300, 400, 500]:
 		var rx: float = 199.0 + float(dist_m)
@@ -1661,18 +1658,18 @@ func _draw_static_chrome() -> void:
 func _draw() -> void:
 	if _static_bg == null:
 		draw_rect(Rect2(0,0,1280,720),INK)
-		draw_rect(Rect2(0,0,808,68),Color("0C1420"))
-		Display.chamfer_box(self,FIELD.grow(11),Color("08101C"),Display.BORDER,10.0,1.2,Display.MINT)
+		draw_rect(Rect2(0,0,808,68),Color("161920"))
+		Display.chamfer_box(self,FIELD.grow(11),Display.FIELD,Display.BORDER,0.0,1.2,Display.SOLAR)
 		Display.grid(self,FIELD,36)
-	# 电力仪表卡片 + 实时 DPS + 击破遥测卡（子弹条与技能条统一至角色脚下与底栏）
+	# 电力仪表卡片 + 实时 DPS + 击破遥测卡（A 骨哑光硬朗仪）
 	var pwr_ok: bool = board.can_fire()
-	var pwr_col := MINT if pwr_ok else RED
-	Display.chamfer_box(self,Rect2(204,13,220,42),Color("0C1624"),Color(pwr_col,0.48 if pwr_ok else 0.85),8.0,1.1,pwr_col)
+	var pwr_col := Display.SOLAR if board.unlimited else (MINT if pwr_ok else RED)
+	Display.chamfer_box(self,Rect2(204,13,220,42),Display.CARD,Display.BORDER,0.0,1.1,pwr_col)
 	label(Vector2(216,33),"电力 %d / %s W" % [board.power(),"∞" if board.unlimited else str(board.limit())],13,pwr_col)
 	var pwr_fill := 1.0 if board.unlimited else clampf(float(board.power())/maxf(1.0,float(board.limit())),0.0,1.0)
-	Display.segmented_bar(self,Rect2(216,41,196,7),pwr_fill,GOLD if board.unlimited else pwr_col,Color("142030"),10)
+	Display.segmented_bar(self,Rect2(216,41,196,7),pwr_fill,pwr_col,Color("262B35"),10)
 	# 实时 DPS + 击破遥测卡
-	Display.chamfer_box(self,Rect2(438,13,342,42),Color("0C1624"),Color(Display.CYAN if lab_dps < 60.0 else GOLD,0.50),8.0,1.1,Display.CYAN if lab_dps < 60.0 else GOLD)
+	Display.chamfer_box(self,Rect2(438,13,342,42),Display.CARD,Display.BORDER,0.0,1.1,Display.SOLAR if lab_dps >= 60.0 else Display.CHAMPAGNE)
 	label(Vector2(452,39),"DPS",11,DIM)
 	label(Vector2(484,40),"%6.1f" % lab_dps,17,GOLD if lab_dps >= 60.0 else Display.CYAN)
 	draw_line(Vector2(574,22),Vector2(574,46),Display.GRID,1.0)
