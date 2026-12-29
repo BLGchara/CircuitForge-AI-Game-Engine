@@ -1720,6 +1720,11 @@ func free_spawn_pos(min_x: float, max_x: float, radius: float) -> Vector2:
 				ok = false
 				break
 		if ok:
+			for pr in props:
+				if cand.distance_to(Vector2(pr.p)) < radius + float(pr.radius) + 28.0:
+					ok = false
+					break
+		if ok:
 			return cand
 	# 密集地形下随机采样可能耗尽，至少保证落点不在墙内。
 	return push_out_of_obstacles(Vector2(max_x - 40.0, FIELD.get_center().y), radius)
@@ -4443,7 +4448,7 @@ func _trigger_energy_orb(pp: Vector2) -> void:
 	play_sfx("fusion", 1.28, 60)
 	spawn_popup(pp, "⚡ 超导狂潮 3.5s · 无限弹药!", Display.MINT, 14)
 
-func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false) -> void:
+func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false, silent := false) -> void:
 	if index < 0 or index >= props.size():
 		return
 	var pr: Dictionary = props[index]
@@ -4462,10 +4467,11 @@ func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false) 
 	pr.hp = maxf(0.0, float(pr.hp) - amount)
 	pr["flash"] = 0.08
 	if float(pr.hp) > 0.001:
-		if is_laser:
-			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.95, 1.26, beam_ratio), 95)
-		else:
-			play_sfx("ui", 1.28, 70)
+		if not silent:
+			if is_laser:
+				play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.95, 1.26, beam_ratio), 95)
+			else:
+				play_sfx("hit", 0.92, 90)
 		return
 	if pkind == "barrel_tnt":
 		pr.fuse_t = 0.38
@@ -5123,7 +5129,7 @@ func advance_shots(dt: float) -> void:
 				else:
 					for pi in range(props.size() - 1, -1, -1):
 						if Vector2(props[pi].p).distance_to(zc) <= zr + float(props[pi].radius):
-							damage_prop(pi, tick_d, Vector2(props[pi].p))
+							damage_prop(pi, tick_d, Vector2(props[pi].p), false, true)
 					for j in enemies.size():
 						var e: Dictionary = enemies[j]
 						if e.hp > 0 and Vector2(e.p).distance_to(zc) <= zr + float(e.radius):
@@ -5954,11 +5960,11 @@ func advance_enemies(dt: float) -> void:
 					desired_v = Vector2(e.p).direction_to(Vector2(pr.p)) * e.speed
 					break
 		e.p = push_out_of_obstacles(e.p + desired_v * dt * eff_slow_mult, float(e.radius))
-		# 敌机冲撞危险炸药桶也会磨损其耐久
+		# 敌机冲撞危险炸药桶也会磨损其耐久（静默磨损避免 60Hz 擦碰触发高频哒哒音效）
 		for pi in range(props.size() - 1, -1, -1):
 			var pr_b: Dictionary = props[pi]
 			if String(pr_b.get("kind", "")) == "barrel_tnt" and float(pr_b.get("fuse_t", 0.0)) <= 0.0 and Vector2(e.p).distance_to(Vector2(pr_b.p)) < float(e.radius) + float(pr_b.radius):
-				damage_prop(pi, 20.0 * dt, Vector2(pr_b.p))
+				damage_prop(pi, 20.0 * dt, Vector2(pr_b.p), false, true)
 				break
 		# 接触伤害（以胸口核心点精准判定）
 		if invuln <= 0 and e.kind != "courier" and e.p.distance_to(player_core_pos()) < float(e.radius) + CORE_HIT_RADIUS + 4.0:

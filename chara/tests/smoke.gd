@@ -173,7 +173,7 @@ func _v510_layout(game: Node2D) -> void:
 	check(game.SETTINGS_CARD == Rect2(128, 56, 1024, 608) and Rect2(0, 0, 1280, 720).encloses(game.SETTINGS_CARD), "设置外框单屏可见")
 	var title_rects := [
 		game.title_btn(0), game.title_btn(1), game.title_btn(2), game.title_btn(3),
-		game.audio_studio_btn(), game.tech_tree_btn(), game.tutorial_badge_btn(), game.newcomer_badge_btn(),
+		game.audio_studio_btn(), game.tech_tree_btn(), game.handbook_btn(), game.tutorial_badge_btn(), game.newcomer_badge_btn(),
 		game.bgm_badge_btn(), game.library_button(), game.profile_badge_btn()
 	]
 	for ti in title_rects.size():
@@ -5063,6 +5063,11 @@ func _test_v56_endless_balance(a: Node2D) -> void:
 	for part in Circuit.all_modules():
 		a.board.owned[part] = Circuit.module_collect_cap(part)
 	a.enter_shop()
+	for _ek in 24:
+		if a.shop_stock[3].kind == "endless_core":
+			break
+		a.credits = 1000
+		a.refresh_shop_stock()
 	a.credits = 1000
 	a.damage_mult = 1.9
 	a.player_hp = 20
@@ -5070,6 +5075,11 @@ func _test_v56_endless_balance(a: Node2D) -> void:
 	check(a.shop_stock[3].kind == "endless_core" and a.buy_shop_item(3) and a.player_hp == 68 and a.player_max_hp == max_hp + 18 and is_equal_approx(a.damage_mult, 1.99), "满配黑市可消费并实际获得无尽微核")
 	a.damage_mult = 2.1
 	a.refresh_shop_stock()
+	for _ek2 in 24:
+		if a.shop_stock[3].kind == "endless_core":
+			break
+		a.credits = 1000
+		a.refresh_shop_stock()
 	check(a.buy_shop_item(3) and is_equal_approx(a.damage_mult, 2.15), "刷新仍有成长项且伤害边际收敛")
 	for rate in [1.0, 2.0]:
 		var watts: int = a.board.limit()
@@ -7307,7 +7317,33 @@ func _v83_pity(a: Node2D) -> void:
 	check(hg.handbook_topic == 2, "v8.4 主设置机制手册上方向键切至上一二级条目")
 	_v53_key(hg, KEY_ESCAPE)
 	check(not hg.settings_open, "v8.4 主设置机制手册按 Esc 关闭设置")
+	_v53_click(hg, hg.handbook_btn().get_center())
+	check(hg.settings_open and hg.settings_tab == 4, "v8.4.1 主界面顶栏点击「机制介绍」直达三栏机制手册")
+	_v53_key(hg, KEY_ESCAPE)
+	_v53_click(hg, hg.title_btn(2).get_center())
+	check(hg.settings_open and hg.settings_tab == 0, "v8.4.1 关闭直达手册后点「游戏设置」正常落回设置首栏")
 	hg.queue_free()
+
+	# v8.4.1 进场哒哒哒异常音效修复：敌机贴身蹭炸药桶静默磨损 + 敌机出生点避开道具
+	a.start_wave(1)
+	a.enemies.clear()
+	a.spawn_portals.clear()
+	a.pending_spawns.clear()
+	a.props = [a._make_prop("barrel_tnt", Vector2(760.0, 360.0), 0)]
+	var tnt_e: Dictionary = a.make_enemy("scout", Vector2(764.0, 360.0))
+	tnt_e.fire_cd = 99.0
+	a.enemies = [tnt_e]
+	var sfx_before := int(a.sfx.play_count)
+	for _fr in 12:
+		a.advance_enemies(0.05)
+	check(float(a.props[0].hp) < float(a.props[0].max_hp) and int(a.sfx.play_count) == sfx_before, "v8.4.1 敌机擦碰炸药桶静默磨损不刷屏哒哒音效")
+	var far_ok := true
+	for _sp in 24:
+		var cand: Vector2 = a.free_spawn_pos(640.0, 900.0, 22.0)
+		if cand.distance_to(Vector2(a.props[0].p)) < 22.0 + float(a.props[0].radius) + 27.5:
+			far_ok = false
+			break
+	check(far_ok, "v8.4.1 free_spawn_pos 采样自动避开场上道具，防止进场重合")
 
 func _test_v81_milestone() -> void:
 	_v81_dual_beams()

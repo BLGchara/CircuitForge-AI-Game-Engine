@@ -162,7 +162,10 @@ func audio_studio_btn() -> Rect2:
 func newcomer_badge_btn() -> Rect2:
 	return Rect2(92, 516, 156, 36)
 
-# 顶部右上极简 4 枚精炼功能胶囊（引导 / 配乐 / 仓库 / 成就）
+# 顶部右上极简 5 枚精炼功能胶囊（机制 / 引导 / 配乐 / 仓库 / 成就）
+func handbook_btn() -> Rect2:
+	return Rect2(552, 28, 110, 34)
+
 func tutorial_badge_btn() -> Rect2:
 	return Rect2(674, 28, 110, 34)
 
@@ -561,6 +564,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif profile_badge_btn().has_point(mp):
 				profile_data = Profile.load_profile(profile_path)
 				profile_open = true
+			elif handbook_btn().has_point(mp):
+				toast_timer = 0.0
+				settings_tab = 4
+				settings_open = true
+				title_sfx.play("ui")
 			elif tutorial_badge_btn().has_point(mp):
 				launch_tutorial()
 			elif title_btn(0).has_point(mp):
@@ -569,6 +577,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				launch_lab()
 			elif title_btn(2).has_point(mp):
 				toast_timer = 0.0
+				if settings_tab == 4:
+					settings_tab = 0
 				nl_modal.reload_api_config()
 				settings_open = true
 			elif title_btn(3).has_point(mp):
@@ -679,7 +689,7 @@ func draw_title_screen() -> void:
 	# 左侧极简留白标题区
 	draw_rect(Rect2(92, 152, 36, 3), Display.MINT)
 	draw_rect(Rect2(134, 152, 14, 3), Display.IRIS)
-	txt(Vector2(158, 157), "v8.0", 12, Color("6B8299"))
+	txt(Vector2(158, 157), "v8.4", 12, Color("6B8299"))
 	txt(Vector2(96, 232), "过载回路", 64, Color(Display.CYAN, 0.22))
 	txt(Vector2(92, 228), "过载回路", 64, Display.TEXT)
 	txt(Vector2(95, 264), "O V E R L O A D    C I R C U I T", 14, Color(Display.IRIS, 0.86))
@@ -722,7 +732,11 @@ func draw_title_screen() -> void:
 	Display.chamfer_box(self, b3, Color(Display.RED, 0.20 if h3 else 0.05), Color(Display.RED if h3 else Display.DIM, 0.70 if h3 else 0.30), 6.0, 1.1)
 	txt(Vector2(b3.position.x, b3.position.y + 23), "退出游戏", 12, Display.RED if h3 else Display.DIM, b3.size.x)
 
-	# 顶部右上极简 4 枚工具胶囊
+	# 顶部右上极简 5 枚工具胶囊
+	var hb := handbook_btn()
+	var hbhov := hb.has_point(mp)
+	Display.chamfer_box(self, hb, Color(Display.BLUE, 0.22 if hbhov else 0.08), Color(Display.BLUE, 0.88 if hbhov else 0.44), 6.0, 1.1)
+	txt(Vector2(hb.position.x, hb.position.y + 22), "机制介绍", 12, Display.TEXT if hbhov else Display.BLUE, hb.size.x)
 	var tb := tutorial_badge_btn()
 	var thov := tb.has_point(mp)
 	Display.chamfer_box(self, tb, Color(Display.CYAN, 0.20 if thov else 0.07), Color(Display.CYAN, 0.82 if thov else 0.38), 6.0, 1.1)
