@@ -808,7 +808,7 @@ func sustain_beam(dt: float) -> void:
 				plan.armed_level, plan.seek, plan.chain_lightning, plan.stack_counts)
 	if any_beam_hit and not simulation:
 		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.92, 1.24, beam_ratio), 95)
-	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait)
+	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait, beam.contacts, FIELD)
 	events.beam_events(self, beam, plan, dps * 0.45 * beam_power)
 	var op: Dictionary = plan.orbit
 	if plan.laser and not op.is_empty() and beam_orbit_wait <= 0.000001:
@@ -1072,10 +1072,12 @@ func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> 
 	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
 	Circuit.spawn_burn_zone(shots, shot_cap, center_p, star_damage, op)
 
-func end_shot(index: int, impact := -1.0) -> void:
+func end_shot(index: int, impact := -1.0, source_idx := -1) -> void:
 	var b := shots[index]
 	shots.remove_at(index)
-	Circuit.launch_nova(launch, b.p, b, impact if impact >= 0 else float(b.damage))
+	if not b.get("nova", {}).is_empty() and not b.get("nova_child", false) and not simulation and ripples.size() < budget.effective_max_ripples():
+		ripples.append({"p": b.p, "life": 0.24, "max_life": 0.24, "radius": 44.0, "color": GOLD})
+	Circuit.launch_nova(launch, b.p, b, impact if impact >= 0 else float(b.damage), false, source_idx, FIELD)
 	events.impact(self, b, "end", impact if impact >= 0.0 else b.damage)
 	var op: Dictionary = b.orbit
 	if op.is_empty():
@@ -1211,7 +1213,7 @@ func advance_shots(dt: float) -> void:
 				if Circuit.shot_seek_level(b) >= 3:
 					retarget(b)
 				continue
-			end_shot(i, impact)
+			end_shot(i, impact, j)
 			collided = true
 			break
 		if expired and not collided and not Circuit.try_boomerang(b):

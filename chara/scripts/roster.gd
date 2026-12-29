@@ -16,7 +16,7 @@ const CHARACTERS := [
 		"default_gun": 0,
 		"laser_exclusive": false,
 		"max_hp": 55.0,
-		"max_armor": 65.0,
+		"max_armor": 32.0,
 		"move_speed": 265.0,
 		"bonus_watts": 1,
 		"reload_mult": 0.94,
@@ -25,7 +25,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["速射"],
 		"skill_name": "相位过载",
 		"skill_cd": 9.0,
-		"skill_desc": "2 段基础技·满弹速射 5 针　4 段满能超载·延长速射 8 针",
+		"skill_desc": "前格基础技·满弹速射 5 针　双格满能超载·延长速射 8 针",
 		"sprite_path": "res://assets/chars/vanguard.png",
 		"portrait_path": "res://assets/chars/vanguard.png"
 	},
@@ -34,14 +34,14 @@ const CHARACTERS := [
 		"name": "星织 · 棱镜",
 		"codename": "PRISM-07",
 		"role": "专属光束",
-		"desc": "唯一掌握「专属光学激光」的战术观测员（激光已设为角色专属）。核心供电 +2W，自带「偏折」「加速」。",
+		"desc": "精通专属光学激光的战术观测员。核心供电 +2W，自带「偏折」「加速」。",
 		"accent": Color("B38CFF"),
 		"secondary": Color("5DEAFF"),
 		"hair_color": Color("CBA8FF"),
 		"default_gun": 1,
 		"laser_exclusive": true,
 		"max_hp": 45.0,
-		"max_armor": 65.0,
+		"max_armor": 32.0,
 		"move_speed": 255.0,
 		"bonus_watts": 2,
 		"reload_mult": 0.95,
@@ -50,7 +50,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["高速"],
 		"skill_name": "全息折光塔",
 		"skill_cd": 10.0,
-		"skill_desc": "2 段基础技·单束塔增幅友弹　4 段满能超载·双束锁敌",
+		"skill_desc": "前格基础技·单束塔增幅友弹　双格满能超载·双束锁敌",
 		"sprite_path": "res://assets/chars/prism.png",
 		"portrait_path": "res://assets/chars/prism.png"
 	},
@@ -66,7 +66,7 @@ const CHARACTERS := [
 		"default_gun": 0,
 		"laser_exclusive": false,
 		"max_hp": 45.0,
-		"max_armor": 50.0,
+		"max_armor": 25.0,
 		"move_speed": 305.0,
 		"bonus_watts": 1,
 		"reload_mult": 0.82,
@@ -75,7 +75,7 @@ const CHARACTERS := [
 		"starter_gun_parts": ["速射"],
 		"skill_name": "绯红闪刃",
 		"skill_cd": 7.0,
-		"skill_desc": "2 段基础技·突斩 4 枚火花　4 段满能超载·远斩 7 枚火花",
+		"skill_desc": "前格基础技·突斩 4 枚火花　双格满能超载·远斩 7 枚火花",
 		"sprite_path": "res://assets/chars/striker.png",
 		"portrait_path": "res://assets/chars/striker.png"
 	}
@@ -87,10 +87,10 @@ const DIFFICULTIES := [
 		"max_waves": 7,
 		"name": "Ⅰ · 标准演习",
 		"tag": "入门 · 7波",
-		"pros": ["开局额外生命 +10 / 护甲 +10", "脱战自动回甲 · 生命靠汲取或补给恢复", "普通敌机掉落率 12%"],
+		"pros": ["开局额外生命 +10 / 护甲 +5", "脱战自动回甲 · 生命靠补给恢复", "普通敌机掉落率 12%"],
 		"cons": ["总计 7 回合（第 3/6 波指挥官+黑市 / 第 7 波主脑）", "敌方维持基础血量与弹速，盾卫第4波登场"],
 		"player_hp_bonus": 10.0,
-		"player_armor_bonus": 10.0,
+		"player_armor_bonus": 5.0,
 		"player_watts_bonus": 0,
 		"player_dmg_mult": 1.0,
 		"wave_heal": 0.0,
@@ -239,7 +239,7 @@ const STARTER_BLUEPRINTS := [
 	{"name":"星环","watts":6,"tag":"灼烧控场","color":Color("FF9C4A"),"desc":"星形主弹/光束，命中、穿透或终结留下持久灼烧的「星焰燃烧区」，重叠融合为超新星火海。","spec":{"name":"星环","watts":6,"steps":[{"op":"star"},{"op":"ammo","cost":2},{"op":"orbit","count":5,"radius":60,"rpm":100,"seconds":1.2,"ratio":0.35}]}},
 	{"name":"霜痕","watts":6,"tag":"寒冰路径","color":Color("64E2FF"),"desc":"沿途铺设寒冰减速带（减速 40% + 易伤 18%），穿透 1 名目标持续封锁敌群走位。","spec":{"name":"霜痕","watts":6,"steps":[{"op":"zone","element":"ice","effect":"slow","trigger":"trail","radius":34,"seconds":2.2,"power":0.40},{"op":"pierce","count":1}]}},
 	{"name":"风铃","watts":7,"tag":"延时环爆","color":Color("6BF0B4"),"desc":"飞抵敌阵后 360° 五向环爆并触发范围溅射；激光末端发射 5 向高速光碎针。","spec":{"name":"风铃","watts":7,"steps":[{"op":"wait"},{"op":"nova","count":5,"ratio":0.38},{"op":"blast"}]}},
-	{"name":"紫晶裂变","watts":10,"tag":"红蓝紫光","color":Color("E678FF"),"desc":"💎单次王牌：红蓝双光重合交叉即融为高爆紫光；借墙/镜反弹合成超强紫光（+35%伤），装「收束」直融。","spec":{"name":"紫晶裂变","watts":10,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.6,"range_scale":3.5},{"op":"blast"}]}}
+	{"name":"紫晶裂变","watts":10,"tag":"红蓝紫光","color":Color("E678FF"),"desc":"红蓝双光重合交叉即融为高爆紫光；借墙/镜反弹合成超强紫光（+35%伤），装「收束」直融。","spec":{"name":"紫晶裂变","watts":10,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.6,"range_scale":3.5},{"op":"blast"}]}}
 ]
 
 const CUSTOM_BLUEPRINTS := [
@@ -247,38 +247,24 @@ const CUSTOM_BLUEPRINTS := [
 	{"name":"星环","watts":6,"desc":"星形主弹/光束 + 命中/终结生成持久灼烧的「星焰燃烧区」（持续 2.6s）。","spec":{"name":"星环","watts":6,"steps":[{"op":"star"},{"op":"ammo","cost":2},{"op":"orbit","count":5,"radius":60,"rpm":100,"seconds":1.2,"ratio":0.35}]}},
 	{"name":"折光追击","watts":8,"desc":"棱镜三分叉后各自高速扫射索敌。","spec":{"name":"折光追击","watts":8,"steps":[{"op":"split","count":3,"angle":48,"ratio":0.45},{"op":"seek"}]}},
 	{"name":"紫晶裂变","watts":10,"desc":"红蓝双光重合交叉即融为高爆紫光；借墙/镜反弹合成超强紫光（+35%伤），装「收束」直融。","spec":{"name":"紫晶裂变","watts":10,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.6,"range_scale":3.5},{"op":"blast"}]}},
-	{"name":"极光折跃","watts":7,"desc":"1.6× 提速斜切绕柱后持续索敌并在掩体后爆裂。","spec":{"name":"极光折跃","watts":7,"steps":[{"op":"speed","factor":1.6},{"op":"turn","degrees":-18},{"op":"seek"},{"op":"blast"}]}},
+	{"name":"极光折跃","watts":8,"desc":"1.6× 提速斜切绕柱后持续索敌并在掩体后爆裂。","spec":{"name":"极光折跃","watts":8,"steps":[{"op":"speed","factor":1.6},{"op":"turn","degrees":-18},{"op":"seek"},{"op":"blast"}]}},
 	{"name":"双星超新星","watts":10,"desc":"双星平行红蓝光，反弹交叉合成超强紫星（或装「收束」直融），末端留下高能星焰燃烧区。","spec":{"name":"双星超新星","watts":10,"steps":[{"op":"star"},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"touch","scope":"pair","gain":1.8,"range_scale":3.5},{"op":"orbit","count":4,"radius":56,"rpm":120,"seconds":1.1,"ratio":0.35}]}}
 ]
 
 # 通关「首战告捷」成就后解锁的 2 枚隐藏传说试制蓝图
 const BONUS_BLUEPRINTS := [
-	{"name":"时空折跃","watts":8,"desc":"【成就解锁】高速星弹五分叉 + 索敌 + 范围爆裂。","spec":{"name":"时空折跃","watts":8,"steps":[{"op":"star"},{"op":"split","count":5,"angle":56,"ratio":0.36},{"op":"seek"},{"op":"blast"}]}},
-	{"name":"超星棱镜","watts":9,"desc":"【成就解锁】极速平行红蓝光，反弹交叉合成超强重击紫光（或装「收束」直融）。","spec":{"name":"超星棱镜","watts":9,"steps":[{"op":"speed","factor":1.5},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.9,"range_scale":3.8},{"op":"heavy"}]}}
+	{"name":"时空折跃","watts":10,"desc":"【成就解锁】高速星弹五分叉 + 索敌 + 范围爆裂。","spec":{"name":"时空折跃","watts":10,"steps":[{"op":"star"},{"op":"split","count":5,"angle":56,"ratio":0.36},{"op":"seek"},{"op":"blast"}]}},
+	{"name":"超星棱镜","watts":11,"desc":"【成就解锁】极速平行红蓝光，反弹交叉合成超强重击紫光（或装「收束」直融）。","spec":{"name":"超星棱镜","watts":11,"steps":[{"op":"speed","factor":1.5},{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.9,"range_scale":3.8},{"op":"heavy"}]}}
 ]
 
-static func is_single_use_blueprint(spec: Dictionary) -> bool:
-	if spec.is_empty():
-		return false
-	if bool(spec.get("single_use", false)):
-		return true
-	var nm := String(spec.get("name", ""))
-	if nm.contains("紫晶") or int(spec.get("watts", 0)) >= 9:
-		return true
-	for st in spec.get("steps", []):
-		if st is Dictionary:
-			var op := String(st.get("op", ""))
-			if op == "fusion":
-				return true
-			if (op == "split" and int(st.get("count", 0)) >= 5) or (op == "nova" and int(st.get("count", 0)) >= 6):
-				return true
-	return not _measured_single_use.is_empty() and _measured_single_use.has(JSON.stringify(spec, "", true, true).sha256_text())
+# v7.0 取消试制芯片单次熔毁限制：统一由模块 + 紫色「万能核心」+ 信用点在黑市/制作台合成后永久常驻。
+static func is_single_use_blueprint(_spec: Dictionary) -> bool:
+	return false
 
-# 审核结果独立于白名单 DSL，保持试装、复制和每波熔毁时的三字段结构。
 static var _measured_single_use := {}
 
-static func register_measured_rarity(spec: Dictionary) -> void:
-	_measured_single_use[JSON.stringify(spec, "", true, true).sha256_text()] = true
+static func register_measured_rarity(_spec: Dictionary) -> void:
+	pass
 
 static func starter_blueprints() -> Array:
 	return STARTER_BLUEPRINTS.duplicate(true)
@@ -316,7 +302,7 @@ static func available_blueprints_for_wave(wave: int, include_bonus := false, for
 	if wave >= (6 if for_shop else 7):
 		return pool
 	return pool.filter(func(bp: Dictionary) -> bool:
-		return int(bp.watts) <= 8 and not is_single_use_blueprint(bp.spec)
+		return int(bp.watts) <= 8
 	)
 
 # 每件金色候选的权重是同池普通候选的 35%，始终使用局内随机源。
@@ -325,7 +311,7 @@ static func _weighted_index(rng: RandomNumberGenerator, pool: Array, blueprint: 
 	var weights: Array[float] = []
 	var total := 0.0
 	for item in pool:
-		var gold: bool = is_single_use_blueprint(item.get("spec", item)) if blueprint else int(CircuitRef.MODULE_TIER.get(item, 1)) == 3
+		var gold: bool = int(item.get("watts", 0)) >= 9 if blueprint else int(CircuitRef.MODULE_TIER.get(item, 1)) == 3
 		total += 0.35 if gold else 1.0
 		weights.append(total)
 	var roll := rng.randf() * total
@@ -355,8 +341,8 @@ static func reward_cap_notice(board, blueprints: Array, choice: Dictionary) -> D
 			notice.badge = "已有×%d·可续囤" % count
 			notice.detail = "已持有「%s」×%d，可继续囤积，每波实战熔毁一枚。" % [spec.name, count]
 			return notice
-		return {"warn": true, "badge": "已获得·折现+36G", "gold": 36,
-			"detail": "你已拥有紫色实验制品「%s」，再次选取将自动折算为 +36G" % spec.name}
+		return {"warn": true, "badge": "已持有", "gold": 0,
+			"detail": "你已持有紫色试制「%s」（本局常驻复用，无需重复合成）" % spec.name}
 	# 按发放顺序预演，覆盖只剩一款可选时同包两枚的溢出。
 	var incoming := {}
 	var details := PackedStringArray()
@@ -405,10 +391,10 @@ static func theme_for_wave(wave: int, boss := false) -> Dictionary:
 static func titan_reactor() -> Dictionary:
 	return {
 		"kind": "hp_to_dmg", "rarity": "紫色遗物", "color": Color("B38CFF"),
-		"title": "泰坦血怒反应炉", "max_hp": 8.0, "max_armor": 7.0, "hp_dmg_per_10": 0.02,
-		"subtitle": "最大生命 +8 · 最大护甲 +7 · 每 10 耐久 +2% 伤害",
-		"short_subtitle": "生命 +8 · 甲 +7 · 耐久转伤",
-		"desc": "最大生命 +8，最大护甲 +7。每 10 点当前总耐久（生命 + 护甲）提供 2% 全局伤害，可叠加。"
+		"title": "泰坦血怒反应炉", "max_hp": 8.0, "max_armor": 4.0, "hp_dmg_per_10": 0.02,
+		"subtitle": "最大生命 +8 · 最大护甲 +4 · 每 10 耐久 +2% 伤害",
+		"short_subtitle": "生命 +8 · 甲 +4 · 耐久转伤",
+		"desc": "最大生命 +8，最大护甲 +4。每 10 点当前总耐久（生命 + 护甲）提供 2% 全局伤害，可叠加。"
 	}
 
 static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7) -> Array:
@@ -474,28 +460,26 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		"rarity": "精良",
 		"color": Color("5DEAFF"),
 		"title": "纳米生命修复",
-		"subtitle": "最大生命 +10 · 最大护甲 +6 · 回复 22 生命 · 移速 +4%",
-		"short_subtitle": "回复 22 生命 · 移速 +4%",
-		"desc": "最大生命 +10，最大护甲 +6，立即回复 22 生命，移速 +4%。",
+		"subtitle": "最大生命 +10 · 最大护甲 +4 · 回复 22 生命 · 移速 +4%",
+		"short_subtitle": "回复 22 生命 · 甲 +4 · 移速 +4%",
+		"desc": "最大生命 +10，最大护甲 +4，立即回复 22 生命，移速 +4%。",
 		"max_hp": 10.0,
-		"max_armor": 6.0,
+		"max_armor": 4.0,
 		"heal": 22.0,
 		"move_speed_add": 0.04
 	})
-	# 5. 试制芯片蓝图（强力「紫晶/融合」模组为元气骑士风单次过载限定：实战 1 回合后熔毁）
-	var bp_pool: Array = available_blueprints_for_wave(wave, include_bonus_bps)
-	if not bp_pool.is_empty():
-		var bp := pick_weighted_blueprint(rng, bp_pool)
-		var is_once := is_single_use_blueprint(bp.spec)
+	# 5. 紫色万能核心（第 4 波起随紫色阶位进入常规战利品；第 3 波黑市与指挥官已同步产出！）
+	if wave >= 4:
 		pool.append({
-			"kind": "blueprint",
-			"rarity": "紫晶·单次" if is_once else "紫色试制",
-			"color": Color("FFC262") if is_once else Color("B38CFF"),
-			"title": ("💎 " if is_once else "试制 · ") + bp.name,
-			"subtitle": ("%d W 紫晶过载 · 限实战 1 回合" if is_once else "%d W 联动模组 · 永久入库") % bp.watts,
-			"desc": bp.desc + ("（💎 单次限定：安全屋可无限试枪，带入实战打完 1 波后自动熔毁）" if is_once else "（可于整备改装台自由装卸复用）"),
-			"single_use": is_once,
-			"spec": bp.spec.duplicate(true)
+			"kind": "wildcard_core",
+			"rarity": "紫色材料",
+			"color": Color("B38CFF"),
+			"title": "✦ 万能核心",
+			"subtitle": "万能核心 ×1  ·  +10 G",
+			"short_subtitle": "万能核心 ×1 · +10G",
+			"desc": "紫色合成材料：在黑市或制作台合成试制芯片时，每枚可替代 1–2 个非普通模块独有效果。",
+			"wildcards": 1,
+			"bonus_gold": 10
 		})
 	# 6. 紫色遗物：纳米汲取核心（第 4 波起随紫色阶位同步开放，避免前期越级）
 	if wave >= 4:
@@ -550,7 +534,7 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		choices.append(pool.pop_at(pick_i))
 	if wave == 4:
 		for item in pool:
-			if item.kind == "blueprint":
+			if item.kind == "wildcard_core":
 				choices[2] = item
 				break
 	return choices

@@ -9,6 +9,7 @@ extends RefCounted
 const Display = preload("res://scripts/instruments.gd")
 const Circuit = preload("res://scripts/circuit.gd")
 const Roster = preload("res://scripts/roster.gd")
+const NlForge = preload("res://scripts/nl_forge.gd")
 
 const MERCHANT_POS := Vector2(640, 158)
 const DUMMY_POS := Vector2(181, 154)
@@ -144,28 +145,34 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		"kind": "medkit",
 		"name": "纳米急救试剂",
 		"tag": "生命补给",
-		"desc": "回复 22 生命，最大护甲 +6，伤害 +4%。",
+		"desc": "回复 22 生命，最大护甲 +4，伤害 +4%。",
 		"heal": 22.0,
 		"dmg_add": 0.04,
-		"max_armor": 6.0,
+		"max_armor": 4.0,
 		"price": roundi(rng.randi_range(18, 26) * scale),
 		"color": Color("58F29A"),
 		"pos": ITEM_SPOTS[2],
 		"sold": false
 	})
 
-	# 4. 永久强化芯片（常规波用青蓝边框，避免在 6 波前与金色稀缺品视觉混淆；无尽核心保留金色）
-	var boost_roll: int = rng.randi_range(0, 5 if wave >= 3 and wave <= max_waves else 3)
+	# 4. 永久强化芯片（第 3 波起含紫色「万能核心」补货，方便玩家在货架或制作台合成试制芯片）
+	var boost_roll: int = rng.randi_range(0, 6 if wave >= 3 and wave <= max_waves else 3)
 	var b_item := {"id": "boost", "pos": ITEM_SPOTS[3], "sold": false, "tag": "机体强化", "color": Display.GOLD if wave > max_waves else Display.CYAN}
 	if wave > max_waves:
 		b_item.merge({"kind":"endless_core", "name":"无尽过载微核", "price":90,
 			"desc":"伤害 +9%（超过 2 倍后 +5%），最大生命 +18，回复 48 生命。"})
+	elif wave >= 3 and boost_roll == 6:
+		b_item.merge({
+			"kind": "wildcard_core", "name": "✦ 万能核心", "tag": "紫色材料", "color": Display.IRIS,
+			"price": roundi(rng.randi_range(34, 42) * scale), "wildcards": 1,
+			"desc": "紫色合成材料：合成试制芯片时，每枚可替代 1–2 个非普通模块独有效果。"
+		}, true)
 	elif wave >= 3 and rng.randf() < 0.08:
 		# 仅战役黑市第 4 格有 8% 概率替换常规强化，无尽保留固定微核。
 		b_item.merge({
 			"kind": "shield_cap", "name": "相位护盾电容", "price": roundi(rng.randi_range(44, 58) * scale),
-			"max_armor": 10.0, "armor_delay_delta": -0.45,
-			"desc": "最大护甲 +10，回甲等待 -0.45 秒（最短 1.6 秒）。"
+			"max_armor": 6.0, "armor_delay_delta": -0.45,
+			"desc": "最大护甲 +6，回甲等待 -0.45 秒（最短 1.6 秒）。"
 		})
 	elif boost_roll == 4:
 		b_item.merge(Roster.titan_reactor(), true)
@@ -188,30 +195,35 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		b_item.merge({"kind": "cd", "cd_mult": 0.85, "name": "相位冷却线圈", "desc": "相位冲刺与专属主动技冷却永久缩短 15%。", "price": roundi(rng.randi_range(32, 44) * scale)})
 	items.append(b_item)
 
-	# 第 3 波黑市开始出售常驻紫色，第 6 波加入单次紫晶。
+	# 第 3 波黑市开始提供可合成紫色试制芯片（消耗对应普通模块 + 紫色万能核心 + 信用点，永久常驻！）
 	var bp_pool: Array = Roster.available_blueprints_for_wave(wave, include_bonus_bps, true)
 	if bp_pool.is_empty():
 		items.append({
 			"id": "armor_dmg", "kind": "armor_dmg",
 			"name": "复合护甲板", "tag": "战术核心",
-			"desc": "最大护甲 +8，伤害 +8%。",
-			"max_armor": 8.0, "dmg_add": 0.08,
+			"desc": "最大护甲 +5，伤害 +8%。",
+			"max_armor": 5.0, "dmg_add": 0.08,
 			"price": rng.randi_range(32, 42), "color": Display.CYAN,
 			"pos": ITEM_SPOTS[4], "sold": false
 		})
 		return items
 	var bp := Roster.pick_weighted_blueprint(rng, bp_pool)
-	var is_once := Roster.is_single_use_blueprint(bp.spec)
+	var bp_spec: Dictionary = bp.spec.duplicate(true)
+	var eval := NlForge.evaluate_balance(bp_spec, wave)
+	if not eval.has("error"):
+		bp_spec.watts = int(eval.watts)
+	var recipe: Dictionary = eval.get("recipe", NlForge.crafting_recipe(bp_spec, wave))
 	items.append({
 		"id": "bp",
 		"kind": "blueprint",
-		"name": ("💎 " if is_once else "试制 · ") + String(bp.name),
-		"tag": "紫晶·单次" if is_once else "紫色试制",
-		"desc": String(bp.desc) + ("（💎 限实战 1 回合熔毁，安全屋可免费试枪）" if is_once else "（购入后可在左侧改装台自由装卸）"),
-		"single_use": is_once,
-		"spec": bp.spec.duplicate(true),
-		"price": roundi(rng.randi_range(44, 58) * scale),
-		"color": Display.GOLD if is_once else Display.IRIS,
+		"name": "试制 · " + String(bp.name),
+		"tag": "紫色合成 %dW" % int(bp_spec.watts),
+		"desc": String(bp.desc) + "（合成需：%s · 本局永久复用）" % String(recipe.summary),
+		"single_use": false,
+		"spec": bp_spec,
+		"recipe": recipe,
+		"price": int(recipe.price),
+		"color": Display.IRIS,
 		"pos": ITEM_SPOTS[4],
 		"sold": false
 	})
@@ -224,7 +236,21 @@ static func required_hp(item: Dictionary) -> float:
 
 static func price_label(item: Dictionary) -> String:
 	var cost := float(item.get("hp_cost", 0.0))
-	return "♥ -%d HP" % roundi(cost) if cost > 0.0 else "🪙 %d G" % int(item.price)
+	if cost > 0.0:
+		return "♥ -%d HP" % roundi(cost)
+	if String(item.get("kind", "")) == "blueprint" and item.has("recipe"):
+		var rec: Dictionary = item.recipe
+		var mod_n := 0
+		for v in rec.get("modules", {}).values():
+			mod_n += int(v)
+		var wc := int(rec.get("wildcards", 0))
+		var prefix := ""
+		if mod_n > 0:
+			prefix += "%d芯+" % mod_n
+		if wc > 0:
+			prefix += "✦%d+" % wc
+		return "%s%dG" % [prefix, int(item.price)]
+	return "🪙 %d G" % int(item.price)
 
 static func nearest_interactable(pilot: Vector2, stock: Array, refresh_cost: int, is_shop := true, rewards: Array = [], reward_claimed := true) -> Dictionary:
 	if is_near_workbench(pilot):
@@ -294,17 +320,17 @@ static func _draw_loot_icon(c: CanvasItem, icon_p: Vector2, kind: String, col: C
 	if part_name != "":
 		Display.module_icon(c, part_name, icon_p, 10.5, col)
 		return
-	if kind == "blueprint":
-		# 紫晶菱柱晶体图示
+	if kind in ["blueprint", "wildcard_core"]:
+		# 紫晶菱柱晶体图示（万能核心带外圈星芒）
 		c.draw_colored_polygon(PackedVector2Array([
 			icon_p + Vector2(0, -14), icon_p + Vector2(11, -3), icon_p + Vector2(8, 13),
 			icon_p + Vector2(-8, 13), icon_p + Vector2(-11, -3)
-		]), Color("2A1244") if is_once else Color("1B1433"))
+		]), Color("2A1244") if kind == "wildcard_core" else Color("1B1433"))
 		c.draw_polyline(PackedVector2Array([
 			icon_p + Vector2(0, -14), icon_p + Vector2(11, -3), icon_p + Vector2(8, 13),
 			icon_p + Vector2(-8, 13), icon_p + Vector2(-11, -3), icon_p + Vector2(0, -14)
 		]), col, 2.2, true)
-		c.draw_circle(icon_p, 4.2, Color.WHITE if is_once else col)
+		c.draw_circle(icon_p, 4.2, Color.WHITE if kind == "wildcard_core" else col)
 	elif kind in ["armor_kit", "vamp_relic", "medkit", "armor_dmg", "shield_cap", "blood_pact", "hp_to_dmg"]:
 		c.draw_rect(Rect2(icon_p - Vector2(10, 4), Vector2(20, 8)), col)
 		c.draw_rect(Rect2(icon_p - Vector2(4, 10), Vector2(8, 20)), col)
@@ -420,16 +446,10 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			var sb := Rect2(640.0 - sw * 0.5, 76.0, sw, 28.0)
 			Display.rounded_box(c, sb, Color("131A29", 0.94), Color(Display.GOLD, 0.72), 9, 1.2, true)
 			c.draw_string(font, Vector2(sb.position.x, sb.position.y + 19), speech, HORIZONTAL_ALIGNMENT_CENTER, sb.size.x, 12, Display.TEXT)
-	else:
-		var hdr := Rect2(512, 112, 282, 44)
-		Display.chamfer_box(c, hdr, Color("0A1422", 0.94), Color(Display.MINT, 0.58), 9.0, 1.4, Display.MINT)
-		Display.diagonal_bg(c, hdr.grow(-3), 24.0, Color(Display.MINT, 0.03))
-		c.draw_string(font, Vector2(hdr.position.x, hdr.position.y + 28), "局间整备安全屋", HORIZONTAL_ALIGNMENT_CENTER, hdr.size.x, 17, Display.MINT)
 
-	# 2.5 左上角「全息试枪沙袋」（安全屋与黑市通用，左键验货看实时 DPS）
+	# 2.5 左上角全息试枪靶（安全屋与黑市通用，左键验枪看实时 DPS）
 	var dbox := Rect2(74, 96, 214, 126)
 	Display.chamfer_box(c, dbox, Color("0A1422", 0.90), Color(Display.GOLD, 0.55), 10.0, 1.3, Display.GOLD)
-	c.draw_string(font, Vector2(dbox.position.x, dbox.position.y + 20), "试枪沙袋", HORIZONTAL_ALIGNMENT_CENTER, dbox.size.x, 12, Display.GOLD)
 	var dflash: float = float(arena.shop_dummy_flash)
 	var dcol := Display.TEXT if dflash > 0.0 else Display.GOLD
 	var wobble := sin(dflash * 48.0) * 4.5 if dflash > 0.0 else 0.0
@@ -570,19 +590,21 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			var hov := (not sold and mp.distance_to(ip) < 52.0)
 			var hp_trade := required_hp(it) > 0.0
 			var short_hp: bool = hp_trade and float(arena.player_hp) < required_hp(it)
-			var can_buy: bool = not short_hp and credits >= int(it.price)
+			var is_bp := String(it.kind) == "blueprint"
+			var craft_st: Dictionary = arena.blueprint_craft_status(it.spec) if is_bp else {}
+			var can_buy: bool = bool(craft_st.ok) if is_bp else (not short_hp and credits >= int(it.price))
 			var price_text := price_label(it)
-			var price_color: Color = (Color("E07A92") if short_hp else Display.RED) if hp_trade else (Display.GOLD if can_buy else Display.RED)
-			var shortage := "需 ≥ %d HP" % ceili(required_hp(it)) if short_hp else "信用点不足"
+			var price_color: Color = (Color("E07A92") if short_hp else Display.RED) if hp_trade else ((Display.IRIS if can_buy else Display.RED) if is_bp else (Display.GOLD if can_buy else Display.RED))
+			var shortage := ("缺 " + String(craft_st.reason)) if is_bp else ("需 ≥ %d HP" % ceili(required_hp(it)) if short_hp else "信用点不足")
 			if in_r or (hov and not bool(focus_card.get("in_range", false))):
 				var head_tag := "🤖 ECHO 推荐 · " if is_rec else ""
-				var cta := "[F / 点击] 购买" if in_r else "需走近购买"
+				var cta := ("[F / 点击] 合成" if is_bp else "[F / 点击] 购买") if in_r else ("需走近合成" if is_bp else "需走近购买")
 				focus_card = {
 					"kind": "item", "in_range": in_r, "can_buy": can_buy,
 					"color": price_color if hp_trade else (Display.CYAN if is_rec else col),
 					"head": "%s[%s] %s   ·   %s" % [head_tag, String(it.tag), String(it.name), price_text],
 					"notice": notice, "body": ("ECHO 点评：" + String(rec.get("reason", ""))) if is_rec else String(it.desc),
-					"cta": cta if can_buy else shortage
+					"cta": cta if can_buy else ("已持有" if is_bp and bool(craft_st.get("already_owned", false)) else shortage)
 				}
 			# 暖木色×黄铜镶边黑市摊位货箱（带顶部遮阳金纹与挂牌价签，与上方冷青六角空投舱形成鲜明对比！）
 			var pad := Rect2(ip.x - 56, ip.y - 26, 112, 54)
@@ -610,9 +632,9 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			var shop_part := String(it.get("part", ""))
 			_draw_loot_icon(c, icon_p, String(it.kind), col, bool(it.get("single_use", false)), shop_part)
 			c.draw_string(font, Vector2(ip.x - 68, ip.y + 41), String(it.name), HORIZONTAL_ALIGNMENT_CENTER, 136, 11, Display.TEXT if in_r else Color("F4DFC0"))
-			var tag_width := 140.0 if short_hp else 84.0
+			var tag_width := 140.0 if short_hp else (106.0 if is_bp else 84.0)
 			var tag_r := Rect2(ip.x - tag_width * 0.5, ip.y + 46, tag_width, 19)
-			Display.rounded_box(c, tag_r, Color("3A240A", 0.96) if can_buy and not hp_trade else Color("2D1219", 0.94), price_color, 5, 1.3)
+			Display.rounded_box(c, tag_r, Color("241538", 0.96) if (is_bp and can_buy) else (Color("3A240A", 0.96) if can_buy and not hp_trade else Color("2D1219", 0.94)), price_color, 5, 1.3)
 			var tag_text := price_text + (" · " + shortage if short_hp else "")
 			c.draw_string(font, tag_r.position + Vector2(0, 14), tag_text, HORIZONTAL_ALIGNMENT_CENTER, tag_width, 11, price_color)
 

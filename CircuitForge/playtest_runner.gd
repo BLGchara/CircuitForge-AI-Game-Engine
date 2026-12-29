@@ -52,6 +52,7 @@ func _choose_reward(arena) -> int:
 		var score := 1.0
 		match kind:
 			"blueprint": score = 5.0
+			"wildcard_core": score = 4.4
 			"overclock": score = 4.6
 			"power_cell": score = 4.8 if hp_ratio < 0.65 else 3.7
 			"hp_to_dmg": score = 5.1 if hp_ratio >= 0.8 else 3.6
@@ -80,6 +81,8 @@ func _choose_shop(arena) -> void:
 		if it.kind == "medkit" and arena.hp_total_ratio() >= 0.85:
 			continue
 		if it.kind == "blood_pact" and float(arena.player_hp) - float(it.hp_cost) < maxf(float(it.min_hp_after), float(arena.player_max_hp) * 0.65):
+			continue
+		if it.kind == "blueprint" and not bool(arena.blueprint_craft_status(it.spec).ok):
 			continue
 		arena.buy_shop_item(si)
 

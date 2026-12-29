@@ -265,7 +265,7 @@ func show_forge() -> void:
 	auto_save.visible = mode == "shop"
 	save_btn.visible = not _teaching()
 	install_btn.visible = mode != "library"
-	page_title.text = "黑市余额  %d G" % host.credits if mode == "shop" else "自由靶场 · 免费试射"
+	page_title.text = "🪙 %dG  ·  ✦×%d" % [host.credits, host.wildcard_cores] if mode == "shop" else "自由靶场 · 免费试射"
 	refresh_parse()
 	input.grab_focus()
 
@@ -342,7 +342,7 @@ func refresh_library_ui(reload_saved := true) -> void:
 	page = clampi(page, 0, pages - 1)
 	page_title.text = "%d / %d 页" % [page + 1, pages]
 	if mode == "shop":
-		page_title.text += "  ·  %d G" % host.credits
+		page_title.text += "  ·  🪙 %d G  ·  ✦×%d" % [host.credits, host.wildcard_cores]
 	_button(lib_row, "◀ 上一页", Rect2(670, 496, 132, 44), Display.CYAN, _turn_page.bind(-1)).disabled = page == 0
 	_button(lib_row, "下一页 ▶", Rect2(818, 496, 134, 44), Display.CYAN, _turn_page.bind(1)).disabled = page + 1 >= pages
 	if saved_library.is_empty():
@@ -369,7 +369,7 @@ func _draw_library_item(item: Dictionary, index: int) -> void:
 	_label(tile, title, Rect2(10, 8, 285, 26), tint, 15)
 	_label(tile, _badge(item), Rect2(320, 10, 146, 26), Display.MINT if usable else Display.DIM, 13)
 	if usable:
-		_label(tile, "AI 定瓦  %d W      黑市估价  %d G" % [d.watts, d.price], Rect2(15, 35, 435, 22), Display.GOLD, 13)
+		_label(tile, "定瓦 %dW  ·  %s" % [d.watts, String(d.get("recipe_text", "%dG" % d.price))], Rect2(15, 35, 442, 22), Display.GOLD, 12)
 	var summary := _label(tile, d.chain_text if usable else NlForge.sanitize_player_text(item.prompt), Rect2(15, 56 if usable else 42, 436, 40), Display.TEXT if usable else Display.DIM, 13)
 	summary.max_lines_visible = 2
 	summary.clip_text = true
@@ -385,14 +385,19 @@ func _draw_library_item(item: Dictionary, index: int) -> void:
 	var caption := "装入试射" if usable else "未审核·不可试射"
 	var blocked := not usable
 	if mode == "shop":
-		caption = "未审核·不可购买"
+		caption = "未审核·不可合成"
 		if usable:
-			caption = "🪙 购买 %dG" % d.price
-			var notice: Dictionary = host.custom_cap_notice(item.spec)
-			if notice.badge != "":
-				caption += " · " + String(notice.badge)
-				summary.tooltip_text += "\n" + String(notice.detail)
-			blocked = host.credits < d.price
+			var cs: Dictionary = host.blueprint_craft_status(item.spec)
+			if bool(cs.already_owned):
+				caption = "✓ 已持有（本局常驻）"
+				blocked = true
+			elif bool(cs.ok):
+				caption = "⚙ 合成 %dG" % d.price
+				blocked = false
+			else:
+				caption = "缺：" + String(cs.reason)
+				blocked = true
+			summary.tooltip_text += "\n合成材料：" + String(d.get("recipe_text", ""))
 	var action := _button(tile, caption, Rect2(238, 100, 218, 34), Display.MINT, _load_item.bind(item, true))
 	action.disabled = blocked
 
@@ -439,6 +444,7 @@ func _report(item: Dictionary) -> String:
 	lines.append("\n%s　「%s」　%s　·　创新 %s　·　%s" % [_badge(item), d.name, d.rarity, r.grade, d.usage])
 	lines.append("动作链　" + d.chain_text)
 	lines.append("效果　" + d.effect_text)
+	lines.append("合成材料　" + String(d.get("recipe_text", "🪙 %dG" % d.price)))
 	lines.append("\n36 帧实射　单体 ×%.2f　群伤 ×%.2f　峰值 %d 颗　耗时 %.2f ms" % [r.single_ratio, r.aoe_ratio, r.peak_shots, r.sim_ms])
 	lines.append("裸枪 → 试制　主靶 %.1f → %.1f　　三靶合计 %.1f → %.1f" % [r.base_single_dmg, r.mod_single_dmg, r.base_total_dmg, r.mod_total_dmg])
 	lines.append(NlForge.balance_summary(d))
@@ -552,14 +558,19 @@ func _render_review() -> void:
 			if _teaching():
 				auto_save.button_pressed = not conflict
 			if conflict and not saved:
-				status_lbl.text = "同名或满仓 · 本次仅购入战役库存，仓库原件保留。"
-			var notice: Dictionary = host.custom_cap_notice(parsed_spec)
-			if notice.detail != "":
-				status_lbl.text = notice.detail
-			install_btn.text = "🪙 购买并入库（%d G）" % review.price
-			if host.credits < review.price:
+				status_lbl.text = "同名或满仓 · 本次仅合成入当前战役库存，仓库原件保留。"
+			var cs: Dictionary = host.blueprint_craft_status(parsed_spec)
+			if bool(cs.already_owned):
+				status_lbl.text = "你已持有「%s」（本局常驻复用，无需重复合成）" % parsed_spec.name
 				install_btn.disabled = true
-				install_btn.text = "需 %d G，当前 %d G" % [review.price, host.credits]
+				install_btn.text = "✓ 已持有（本局常驻）"
+			elif bool(cs.ok):
+				install_btn.disabled = false
+				install_btn.text = "⚙ 合成并入库（%d G）" % review.price
+			else:
+				install_btn.disabled = true
+				install_btn.text = "缺：" + String(cs.reason)
+				status_lbl.text = "合成需要：" + String(cs.recipe.summary)
 	else:
 		preview_lbl.text = "\n" + review.error
 		status_lbl.text = "请选择模板或调整描述，最多 6 个动作、12 支。"
@@ -615,7 +626,7 @@ func apply_to_host() -> bool:
 	if not _can_create() or submitted != _signature() or not NlForge.is_entry_usable(review) or parsed_spec != review.spec:
 		return false
 	if mode == "shop":
-		if not host.can_use_forge() or host.credits < review.price:
+		if not host.can_use_forge() or not bool(host.blueprint_craft_status(parsed_spec).ok):
 			_render_review()
 			return false
 		if auto_save.visible and auto_save.button_pressed and not save_current_to_library():

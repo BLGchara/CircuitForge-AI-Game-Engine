@@ -287,7 +287,7 @@ static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, dif
 	}
 
 # 黑市商店 AI 导购参谋：结合当前持枪形态、库存共振缺口、血量与信用点，精准标注最具性价比的 1 件地面商品。
-static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio: float, wave: int, blueprints: Array = [], current_hp := 0.0, current_armor := 0.0, max_hp := 0.0) -> Dictionary:
+static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio: float, wave: int, blueprints: Array = [], current_hp := 0.0, current_armor := 0.0, max_hp := 0.0, wildcard_cores := 0) -> Dictionary:
 	var best_idx := -1
 	var best_score := -1.0
 	var best_reason := ""
@@ -308,12 +308,23 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 		var price: int = int(it.get("price", 999))
 		var can_afford := credits >= price
 		var k: String = String(it.get("kind", ""))
+		if k == "blueprint" and it.has("recipe"):
+			var rec_bp: Dictionary = it.recipe
+			if wildcard_cores < int(rec_bp.get("wildcards", 0)):
+				can_afford = false
+			for mod_k in rec_bp.get("modules", {}):
+				if int(board.owned.get(mod_k, 0)) < int(rec_bp.modules[mod_k]):
+					can_afford = false
+					break
 		var score := 10.0
 		var reason := "综合属性稳健提升。"
 		match k:
+			"wildcard_core":
+				score = 84.0 if wildcard_cores < 2 else 52.0
+				reason = "紫色万能核心可替代 1–2 个试制独有效果，用于在黑市或制作台合成强力常驻试制芯片。"
 			"hp_to_dmg":
 				score = 91.0 if hp_ratio >= 0.8 else 64.0
-				reason = "最大生命 +8，最大护甲 +7。每 10 总耐久 +2%% 伤害，当前可增伤 %.1f%%。" % ((current_hp + current_armor) * 0.2)
+				reason = "最大生命 +8，最大护甲 +4。每 10 总耐久 +2%% 伤害，当前可增伤 %.1f%%。" % ((current_hp + current_armor) * 0.2)
 			"blood_pact":
 				var remaining := current_hp - float(it.hp_cost)
 				score = 74.0 if hp_ratio >= 0.85 and remaining >= max_hp * 0.5 else 18.0
@@ -323,21 +334,21 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 				reason = "持续提升伤害和生命上限，并立即回复 48 生命。"
 			"armor_dmg":
 				score = 88.0 if hp_ratio < 0.80 else 76.0
-				reason = "最大护甲 +8，同时提升 8% 伤害。"
+				reason = "最大护甲 +5，同时提升 8% 伤害。"
 			"shield_cap":
 				score = 88.0 if hp_ratio < 0.80 else 72.0
-				reason = "最大护甲 +10，回甲等待缩短 0.45 秒，最短 1.6 秒。"
+				reason = "最大护甲 +6，回甲等待缩短 0.45 秒，最短 1.6 秒。"
 			"medkit":
 				# 安全屋已经补甲，满甲可能掩盖生命缺口。
 				if hp_ratio < 0.60 or current_hp < max_hp * 0.60:
 					score = 96.0
-					reason = "当前总耐久 %d%%，回复 22 生命，护甲上限 +6，伤害 +4%%。" % roundi(hp_ratio * 100.0)
+					reason = "当前总耐久 %d%%，回复 22 生命，护甲上限 +4，伤害 +4%%。" % roundi(hp_ratio * 100.0)
 				else:
 					score = 26.0
 					reason = "耐久充足，可先投资输出与电力强化。"
 			"blueprint":
-				score = 86.0 if board.limit() >= 20 else 70.0
-				reason = "试制蓝图可一步激活高联动弹道，性价比极高！"
+				score = 88.0 if can_afford and board.limit() >= 20 else 66.0
+				reason = "材料齐备，合成后本局永久常驻复用！" if can_afford else "需先备齐对应普通模块或万能核心再合成。"
 			"watts":
 				score = 82.0 if board.power() >= board.limit() - 2 else 68.0
 				reason = "当前供电接近满载（%d/%dW），扩容 +2W 能立刻塞入更多芯片！" % [board.power(), board.limit()]

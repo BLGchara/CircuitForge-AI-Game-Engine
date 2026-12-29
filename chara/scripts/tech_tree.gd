@@ -38,7 +38,7 @@ const NODES := [
 
 	# 2. 生存护甲线
 	{"id": "def_armor_1", "branch": "defense", "tier": 1, "name": "复合镀层", "cost": 30, "req": [],
-		"short": "基础护甲 +10", "desc": "所有机师初始青色自动护甲上限永久 +10。", "effects": {"bonus_armor": 10.0}},
+		"short": "基础护甲 +5", "desc": "所有机师初始青色自动护甲上限永久 +5。", "effects": {"bonus_armor": 5.0}},
 	{"id": "def_regen_fast", "branch": "defense", "tier": 2, "name": "极速回充阀", "cost": 45, "req": ["def_armor_1"],
 		"short": "回甲等待 -0.6s", "desc": "脱战自动回甲等待时间由 3.5 秒缩短至 2.9 秒。", "effects": {"regen_delay_delta": -0.6}},
 	{"id": "def_break_nova", "branch": "defense", "tier": 3, "name": "破甲反击脉冲", "cost": 60, "req": ["def_regen_fast"],
@@ -54,7 +54,7 @@ const NODES := [
 	{"id": "pilot_striker_mod", "branch": "pilot", "tier": 3, "name": "绯刃 · 疾风改型", "cost": 50, "req": [],
 		"short": "解锁绯刃 B 技能分支", "desc": "解锁绯刃·过载「疾风连斩·刷新」分支，闪刃斩杀敌机返还 1.5 段充能并刷新冲刺。", "effects": {"unlock_branch": "striker"}},
 	{"id": "pilot_skill_cap", "branch": "pilot", "tier": 4, "name": "预充战术核", "cost": 85, "req_any": ["pilot_vanguard_mod", "pilot_prism_mod", "pilot_striker_mod"], "req": [],
-		"short": "开局技能 +1 段 (3/4)", "desc": "任意解锁 1 项机师专精即可研发。每波开局额外 +1 段充能，起手即 3/4 能量！", "effects": {"start_skill_energy": 1.0}}
+		"short": "开局技能 +半格", "desc": "任意解锁 1 项机师专精即可研发。每波开局额外 +半格充能！", "effects": {"start_skill_energy": 1.0}}
 ]
 
 static func nodes_for_branch(branch_id: String) -> Array:

@@ -76,6 +76,7 @@ func run() -> void:
 	_test_v60_wave1()
 	await _test_v62_wave3()
 	await _test_v63_polish()
+	await _test_v70_polish_and_economy()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -467,7 +468,7 @@ func _test_v59_new_dsl_ops_and_physics(a: Node2D, training: Node2D) -> void:
 	wide.steps.append({"op":"split","count":3,"angle":20,"ratio":0.1})
 	check("12" in V59Pattern.validate(wide), "环爆参与分支乘积")
 	wide.steps = [{"op":"nova","count":6,"ratio":0.2}]
-	check(V57Roster.is_single_use_blueprint(wide), "六向环爆为单次紫晶")
+	check(not V57Roster.is_single_use_blueprint(wide), "v7.0 取消单次限制：六向环爆为永久常驻")
 	# 独立导出的游戏无需工作台；源码树中若有 Python 预检器则比对白名单。
 	var workbench := OS.get_environment("FORGE_DIR")
 	var sandbox_path := workbench.path_join("sandbox.py")
@@ -542,11 +543,12 @@ func _test_v59_new_dsl_ops_and_physics(a: Node2D, training: Node2D) -> void:
 	a.phase = "shop"
 	a.launch(V57Shop.DUMMY_POS, Vector2.RIGHT*200, {"nova":V59Nova})
 	a.advance_shots(0.01)
-	check(a.shots.size() == 5 and a.shots[0].p == V57Shop.DUMMY_POS + Vector2(2,0), "黑市沙袋接触点原地环爆")
+	check(a.shots.size() == 5 and a.shots[0].p.distance_to(V57Shop.DUMMY_POS) >= 4.0, "黑市沙袋接触点向外环爆且不立即撞毁")
 	a.shots.clear()
 	a.launch(Vector2(a.active_field().end.x-1,360), Vector2.RIGHT*200, {"nova":V59Nova})
 	a.advance_shots(0.01)
-	check(a.shots.size() == 5 and a.shots[0].p.x == a.active_field().end.x, "撞墙终结原地环爆")
+	a.advance_shots(0.02)
+	check(a.shots.size() == 5 and a.shots.all(func(s): return a.active_field().has_point(s.p)), "撞墙终结内缩环爆且 5 枚子弹全部存活散射")
 
 func _test_v59_colloquial_and_unknown_terms() -> void:
 	var example := "子弹过去后原地变成五颗子弹向外射击"
@@ -577,7 +579,8 @@ func _test_v59_sandbox_audit_pricing_and_autobalance() -> void:
 	var strong := V57Forge.parse("分裂三发，2度，每发95%")
 	check(strong.ok and strong.frames == 36 and strong.base_single_dmg == 15 and strong.mod_single_dmg > 40 and strong.peak_shots == 3 and strong.sim_ms > 0, "三靶裸枪与试制实射")
 	var sim := 2.0 + clampf((strong.aoe_ratio - 1.0)*3.8 + (strong.single_ratio - 1.0)*1.6,0,12)
-	check(strong.watts == clampi(roundi(strong.struct_score*0.4+sim*0.6),6,14) and strong.price > base.price and strong.single_use and V57Roster.is_single_use_blueprint(strong.spec), "实射定价公式与高群伤熔毁")
+	var exp_w := clampi(maxi(int(strong.component_watts), roundi(strong.struct_score*0.4+sim*0.6)), 6, 16)
+	check(strong.watts == exp_w and strong.price > base.price and not strong.single_use and not V57Roster.is_single_use_blueprint(strong.spec), "实射与组件定瓦公式（含引用模块功耗）且永久常驻")
 	var high := V57Forge.audit_spec(V59High)
 	check(is_equal_approx(high.single_ratio,9.0) and V59High.steps[0].count == 9, "高强度样本实测为九倍，原配方不被改写")
 	check(not high.ok and high.audit_status == "overpowered" and high.single_ratio > 3.1 and high.tuned_audit.ok, "超限方案给出调平复审")
@@ -636,7 +639,7 @@ func _test_v59_warehouse_permissions_and_drafts(a: Node2D, training: Node2D, pat
 	a.open_shop_forge()
 	var shop: CanvasLayer = a.nl_modal
 	buttons = _v59_buttons(shop.lib_row)
-	check(not buttons.has("载入编辑") and not buttons.has("删除") and buttons.has("查看详情") and buttons["未审核·不可购买"].disabled, "黑市草稿不可买且无编辑")
+	check(not buttons.has("载入编辑") and not buttons.has("删除") and buttons.has("查看详情") and buttons["未审核·不可合成"].disabled, "黑市草稿不可合成且无编辑")
 	shop._load_item(shop.saved_library[0], true)
 	check(a.blueprints.is_empty() and a.credits == 1000 and not a.purchase_custom_blueprint(V59High, 6), "黑市拒绝草稿与超标件")
 	shop.show_forge()
@@ -2979,22 +2982,22 @@ func test_campaign() -> void:
 	dash_arena.pilot = ShopRoomRef.ITEM_SPOTS[0] + Vector2(0, 36)
 	dash_arena.try_room_click(ShopRoomRef.ITEM_SPOTS[0])
 	check(bool(dash_arena.shop_stock[0].sold), "黑市商店走近商品后点击成功购买")
-	# 紫晶等强力试制模块单次使用限制：安全屋可无限试枪，带入实战打完 1 波后自动熔毁并从背包移除
-	var purple_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[3].spec.duplicate(true) # 紫晶裂变 (8W, fusion)
-	var normal_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[0].spec.duplicate(true) # 棱镜 (4W, reusable)
-	check(Roster.is_single_use_blueprint(purple_bp) and not Roster.is_single_use_blueprint(normal_bp), "紫晶融合/高耗能强力试制件正确识别为单次限定，常规蓝图保持可复用")
+	# v7.0 取消紫晶单次熔毁限制：紫晶裂变与常规蓝图均永久常驻复用
+	var purple_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[3].spec.duplicate(true)
+	var normal_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[0].spec.duplicate(true)
+	check(not Roster.is_single_use_blueprint(purple_bp) and not Roster.is_single_use_blueprint(normal_bp), "v7.0 取消单次限制：紫晶裂变与常规蓝图均永久复用")
 	dash_arena.board.bonus_watts = 10
 	dash_arena.blueprints = [purple_bp.duplicate(true), normal_bp.duplicate(true)]
 	dash_arena.enter_intermission()
 	dash_arena.install_blueprint(0)
-	check(dash_arena.armed_single_use_name() == "紫晶裂变" and dash_arena.blueprints.size() == 2, "改装台装入紫晶单次芯片可免费试射且暂不消耗")
+	check(dash_arena.armed_single_use_name() == "" and dash_arena.blueprints.size() == 2, "改装台装入紫晶裂变不再标为单次消耗")
 	dash_arena.start_wave(2)
 	dash_arena.enemies.clear()
 	dash_arena.pending_spawns.clear()
 	dash_arena.spawn_portals.clear()
 	dash_arena._physics_process(1.0 / 60.0)
 	dash_arena.enter_exit_gate()
-	check(dash_arena.armed_single_use_name() == "" and not dash_arena.board.grid.has(Circuit.CUSTOM) and dash_arena.blueprints.size() == 1 and String(dash_arena.blueprints[0].name) == "棱镜", "紫晶单次芯片完成 1 波实战后自动熔毁卸除并消耗，常规蓝图不受影响")
+	check(dash_arena.armed_single_use_name() == "" and dash_arena.board.grid.has(Circuit.CUSTOM) and dash_arena.blueprints.size() == 2, "紫晶裂变打完实战后永久保留不熔毁")
 	# 第 24 波新手极简化改装验证（v3.8）：连续单点芯片自动串联 + 清空重搭撤销 + 战役右栏 3 键去重
 	var auto_b := Circuit.new(0, 0)
 	auto_b.bonus_watts = 6
@@ -3156,7 +3159,7 @@ func test_campaign() -> void:
 	var bp2: Dictionary = dash_arena.grant_blueprint_or_gold(reuse_bp)
 	dash_arena.grant_blueprint_or_gold(once_bp)
 	var bp_once2: Dictionary = dash_arena.grant_blueprint_or_gold(once_bp)
-	check(not bool(bp1.converted) and bool(bp2.converted) and dash_arena.credits == cr_bp0 + 36 and not bool(bp_once2.converted) and dash_arena.blueprints.size() == 3, "重复常驻蓝图自动折现 +36G，单次消耗型紫晶芯片支持多枚囤积")
+	check(not bool(bp1.converted) and bool(bp2.converted) and dash_arena.credits == cr_bp0 and bool(bp_once2.converted) and dash_arena.blueprints.size() == 2, "v7.0 试制芯片全部永久常驻，已持有蓝图不再重复入库")
 	# 全弹道模块全满时黑市 Slot 1 自动转为射速强化件
 	for fp in Circuit.FLIGHT_PARTS:
 		dash_arena.board.owned[fp] = Circuit.module_collect_cap(fp)
@@ -3796,7 +3799,7 @@ func _test_v51_drops(arena: Node2D) -> void:
 	check(heals == 0 and coins > 0 and valid_coins and elite_misses > 0, "精英有概率空掉落，不再掉修复包，超额模块转为 4–7G")
 	var count: int = arena.pickups.size()
 	arena.maybe_drop(arena.make_enemy("boss", arena.pilot))
-	check(arena.pickups.size() == count, "主脑不额外掉落模块或修复包")
+	check(arena.pickups.size() == count, "第1波主脑不额外掉落模块或修复包")
 	arena.maybe_drop(arena.make_enemy("commander", arena.pilot))
 	check(arena.wave_part_drops == 3 and arena.pickups.size() == count + 2 and arena.pickups[-2].type == "coin" and arena.pickups[-2].amount > 0 and arena.pickups[-1].kind in Circuit.FLIGHT_PARTS, "普通配额用尽后指挥官仍保底掉落金币与弹道芯片")
 	arena.start_wave(2)
@@ -4738,19 +4741,20 @@ func _test_v55_loot(arena: Node2D) -> void:
 					valid = valid and Circuit.MODULE_TIER[part] <= tier
 					if w == 7 and Circuit.MODULE_TIER[part] == 3:
 						t3_reward = true
-				if card.kind == "blueprint":
+				valid = valid and card.kind != "blueprint"
+				if card.kind == "wildcard_core":
 					offered = true
-					valid = valid and w >= 4 and (w >= 7 or (card.spec.name in BASIC and not card.single_use and card.spec.watts <= 8))
-					if w == 7 and card.single_use and card.spec.watts > 5:
+					valid = valid and w >= 4
+					if w == 7:
 						rare_reward = true
-			check(valid and (w != 4 or offered), context + " 奖励等级与蓝图限制")
+			check(valid and (w != 4 or offered), context + " 奖励等级与万能核心门控（零蓝图免费掉落）")
 			var fifth: Dictionary = stock[4]
 			valid = Circuit.MODULE_TIER[stock[0].part] <= shop_tier and Circuit.MODULE_TIER[stock[1].part] <= shop_tier
 			if w < 3:
 				valid = valid and fifth.kind == "armor_dmg" and fifth.kind != stock[3].kind and fifth.price >= 32 and fifth.price <= 42
 			else:
-				valid = valid and fifth.kind == "blueprint" and (w >= 6 or (fifth.spec.name in BASIC and not fifth.single_use and fifth.spec.watts <= 8))
-				if w == 6 and fifth.single_use and fifth.spec.watts > 5:
+				valid = valid and fifth.kind == "blueprint" and fifth.has("recipe") and (w >= 6 or (fifth.spec.name in BASIC and fifth.spec.watts <= 8))
+				if w == 6 and fifth.spec.watts >= 9:
 					rare_shop = true
 			check(valid and fifth.pos == Shop.ITEM_SPOTS[4], context + " 商店货位与等级")
 			for at_cap in [false, true]:
@@ -4771,15 +4775,15 @@ func _test_v55_loot(arena: Node2D) -> void:
 				arena.maybe_drop({"kind": "commander", "p": arena.pilot})
 				valid = arena.wave_part_drops >= 1
 				for loot in arena.pickups:
-					valid = valid and loot.type in ["coin", "part", "blueprint"]
-					if loot.type == "blueprint":
-						valid = valid and w >= 4 and (w >= 7 or loot.spec.name in BASIC)
+					valid = valid and loot.type in ["coin", "part", "wildcard"]
+					if loot.type == "wildcard":
+						valid = valid and w >= 3
 					if loot.type == "part":
 						valid = valid and Circuit.MODULE_TIER[loot.kind] <= tier
 						if w == 7 and Circuit.MODULE_TIER[loot.kind] == 3:
 							t3_drop = true
 				check(valid, context + " 击杀掉落不越级，满配 %s" % str(at_cap))
-	check(t3_drop and t3_reward and rare_reward and rare_shop, "第 7 波实掉 T3 与单次蓝图，第 6 波黑市出现单次蓝图")
+	check(t3_drop and t3_reward and rare_reward and rare_shop, "第 7 波实掉 T3 与万能核心，第 6 波黑市出现高阶合成蓝图")
 	arena.wave = 3
 	arena.enter_hub(true, false)
 	arena.credits = 100
@@ -4792,7 +4796,7 @@ func _test_v55_loot(arena: Node2D) -> void:
 	var armor: float = arena.player_max_armor
 	var dmg: float = arena.damage_mult
 	check(arena.buy_shop_item(4) and not arena.buy_shop_item(4) and arena.credits == 85 - core.price
-		and arena.player_max_hp == hp and arena.player_hp == hp and arena.player_max_armor == armor + 8 and is_equal_approx(arena.damage_mult, dmg + 0.08), "复合护甲板仅扣款一次，最大护甲 +8、伤害 +8%，不改生命")
+		and arena.player_max_hp == hp and arena.player_hp == hp and arena.player_max_armor == armor + 5 and is_equal_approx(arena.damage_mult, dmg + 0.08), "复合护甲板仅扣款一次，最大护甲 +5、伤害 +8%，不改生命")
 
 func _test_v55_skills(arena: Node2D) -> void:
 	for pilot in 3:
@@ -5239,9 +5243,10 @@ func _test_v56_tutorial_stats_panel(a: Node2D) -> void:
 		check(a.tutorial.stage == 4 and a.props.is_empty() and a.enemies.is_empty() and not a.stats_open and a.require_fire_release, "关闭面板进入制作台且锁住残留左键 " + close)
 		_v57_buy_tutorial(a)
 		a.damage_prop(0, 25.0, a.props[0].p)
+		a.advance_props(0.45)
 		a.advance_shots(0.01)
 		a.tutorial.step(a, 0.01)
-		check(a.tutorial.stage == 6 and a.enemies.is_empty(), "晶簇清场完成教学")
+		check(a.tutorial.stage == 6 and a.enemies.is_empty(), "TNT 清场完成教学")
 
 func _v57_buy_tutorial(a: Node2D) -> void:
 	var modal: CanvasLayer = a.nl_modal
@@ -5298,18 +5303,17 @@ func _test_v57_cap_notices(a: Node2D) -> void:
 	var once: Dictionary = V57Roster.CUSTOM_BLUEPRINTS[3].spec
 	a.grant_blueprint_or_gold(bp)
 	var repeat := V57Shop.item_cap_notice(b, a.blueprints, {"spec":bp})
-	check(repeat.warn and repeat.badge == "已获得·折现+36G" and "棱镜" in repeat.detail, "常驻制品同名预告")
+	check(repeat.warn and repeat.badge == "已持有" and "棱镜" in repeat.detail, "常驻制品同名已持有预告")
 	a.grant_blueprint_or_gold(bp)
-	check(a.blueprints.size() == 1 and a.credits == 149 and "+36G" in a.banner_text, "常驻制品重复折现")
-	a.grant_blueprint_or_gold(once)
+	check(a.blueprints.size() == 1 and a.credits == 113, "常驻制品重复不重复入库")
 	a.grant_blueprint_or_gold(once)
 	var stock := V57Roster.reward_cap_notice(b, a.blueprints, {"spec": once})
-	check(stock.badge == "已有×2·可续囤" and stock.gold == 0 and a.credits == 149, "紫晶重复续囤不折现")
+	check(stock.warn and stock.badge == "已持有" and stock.gold == 0, "紫晶裂变同为永久常驻，持有后无需重复合成")
 	a.reward_claimed = false
 	a.phase = "reward"
-	a.reward_choices = [{"kind":"blueprint", "title":"棱镜", "spec":bp}]
+	a.reward_choices = [{"kind":"wildcard_core", "title":"✦ 万能核心", "wildcards":1, "bonus_gold":10, "color":Color("B38CFF")}]
 	a.claim_reward(0)
-	check(a.phase == "shop" and a.banner_timer > 0 and "+36G" in a.banner_text, "战利品切场后保留折现播报")
+	check(a.phase == "shop" and a.wildcard_cores == 1 and a.credits == 123, "战利品万能核心切场后准确入账")
 
 func _test_v57_gun_limits() -> void:
 	var b := Circuit.new()
@@ -5361,8 +5365,8 @@ func _test_v57_ai_balance_and_warehouse(path: String) -> void:
 	var lo := V57Forge.evaluate_balance(low.spec)
 	var md := V57Forge.evaluate_balance(mid.spec)
 	var hi := V57Forge.evaluate_balance(high.spec)
-	check(low.spec.watts == 6 and lo.price == 91 and "最低 6W" in low.summary, "低功耗输入按公式校准")
-	check(mid.spec.watts == md.watts and hi.watts <= 14 and lo.price <= md.price and md.price < hi.price and V57Forge.evaluate_balance(mid.spec, 6).price > md.price, "AI 定价与波次、功耗单调递增")
+	check(low.spec.watts == 6 and lo.price == 47 and "最低 6W" in low.summary, "低功耗输入按新合成定价公式校准")
+	check(mid.spec.watts == md.watts and md.watts >= md.component_watts and hi.watts <= 16 and lo.price <= md.price and md.price < hi.price and V57Forge.evaluate_balance(mid.spec, 6).price > md.price, "AI 组件定瓦与波次、功耗单调递增")
 	var desc := V57Forge.describe_spec(mid.spec)
 	check(desc.chain_text == "星形 → 分裂3发(48°·45%) → 索敌Ⅱ → 爆炸" and "溅射" in desc.effect_text and desc.rarity == "✨ 紫色试制" and not desc.balance_note.is_empty(), "中文链路与实战详情可读")
 	var all_ops := ""
@@ -5477,10 +5481,11 @@ func _test_v57_shop_only_forge(a: Node2D) -> void:
 	var cheap := spec.duplicate(true)
 	cheap.watts = 1
 	a.credits = price + 500
+	a.board.owned["索敌"] = 1
 	check(not a.purchase_custom_blueprint(cheap, price), "拒绝手改瓦数")
 	modal.refresh_parse()
-	check(modal.apply_to_host() and not modal.apply_to_host() and a.credits == 500 and a.blueprints == [spec] and not a.board.grid.has(Circuit.CUSTOM), "购买扣款一次，先入库后装配")
-	check(not a.editing and a.require_fire_release, "购买退出后恢复安全屋并拦截残留左键")
+	check(modal.apply_to_host() and not modal.apply_to_host() and a.credits == 500 and int(a.board.owned.get("索敌", 0)) == 0 and a.blueprints == [spec] and not a.board.grid.has(Circuit.CUSTOM), "合成扣款与消耗引用模块一次，先入库后装配")
+	check(not a.editing and a.require_fire_release, "合成退出后恢复安全屋并拦截残留左键")
 	_v53_click(a, V57Shop.FORGE_BUTTON.get_center())
 	check(modal.is_open and a.editing, "点击黑市实体制作台打开")
 	modal.close_modal()
@@ -5491,22 +5496,27 @@ func _test_v57_shop_only_forge(a: Node2D) -> void:
 	_v53_key(a, KEY_N)
 	modal.show_library()
 	var item: Dictionary = modal.saved_library[0]
+	var item_rec: Dictionary = V57Forge.evaluate_balance(item.spec, 3).recipe
+	for mk in item_rec.modules:
+		a.board.owned[mk] = int(a.board.owned.get(mk, 0)) + int(item_rec.modules[mk])
+	a.wildcard_cores += int(item_rec.wildcards)
+	modal.refresh_library_ui(false)
 	var old_credit: int = a.credits
 	modal._load_item(item, true)
-	check(not modal.is_open and a.editing and a.credits == old_credit - V57Forge.evaluate_balance(item.spec).price and a.blueprints.size() == 2, "黑市改装台购买局外配方并恢复试射舱")
+	check(not modal.is_open and a.editing and a.credits == old_credit - int(item_rec.price) and a.blueprints.size() == 2, "黑市改装台消耗材料合成局外配方并恢复试射舱")
 	var point: Vector2 = panel.blueprint_card(1).get_center()
 	_v53_mouse(a, point, true)
 	_v53_drag_to(a, panel.cell(2))
 	_v53_mouse(a, panel.cell(2), false)
 	check(a.board.grid[2] == Circuit.CUSTOM and a.board.design == item.spec and a.board.verify_invariants() == "", "商店入库后拖放可用")
-	check(a.purchase_custom_blueprint(spec, price) and a.blueprints.size() == 2 and "+36G" in a.banner_text, "商店制作台重复常驻折现")
+	a.board.owned["索敌"] = 1
+	check(not a.purchase_custom_blueprint(spec, price) and a.blueprints.size() == 2, "已持有同款试制拒绝重复扣材料合成")
 	var high: Dictionary = V57Roster.CUSTOM_BLUEPRINTS[3].spec
 	a.grant_blueprint_or_gold(high)
-	a.grant_blueprint_or_gold(high)
+	a.grant_blueprint_or_gold(V57Roster.CUSTOM_BLUEPRINTS[5].spec)
 	check(panel.blueprint_page == 1, "新增制品自动定位到最新页")
-	a.install_blueprint(3)
-	check(a.armed_single_use_name() == high.name and a.blueprints.count(high) == 2, "重复紫晶试射不消耗")
-	check(a.consume_single_use_blueprints() == [high.name] and a.blueprints.count(high) == 1 and a.consume_single_use_blueprints().is_empty(), "单次紫晶每波仅熔毁一枚")
+	a.install_blueprint(2)
+	check(a.armed_single_use_name() == "" and a.consume_single_use_blueprints().is_empty() and a.blueprints.count(high) == 1, "v7.0 紫晶裂变永久常驻，零熔毁消耗")
 	a.start_wave(4)
 	check(not a.can_use_forge() and not a.purchase_custom_blueprint(spec, price), "战斗不能沿用黑市权限")
 
@@ -5514,10 +5524,10 @@ func _test_v57_tier_waves_and_gold_odds(a: Node2D) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5705
 	var bps := V57Roster.all_blueprints(true)
-	var expected := {"棱镜":6,"星环":6,"极光折跃":7,"折光追击":8,"时空折跃":8,"超星棱镜":9,"紫晶裂变":10,"双星超新星":10}
+	var expected := {"棱镜":6,"星环":6,"极光折跃":8,"折光追击":8,"时空折跃":10,"超星棱镜":11,"紫晶裂变":10,"双星超新星":10}
 	for bp in bps:
 		check(bp.watts == expected[bp.name] and bp.spec.watts == bp.watts, "内外定瓦一致 " + bp.name)
-		check(V57Roster.is_single_use_blueprint(bp.spec) == (bp.watts >= 9 or bp.name == "时空折跃"), "紫晶判定 " + bp.name)
+		check(not V57Roster.is_single_use_blueprint(bp.spec), "永久常驻判定 " + bp.name)
 	for wave in range(1, 9):
 		for shop in [true, false]:
 			var pool := V57Roster.available_blueprints_for_wave(wave, true, shop)
@@ -5588,19 +5598,21 @@ func _test_v57_tier_waves_and_gold_odds(a: Node2D) -> void:
 	a.setup_run(0, 1, 5705)
 	for wave in [3, 4, 6, 7]:
 		a.start_wave(wave)
-		var found := false
-		var high := false
-		for i in 800:
+		var found_bp := false
+		var found_wc := false
+		for i in 400:
 			a.wave_part_drops = 0
 			a.maybe_drop({"kind":"scout", "elite":"swift", "p":a.pilot})
-			if not a.pickups.is_empty() and a.pickups[-1].type == "blueprint":
-				found = true
-				high = high or V57Roster.is_single_use_blueprint(a.pickups[-1].spec)
-				if a.blueprints.is_empty():
-					a.collect_drops(0.5)
+			if not a.pickups.is_empty():
+				if a.pickups[-1].type == "blueprint":
+					found_bp = true
+				elif a.pickups[-1].type == "wildcard":
+					found_wc = true
+					if a.wildcard_cores == 0:
+						a.collect_drops(0.5)
 			a.pickups.clear()
-		check(found == (wave >= 4) and high == (wave >= 7), "敌机实际掉落蓝图门控 W%d" % wave)
-	check(not a.blueprints.is_empty(), "战场蓝图可拾取入库")
+		check(not found_bp and found_wc == (wave >= 4), "敌机零蓝图掉落、W4+ 掉落万能核心 W%d" % wave)
+	check(a.wildcard_cores >= 1, "战场万能核心可拾取入库")
 
 func _test_v57_skill_energy_rework(a: Node2D) -> void:
 	for pilot in 3:
@@ -5642,13 +5654,14 @@ func _test_v57_tutorial_forge_step(a: Node2D) -> void:
 	modal._inspire()
 	var price: int = V57Forge.evaluate_balance(modal.parsed_spec).price
 	var balance: int = a.credits
-	check(modal.parsed_spec.watts >= 6 and "AI 平衡定瓦" in modal.preview_lbl.text and "商店估价" in modal.preview_lbl.text, "教学 ECHO 显示定瓦与估价")
-	check(modal.apply_to_host() and a.tutorial.forged_blueprint and a.tutorial.stage == 5 and a.credits == balance - price, "制作购买后推进到毕业演练")
-	check(a.blueprints.size() == 1 and V57Forge.load_library(modal.library_path)[0].spec.name == a.blueprints[0].name and not a.can_use_forge(), "教学双仓入库且购买仅一次")
+	check(modal.parsed_spec.watts >= 6 and "AI 定瓦" in modal.preview_lbl.text and "合成成本" in modal.preview_lbl.text, "教学 ECHO 显示定瓦与合成成本")
+	check(modal.apply_to_host() and a.tutorial.forged_blueprint and a.tutorial.stage == 5 and a.credits == balance - price, "制作合成后推进到毕业演练")
+	check(a.blueprints.size() == 1 and V57Forge.load_library(modal.library_path)[0].spec.name == a.blueprints[0].name and not a.can_use_forge(), "教学双仓入库且合成仅一次")
 	a.damage_prop(0, 25.0, a.props[0].p)
+	a.advance_props(0.45)
 	a.advance_shots(0.01)
 	a.tutorial.step(a, 0.01)
-	check(a.tutorial.stage == 6 and a.enemies.is_empty(), "第六步引爆晶簇毕业")
+	check(a.tutorial.stage == 6 and a.enemies.is_empty(), "第六步引爆 TNT 毕业")
 	a.setup_run(0, 1, 5707)
 	check(a.blueprints.is_empty() and not a.board.grid.has(Circuit.CUSTOM) and a.credits < 100, "正式局库存与金币独立")
 
@@ -5838,8 +5851,8 @@ func _test_v61_dual_hp_armor() -> void:
 	a.bot_control = true
 	root.add_child(a)
 	a.set_physics_process(false)
-	var pilots := [["vanguard", 55.0, 65.0], ["prism", 45.0, 65.0], ["striker", 45.0, 50.0]]
-	var bonuses := [[10.0, 10.0], [0.0, 0.0], [0.0, 0.0], [-5.0, 0.0], [-5.0, 0.0]]
+	var pilots := [["vanguard", 55.0, 32.0], ["prism", 45.0, 32.0], ["striker", 45.0, 25.0]]
+	var bonuses := [[10.0, 5.0], [0.0, 0.0], [0.0, 0.0], [-5.0, 0.0], [-5.0, 0.0]]
 	for i in pilots.size():
 		var ch: Dictionary = V57Roster.CHARACTERS[i]
 		check(ch.id == pilots[i][0] and ch.max_hp == pilots[i][1] and ch.max_armor == pilots[i][2], ch.id + " 基础生命与护甲")
@@ -5850,7 +5863,7 @@ func _test_v61_dual_hp_armor() -> void:
 			check(diff.player_hp_bonus == bonuses[j][0] and diff.player_armor_bonus == bonuses[j][1]
 				and st.hp == ch.max_hp + bonuses[j][0] and st.armor == ch.max_armor + bonuses[j][1]
 				and st.hp == st.max_hp and st.armor == st.max_armor and st.hp_total_ratio == 1.0, "%s 难度 %d 双轨满值开局" % [ch.id, j + 1])
-	check("开局额外生命 +10 / 护甲 +10" in V57Roster.DIFFICULTIES[0].pros, "演习难度准确说明双轨加成")
+	check("开局额外生命 +10 / 护甲 +5" in V57Roster.DIFFICULTIES[0].pros, "演习难度准确说明双轨加成")
 	a.setup_run(0, 2, 6102)
 	a.shake_enabled = false
 	a.skill_energy = a.SKILL_ENERGY_MAX # 避免第 4.5 秒的满能提示混入回甲音效计数。
@@ -5863,10 +5876,10 @@ func _test_v61_dual_hp_armor() -> void:
 	a.queue_portal("scout", Vector2(900, 350), 99.0, "")
 	a.invuln = 0.0
 	a.hurt_player(10.0)
-	check(a.player_hp == 55 and a.player_armor == 55 and a.hurt_flash == 0 and a.armor_regen_wait == 3.5 and not a.armor_regening, "护甲优先吸收并开始等待")
+	check(a.player_hp == 55 and a.player_armor == 22 and a.hurt_flash == 0 and a.armor_regen_wait == 3.5 and not a.armor_regening, "护甲优先吸收并开始等待")
 	check(a.popups[-1].text == "-10 甲" and a.sfx.last_played.has("shield_block"), "青色护甲吸收飘字与轻反馈")
 	a._physics_process(1.0)
-	a.hurt_player(55.0)
+	a.hurt_player(22.0)
 	check(a.player_armor == 0 and a.player_hp == 55 and a.armor_break_flash == 0 and not a.sfx.last_played.has("armor_break"), "伤害恰等于护甲时全吸收，不触发溢出保护")
 	a.stats_open = true
 	a._physics_process(1.0)
@@ -5882,13 +5895,13 @@ func _test_v61_dual_hp_armor() -> void:
 	for frame in 30:
 		a._physics_process(1.0 / 60.0)
 	var regen: Dictionary = a.get_player_stats_snapshot()
-	check(is_equal_approx(regen.armor, 9.0) and regen.hp == 55 and regen.armor_regening and regen.armor_regen_wait == 0 and regen.armor_regen_delay == 3.5, "半秒平滑回甲 9 点，快照同步")
+	check(is_equal_approx(regen.armor, 5.5) and regen.hp == 55 and regen.armor_regening and regen.armor_regen_wait == 0 and regen.armor_regen_delay == 3.5, "半秒平滑回甲 5.5 点，快照同步")
 	check(a.sfx.play_count == count + 1 and not a.sfx.last_played.has("armor_regen"), "持续回甲不重复触发音效")
 	a.hurt_player(1.0)
-	check(not a.armor_regening and a.armor_regen_wait == 3.5 and is_equal_approx(a.player_armor, 8.0), "回甲中再次受伤立刻打断并重置等待")
+	check(not a.armor_regening and a.armor_regen_wait == 3.5 and is_equal_approx(a.player_armor, 4.5), "回甲中再次受伤立刻打断并重置等待")
 	a._physics_process(0.75)
 	count = a.sfx.play_count
-	a.hurt_player(18.0)
+	a.hurt_player(14.5)
 	check(a.player_armor == 0 and is_equal_approx(a.player_hp, 50.0) and a.invuln == 0.65 and a.armor_break_flash == 0.55, "破甲只对 10 点溢出减半并获得 0.65 秒保护")
 	check(a.sfx.play_count == count + 1 and a.sfx.last_played.has("armor_break") and a.popups[-1].text == "护甲破碎!", "破甲音效与碎盾提示各一次")
 	await process_frame
@@ -5903,21 +5916,21 @@ func _test_v61_dual_hp_armor() -> void:
 	a.advance_enemy_shots(0.01)
 	check(is_equal_approx(a.player_hp, 40.0) and a.armor_regen_wait == 3.5 and a.hurt_flash > 0 and a.sfx.last_played.has("hurt"), "无甲受击全额扣血、红闪并重置等待")
 	a._physics_process(4.0)
-	check(is_equal_approx(a.player_armor, 9.0) and a.sfx.last_played.has("armor_regen"), "跨过等待终点仅按余下半秒回甲")
+	check(is_equal_approx(a.player_armor, 5.5) and a.sfx.last_played.has("armor_regen"), "跨过等待终点仅按余下半秒回甲")
 	a._physics_process(3.2)
-	check(a.player_armor == 65 and not a.armor_regening and is_equal_approx(a.player_hp, 40.0) and is_equal_approx(a.hp_total_ratio(), 105.0 / 120.0), "回满封顶且不回血，总耐久比例准确")
-	a.hurt_player(70.0)
+	check(a.player_armor == 32 and not a.armor_regening and is_equal_approx(a.player_hp, 40.0) and is_equal_approx(a.hp_total_ratio(), 72.0 / 87.0), "回满封顶且不回血，总耐久比例准确")
+	a.hurt_player(37.0)
 	a.spawn_portals.clear()
 	a._physics_process(0.01)
-	check(a.phase == "combat" and not a.exit_gate.is_empty() and a.player_armor == 65 and is_equal_approx(a.player_hp, 37.5) and a.armor_regen_wait == 0.0 and a.armor_break_flash == 0.0, "破甲后清波先刷黑洞并只补甲清等待闪光")
+	check(a.phase == "combat" and not a.exit_gate.is_empty() and a.player_armor == 32 and is_equal_approx(a.player_hp, 37.5) and a.armor_regen_wait == 0.0 and a.armor_break_flash == 0.0, "破甲后清波先刷黑洞并只补甲清等待闪光")
 	a.pilot = Vector2(a.exit_gate.p)
 	check(a.enter_exit_gate() and a.phase == "hub", "走近黑洞交互后进入安全屋")
 	a.player_armor = 1.0
 	a.enter_shop()
-	check(a.player_armor == 65 and is_equal_approx(a.player_hp, 37.5), "进入黑市只补甲")
+	check(a.player_armor == 32 and is_equal_approx(a.player_hp, 37.5), "进入黑市只补甲")
 	a.player_armor = 0.0
 	a.start_wave(2)
-	check(a.player_armor == 65 and is_equal_approx(a.player_hp, 37.5), "进入下一波只补甲")
+	check(a.player_armor == 32 and is_equal_approx(a.player_hp, 37.5), "进入下一波只补甲")
 	a.player_armor = 0.0
 	a.hurt_player(37.49)
 	check(a.phase == "combat" and a.player_hp > 0.001 and a._display_hp() == 1, "极低生命仍可存活")
@@ -5998,10 +6011,10 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 	var items: Dictionary = cards.shop
 	check(r.hp_to_dmg.rarity == "紫色遗物" and r.hp_to_dmg.color == Color("B38CFF") and items.hp_to_dmg.color == r.hp_to_dmg.color and items.hp_to_dmg.price > 0, "泰坦血怒黑市与战利品品质一致")
 	a.setup_run(0, 1, 5805)
-	a.player_armor = 59.998
+	a.player_armor = 29.598
 	var low: Dictionary = a.get_player_stats_snapshot()
 	check(not low.steady_state_active and low.move_speed == 265 and low.damage_mult_pct == 110, "低于稳态容差不加成")
-	a.player_armor = 59.999
+	a.player_armor = 29.599
 	a.player_hp = 32.498
 	check(not a.is_steady_state(), "护甲达标但生命低于 50% 容差无稳态")
 	a.player_hp = 32.499
@@ -6010,27 +6023,27 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 	a.enter_hub(false, false)
 	_v58_claim(a, r.hp_to_dmg)
 	var st: Dictionary = a.get_player_stats_snapshot()
-	check(a.player_max_hp == 73 and a.player_max_armor == 82 and a.player_hp == 65 and a.player_armor == 75 and is_equal_approx(st.hp_dmg_bonus_pct, 28.0) and st.damage_mult_pct == 146, "泰坦只扩上限 8 生命与 7 甲，当前总耐久 140 增伤 28%")
-	check("现 +28%" in st.buff_entries[0].summary and is_equal_approx(st.hp_dmg_per_10, 0.02) and st.eff_dps > low.eff_dps, "快照与明细实时显示泰坦增伤")
+	check(a.player_max_hp == 73 and a.player_max_armor == 41 and a.player_hp == 65 and a.player_armor == 37 and is_equal_approx(st.hp_dmg_bonus_pct, 20.4) and st.damage_mult_pct == 138, "泰坦只扩上限 8 生命与 4 甲，当前总耐久 102 增伤 20.4%")
+	check("现 +20.4%" in st.buff_entries[0].summary and is_equal_approx(st.hp_dmg_per_10, 0.02) and st.eff_dps > low.eff_dps, "快照与明细实时显示泰坦增伤")
 	a.fire()
-	check(a.shots.size() > 0 and is_equal_approx(a.shots[0].damage, a.plan.damage * 1.46), "泰坦与稳态共同作用于发射伤害")
+	check(a.shots.size() > 0 and is_equal_approx(a.shots[0].damage, a.plan.damage * a.effective_damage_mult()), "泰坦与稳态共同作用于发射伤害")
 	var strong: float = a.weapon_skill_profile().skill_summary.basic.damage
-	a.player_armor = 35.0
-	check(is_equal_approx(a.effective_damage_mult(), 1.30) and is_equal_approx(a.weapon_skill_profile().skill_summary.basic.damage / strong, 1.30 / 1.46), "失甲失去稳态，主动技同步按当前总耐久转伤")
+	a.player_armor = 15.0
+	check(is_equal_approx(a.effective_damage_mult(), 1.26) and is_equal_approx(a.weapon_skill_profile().skill_summary.basic.damage / strong, 1.26 / 1.384), "失甲失去稳态，主动技同步按当前总耐久转伤")
 	a.player_hp = 25
-	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.12), "只损失生命也会降低泰坦增伤")
+	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.08), "只损失生命也会降低泰坦增伤")
 	a.enter_shop()
 	a.credits = 999
 	a.shop_stock = [items.hp_to_dmg.duplicate(true), items.medkit.duplicate(true)]
 	a.refresh_shop_advisor()
-	check(a.shop_advisor.index == 1 and "69%" in a.shop_advisor.reason, "满甲但生命低时按总耐久提示并推荐急救")
-	check(a.buy_shop_item(0) and a.player_max_hp == 81 and a.player_max_armor == 89 and a.acquired_buffs.hp_to_dmg.count == 2, "跨奖励与黑市合并两层泰坦")
-	check(a.buy_shop_item(1) and a.player_hp == 47 and a.player_max_hp == 81 and a.player_max_armor == 95 and is_equal_approx(a.damage_mult, 1.14), "黑市试剂回复 22 生命、护甲上限 +6、伤害 +4%")
+	check(a.shop_advisor.index == 1 and "58%" in a.shop_advisor.reason, "满甲但生命低时按总耐久提示并推荐急救")
+	check(a.buy_shop_item(0) and a.player_max_hp == 81 and a.player_max_armor == 45 and a.acquired_buffs.hp_to_dmg.count == 2, "跨奖励与黑市合并两层泰坦")
+	check(a.buy_shop_item(1) and a.player_hp == 47 and a.player_max_hp == 81 and a.player_max_armor == 49 and is_equal_approx(a.damage_mult, 1.14), "黑市试剂回复 22 生命、护甲上限 +4、伤害 +4%")
 	a.player_hp = 68
-	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.60) and "现 +60%" in a.get_buff_entries()[0].summary, "两层泰坦当前耐久 150 转伤 +60%")
+	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.436) and "现 +43.6%" in a.get_buff_entries()[0].summary, "两层泰坦当前耐久 109 转伤 +43.6%")
 	a.player_hp = 15
 	_v58_claim(a, r.armor_kit)
-	check(a.player_max_hp == 91 and a.player_max_armor == 101 and a.player_hp == 37 and is_equal_approx(a.effective_move_speed(), 265.0 * 1.04), "纳米生命修复 +10 生命上限、+6 护甲上限、回血 22 和移动 +4%")
+	check(a.player_max_hp == 91 and a.player_max_armor == 53 and a.player_hp == 37 and is_equal_approx(a.effective_move_speed(), 265.0 * 1.04), "纳米生命修复 +10 生命上限、+4 护甲上限、回血 22 和移动 +4%")
 	var watts: int = a.bonus_watts
 	_v58_claim(a, r.power_cell)
 	check(a.player_hp == 51 and a.board.bonus_watts == watts + 1, "电芯恢复 14 生命并供电")
@@ -6060,19 +6073,19 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 	a.player_hp = 25.0
 	a.refresh_shop_advisor()
 	check(a.shop_advisor.index == 0 and a.shop_advisor.affordable and a.buy_shop_item(0) and not a.buy_shop_item(0), "25 HP 零金币可成交一次")
-	check(a.player_hp == 10.0 and a.player_armor == 75 and a.credits == 0 and is_equal_approx(a.damage_mult, 1.24) and a.board.bonus_watts == 2 and a.acquired_buffs.blood_pact.deltas.hp_spent == 15, "血契保留 10 生命，护甲不动，实发 14% 伤害和 1W")
+	check(a.player_hp == 10.0 and a.player_armor == 37 and a.credits == 0 and is_equal_approx(a.damage_mult, 1.24) and a.board.bonus_watts == 2 and a.acquired_buffs.blood_pact.deltas.hp_spent == 15, "血契保留 10 生命，护甲不动，实发 14% 伤害和 1W")
 	a.credits = 5000
 	for i in 5:
 		a.shop_stock = [items.shield_cap.duplicate(true)]
-		check(a.buy_shop_item(0) and a.player_max_armor == 75 + 10 * (i + 1) and a.player_hp == 10 and is_equal_approx(a.effective_armor_regen_delay(), maxf(1.6, 3.5 - 0.45 * (i + 1))), "电容叠加且回甲等待保底 1.6s 第 %d 层" % (i + 1))
+		check(a.buy_shop_item(0) and a.player_max_armor == 37 + 6 * (i + 1) and a.player_hp == 10 and is_equal_approx(a.effective_armor_regen_delay(), maxf(1.6, 3.5 - 0.45 * (i + 1))), "电容叠加且回甲等待保底 1.6s 第 %d 层" % (i + 1))
 	a.start_wave(4)
 	a.hurt_player(1.0)
-	check(a.armor_regen_wait == 1.6 and a.player_armor == 124, "实际受击采用缩短后的等待")
+	check(a.armor_regen_wait == 1.6 and a.player_armor == 66, "实际受击采用缩短后的等待")
 	return cards
 
 func _test_v58_stats_buff_ledger_and_buttons(a: Node2D, cards: Dictionary) -> void:
 	a.setup_run(0, 1, 5807)
-	check(a.acquired_buffs.is_empty() and a.hp_dmg_per_10 == 0.0 and a.move_speed_mult == 1.0 and a.effective_armor_regen_delay() == 3.5 and a.player_armor == 75 and a.armor_regen_wait == 0, "新局重置所有强化与护甲等待")
+	check(a.acquired_buffs.is_empty() and a.hp_dmg_per_10 == 0.0 and a.move_speed_mult == 1.0 and a.effective_armor_regen_delay() == 3.5 and a.player_armor == 37 and a.armor_regen_wait == 0, "新局重置所有强化与护甲等待")
 	a.enter_hub(false, false)
 	for i in 3:
 		_v58_claim(a, cards.reward.overclock)
@@ -6090,11 +6103,11 @@ func _test_v58_stats_buff_ledger_and_buttons(a: Node2D, cards: Dictionary) -> vo
 		a.shop_stock = [cards.shop[kind].duplicate(true)]
 		check(a.buy_shop_item(0) and a.acquired_buffs.has(kind), "黑市强化入账 " + kind)
 	snapshot = a.get_player_stats_snapshot()
-	check(snapshot.buff_entries.size() == 17 and snapshot.buff_total_picks == 21 and snapshot.buff_totals.hp_spent == 15 and snapshot.buff_totals.max_hp == 62 and snapshot.buff_totals.max_armor == 44, "跨来源合计 17 种 21 次并准确汇总双轨上限与血耗")
-	check(snapshot.buff_totals.armor_delay_delta == -0.45 and is_equal_approx(snapshot.armor_regen_delay, 3.05) and "护甲上限 +10" in snapshot.buff_entries[-1].summary and "回甲等待 -0.45s" in snapshot.buff_entries[-1].summary, "护甲电容账本与回甲延迟")
+	check(snapshot.buff_entries.size() == 17 and snapshot.buff_total_picks == 21 and snapshot.buff_totals.hp_spent == 15 and snapshot.buff_totals.max_hp == 62 and snapshot.buff_totals.max_armor == 27, "跨来源合计 17 种 21 次并准确汇总双轨上限与血耗")
+	check(snapshot.buff_totals.armor_delay_delta == -0.45 and is_equal_approx(snapshot.armor_regen_delay, 3.05) and "护甲上限 +6" in snapshot.buff_entries[-1].summary and "回甲等待 -0.45s" in snapshot.buff_entries[-1].summary, "护甲电容账本与回甲延迟")
 	check(snapshot.buff_totals.heal_total == 166 and snapshot.buff_totals.move_pct == 4 and snapshot.buff_totals.lifesteal == 3 and is_equal_approx(snapshot.buff_totals.hp_dmg_per_10, 0.04), "卡面回血、速度、汲取、转伤系数累计")
 	check(is_equal_approx(snapshot.buff_totals.dash_cd_pct, -35) and is_equal_approx(snapshot.buff_totals.skill_cd_pct, -20) and is_equal_approx(snapshot.buff_totals.rate_pct, 35), "冲刺、技能冷却与射速卡面百分点累计")
-	check(a.hud_stats_pill_btn().position.x > 1060 and a.hud_stats_pill_btn().end.x < 1170 and a.intermission_stats_btn().end.x < a.intermission_forge_btn().position.x, "属性鼠标入口与难度、快捷提示及制作台互不覆盖")
+	check(a.hud_stats_pill_btn().position.x > 1006 and a.hud_stats_pill_btn().end.x < 1116 and a.intermission_stats_btn().end.x < a.intermission_forge_btn().position.x, "属性鼠标入口与金币、右上难度及制作台互不覆盖")
 	for mode in ["combat", "hub", "shop", "intermission"]:
 		if mode == "combat":
 			a.start_wave(3)
@@ -6209,7 +6222,7 @@ func _test_v58_inspect_card(a: Node2D, training: Node2D) -> void:
 		check(info.part == Circuit.CUSTOM and info.spec == host.board.design and "燃烧区" in info.effect and info.watts == host.board.design.watts, tag + "悬停试制槽显示已安装设计")
 		host.selected = 2
 		info = panel.inspect_card_info("blueprint:1")
-		check(info.spec == host.blueprints[1] and "熔毁" in info.bonus and "紫晶" in info.status, tag + "仓库详情优先于已选试制槽")
+		check(info.spec == host.blueprints[1] and "永久" in info.bonus and "紫色试制" in info.status, tag + "仓库详情优先于已选试制槽")
 		panel.queue_redraw()
 		await process_frame
 		host.board = Circuit.new(1)
@@ -6269,7 +6282,7 @@ func _test_v62_wave3() -> void:
 	var after_set := Profile.load_profile(tpath)
 	check(after_set.tech_nodes.size() == 12 and after_set.skill_branch.vanguard == "b", "v6.2 save_settings 绝不篡改科技树与晶体")
 	var bonuses := TechTree.compute_bonuses(after_set)
-	check(bonuses.bonus_watts == 2 and bonuses.bonus_capacity == 1 and bonuses.bonus_armor == 10.0 and bonuses.bonus_hp == 10.0 and bonuses.free_shop_refresh and bonuses.break_nova and bonuses.start_skill_energy == 1.0, "v6.2 全节点汇总属性精确")
+	check(bonuses.bonus_watts == 2 and bonuses.bonus_capacity == 1 and bonuses.bonus_armor == 5.0 and bonuses.bonus_hp == 10.0 and bonuses.free_shop_refresh and bonuses.break_nova and bonuses.start_skill_energy == 1.0, "v6.2 全节点汇总属性精确")
 
 	# 2) 局内接入科技树 + 破甲脉冲清弹 + 黑市首刷免费 + 3 机师 B 分支实战
 	var a := Node2D.new()
@@ -6281,7 +6294,7 @@ func _test_v62_wave3() -> void:
 	var base_arm: float = float(a.player_max_armor)
 	var base_hp: float = float(a.player_max_hp)
 	a.apply_tech_bonuses(after_set)
-	check(a.bonus_watts == base_w + 2 and a.player_max_armor == base_arm + 10.0 and a.player_max_hp == base_hp + 10.0 and a.tech_break_nova and a.tech_free_shop_refresh, "v6.2 战役精确应用科技树加成")
+	check(a.bonus_watts == base_w + 2 and a.player_max_armor == base_arm + 5.0 and a.player_max_hp == base_hp + 10.0 and a.tech_break_nova and a.tech_free_shop_refresh, "v6.2 战役精确应用科技树加成")
 	a.start_wave(1)
 	check(a.skill_energy >= 3.0 - 0.01 and a.plan.capacity == a.board.compile_plan().capacity + 1, "v6.2 科技树开局 3/4 技能充能与弹匣 +1")
 	# 破甲反击脉冲清 140px 敌弹
@@ -6482,5 +6495,79 @@ func _test_v63_polish() -> void:
 	check(a.phase == "combat" and a.exit_gate.next_kind == "victory", "v6.3 终波Boss清场生成凯旋黑洞")
 	a.pilot = Vector2(a.exit_gate.p)
 	check(a.enter_exit_gate() and a.phase == "victory", "v6.3 进入凯旋黑洞触发通关结算")
+	a.queue_free()
+	await process_frame
+
+func _test_v70_polish_and_economy() -> void:
+	const Roster = preload("res://scripts/roster.gd")
+	const NlForge = preload("res://scripts/nl_forge.gd")
+	const ArenaScript = preload("res://scripts/arena.gd")
+
+	# 1) 文本净化：Prism 简介去除开发日志式括号说明
+	check(not ("激光已设为角色专属" in String(Roster.CHARACTERS[1].desc)), "v7.0 星织角色简介不含开发注解")
+
+	# 2) TNT 与晶簇取舍：常规波次统一为 TNT 爆裂桶，不再生成冗余晶簇
+	var a := Node2D.new()
+	a.set_script(ArenaScript)
+	a.skip_profile_save = true
+	root.add_child(a)
+	a.setup_run(0, 1, 7001)
+	for w_chk in [1, 2, 3, 4]:
+		a.start_wave(w_chk)
+		check(a.props.all(func(pr): return String(pr.kind) != "crystal"), "v7.0 第 %d 波常规战区不再刷出冗余晶簇" % w_chk)
+
+	# 3) 清场后信用信标立即停止并清除，绝不在跃迁黑洞旁继续倒计时或产金
+	a.start_wave(2)
+	check(a.sector_event.get("kind", "") == "bounty_beacon", "v7.0 第2波激活信用信标")
+	a.enemies.clear()
+	a.spawn_portals.clear()
+	a.pending_spawns.clear()
+	a._physics_process(0.02)
+	check(not a.exit_gate.is_empty() and a.sector_event.is_empty(), "v7.0 清场刷出跃迁黑洞同时清除信用信标")
+	a.pickups.clear()
+	a.advance_sector_event(20.0)
+	check(a.pickups.is_empty() and a.sector_event.is_empty(), "v7.0 黑洞阶段推进 20 秒零信标产金复活")
+
+	# 4) 环爆芯真实 360° 向外散射验证：击中敌机时 5 枚环爆子弹跳过已命中的原敌机并全部存活向外飞行！
+	a.start_wave(1)
+	a.obstacles.clear()
+	a.mirrors.clear()
+	a.props.clear()
+	a.shots.clear()
+	var tgt_p := Vector2(540, 360)
+	a.enemies = [a.make_enemy("bastion", tgt_p)]
+	a.enemies[0].hp = 9999.0
+	a.enemies[0].max_hp = 9999.0
+	a.launch(tgt_p - Vector2(18, 0), Vector2.RIGHT * 240.0, {"nova": {"op":"nova","count":5,"ratio":0.38}})
+	a.advance_shots(0.08)
+	check(a.shots.size() == 5, "v7.0 环爆芯击中敌机时瞬间炸出 5 枚环爆弹")
+	a.advance_shots(0.18)
+	check(a.shots.size() == 5 and a.shots.all(func(s): return Vector2(s.p).distance_to(tgt_p) > 28.0), "v7.0 环爆 5 枚子弹全部跳过原目标并向外扩散飞行")
+
+	# 5) 试制芯片组件定瓦 + 紫色万能核心替代 1–2 个独有效果 + 消耗模块/万能核心/金币合成（含自动卸下溢出已装芯片）
+	var r_std := NlForge.crafting_recipe({"name":"裂爆","watts":6,"steps":[{"op":"split","count":3,"angle":40,"ratio":0.4},{"op":"blast"},{"op":"seek"}]}, 3)
+	check(r_std.modules.get("分裂", 0) == 1 and r_std.modules.get("爆炸", 0) == 1 and r_std.modules.get("索敌", 0) == 1 and r_std.wildcards == 0 and r_std.component_watts == 9, "v7.0 纯普通模块配方准确累加功耗 4+3+2=9W 且 0 万能核心")
+	var eval_std := NlForge.evaluate_balance({"name":"裂爆","watts":6,"steps":[{"op":"split","count":3,"angle":40,"ratio":0.4},{"op":"blast"},{"op":"seek"}]}, 3)
+	check(eval_std.watts >= 9, "v7.0 引用模块总功耗切实计入最终 AI 定瓦")
+	var r_u1 := NlForge.crafting_recipe({"name":"冰环","watts":6,"steps":[{"op":"orbit","count":4,"radius":50,"rpm":90,"seconds":1.0,"ratio":0.3}]}, 3)
+	var r_u2 := NlForge.crafting_recipe({"name":"冰焰","watts":6,"steps":[{"op":"orbit","count":4,"radius":50,"rpm":90,"seconds":1.0,"ratio":0.3},{"op":"status","kind":"burn","seconds":2.0,"strength":0.25}]}, 3)
+	var r_u3 := NlForge.crafting_recipe({"name":"三绝","watts":6,"steps":[{"op":"orbit","count":4,"radius":50,"rpm":90,"seconds":1.0,"ratio":0.3},{"op":"status","kind":"burn","seconds":2.0,"strength":0.25},{"op":"nova","count":4,"ratio":0.3}]}, 3)
+	check(r_u1.wildcards == 1 and r_u2.wildcards == 1 and r_u3.wildcards == 2, "v7.0 每枚紫色万能核心替代 1–2 个独有效果（1→1枚，2→1枚，3→2枚）")
+
+	# 6) 真实黑市合成扣除已装入电路板的模块（自动卸除溢出槽位）+ 扣除万能核心 + 永久常驻
+	a.wave = 3
+	a.enter_hub(true, false)
+	a.credits = 500
+	a.wildcard_cores = 1
+	a.board.owned["穿甲"] = 1
+	a.board.grid[1] = "穿甲"
+	var frost_spec: Dictionary = Roster.STARTER_BLUEPRINTS[1].spec.duplicate(true) # 霜痕：zone(1万能) + pierce(穿甲×1)
+	var frost_bal := NlForge.evaluate_balance(frost_spec, 3)
+	frost_spec.watts = frost_bal.watts
+	a.wildcard_cores = 0
+	check(not a.blueprint_craft_status(frost_spec).ok and not a.purchase_custom_blueprint(frost_spec, frost_bal.price), "v7.0 缺少紫色万能核心时拒绝合成")
+	a.wildcard_cores = 1
+	check(a.blueprint_craft_status(frost_spec).ok and a.purchase_custom_blueprint(frost_spec, frost_bal.price), "v7.0 备齐穿甲+万能核心+金币成功合成霜痕")
+	check(a.wildcard_cores == 0 and int(a.board.owned.get("穿甲", 0)) == 0 and not a.board.grid.has("穿甲") and a.blueprints.size() == 1, "v7.0 合成精准扣除万能核心与已装穿甲模块并自动同步电路板")
 	a.queue_free()
 	await process_frame

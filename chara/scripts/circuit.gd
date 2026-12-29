@@ -1166,10 +1166,14 @@ static func launch_shards(launch: Callable, origin: Vector2, source: int, direct
 			launch.call(origin, direction.rotated(angle) * speed, spec, damage * ratio, source)
 
 # 只复制战斗属性。子弹有全新的射程、命中记录和空动作链，仍走宿主的同屏预算。
-static func launch_nova(launch: Callable, origin: Vector2, parent: Dictionary, damage: float, laser := false) -> void:
+# 命中敌机或撞墙触发时跳过已命中原目标并将爆心拉回场内，确保 360° 环爆子母弹完整向四周射出。
+static func launch_nova(launch: Callable, origin: Vector2, parent: Dictionary, damage: float, laser := false, source := -1, field := Rect2()) -> void:
 	var op: Dictionary = parent.get("nova", {})
 	if op.is_empty() or parent.get("nova_child", false):
 		return
+	var spawn_p := origin
+	if field.has_area():
+		spawn_p = origin.clamp(field.position + Vector2(12.0, 12.0), field.end - Vector2(12.0, 12.0))
 	var child := {"nova_child": true, "nova": {}, "shard": laser, "seek": shot_seek_level(parent)}
 	if laser and "索敌Ⅱ" in parent.get("steps", []):
 		child.seek = maxi(2, child.seek)
@@ -1178,14 +1182,21 @@ static func launch_nova(launch: Callable, origin: Vector2, parent: Dictionary, d
 			child[key] = parent[key]
 	var speed := SPEED * (1.8 if laser else 1.0)
 	for angle in Pattern.offsets(int(op.count), 360.0):
-		launch.call(origin, Vector2.from_angle(angle) * speed, child, damage * float(op.ratio))
+		var d := Vector2.from_angle(angle)
+		launch.call(spawn_p + d * 6.0, d * speed, child, damage * float(op.ratio), source)
 
-static func beam_nova(launch: Callable, tips: Array, plan: Dictionary, power: float, cooldown: float) -> float:
+static func beam_nova(launch: Callable, tips: Array, plan: Dictionary, power: float, cooldown: float, contacts: Array = [], field := Rect2()) -> float:
 	if cooldown > 0.000001 or plan.get("nova", {}).is_empty():
 		return cooldown
 	for tip in tips:
 		if tip.complete:
-			launch_nova(launch, tip.p, plan, power * float(tip.scale) * 0.45, true)
+			var src := -1
+			var tp: Vector2 = tip.p
+			for ct in contacts:
+				if Vector2(ct.point).distance_squared_to(tp) <= 900.0:
+					src = int(ct.target)
+					break
+			launch_nova(launch, tp, plan, power * float(tip.scale) * 0.45, true, src, field)
 			cooldown = 0.65
 	return cooldown
 

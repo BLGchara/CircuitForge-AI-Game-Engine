@@ -6,9 +6,115 @@ extends RefCounted
 const Pattern = preload("res://scripts/pattern.gd")
 const Roster = preload("res://scripts/roster.gd")
 const Fusion = preload("res://scripts/fusion.gd")
+const Circuit = preload("res://scripts/circuit.gd")
 
 const LIBRARY_PATH := "user://custom_blueprints.json"
 const MAX_SAVED := 20
+const WILDCARD_NAME := "万能核心"
+
+static func _step_module_name(step: Dictionary) -> String:
+	match String(step.get("op", "")):
+		"speed": return "减速" if float(step.get("factor", 1.0)) < 1.0 else "加速"
+		"turn": return "偏折"
+		"heavy": return "重弹"
+		"wait": return "延时"
+		"seek": return "索敌"
+		"bounce": return "反弹"
+		"pierce": return "穿甲"
+		"blast": return "爆炸"
+		"split": return "分裂"
+	return ""
+
+# 计算试制芯片的真实合成配方与组件功耗：
+# 1) 引用普通弹道模块的效果，累加对应模块真实功耗，并在购买时消耗对应模块；
+# 2) 非普通模块独有效果（星环/元素场/环爆/状态/轨迹/装置/红蓝融合）由紫色「万能核心」替代（每枚替代 1–2 个独有效果，红蓝融合占 2 点权重）。
+static func crafting_recipe(spec: Dictionary, wave := 3) -> Dictionary:
+	var modules := {}
+	var ref_watts := 0
+	var unique_watts := 0
+	var unique_weight := 0
+	var unique_ops := PackedStringArray()
+	var steps: Array = spec.get("steps", [])
+	var has_fusion := false
+	for st in steps:
+		if st is Dictionary and String(st.get("op", "")) == "fusion":
+			has_fusion = true
+			break
+	for st in steps:
+		if not (st is Dictionary):
+			continue
+		var op := String(st.get("op", ""))
+		var mod_name := _step_module_name(st)
+		if mod_name != "":
+			modules[mod_name] = int(modules.get(mod_name, 0)) + 1
+			ref_watts += int(Circuit.COST.get(mod_name, 2))
+			continue
+		match op:
+			"orbit":
+				unique_weight += 1
+				unique_watts += 3
+				unique_ops.append("星焰燃烧")
+			"zone":
+				unique_weight += 1
+				unique_watts += 3
+				unique_ops.append("元素场域")
+			"nova":
+				unique_weight += 1
+				unique_watts += 3
+				unique_ops.append("原地环爆")
+			"status":
+				unique_weight += 1
+				unique_watts += 2
+				unique_ops.append("附加状态")
+			"motion":
+				unique_weight += 1
+				unique_watts += 2
+				unique_ops.append("特殊轨迹")
+			"utility":
+				unique_weight += 1
+				unique_watts += 3
+				unique_ops.append("战术装置")
+			"fusion":
+				unique_weight += 2
+				unique_watts += 5
+				unique_ops.append("红蓝融合")
+			"trail":
+				if not has_fusion:
+					unique_weight += 1
+					unique_watts += 2
+					unique_ops.append("光幕")
+				else:
+					unique_watts += 1
+			"star":
+				unique_watts += 1
+			"ammo":
+				unique_watts -= mini(2, maxi(0, int(st.get("cost", 1)) - 1))
+	var wildcards := ceili(float(unique_weight) / 2.0)
+	var component_watts := maxi(0, ref_watts + unique_watts)
+	var eff_watts := clampi(maxi(6, maxi(component_watts, int(spec.get("watts", 6)))), 6, 16)
+	var scale := 1.0 + maxf(0.0, float(wave - 3)) * 0.06
+	var price := roundi((20.0 + float(eff_watts) * 4.5 + float(wildcards) * 8.0) * scale)
+	var parts_arr := PackedStringArray()
+	for mod_k in Circuit.FLIGHT_PARTS:
+		var cnt := int(modules.get(mod_k, 0))
+		if cnt > 0:
+			parts_arr.append("%s×%d" % [mod_k, cnt])
+	if wildcards > 0:
+		parts_arr.append("✦%s×%d" % [WILDCARD_NAME, wildcards])
+	var parts_text := " + ".join(parts_arr) if not parts_arr.is_empty() else "无前置模块"
+	var summary := ("%s + 🪙%dG" % [parts_text, price]) if not parts_arr.is_empty() else ("🪙%dG" % price)
+	return {
+		"modules": modules,
+		"wildcards": wildcards,
+		"unique_weight": unique_weight,
+		"unique_ops": unique_ops,
+		"ref_watts": ref_watts,
+		"unique_watts": unique_watts,
+		"component_watts": component_watts,
+		"price": price,
+		"parts_text": parts_text,
+		"summary": summary
+	}
 
 const EXAMPLES := [
 	"「炎星」星形，分裂3发，48度，每发45%，爆炸",
@@ -148,20 +254,23 @@ static func evaluate_balance(spec: Dictionary, wave := 3) -> Dictionary:
 	var floor_score: float = structure * 0.85
 	var floored: bool = data.mod_total_dmg <= 0.001 and raw_blend < floor_score
 	var score: float = floor_score if floored else raw_blend
-	var watts := clampi(roundi(score), 6, 14)
-	var scale := 1.0 + maxf(0.0, float(wave - 3)) * 0.06
-	var price := roundi((34.0 + watts * 9.5 + maxf(0.0, score - 6.0) * 6.5) * scale)
+	var base_recipe := crafting_recipe(spec, wave)
+	var comp_watts: int = int(base_recipe.component_watts)
+	var watts := clampi(maxi(comp_watts, roundi(score)), 6, 16)
 	var calibrated := spec.duplicate()
 	calibrated.watts = watts
+	var recipe := crafting_recipe(calibrated, wave)
+	var scale := 1.0 + maxf(0.0, float(wave - 3)) * 0.06
+	var price: int = int(recipe.price)
 	var distinct := {}
 	for step in spec.steps:
 		distinct[step.op] = true
 	var grade := "S" if distinct.size() >= 5 else ("A" if distinct.size() >= 3 else "B")
-	var bd_note := ("结构 %.2f × 85%% 保底（36 帧未触靶防压价）＝ %.2f 分 · 波次价格 ×%.2f" % [structure, score, scale]) if floored else ("结构 %.2f × 40%% ＋ 实射 %.2f × 60%% ＝ %.2f 分 · 波次价格 ×%.2f" % [structure, sim_score, score, scale])
+	var comp_tag := "组件定瓦 %dW（引用 %dW + 独有 %dW）" % [comp_watts, int(recipe.ref_watts), int(recipe.unique_watts)]
+	var bd_note := ("%s · 结构 %.2f × 85%% 保底（36 帧未触靶防压价）＝ %.2f 分 · 波次 ×%.2f" % [comp_tag, structure, score, scale]) if floored else ("%s · 结构 %.2f × 40%% ＋ 实射 %.2f × 60%% ＝ %.2f 分 · 波次 ×%.2f" % [comp_tag, structure, sim_score, score, scale])
 	data.merge({"struct_score": structure, "sim_score": sim_score, "blended_score": score, "score": score,
-		"watts": watts, "price": price, "wave": wave, "innovation": grade, "grade": grade,
-		"single_use": data.aoe_ratio > 2.45 or Roster.is_single_use_blueprint(calibrated),
-		"breakdown": bd_note})
+		"watts": watts, "component_watts": comp_watts, "recipe": recipe, "price": price, "wave": wave,
+		"innovation": grade, "grade": grade, "single_use": false, "breakdown": bd_note})
 	return data
 
 static func _review(spec: Dictionary, wave: int, source: String, note: String) -> Dictionary:
@@ -284,14 +393,16 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 				effects.append("每次射击消耗%d发" % step.cost)
 			"wait": effects.append("延后执行后续动作")
 		chain.append(title)
-	return {"name": spec.name, "watts": int(spec.watts), "price": balance.price,
-		"rarity": "💎 紫晶·单次" if single else "✨ 紫色试制", "single_use": single,
+	return {"name": spec.name, "watts": int(balance.watts), "price": int(balance.price),
+		"recipe": balance.recipe, "recipe_text": String(balance.recipe.summary),
+		"rarity": "✨ 紫色试制", "single_use": false,
 		"chain_text": " → ".join(chain), "effect_text": "，".join(effects) + "。",
-		"usage": "免费试射 · 带入实战 1 波后熔毁一枚" if single else "本局常驻 · 可反复装卸",
+		"usage": "本局常驻 · 合成后永久复用",
 		"balance_note": balance.breakdown}
 
 static func balance_summary(balance: Dictionary) -> String:
-	return "AI 平衡定瓦：%dW（原输入仅作参考，自制最低 6W）｜ 商店估价：%dG" % [balance.watts, balance.price]
+	var rec_s := String(balance.get("recipe_text", balance.get("recipe", {}).get("summary", "🪙%dG" % int(balance.price))))
+	return "AI 定瓦：%dW（含引用模块功耗，最低 6W）｜ 合成成本：%s" % [int(balance.watts), rec_s]
 
 static func is_entry_usable(entry: Variant) -> bool:
 	if not entry is Dictionary or entry.get("audit_status") != "approved" or Pattern.validate(entry.get("spec")) != "":

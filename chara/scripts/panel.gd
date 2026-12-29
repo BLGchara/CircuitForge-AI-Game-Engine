@@ -271,11 +271,7 @@ func end_pointer(mp: Vector2) -> bool:
 			var res_b: Dictionary = lab.board.drop_blueprint(target_slot, bp_spec)
 			if bool(res_b.ok):
 				lab.selected = target_slot
-				var bp_tip := ""
-				if Roster.is_single_use_blueprint(bp_spec):
-					bp_tip = "已拖装💎单次紫晶「%s」至第 %d 格（试射舱免费测，实战1波后熔毁）" % [String(bp_spec.name), target_slot]
-				else:
-					bp_tip = "已将试制芯片「%s」拖入第 %d 格！（Ctrl+Z 撤销）" % [String(bp_spec.name), target_slot]
+				var bp_tip := "已将试制芯片「%s」拖入第 %d 格！（Ctrl+Z 撤销）" % [String(bp_spec.name), target_slot]
 				_commit_board_change(snap, prev_rn, bp_tip, false)
 			else:
 				lab.tip = String(res_b.reason)
@@ -325,16 +321,15 @@ func _draw_warehouse(hover: String) -> void:
 	for index in range(first, mini(first + WAREHOUSE_SIZE, lab.blueprints.size())):
 		var spec: Dictionary = lab.blueprints[index]
 		var box := blueprint_card(index - first)
-		var once := Roster.is_single_use_blueprint(spec)
 		var meta: Dictionary = Roster.starter_blueprint_meta(String(spec.get("name", "")))
-		var base_col: Color = meta.get("color", GOLD if once else Display.IRIS)
+		var base_col: Color = meta.get("color", Display.IRIS)
 		var color := MINT if index == installed else base_col
 		chip_rect(box, color, hover == "blueprint:%d" % index or index == installed)
 		draw_rect(Rect2(box.position.x + 6, box.position.y + 2, box.size.x - 12, 2.2), Color(color, 0.90))
 		Display.module_icon(self, lab.board.CUSTOM, Vector2(box.position.x + 14.0, box.position.y + 19.0), 5.6, color)
-		var prefix := "💎" if once else ("★" if not meta.is_empty() else "")
+		var prefix := "★" if not meta.is_empty() else ""
 		var suffix := " ✓" if index == installed else ""
-		var fsize := 10 if (once or not meta.is_empty() or index == installed or String(spec.name).length() >= 5) else 11
+		var fsize := 10 if (not meta.is_empty() or index == installed or String(spec.name).length() >= 5) else 11
 		label(box.position + Vector2(23, 23), "%s%s %dW%s" % [prefix, spec.name, spec.watts, suffix], fsize, color, box.size.x - 26)
 
 # 说明只在内容变化时重新测宽换行，避免逐帧重复排版。

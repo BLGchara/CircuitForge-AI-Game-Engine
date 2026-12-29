@@ -105,21 +105,24 @@ func _advance_to(arena, next_stage: int) -> void:
 		forged_blueprint = false
 		near_forge = false
 		arena.credits = maxi(arena.credits, 350)
+		arena.wildcard_cores = maxi(arena.wildcard_cores, 2)
+		for sample_part in ["加速", "减速", "偏折", "重弹", "延时", "索敌", "反弹", "穿甲", "爆炸", "分裂"]:
+			arena.board.owned[sample_part] = maxi(1, int(arena.board.owned.get(sample_part, 0)))
 		arena.latch_fire_release()
 		arena.stop_beam()
 		arena.shots.clear()
-		arena.announce("【引导 5/6】已发体验金 · 按 N 打开制作台，选模板或输入创意，再购买并入库", 4.0)
+		arena.announce("【引导 5/6】已发体验金与紫色万能核心 · 按 N 打开制作台合成一枚常驻试制芯片", 4.0)
 	elif stage == 5:
 		arena.latch_fire_release()
-		# 高光毕业清场：3 台侦察机围在金色过载晶簇旁，用刚装好的分裂索敌一枪引爆全清！
+		# 高光毕业清场：3 台侦察机围在 TNT 爆裂桶旁，一枪引爆全清！同时教学地面青/金信标作用。
 		for off in [Vector2(48, -62), Vector2(72, 0), Vector2(48, 62)]:
 			var sc: Dictionary = arena.make_enemy("scout", Vector2(775, 380) + off)
 			sc.hp = 40.0; sc.max_hp = 40.0; sc.speed = 26.0; sc.fire_cd = 2.3
 			arena.enemies.append(sc)
 		arena.props = [
-			{"id": -9001, "kind": "crystal", "p": Vector2(775, 380), "hp": 16.0, "max_hp": 16.0, "radius": 18.0, "flash": 0.0}
+			{"id": -9001, "kind": "barrel_tnt", "p": Vector2(775, 380), "hp": 16.0, "max_hp": 16.0, "radius": 19.0, "flash": 0.0, "fuse_t": 0.0, "active_t": 0.0}
 		]
-		arena.announce("【高光清场 6/6】对着金色「⚡过载晶簇」开火！看分裂索敌子弹引爆晶簇一波全清！", 3.8)
+		arena.announce("【高光清场 6/6】射击红色「TNT 爆裂桶」引爆清场！提示：实战青圈站位 +25% 伤速、金圈周期产金", 4.2)
 	elif stage == 6:
 		finish_delay = 1.4
 		arena.play_sfx("victory", 1.0, 100)
@@ -212,7 +215,7 @@ func draw_world(c: CanvasItem, arena, elapsed: float) -> void:
 	var font: Font = arena.font
 	# 元气骑士风地面分区指示牌（有顶部播报横幅时自动避让，零重叠）
 	if float(arena.banner_timer) <= 0.0:
-		var zone_titles := ["ZONE 01 · 核心受击与相位冲刺", "ZONE 02 · 射击、换弹与满能大招", "ZONE 03 · 芯片改装台（分裂+索敌）", "ZONE 04 · 机师面板与主动技", "ZONE 05 · 试制制作台", "ZONE 06 · 晶簇引爆毕业实测", "★ 新兵毕业传送门已开启"]
+		var zone_titles := ["ZONE 01 · 核心受击与相位冲刺", "ZONE 02 · 射击、换弹与满能大招", "ZONE 03 · 芯片改装台（分裂+索敌）", "ZONE 04 · 机师面板与主动技", "ZONE 05 · 试制合成制作台", "ZONE 06 · TNT 引爆与信标认知", "★ 新兵毕业传送门已开启"]
 		var zt: String = zone_titles[clampi(stage, 0, zone_titles.size() - 1)]
 		var zr := Rect2(440.0, 78.0, 400.0, 26.0)
 		Display.pill(c, zr, Color("071522", 0.86), Color(Display.MINT if stage < 6 else Display.GOLD, 0.55))
@@ -254,7 +257,7 @@ func draw_world(c: CanvasItem, arena, elapsed: float) -> void:
 		Roster.draw_workbench(c, BENCH_RECT.get_center(), 136.0, elapsed, true)
 		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.end.y - 14), "✨ 试制制作台  [N]", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 14, Display.GOLD)
 	elif stage == 5:
-		_draw_pilot_cue(c, arena, "射击金色晶簇引爆清场！" if not arena.props.is_empty() else "清空残余敌机即可毕业！", Display.GOLD, elapsed)
+		_draw_pilot_cue(c, arena, "射击 TNT 爆裂桶引爆清场！" if not arena.props.is_empty() else "清空残余敌机即可毕业！", Display.GOLD, elapsed)
 		if not arena.props.is_empty():
 			var cp_cry: Vector2 = Vector2(arena.props[0].p)
 			_draw_guide_arrow(c, arena.pilot, cp_cry, Display.GOLD, elapsed)
@@ -297,12 +300,12 @@ func draw_hud(c: CanvasItem, arena) -> void:
 			elif ch.id == "prism":
 				basic = "部署一座单束折光塔，增幅友弹"
 				charged = "部署双束折光塔，同时锁定两个目标"
-			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 116.0), "⚡ 2 段基础技：%s" % basic, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.CYAN)
-			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 142.0), "★ 4 段满能超载：%s" % charged, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.GOLD)
+			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 116.0), "⚡ 前格基础技：%s" % basic, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.CYAN)
+			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 142.0), "★ 双格满能超载：%s" % charged, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.GOLD)
 			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 166.0), arena.CHARGE_RULE, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 11, Display.DIM)
 			var cta_s := Rect2(scard.position.x + 14.0, scard.end.y - 30.0, scard.size.x - 28.0, 22.0)
 			Display.pill(c, cta_s, Color(Display.GOLD, 0.20), Display.GOLD)
-			c.draw_string(font, Vector2(cta_s.position.x, cta_s.position.y + 15.0), "★ 当前已 4/4 满能！现在按 E 或 鼠标右键 体验超载大招！", HORIZONTAL_ALIGNMENT_CENTER, cta_s.size.x, 11, Display.GOLD)
+			c.draw_string(font, Vector2(cta_s.position.x, cta_s.position.y + 15.0), "★ 当前已 2/2 满能！现在按 E 或 鼠标右键 体验超载大招！", HORIZONTAL_ALIGNMENT_CENTER, cta_s.size.x, 11, Display.GOLD)
 			# 指向左下 4 格充能仪表盘的动态金光指示箭头（绕开任务框左侧边缘清晰直达）
 			var pulse_sk := 0.55 + 0.45 * sin(t_now * 7.0)
 			var a_from := Vector2(20.0, scard.end.y - 12.0)
@@ -334,9 +337,9 @@ func draw_hud(c: CanvasItem, arena) -> void:
 	if stage == 4:
 		Display.rounded_box(c, FORGE_CTA, Color("120D24", 0.97), Display.GOLD, 10, 1.8, true)
 		Display.brackets(c, FORGE_CTA, Display.IRIS, 10, 2)
-		c.draw_string(font, FORGE_CTA.position + Vector2(16, 28), "✨ 试制制作台  [N / 点击打开]   ·   体验金 %d G" % arena.credits, HORIZONTAL_ALIGNMENT_LEFT, 380, 15, Display.GOLD)
-		c.draw_string(font, FORGE_CTA.position + Vector2(16, 54), "选模板、点 ECHO 或描述弹道，查看 AI 定瓦与估价。", HORIZONTAL_ALIGNMENT_LEFT, 380, 13, Display.TEXT)
-		c.draw_string(font, FORGE_CTA.position + Vector2(16, 76), "购买后自动保存，正式局可在第 3 波后的黑市回购。", HORIZONTAL_ALIGNMENT_LEFT, 380, 12, Display.IRIS)
+		c.draw_string(font, FORGE_CTA.position + Vector2(16, 28), "✨ 试制制作台  [N / 点击打开]   ·   🪙 %dG · ✦×%d" % [arena.credits, arena.wildcard_cores], HORIZONTAL_ALIGNMENT_LEFT, 380, 14, Display.GOLD)
+		c.draw_string(font, FORGE_CTA.position + Vector2(16, 54), "引用模块累加功耗并消耗对应模块，独有效果用紫色万能核心替代。", HORIZONTAL_ALIGNMENT_LEFT, 380, 12, Display.TEXT)
+		c.draw_string(font, FORGE_CTA.position + Vector2(16, 76), "合成后本局永久复用，正式局可在第 3 波后的黑市回购。", HORIZONTAL_ALIGNMENT_LEFT, 380, 12, Display.IRIS)
 		var f_bob := sin(t_now * 7.0) * 3.5
 		var f_from := Vector2(BENCH_RECT.get_center().x, FORGE_CTA.end.y + 4.0)
 		var f_tip := Vector2(BENCH_RECT.get_center().x, BENCH_RECT.position.y - 8.0 + f_bob)
@@ -366,11 +369,11 @@ func draw_hud(c: CanvasItem, arena) -> void:
 		lines = [[inspected_stats, "按 I 或点击左上角色卡，查看武器和主动技加成"],
 			[false, "看完主动技实时解析后，关闭面板进入试制制作台"]]
 	elif stage == 4:
-		lines = [[false, "按 N、点高亮卡片或走进制作台，亲手打造一枚实验制品"],
-			[forged_blueprint, "查看定瓦（最低 6W），点击「购买并入库」"]]
+		lines = [[false, "按 N、点高亮卡片或走进制作台，亲手合成一枚实验制品"],
+			[forged_blueprint, "确认模块+万能核心+金币成本，点击「合成并入库」"]]
 	elif stage == 5:
 		lines = [
-			[arena.props.is_empty(), "射击金色「⚡过载晶簇」引爆范围高伤冲击波"],
+			[arena.props.is_empty(), "射击红色「TNT 爆裂桶」引爆清场（青圈+25%伤速 · 金圈产金）"],
 			[arena.enemies.is_empty(), "清空场上敌机完成新兵毕业演练"]
 		]
 	else:
