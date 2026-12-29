@@ -12,16 +12,46 @@ const BRANCHES := [
 
 const SKILL_BRANCHES := {
 	"vanguard": {
-		"a": {"name": "相位过载 · 疾射", "desc": "标准爆发：瞬满弹匣 + 射速/移速飙升 + 追猎针"},
-		"b": {"name": "相位分裂 · 弹幕风暴", "desc": "追猎针数 ×1.5 且弹头携带微型分裂，群怪压制拉满"}
+		"a": {
+			"name": "相位过载",
+			"role": "机动爆发",
+			"short": "瞬满弹匣 · 移速射速飙升 · 能量追猎针",
+			"desc": "1格：瞬间满弹并进入 2.2s 相位加速，齐射 5 枚纯能量追猎针；2格超载：3.2s 极限爆发 + 8 枚双扇追猎针。"
+		},
+		"b": {
+			"name": "离子力场盾",
+			"role": "清弹反制",
+			"short": "大范围清弹震退 · 瞬回护甲 · 离子震荡波",
+			"desc": "1格：展开 125px 脉冲盾清除敌弹、震退敌机并回 +12 护甲，释出 8 道技能震荡波；2格超载：165px 广域清弹 +20 甲与 14 道震荡波。"
+		}
 	},
 	"prism": {
-		"a": {"name": "全息折光塔 · 增幅", "desc": "标准折光塔：自动追踪光束并增幅穿过友弹 +35%"},
-		"b": {"name": "棱镜寒光塔 · 破盾", "desc": "光束额外 +35% 对盾破盾伤并施加 35% 寒霜减速易伤"}
+		"a": {
+			"name": "全息折光塔",
+			"role": "炮台增幅",
+			"short": "自动追踪激光塔 · 友方穿环增伤光环",
+			"desc": "1格：部署折光塔自动锁射追踪光束并展开增幅光环；2格超载：双目标锁射并扩大增幅范围。"
+		},
+		"b": {
+			"name": "寒光折跃穹顶",
+			"role": "广域控场",
+			"short": "减速敌机与敌弹 · 周期破盾易伤脉冲",
+			"desc": "1格：在目标点展开 98px 寒光穹顶（4.2s），敌机移速 -42%、穿入敌弹减速 -45%，周期爆发破盾易伤波；2格超载：132px 巨型穹顶（5.6s）。"
+		}
 	},
 	"striker": {
-		"a": {"name": "绯红闪刃 · 爆裂", "desc": "标准突斩：高伤无敌穿透斩击 + 落点爆裂火花"},
-		"b": {"name": "疾风连斩 · 刷新", "desc": "闪刃斩杀任意敌机立刻返还 +1.5 段技能充能并刷新冲刺"}
+		"a": {
+			"name": "绯红闪刃",
+			"role": "无敌突斩",
+			"short": "高速无敌直线穿斩 · 落点技能火花环",
+			"desc": "1格：向前无敌突进 196px 斩裂路径敌机并撒出 4 枚纯技能火花；2格超载：252px 超长距极意穿斩与 7 枚火花环。"
+		},
+		"b": {
+			"name": "绯月回旋斩",
+			"role": "原地清弹",
+			"short": "原地旋风刃轮劈碎敌弹 · 多段环斩斩杀返能",
+			"desc": "1格：原地展开 124px 绯月刃轮旋转 0.9s，劈碎近身敌弹并多段环斩四周，斩杀刷新冲刺并返 1.5 格充能；2格超载：162px 双环旋风（1.3s）。"
+		}
 	}
 }
 
@@ -46,13 +76,13 @@ const NODES := [
 	{"id": "def_hp_1", "branch": "defense", "tier": 4, "name": "纳米生机舱", "cost": 75, "req": ["def_break_nova"],
 		"short": "生命 +10 · 回血 +20%", "desc": "全机师初始红血上限 +10，且所有模块/遗物/黑市的生命回复量 +20%。", "effects": {"bonus_hp": 10.0, "heal_mult_bonus": 0.20}},
 
-	# 3. 机师专精与技能分支线
-	{"id": "pilot_vanguard_mod", "branch": "pilot", "tier": 1, "name": "零式 · 弹幕改型", "cost": 50, "req": [],
-		"short": "解锁零式 B 技能分支", "desc": "解锁零式·霓虹「相位分裂·弹幕风暴」分支，可在科技树自由切换 A/B 形态。", "effects": {"unlock_branch": "vanguard"}},
-	{"id": "pilot_prism_mod", "branch": "pilot", "tier": 2, "name": "星织 · 寒光改型", "cost": 50, "req": [],
-		"short": "解锁星织 B 技能分支", "desc": "解锁星织·棱镜「棱镜寒光塔·破盾」分支，塔光束附带高额破盾与寒霜减速。", "effects": {"unlock_branch": "prism"}},
-	{"id": "pilot_striker_mod", "branch": "pilot", "tier": 3, "name": "绯刃 · 疾风改型", "cost": 50, "req": [],
-		"short": "解锁绯刃 B 技能分支", "desc": "解锁绯刃·过载「疾风连斩·刷新」分支，闪刃斩杀敌机返还 1.5 段充能并刷新冲刺。", "effects": {"unlock_branch": "striker"}},
+	# 3. 机师专精与技能增幅线（A/B 两套机制技能开局即自由切换，专精节点同时强化该机师 A/B 技能输出）
+	{"id": "pilot_vanguard_mod", "branch": "pilot", "tier": 1, "name": "零式 · 相位专精", "cost": 50, "req": [],
+		"short": "零式 A/B 技能伤 +12%", "desc": "强化零式·霓虹「相位过载 / 离子力场盾」两套主动技伤害 +12%（A/B 形态在选人界面随时免费切换）。", "effects": {"unlock_branch": "vanguard", "skill_mastery": "vanguard"}},
+	{"id": "pilot_prism_mod", "branch": "pilot", "tier": 2, "name": "星织 · 折射专精", "cost": 50, "req": [],
+		"short": "星织 A/B 技能伤 +12%", "desc": "强化星织·棱镜「全息折光塔 / 寒光折跃穹顶」两套主动技伤害 +12%（A/B 形态在选人界面随时免费切换）。", "effects": {"unlock_branch": "prism", "skill_mastery": "prism"}},
+	{"id": "pilot_striker_mod", "branch": "pilot", "tier": 3, "name": "绯刃 · 绯月专精", "cost": 50, "req": [],
+		"short": "绯刃 A/B 技能伤 +12%", "desc": "强化绯刃·过载「绯红闪刃 / 绯月回旋斩」两套主动技伤害 +12%（A/B 形态在选人界面随时免费切换）。", "effects": {"unlock_branch": "striker", "skill_mastery": "striker"}},
 	{"id": "pilot_skill_cap", "branch": "pilot", "tier": 4, "name": "预充战术核", "cost": 85, "req_any": ["pilot_vanguard_mod", "pilot_prism_mod", "pilot_striker_mod"], "req": [],
 		"short": "开局技能 +半格", "desc": "任意解锁 1 项机师专精即可研发。每波开局额外 +半格充能！", "effects": {"start_skill_energy": 1.0}}
 ]
@@ -136,8 +166,6 @@ static func set_skill_branch(char_id: String, branch_key: String, profile_path: 
 	var data := Profile.load_profile(profile_path)
 	if char_id not in SKILL_BRANCHES or branch_key not in ["a", "b"]:
 		return {"ok": false, "reason": "无效分支", "profile": data}
-	if branch_key == "b" and not is_unlocked(data, "pilot_%s_mod" % char_id):
-		return {"ok": false, "reason": "请先在科技树研发该机师改型", "profile": data}
 	var branches: Dictionary = data.get("skill_branch", {"vanguard": "a", "prism": "a", "striker": "a"}).duplicate()
 	branches[char_id] = branch_key
 	data.skill_branch = branches
@@ -149,7 +177,8 @@ static func compute_bonuses(profile_data: Dictionary) -> Dictionary:
 		"bonus_watts": 0, "bonus_capacity": 0, "bonus_armor": 0.0, "bonus_hp": 0.0,
 		"regen_delay_delta": 0.0, "heal_mult_bonus": 0.0, "start_skill_energy": 0.0,
 		"free_shop_refresh": false, "break_nova": false,
-		"skill_branch": {"vanguard": "a", "prism": "a", "striker": "a"}
+		"skill_branch": {"vanguard": "a", "prism": "a", "striker": "a"},
+		"skill_mastery": {"vanguard": 1.0, "prism": 1.0, "striker": 1.0}
 	}
 	var owned: Array = profile_data.get("tech_nodes", [])
 	for n in NODES:
@@ -167,11 +196,14 @@ static func compute_bonuses(profile_data: Dictionary) -> Dictionary:
 			out.free_shop_refresh = true
 		if bool(fx.get("break_nova", false)):
 			out.break_nova = true
+		var sm := String(fx.get("skill_mastery", ""))
+		if sm != "" and out.skill_mastery.has(sm):
+			out.skill_mastery[sm] = float(out.skill_mastery[sm]) + 0.12
 	var saved_b: Dictionary = profile_data.get("skill_branch", {})
 	for cid in ["vanguard", "prism", "striker"]:
 		var chosen := String(saved_b.get(cid, "a"))
-		if chosen == "b" and is_unlocked(profile_data, "pilot_%s_mod" % cid):
-			out.skill_branch[cid] = "b"
+		if chosen in ["a", "b"]:
+			out.skill_branch[cid] = chosen
 	return out
 
 static func calc_run_shards(summary: Dictionary) -> int:

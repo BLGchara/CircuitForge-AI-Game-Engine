@@ -9,7 +9,7 @@ const CHARACTERS := [
 		"name": "零式 · 霓虹",
 		"codename": "VANGUARD-01",
 		"role": "均衡突击",
-		"desc": "稳健的实弹突击机师，兼顾机动与生存。开局自带额外「加速」与「速射」模块，擅长高稳态弹幕压制。",
+		"desc": "稳健实弹突击机师，兼顾机动与生存。自带「加速」「速射」，擅长高稳态压制。",
 		"accent": Color("4FEAC8"),
 		"secondary": Color("65AEFF"),
 		"hair_color": Color("68F2D6"),
@@ -620,7 +620,16 @@ const BOSS_ARCHETYPES := {
 	"abyss_forge": {"name":"深渊熔炉", "codename":"ABYSS FORGE", "accent":Color("FF864D"),
 		"tag":"三层装甲 · 破甲狂暴", "strategy":"用偏折和穿甲破盾，趁装甲重装时爆发，借掩体挡熔柱。"},
 	"cryo_arbiter": {"name":"霜穹仲裁者", "codename":"CRYO ARBITER", "accent":Color("75D5FF"),
-		"tag":"冰域 · 冰冠打断", "strategy":"绕开冰域，冰冠蓄力时打掉 8% 生命即可打断并触发易伤。"}
+		"tag":"冰域 · 冰冠打断", "strategy":"绕开冰域，冰冠蓄力时打掉 8% 生命即可打断并触发易伤。"},
+	"hive_sovereign": {"name":"蜂巢母舰 · 赫拉", "codename":"HIVE SOVEREIGN", "accent":Color("F2B830"),
+		"titan":true, "hp_mult":1.45,
+		"tag":"大型首领 · 护卫联结 −70% 伤", "strategy":"优先清空母舰间断放出的蜂巢护卫；护卫存活时本体减伤 70%，全灭后才承受全额伤害。"},
+	"starfall_seraph": {"name":"星穹奏者 · 炽翼", "codename":"STARFALL SERAPH", "accent":Color("FF6B9D"),
+		"titan":true, "hp_mult":1.40,
+		"tag":"大型首领 · 八重星幕弹幕海", "strategy":"无锁血高血量纯弹幕巅峰战，识别双螺旋、经纬格栅与花瓣安全走廊稳健走位输出。"},
+	"chrono_monolith": {"name":"时律方碑 · 克洛诺斯", "codename":"CHRONO MONOLITH", "accent":Color("6CE8FF"),
+		"titan":true, "hp_mult":1.42,
+		"tag":"大型首领 · 极速/凝滞双相位", "strategy":"极速期击破时律锚点令方碑易伤；凝滞期敌弹会悬停并转向再射，看清金色预警线躲避！"}
 }
 
 const ENEMY_SPRITES := {
@@ -633,7 +642,10 @@ const ENEMY_SPRITES := {
 	"boss_overmind": "res://assets/enemies/boss_overmind.png",
 	"boss_prism_weaver": "res://assets/enemies/boss_prism_weaver.png",
 	"boss_abyss_forge": "res://assets/enemies/boss_abyss_forge.png",
-	"boss_cryo_arbiter": "res://assets/enemies/boss_cryo_arbiter.png"
+	"boss_cryo_arbiter": "res://assets/enemies/boss_cryo_arbiter.png",
+	"boss_hive_sovereign": "res://assets/enemies/boss_hive_sovereign.png",
+	"boss_starfall_seraph": "res://assets/enemies/boss_starfall_seraph.png",
+	"boss_chrono_monolith": "res://assets/enemies/boss_chrono_monolith.png"
 }
 
 const PROP_SPRITES := {

@@ -36,6 +36,7 @@ const Roster = preload("res://scripts/roster.gd")
 const Profile = preload("res://scripts/profile.gd")
 const Sfx = preload("res://scripts/sfx.gd")
 const ForgeModal = preload("res://scripts/forge_modal.gd")
+const TechTree = preload("res://scripts/tech_tree.gd")
 var beam := Beam.new()
 var budget := SandboxBudget.new()
 var sfx: Node
@@ -75,6 +76,8 @@ var overdrive_t := 0.0
 var pylons: Array = []
 var pylon_beams: Array = []
 var slash_trails: Array = []
+var skill_domes: Array = []
+var skill_vortexes: Array = []
 var vortex_rebound_cd := 0.0
 var siphon_oc_cd := 0.0
 var beam_time := 0.0
@@ -149,6 +152,30 @@ var font := SystemFont.new()
 func pilot_button(index: int) -> Rect2:
 	return Rect2(37 + 124 * index, 76, 118, 32)
 
+func lab_skill_branch_rect() -> Rect2:
+	return Rect2(374, 622, 112, 36)
+
+func active_skill_branch() -> String:
+	var cid := String(char_data.get("id", "vanguard"))
+	var br: Dictionary = profile_data.get("skill_branch", {})
+	var k := String(br.get(cid, "a"))
+	return k if k in ["a", "b"] else "a"
+
+func toggle_skill_branch() -> void:
+	var cid := String(char_data.get("id", "vanguard"))
+	var nxt := "b" if active_skill_branch() == "a" else "a"
+	var res: Dictionary = TechTree.set_skill_branch(cid, nxt, profile_path)
+	if res.ok:
+		profile_data = res.profile
+	else:
+		var br: Dictionary = profile_data.get("skill_branch", {}).duplicate()
+		br[cid] = nxt
+		profile_data["skill_branch"] = br
+	var binfo: Dictionary = TechTree.SKILL_BRANCHES[cid][nxt]
+	tip = "已切换 %s 主动技 → [%s] %s（%s）" % [char_data.name, nxt.to_upper(), binfo.name, binfo.role]
+	status = "[%s] %s" % [nxt.to_upper(), binfo.name]
+	play_sfx("ui", 1.12 if nxt == "b" else 1.0, 40)
+
 func weapon_button(index: int) -> Rect2:
 	return pilot_button(clampi(index, 0, Roster.CHARACTERS.size() - 1))
 
@@ -167,9 +194,13 @@ func select_character(idx: int) -> void:
 	pylons.clear()
 	pylon_beams.clear()
 	slash_trails.clear()
+	skill_domes.clear()
+	skill_vortexes.clear()
 	overdrive_t = 0.0
 	skill_energy = SKILL_ENERGY_MAX
-	tip = "已切换机师「%s」（星弧·%s · 主动技：%s）" % [char_data.name, "专属激光" if plan.laser else "突击实弹", char_data.skill_name]
+	var br_s := active_skill_branch()
+	var sinfo: Dictionary = TechTree.SKILL_BRANCHES.get(String(char_data.id), {}).get(br_s, {"name": char_data.skill_name})
+	tip = "已切换机师「%s」（星弧·%s · 主动技[%s]：%s）" % [char_data.name, "专属激光" if plan.laser else "突击实弹", br_s.to_upper(), sinfo.name]
 	status = char_data.name
 	play_sfx("ui", 1.08, 40)
 
@@ -181,56 +212,96 @@ func trigger_skill() -> bool:
 	last_skill_overcharged = is_oc
 	skill_ready_flash = 0.0
 	var cid: String = String(char_data.get("id", "vanguard"))
+	var br := active_skill_branch()
 	var rmod: Dictionary = resonance_mods()
 	var scale: float = float(char_data.damage_mult) * float(rmod.dmg)
 	var dir := aim.normalized()
 	if dir.is_zero_approx():
 		dir = Vector2.RIGHT
 	if cid == "vanguard":
-		ammo = plan.capacity
-		reload_left = 0.0
-		fuel_used = 0.0
-		overdrive_t = 3.2 if is_oc else 2.2
-		var n_cnt := 8 if is_oc else 5
-		var nd_dmg := (13.0 if is_oc else 10.0) * scale
-		var spec := {"damage_src": "skill", "shard": true, "seek": 1, "life": 0.9, "distance": 440.0}
-		for k in n_cnt:
-			var nd := dir.rotated((float(k) - float(n_cnt - 1) * 0.5) * 0.18)
-			launch(pilot + nd * 20.0, nd * 465.0, spec, nd_dmg)
-		if not simulation and ripples.size() < budget.effective_max_ripples():
-			ripples.append({"p": pilot, "life": 0.34, "max_life": 0.34, "radius": 82.0 if is_oc else 56.0, "color": GOLD if is_oc else MINT})
-		status = "★ 超载·相位风暴" if is_oc else "✦ 相位过载"
+		if br == "b":
+			# B · 离子力场盾（清弹震退 + 护甲回复 + 纯技能离子震荡波，不串子弹特效）
+			var pulse_r := 165.0 if is_oc else 125.0
+			var burst_dmg := (26.0 if is_oc else 18.0) * scale
+			for j in targets.size():
+				if hp[j] > 0.0 and pilot.distance_to(targets[j]) <= pulse_r + 24.0:
+					apply_damage(j, burst_dmg, true)
+			var w_cnt := 14 if is_oc else 8
+			var w_spec := {"damage_src": "skill", "pure_skill": true, "shard": true, "life": 0.42, "distance": 195.0 if is_oc else 150.0}
+			for k in w_cnt:
+				var wd := Vector2.from_angle(dir.angle() + TAU * float(k) / float(w_cnt))
+				launch(pilot + wd * 18.0, wd * 420.0, w_spec, (11.0 if is_oc else 8.5) * scale)
+			if not simulation and ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": pilot, "life": 0.40, "max_life": 0.40, "radius": pulse_r, "color": GOLD if is_oc else Display.CYAN})
+				ripples.append({"p": pilot, "life": 0.28, "max_life": 0.28, "radius": pulse_r * 0.65, "color": MINT})
+			status = "★ 超载·离子力场盾" if is_oc else "✦ 离子力场盾"
+		else:
+			ammo = plan.capacity
+			reload_left = 0.0
+			fuel_used = 0.0
+			overdrive_t = 3.2 if is_oc else 2.2
+			var n_cnt := 8 if is_oc else 5
+			var nd_dmg := (13.0 if is_oc else 10.0) * scale
+			var spec := {"damage_src": "skill", "pure_skill": true, "shard": true, "seek": 1, "life": 0.9, "distance": 440.0}
+			for k in n_cnt:
+				var nd := dir.rotated((float(k) - float(n_cnt - 1) * 0.5) * 0.18)
+				launch(pilot + nd * 20.0, nd * 465.0, spec, nd_dmg)
+			if not simulation and ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": pilot, "life": 0.34, "max_life": 0.34, "radius": 82.0 if is_oc else 56.0, "color": GOLD if is_oc else MINT})
+			status = "★ 超载·相位风暴" if is_oc else "✦ 相位过载"
 	elif cid == "prism":
-		var deploy_p := (pilot + dir * 100.0).clamp(FIELD.position + Vector2.ONE * 26, FIELD.end - Vector2.ONE * 26)
-		var py_life := 5.2 if is_oc else 4.0
-		pylons.append({"p": deploy_p, "life": py_life, "max_life": py_life, "range": 380.0, "buff_radius": 62.0 if is_oc else 46.0, "fire_cd": 0.10, "overcharged": is_oc, "dmg": (12.0 if is_oc else 9.0) * scale})
-		if pylons.size() > 1:
-			pylons.pop_front()
-		if not simulation and ripples.size() < budget.effective_max_ripples():
-			ripples.append({"p": deploy_p, "life": 0.32, "max_life": 0.32, "radius": 68.0 if is_oc else 50.0, "color": GOLD if is_oc else Display.IRIS})
-		status = "★ 超载·双束折光塔" if is_oc else "✦ 全息折光塔"
+		var deploy_p := (pilot + dir * (128.0 if br == "b" else 100.0)).clamp(FIELD.position + Vector2.ONE * 28, FIELD.end - Vector2.ONE * 28)
+		if br == "b":
+			# B · 寒光折跃穹顶（广域减速 + 易伤 + 周期破盾光环）
+			var d_life := 5.6 if is_oc else 4.2
+			skill_domes.append({"p": deploy_p, "radius": 132.0 if is_oc else 98.0, "life": d_life, "max_life": d_life,
+				"pulse_cd": 0.15, "overcharged": is_oc, "dmg": (11.5 if is_oc else 8.5) * scale})
+			if skill_domes.size() > 1:
+				skill_domes.pop_front()
+			if not simulation and ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": deploy_p, "life": 0.36, "max_life": 0.36, "radius": 132.0 if is_oc else 98.0, "color": GOLD if is_oc else Display.CYAN})
+			status = "★ 超载·寒光折跃穹顶" if is_oc else "✦ 寒光折跃穹顶"
+		else:
+			var py_life := 5.2 if is_oc else 4.0
+			pylons.append({"p": deploy_p, "life": py_life, "max_life": py_life, "range": 380.0, "buff_radius": 62.0 if is_oc else 46.0, "fire_cd": 0.10, "overcharged": is_oc, "dmg": (12.0 if is_oc else 9.0) * scale})
+			if pylons.size() > 1:
+				pylons.pop_front()
+			if not simulation and ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": deploy_p, "life": 0.32, "max_life": 0.32, "radius": 68.0 if is_oc else 50.0, "color": GOLD if is_oc else Display.IRIS})
+			status = "★ 超载·双束折光塔" if is_oc else "✦ 全息折光塔"
 	else:
-		var start_p := pilot
-		var dist := 220.0 if is_oc else 170.0
-		var dest := (pilot + dir * dist).clamp(FIELD.position + Vector2.ONE * 20, FIELD.end - Vector2.ONE * 20)
-		for st_i in 4:
-			dash_ghosts.append({"p": start_p.lerp(dest, float(st_i) / 4.0), "angle": dir.angle(), "life": 0.24, "max_life": 0.24})
-		pilot = dest
-		slash_trails.append({"a": start_p, "b": pilot, "life": 0.32, "max_life": 0.32, "overcharged": is_oc})
-		var sl_dmg := (52.0 if is_oc else 34.0) * scale
-		var corr := 48.0 if is_oc else 38.0
-		for j in targets.size():
-			if hp[j] > 0.0:
-				var cl := Geometry2D.get_closest_point_to_segment(targets[j], start_p, pilot)
-				if Vector2(targets[j]).distance_to(cl) <= 24.0 + corr:
-					strike(j, targets[j], dir, sl_dmg, false, 0, {"damage_src": "skill"})
-		var sp_cnt := 7 if is_oc else 4
-		var sp_dmg := (10.0 if is_oc else 8.0) * scale
-		var sp_spec := {"damage_src": "skill", "shard": true, "life": 0.65, "distance": 190.0}
-		for k in sp_cnt:
-			var ang := dir.angle() + TAU * float(k) / float(sp_cnt)
-			launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.4), sp_spec, sp_dmg)
-		status = "★ 超载·绯红闪刃" if is_oc else "✦ 绯红闪刃"
+		if br == "b":
+			# B · 绯月回旋斩（原地旋转清弹刃轮 + 多段环斩，不强行突进）
+			var v_life := 1.30 if is_oc else 0.90
+			skill_vortexes.append({"radius": 162.0 if is_oc else 124.0, "life": v_life, "max_life": v_life,
+				"tick_cd": 0.0, "overcharged": is_oc, "dmg": (19.0 if is_oc else 14.0) * scale, "angle": dir.angle()})
+			if skill_vortexes.size() > 1:
+				skill_vortexes.pop_front()
+			if not simulation and ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": pilot, "life": 0.34, "max_life": 0.34, "radius": 162.0 if is_oc else 124.0, "color": GOLD if is_oc else RED})
+			status = "★ 超载·绯月双环斩" if is_oc else "✦ 绯月回旋斩"
+		else:
+			var start_p := pilot
+			var dist := 220.0 if is_oc else 170.0
+			var dest := (pilot + dir * dist).clamp(FIELD.position + Vector2.ONE * 20, FIELD.end - Vector2.ONE * 20)
+			for st_i in 4:
+				dash_ghosts.append({"p": start_p.lerp(dest, float(st_i) / 4.0), "angle": dir.angle(), "life": 0.24, "max_life": 0.24})
+			pilot = dest
+			slash_trails.append({"a": start_p, "b": pilot, "life": 0.32, "max_life": 0.32, "overcharged": is_oc})
+			var sl_dmg := (52.0 if is_oc else 34.0) * scale
+			var corr := 48.0 if is_oc else 38.0
+			for j in targets.size():
+				if hp[j] > 0.0:
+					var cl := Geometry2D.get_closest_point_to_segment(targets[j], start_p, pilot)
+					if Vector2(targets[j]).distance_to(cl) <= 24.0 + corr:
+						strike(j, targets[j], dir, sl_dmg, false, 0, {"damage_src": "skill"})
+			var sp_cnt := 7 if is_oc else 4
+			var sp_dmg := (10.0 if is_oc else 8.0) * scale
+			var sp_spec := {"damage_src": "skill", "pure_skill": true, "shard": true, "life": 0.65, "distance": 190.0}
+			for k in sp_cnt:
+				var ang := dir.angle() + TAU * float(k) / float(sp_cnt)
+				launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.4), sp_spec, sp_dmg)
+			status = "★ 超载·绯红闪刃" if is_oc else "✦ 绯红闪刃"
 	play_sfx("skill_cast", 1.12 if is_oc else 1.0, 60)
 	return true
 
@@ -335,7 +406,7 @@ func lab_move_rect() -> Rect2:
 	return Rect2(212, 136, 68, 26)
 
 func _over_target_controls(p: Vector2) -> bool:
-	return lab_target_count_rect().has_point(p) or lab_inf_hp_rect().has_point(p) or lab_move_rect().has_point(p)
+	return lab_target_count_rect().has_point(p) or lab_inf_hp_rect().has_point(p) or lab_move_rect().has_point(p) or lab_skill_branch_rect().has_point(p)
 
 func _input(event: InputEvent) -> void:
 	if simulation or editing or res_guide_open or (is_instance_valid(nl_modal) and nl_modal.is_open):
@@ -349,6 +420,8 @@ func _input(event: InputEvent) -> void:
 		toggle_targets_infinite_hp()
 	elif lab_move_rect().has_point(pos):
 		toggle_targets_moving()
+	elif lab_skill_branch_rect().has_point(pos):
+		toggle_skill_branch()
 	else:
 		return
 	blocked_click = true
@@ -796,6 +869,8 @@ func reset_lab() -> void:
 	pylons.clear()
 	pylon_beams.clear()
 	slash_trails.clear()
+	skill_domes.clear()
+	skill_vortexes.clear()
 	vortex_rebound_cd = 0.0
 	status = "实验区已重置"
 
@@ -842,6 +917,41 @@ func _physics_process(dt: float) -> void:
 		slash_trails[i].life = float(slash_trails[i].life) - dt
 		if float(slash_trails[i].life) <= 0.0:
 			slash_trails.remove_at(i)
+	for i in range(skill_domes.size() - 1, -1, -1):
+		var dm: Dictionary = skill_domes[i]
+		dm.life = float(dm.life) - dt
+		if float(dm.life) <= 0.0:
+			skill_domes.remove_at(i)
+			continue
+		var dp: Vector2 = dm.p
+		var dr: float = float(dm.radius)
+		dm.pulse_cd = float(dm.pulse_cd) - dt
+		var do_pulse := float(dm.pulse_cd) <= 0.0
+		if do_pulse:
+			dm.pulse_cd = 0.46 if bool(dm.overcharged) else 0.60
+			if not simulation and ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": dp, "life": 0.28, "max_life": 0.28, "radius": dr, "color": Display.CYAN})
+		for j in targets.size():
+			if hp[j] > 0.0 and dp.distance_to(targets[j]) <= dr + 24.0:
+				var st := _target_state(j)
+				st.slow_t = maxf(float(st.get("slow_t", 0.0)), 0.35)
+				st.slow_mult = minf(float(st.get("slow_mult", 1.0)), 0.58)
+				events.inflict(self, st, {"kind": "vuln", "strength": 0.22, "seconds": 0.8})
+				if do_pulse:
+					apply_damage(j, float(dm.dmg), true)
+	for i in range(skill_vortexes.size() - 1, -1, -1):
+		var vx: Dictionary = skill_vortexes[i]
+		vx.life = float(vx.life) - dt
+		vx.angle = float(vx.angle) + dt * (11.5 if bool(vx.overcharged) else 9.5)
+		if float(vx.life) <= 0.0:
+			skill_vortexes.remove_at(i)
+			continue
+		vx.tick_cd = float(vx.tick_cd) - dt
+		if float(vx.tick_cd) <= 0.0:
+			vx.tick_cd = 0.22
+			for j in targets.size():
+				if hp[j] > 0.0 and pilot.distance_to(targets[j]) <= float(vx.radius) + 24.0:
+					apply_damage(j, float(vx.dmg), true)
 	for i in range(pylons.size() - 1, -1, -1):
 		var py: Dictionary = pylons[i]
 		py.life = float(py.life) - dt
@@ -1153,6 +1263,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"gun_id":spec.get("model",-1),"module_id":spec.get("module_id",""),"bounces":0,
 		"base_range":spec.get("reach",spec.get("distance",400.0)),"hit_wait":{},
 		"star":spec.get("star",false),"orbit":spec.get("orbit",{}),"shard":spec.get("shard",false),
+		"pure_skill":bool(spec.get("pure_skill", false)),
 		"nova":spec.get("nova",{}), "nova_child":spec.get("nova_child",false),
 		"ricochet":int(spec.get("ricochet",0)), "armor_pierce":int(spec.get("armor_pierce",0)),
 		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"damage_src":spec.get("damage_src", "proj"),"armed":spec.get("armed",false),"blast":spec.get("blast",0),"seek":sk_lv,
@@ -1503,8 +1614,8 @@ func _target_state(j: int) -> Dictionary:
 	return target_effects[j]
 
 func _inflict(j: int, spec: Dictionary) -> void:
-	if not spec.get("status", {}).is_empty():
-		events.inflict(self, _target_state(j), spec.status)
+	if not spec.get("statuses", []).is_empty() or not spec.get("status", {}).is_empty():
+		events.inflict_all(self, _target_state(j), spec)
 
 func _advance_events(dt: float) -> void:
 	if not events.zones.is_empty() or not target_effects.is_empty():
@@ -1748,6 +1859,8 @@ func _draw() -> void:
 		if b.has("center") and not FIELD.has_point(b.p):
 			continue
 		var color := GOLD if b.source>=0 or b.armed else MINT
+		var vis: Dictionary = b.get("visual", {})
+		var is_skill_shot := bool(b.get("pure_skill", false)) or String(b.get("damage_src", "")) == "skill"
 		if b.get("shard", false):
 			color = Display.CYAN
 		elif b.v.length()>Circuit.SPEED+1:
@@ -1756,6 +1869,8 @@ func _draw() -> void:
 			color = GOLD
 		if b.tone!="":
 			color = Fusion.COLORS[b.tone]
+		elif not is_skill_shot and not vis.is_empty():
+			color = Display.visual_color(vis, color)
 		if dense_shots:
 			var tpts := PackedVector2Array()
 			for tp in b.trail:
@@ -1779,6 +1894,9 @@ func _draw() -> void:
 				last = b.trail[k]
 		if b.effect>0 and not very_dense_shots:
 			draw_arc(b.p,18.0-b.effect*70.0,0,TAU,20,Color(color,b.effect*4.2),1.8,not dense_shots)
+		if not is_skill_shot and not vis.is_empty():
+			Display.draw_custom_bullet(self, b.p, b.v, float(b.damage), vis, elapsed, dense_shots, Vector2.ZERO, b.trail)
+			continue
 		if b.star:
 			var size := 7.0 if b.has("center") else 13.0
 			if not very_dense_shots:
@@ -1800,20 +1918,12 @@ func _draw() -> void:
 			sp_pts.append(s.p)
 			sp_pts.append(s.p - s.v * 0.038)
 		draw_multiline(sp_pts, Color(Display.HOT, 0.82), 2.0)
+	for dm in skill_domes:
+		Display.draw_skill_dome(self, dm.p, float(dm.radius), float(dm.life) / maxf(0.01, float(dm.max_life)), elapsed, bool(dm.overcharged))
+	for vx in skill_vortexes:
+		Display.draw_skill_vortex(self, pilot, float(vx.radius), float(vx.angle), float(vx.life) / maxf(0.01, float(vx.max_life)), bool(vx.overcharged))
 	for py in pylons:
-		var pp: Vector2 = py.p
-		var py_oc: bool = bool(py.get("overcharged", false))
-		var p_ratio: float = clampf(float(py.life) / maxf(0.01, float(py.max_life)), 0.0, 1.0)
-		var py_rad := float(py.get("buff_radius", 46.0))
-		var py_col: Color = GOLD if py_oc else Display.CYAN
-		draw_circle(pp, py_rad, Color(GOLD if py_oc else Display.IRIS, 0.10))
-		draw_arc(pp, py_rad, elapsed * 1.8, elapsed * 1.8 + TAU * p_ratio, 28, Color(py_col, 0.72), 2.0, true)
-		var cry_s := 18.0 if py_oc else 15.0
-		var cry := PackedVector2Array([pp + Vector2(0, -cry_s), pp + Vector2(cry_s * 0.75, 0), pp + Vector2(0, cry_s), pp + Vector2(-cry_s * 0.75, 0)])
-		draw_colored_polygon(cry, Color("38214F") if py_oc else Color("291848"))
-		var cry_o := cry.duplicate(); cry_o.append(cry[0])
-		draw_polyline(cry_o, py_col, 2.2, true)
-		draw_circle(pp, 4.5, Color.WHITE)
+		Roster.draw_prism_pylon(self, py, elapsed)
 	for pb in pylon_beams:
 		var ba: float = clampf(float(pb.life) / maxf(0.01, float(pb.max_life)), 0.0, 1.0)
 		var pb_oc: bool = bool(pb.get("overcharged", false))
@@ -1882,7 +1992,13 @@ func _draw() -> void:
 	var kcap := Rect2(sk_r.position.x + 50.0, sk_r.position.y + 6.0, 20.0, 17.0)
 	draw_rect(kcap, sk_col if (sk_full or sk_basic) else Display.CARD)
 	draw_string(font, Vector2(kcap.position.x, kcap.position.y + 12.5), "E", HORIZONTAL_ALIGNMENT_CENTER, kcap.size.x, 10, Display.INK_DARK if (sk_full or sk_basic) else Display.DIM)
-	label(Vector2(sk_r.position.x + 76.0, sk_r.position.y + 19.0), String(char_data.get("skill_name", "主动技")), 13, Display.INK_SLATE)
+	var cur_br := active_skill_branch()
+	var sk_info: Dictionary = TechTree.SKILL_BRANCHES.get(String(char_data.get("id", "vanguard")), {}).get(cur_br, {"name": String(char_data.get("skill_name", "主动技")), "role": ""})
+	label(Vector2(sk_r.position.x + 76.0, sk_r.position.y + 19.0), "[%s] %s" % [cur_br.to_upper(), String(sk_info.name)], 13, Display.INK_SLATE)
+	var br_r := lab_skill_branch_rect()
+	var br_hov := br_r.has_point(mouse)
+	var br_fg := Display.ef_button(self, br_r, br_hov, false, "secondary", Display.EF_YELLOW, 4.0)
+	draw_string(font, Vector2(br_r.position.x + (3.0 if br_hov else 0.0), br_r.position.y + 23.0), "切 %s 技能" % ("B" if cur_br == "a" else "A"), HORIZONTAL_ALIGNMENT_CENTER, br_r.size.x, 12, br_fg)
 	var st_pill := Rect2(sk_r.end.x - 78.0, sk_r.position.y + 5.0, 68.0, 18.0)
 	var st_str := "★ 超载 2/2" if sk_full else ("⚡ 可放 1/2" if sk_basic else "%.0f%%" % (skill_energy / SKILL_ENERGY_MAX * 100.0))
 	draw_rect(st_pill, Display.EF_YELLOW if sk_full else (Color("2A2616") if sk_basic else Display.CARD))

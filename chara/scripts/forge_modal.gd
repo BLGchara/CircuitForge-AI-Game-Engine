@@ -5,6 +5,7 @@ extends CanvasLayer
 
 const Display = preload("res://scripts/instruments.gd")
 const NlForge = preload("res://scripts/nl_forge.gd")
+const Pattern = preload("res://scripts/pattern.gd")
 const Profile = preload("res://scripts/profile.gd")
 const ApiAuditor = preload("res://scripts/api_auditor.gd")
 
@@ -34,7 +35,15 @@ var host: Node
 var backdrop := ColorRect.new()
 var card := Panel.new()
 var input := LineEdit.new()
+var preview_scroll: ScrollContainer
 var preview_lbl: Label
+var tune_panel := Panel.new()
+var tune_scroll := ScrollContainer.new()
+var tune_content := Control.new()
+var tune_visual_btn: Button
+var tune_rebalance_btn: Button
+var working_spec: Dictionary = {}
+var _rebuilding_sliders := false
 var alternative_btn: Button
 var status_lbl: Label
 var forge_tab: Button
@@ -153,7 +162,9 @@ func _ready() -> void:
 	for i in captions.size():
 		_button(forge_page, "模板 · " + captions[i], Rect2(i * 125, 60, 118, 38), Display.CYAN, _use_prompt.bind(NlForge.EXAMPLES[i]))
 	_button(forge_page, "🤖 ECHO 灵感生成", Rect2(750, 60, 202, 38), Display.GOLD, _inspire)
-	preview_lbl = _report_area(forge_page, Rect2(0, 116, 952, 334))
+	preview_lbl = _report_area(forge_page, Rect2(0, 106, 952, 342))
+	preview_scroll = preview_lbl.get_parent() as ScrollContainer
+	_build_tune_panel()
 	alternative_btn = _button(forge_page, "✨ 采纳近似平替", Rect2(694, 452, 258, 38), Display.MINT, _adopt_alternative)
 	alternative_btn.hide()
 	auto_save.text = "购买时同步保存至局外仓库"
@@ -187,6 +198,228 @@ func _report_area(parent: Control, rect: Rect2) -> Label:
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.add_theme_constant_override("line_spacing", 5)
 	return label
+
+func _build_tune_panel() -> void:
+	tune_panel.position = Vector2(0, 294)
+	tune_panel.size = Vector2(952, 154)
+	var tp_sb := _box(Display.SURFACE_SUB, Color(1.0, 1.0, 1.0, 0.14), 2)
+	tp_sb.border_width_top = 2
+	tp_sb.border_color = Color(Display.EF_YELLOW, 0.72)
+	tune_panel.add_theme_stylebox_override("panel", tp_sb)
+	forge_page.add_child(tune_panel)
+	_label(tune_panel, "🎛 实时参数微调 · 拖动滑条即刻 36 帧重测（纯外观 0W 免费）", Rect2(10, 4, 520, 22), Display.EF_YELLOW, 12)
+	tune_visual_btn = _button(tune_panel, "✨ 定制弹幕外观 (0W)", Rect2(620, 3, 174, 24), Display.IRIS, toggle_visual_step)
+	tune_visual_btn.add_theme_font_size_override("font_size", 11)
+	tune_rebalance_btn = _button(tune_panel, "🤖 AI 自动调平", Rect2(802, 3, 140, 24), Display.GOLD, _trigger_rebalance)
+	tune_rebalance_btn.add_theme_font_size_override("font_size", 11)
+	tune_scroll.position = Vector2(6, 30)
+	tune_scroll.size = Vector2(940, 118)
+	tune_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tune_scroll.add_theme_stylebox_override("panel", _box(Display.FIELD, Color(1.0, 1.0, 1.0, 0.08), 2))
+	tune_panel.add_child(tune_scroll)
+	tune_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tune_scroll.add_child(tune_content)
+	tune_panel.hide()
+
+func _style_slider(slider: HSlider) -> void:
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color("2A2A2E")
+	track.set_corner_radius_all(2)
+	track.content_margin_top = 3
+	track.content_margin_bottom = 3
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Display.EF_YELLOW
+	fill.set_corner_radius_all(2)
+	fill.content_margin_top = 3
+	fill.content_margin_bottom = 3
+	var fill_hl := fill.duplicate()
+	fill_hl.bg_color = Color("FFF066")
+	slider.add_theme_stylebox_override("slider", track)
+	slider.add_theme_stylebox_override("grabber_area", fill)
+	slider.add_theme_stylebox_override("grabber_area_highlight", fill_hl)
+
+func _param_step_size(key: String) -> float:
+	if key in ["count", "cost", "angle", "degrees", "radius", "rpm", "amp"]:
+		return 1.0
+	if key in ["ratio", "power", "strength", "scale"]:
+		return 0.05
+	return 0.1
+
+func _format_param_value(key: String, val: float, lo: float, hi: float) -> String:
+	if key in ["ratio", "power", "strength"]:
+		return "%d%% [%d–%d%%]" % [roundi(val * 100.0), roundi(lo * 100.0), roundi(hi * 100.0)]
+	if key == "seconds":
+		return "%.1fs [%.1f–%.1f]" % [val, lo, hi]
+	if key in ["count", "cost"]:
+		return "%d [%d–%d]" % [roundi(val), roundi(lo), roundi(hi)]
+	if key in ["angle", "degrees"]:
+		return "%d° [%d–%d]" % [roundi(val), roundi(lo), roundi(hi)]
+	if key in ["radius", "rpm", "amp"]:
+		return "%d [%d–%d]" % [roundi(val), roundi(lo), roundi(hi)]
+	if key in ["factor", "gain", "range_scale", "scale"]:
+		return "×%.2f [%.2f–%.2f]" % [val, lo, hi]
+	return "%.1f [%.1f–%.1f]" % [val, lo, hi]
+
+func _find_visual_step_idx(spec: Dictionary) -> int:
+	var steps: Array = spec.get("steps", [])
+	for i in steps.size():
+		if steps[i] is Dictionary and String(steps[i].get("op", "")) == "visual":
+			return i
+	return -1
+
+func _rebuild_tune_controls() -> void:
+	_rebuilding_sliders = true
+	for ch in tune_content.get_children():
+		tune_content.remove_child(ch)
+		ch.queue_free()
+	var can_tune := not working_spec.is_empty() and working_spec.get("steps") is Array and not _teaching() and not busy
+	tune_panel.visible = can_tune
+	if is_instance_valid(preview_scroll):
+		preview_scroll.size.y = 182.0 if can_tune else 342.0
+	if not can_tune:
+		_rebuilding_sliders = false
+		return
+	var vis_idx := _find_visual_step_idx(working_spec)
+	var steps: Array = working_spec.steps
+	var non_vis_count := 0
+	for st in steps:
+		if st is Dictionary and String(st.get("op", "")) != "visual":
+			non_vis_count += 1
+	tune_visual_btn.text = "✕ 移除外观 (0W)" if (vis_idx >= 0 and non_vis_count >= 1) else ("✦ 外观已启用 (0W)" if vis_idx >= 0 else "✨ 定制弹幕外观 (0W)")
+	tune_visual_btn.disabled = (vis_idx >= 0 and non_vis_count == 0)
+	tune_rebalance_btn.disabled = (review.get("audit_status", "") != "overpowered")
+	var y_cursor := 6.0
+	if vis_idx >= 0:
+		var vs: Dictionary = steps[vis_idx]
+		var vr: Dictionary = Pattern.RULES.visual
+		var attrs := [["shape", "外形", 224.0], ["palette", "配色", 214.0], ["accent", "叠饰", 224.0], ["trail_fx", "尾迹", 224.0]]
+		var vx := 8.0
+		for info in attrs:
+			var akey: String = info[0]
+			var albl: String = info[1]
+			var aw: float = info[2]
+			var cur_name: String = str(vr[akey].get(vs.get(akey, ""), ""))
+			var vb := _button(tune_content, "%s: %s ▸" % [albl, cur_name], Rect2(vx, y_cursor, aw, 26), Display.IRIS, cycle_visual_attr.bind(akey))
+			vb.add_theme_font_size_override("font_size", 11)
+			vx += aw + 6.0
+		y_cursor += 32.0
+	var slider_items: Array = []
+	for si in steps.size():
+		var st: Dictionary = steps[si]
+		var op := String(st.get("op", ""))
+		if not Pattern.RULES.has(op):
+			continue
+		var rules: Dictionary = Pattern.RULES[op]
+		for key in rules:
+			if rules[key] is Dictionary or not st.has(key):
+				continue
+			var span: Array = rules[key]
+			slider_items.append({"si": si, "op": op, "key": key, "lo": float(span[0]), "hi": float(span[1]), "val": float(st[key])})
+	if slider_items.is_empty():
+		_label(tune_content, "当前配方仅含无参动作 · 可点右上角「✨ 定制弹幕外观 (0W)」自由换装，或直接装入试射。", Rect2(12, y_cursor + 8, 900, 26), Display.DIM, 12)
+		y_cursor += 38.0
+	else:
+		var col_w := 452.0
+		for idx in slider_items.size():
+			var it: Dictionary = slider_items[idx]
+			var col := idx % 2
+			var row := idx / 2
+			var rx := 8.0 + float(col) * (col_w + 10.0)
+			var ry := y_cursor + float(row) * 30.0
+			var title_s := "%s · %s" % [Pattern.TITLES.get(it.op, it.op), Pattern.PARAM_NAMES.get(it.key, it.key)]
+			_label(tune_content, title_s, Rect2(rx, ry + 3, 134, 22), Display.EF_YELLOW if it.op == "visual" else Display.TEXT, 11)
+			var sl := HSlider.new()
+			sl.position = Vector2(rx + 136, ry + 5)
+			sl.size = Vector2(182, 18)
+			sl.min_value = it.lo
+			sl.max_value = it.hi
+			sl.step = _param_step_size(it.key)
+			sl.value = it.val
+			_style_slider(sl)
+			tune_content.add_child(sl)
+			var val_lbl := _label(tune_content, _format_param_value(it.key, it.val, it.lo, it.hi), Rect2(rx + 322, ry + 3, 128, 22), Display.EF_YELLOW, 11)
+			sl.value_changed.connect(_on_slider_changed.bind(int(it.si), String(it.key), float(it.lo), float(it.hi), val_lbl))
+		y_cursor += float(ceili(float(slider_items.size()) / 2.0)) * 30.0 + 6.0
+	tune_content.custom_minimum_size = Vector2(924, maxf(108.0, y_cursor))
+	_rebuilding_sliders = false
+
+func _on_slider_changed(new_val: float, step_idx: int, key: String, lo: float, hi: float, val_lbl: Label) -> void:
+	if _rebuilding_sliders or not _can_create():
+		return
+	var whole := key in ["count", "cost"]
+	var v: Variant = clampi(roundi(new_val), roundi(lo), roundi(hi)) if whole else snappedf(clampf(new_val, lo, hi), 0.01)
+	if is_instance_valid(val_lbl):
+		val_lbl.text = _format_param_value(key, float(v), lo, hi)
+	tune_param(step_idx, key, v, false)
+
+func tune_param(step_idx: int, key: String, value: Variant, rebuild := true) -> bool:
+	if not _can_create() or working_spec.is_empty() or not (working_spec.get("steps") is Array):
+		return false
+	if step_idx < 0 or step_idx >= working_spec.steps.size():
+		return false
+	var step: Dictionary = working_spec.steps[step_idx]
+	var op := String(step.get("op", ""))
+	if not Pattern.RULES.has(op) or not Pattern.RULES[op].has(key):
+		return false
+	var rule: Variant = Pattern.RULES[op][key]
+	if rule is Dictionary:
+		if not rule.has(str(value)):
+			return false
+		step[key] = str(value)
+	else:
+		var whole := key in ["count", "cost"]
+		var lo := float(rule[0])
+		var hi := float(rule[1])
+		step[key] = clampi(roundi(float(value)), roundi(lo), roundi(hi)) if whole else snappedf(clampf(float(value), lo, hi), 0.01)
+	_re_audit_working_spec(rebuild)
+	return true
+
+func cycle_visual_attr(attr: String) -> bool:
+	if not _can_create() or working_spec.is_empty():
+		return false
+	var vi := _find_visual_step_idx(working_spec)
+	if vi < 0 or not Pattern.RULES.visual.has(attr):
+		return false
+	var opts: Array = Pattern.RULES.visual[attr].keys()
+	var cur := String(working_spec.steps[vi].get(attr, opts[0]))
+	var nxt := String(opts[(opts.find(cur) + 1) % opts.size()])
+	return tune_param(vi, attr, nxt, true)
+
+func toggle_visual_step() -> bool:
+	if not _can_create() or working_spec.is_empty() or not (working_spec.get("steps") is Array):
+		return false
+	var vi := _find_visual_step_idx(working_spec)
+	if vi >= 0:
+		if working_spec.steps.size() <= 1:
+			return false
+		working_spec.steps.remove_at(vi)
+	else:
+		working_spec.steps.append({"op":"visual","shape":"petal","accent":"none","palette":"sakura","trail_fx":"petals","scale":1.05,"spin":2.4})
+	_re_audit_working_spec(true)
+	return true
+
+func _trigger_rebalance() -> void:
+	if not _can_create() or working_spec.is_empty():
+		return
+	if review.get("audit_status") == "overpowered" and review.get("tuned_audit", {}).get("ok", false):
+		review = review.tuned_audit
+		working_spec = review.spec.duplicate(true)
+		review.prompt = input.text.strip_edges()
+		review.prompt_hash = NlForge.prompt_hash(review.spec.name, review.prompt)
+		_render_review(true)
+
+func _re_audit_working_spec(rebuild_sliders := true) -> void:
+	var src := String(review.get("audit_source", "local"))
+	var base_note := String(review.get("ai_note", ""))
+	if "参数已手调" not in base_note:
+		base_note = (base_note + " 参数已手调并经本机 36 帧实时重测。").strip_edges()
+	var audited := NlForge.audit_spec(working_spec, _wave(), src, base_note)
+	if audited.has("spec"):
+		audited.prompt = input.text.strip_edges()
+		audited.prompt_hash = NlForge.prompt_hash(audited.spec.name, audited.prompt)
+		working_spec = audited.spec.duplicate(true)
+	review = audited
+	_render_review(rebuild_sliders)
 
 func _teaching() -> bool:
 	return mode == "shop" and host.tutorial_mode
@@ -239,6 +472,7 @@ func open_modal(context := "lab") -> void:
 	page = 0
 	warehouse_room = "player"
 	parsed_spec = {}
+	working_spec = {}
 	review = {}
 	forge_tab.visible = mode != "library"
 	api_button.visible = mode != "library" and not _teaching()
@@ -569,7 +803,8 @@ func refresh_parse() -> void:
 		review = NlForge.audit_spec(prior.spec, _wave(), prior.audit_source, prior.ai_note)
 	else:
 		review = NlForge.parse(input.text, name_input.text, _wave())
-	_render_review()
+	working_spec = review.spec.duplicate(true) if review.has("spec") and review.spec is Dictionary else {}
+	_render_review(true)
 
 func _adopt_alternative() -> void:
 	if not _can_create() or submitted != _signature() or review.get("audit_status") != "needs_external":
@@ -589,9 +824,12 @@ func _adopt_alternative() -> void:
 	submitted = _signature()
 	review = checked
 	review.prompt_hash = NlForge.prompt_hash(checked.spec.name, input.text)
-	_render_review()
+	working_spec = review.spec.duplicate(true)
+	_render_review(true)
 
-func _render_review() -> void:
+const BOUNDARY_GUIDE := "玩法 1–6 步 · 总分支 ≤ 12 · 同屏峰值 ≤ 48 颗 · 单体 ≤ ×3.10 · 群伤 ≤ ×3.60 · 附加状态 ≤ 3 种 · 纯外观 0W 免费"
+
+func _render_review(rebuild_sliders := true) -> void:
 	parsed_spec = {}
 	pending_replace = ""
 	status_lbl.size.x = 448
@@ -600,10 +838,12 @@ func _render_review() -> void:
 	save_btn.visible = false
 	install_btn.visible = false
 	alternative_btn.hide()
-	preview_lbl.get_parent().scroll_vertical = 0
+	if rebuild_sliders:
+		preview_lbl.get_parent().scroll_vertical = 0
 	var existing := _matching_entry()
 	if review.audit_status == "needs_external":
-		preview_lbl.text = "\n💡 创意提案\n\n" + review.error + "\n\n可以保留原始描述，草稿无法试射或购买。外接审核会发送名称和描述，可能产生费用。"
+		working_spec = {}
+		preview_lbl.text = "\n💡 创意提案（需补全或外接审核）\n\n❌ 未通过原因　" + review.error + "\n📐 边界条件　" + BOUNDARY_GUIDE + "\n\n可保留原始描述为草稿（不可试射/合成），或提交外接审核（会发送名称与描述）。"
 		if not review.get("suggestions", []).is_empty():
 			var option: Dictionary = review.suggestions[0]
 			preview_lbl.text += "\n\n✨ %s　%s\n替代配方　%s" % [option.label, option.reason, option.prompt]
@@ -617,18 +857,23 @@ func _render_review() -> void:
 		install_btn.disabled = busy
 		install_btn.text = "审核中…" if busy else "🌐 申请外接审核"
 	elif review.audit_status == "overpowered":
-		preview_lbl.text = "\n⚠ 实测超标　" + review.error + _report(review) + "\n" + review.changes_text
+		if working_spec.is_empty() and review.has("spec"):
+			working_spec = review.spec.duplicate(true)
+		preview_lbl.text = "\n⚠ 超出平衡边界　" + review.error + "\n📐 边界条件　" + BOUNDARY_GUIDE + _report(review) + "\n" + review.changes_text
 		install_btn.visible = review.tuned_audit.ok
 		install_btn.disabled = false
 		install_btn.text = "🤖 采纳 AI 自动调平"
 		if review.tuned_audit.ok:
 			var tuned: Dictionary = review.tuned_audit
 			preview_lbl.text += "\n调平后　单体 ×%.2f　群伤 ×%.2f　%d W　%d G" % [tuned.single_ratio, tuned.aoe_ratio, tuned.watts, tuned.price]
-			status_lbl.text = "调平后　" + NlForge.describe_spec(review.tuned_spec).chain_text
+			status_lbl.text = "可拖动下方滑条手动降档，或点 AI 自动调平：" + NlForge.describe_spec(review.tuned_spec).chain_text
 		else:
-			status_lbl.text = "调平未通过，请减少分支或强度。"
+			status_lbl.text = "自动调平未收敛，请拖动下方滑条降低数量或伤害比例。"
 	elif review.ok:
 		review.prompt = input.text.strip_edges()
+		review.prompt_hash = NlForge.prompt_hash(review.spec.name, review.prompt)
+		if working_spec.is_empty():
+			working_spec = review.spec.duplicate(true)
 		if review.audit_source == "api" or not review.ai_note.is_empty():
 			if session_reviews.size() >= 12 and not session_reviews.has(submitted):
 				session_reviews.erase(session_reviews.keys()[0])
@@ -637,7 +882,7 @@ func _render_review() -> void:
 		preview_lbl.text = _report(review)
 		status_lbl.add_theme_color_override("font_color", Display.MINT)
 		var saved: bool = NlForge.is_entry_usable(existing) and existing.spec_hash == review.spec_hash
-		status_lbl.text = "同名同文已过审并保存，无需重复申请。" if saved else "已过审 · 可保存或直接使用。"
+		status_lbl.text = "同名同文已过审并保存，无需重复申请。" if saved else "已过审 · 可直接拖动下方滑条微调，或保存/装入。"
 		save_btn.visible = not _teaching()
 		save_btn.disabled = saved
 		save_btn.text = "已保存" if saved else "保存到仓库"
@@ -667,8 +912,14 @@ func _render_review() -> void:
 				install_btn.text = "缺：" + String(cs.reason)
 				status_lbl.text = "合成需要：" + String(cs.recipe.summary)
 	else:
-		preview_lbl.text = "\n" + review.error
-		status_lbl.text = "请选择模板或调整描述，最多 6 个动作、12 支。"
+		if not review.has("spec") and working_spec.is_empty():
+			working_spec = {}
+		preview_lbl.text = "\n❌ 未通过审核\n\n原因　" + review.error + "\n📐 边界条件　" + BOUNDARY_GUIDE
+		status_lbl.text = "请调整参数或描述，保持在边界条件以内。"
+	if rebuild_sliders:
+		_rebuild_tune_controls()
+	elif is_instance_valid(tune_rebalance_btn):
+		tune_rebalance_btn.disabled = (review.get("audit_status", "") != "overpowered")
 
 func _primary() -> void:
 	if not _can_create() or submitted != _signature() or install_btn.disabled:
@@ -678,7 +929,8 @@ func _primary() -> void:
 		"overpowered":
 			if review.tuned_audit.ok:
 				review = review.tuned_audit
-				_render_review()
+				working_spec = review.spec.duplicate(true)
+				_render_review(true)
 		"approved": apply_to_host()
 
 func save_current_to_library() -> bool:
@@ -787,7 +1039,7 @@ func show_glossary() -> void:
 	glossary_btns.clear()
 	for i in NlForge.GLOSSARY.size():
 		var entry: Dictionary = NlForge.GLOSSARY[i]
-		glossary_btns.append(_button(subdialog, entry.category + "   /   " + entry.name, Rect2(26, 178 + i * 23, 268, 22), Display.CYAN, _show_term.bind(i)))
+		glossary_btns.append(_button(subdialog, entry.category + "   /   " + entry.name, Rect2(26, 176 + i * 22, 268, 21), Display.CYAN, _show_term.bind(i)))
 	handbook_lbl = _label(subdialog, "", Rect2(340, 218, 602, 308), Display.TEXT, 16)
 	_button(subdialog, "+ 插入到配方", Rect2(340, 539, 232, 48), Display.MINT, _insert_term)
 	_show_term(glossary_index)
@@ -898,16 +1150,17 @@ func _save_config() -> void:
 func _show_audit_result(result: Dictionary) -> void:
 	if result.ok or result.audit_status == "overpowered":
 		review = result
-		_render_review()
+		working_spec = review.spec.duplicate(true) if review.has("spec") else {}
+		_render_review(true)
 		return
 	# 维持原始提案、原始未识别词和存草稿入口。失败响应不能覆盖已有的可用建议。
 	if not result.get("suggestions", []).is_empty():
 		review.suggestions = result.suggestions
-	_render_review()
+	_render_review(true)
 	var feedback := NlForge.sanitize_player_text(str(result.error))
 	status_lbl.text = "可以采纳平替或保留原提案。" if alternative_btn.visible else "可以保存提案，继续修改或重新申请审核。"
 	if result.get("suggestions", []).is_empty():
-		preview_lbl.text += "\n\n外接反馈　" + feedback
+		preview_lbl.text += "\n\n❌ 外接审核反馈　" + feedback + "\n📐 边界参考　" + BOUNDARY_GUIDE
 
 func _request_audit() -> void:
 	if not _can_create() or _teaching() or review.get("audit_status") != "needs_external" or submitted != _signature():

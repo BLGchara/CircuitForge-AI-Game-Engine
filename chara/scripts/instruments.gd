@@ -1487,3 +1487,211 @@ static func skill_icon(c: CanvasItem, char_id: String, center: Vector2, sz: floa
 			])
 			c.draw_colored_polygon(bolt, col)
 			c.draw_circle(center, sz * 0.20, hi)
+
+# 10 组与敌弹暗黑绯红严格隔离的自定义弹幕审美色板（0W 免费视觉原语）
+const VISUAL_PALETTES := {
+	"sakura": {"main": Color("FF9EC8"), "rim": Color("FFD8EA"), "core": Color("FFF8FC")},
+	"jade": {"main": Color("4FEAC8"), "rim": Color("A6FFF0"), "core": Color("F2FFFC")},
+	"ice": {"main": Color("6CE4FF"), "rim": Color("C6F7FF"), "core": Color("F4FDFF")},
+	"gold": {"main": Color("E8D422"), "rim": Color("FFF08C"), "core": Color("FFFCEB")},
+	"amethyst": {"main": Color("C288FF"), "rim": Color("E6C8FF"), "core": Color("FBF5FF")},
+	"mint": {"main": Color("64F2A8"), "rim": Color("BEFFE0"), "core": Color("F4FFF9")},
+	"ink": {"main": Color("8FA6BC"), "rim": Color("E2EEF8"), "core": Color("FFFFFF")},
+	"solar": {"main": Color("FFA84D"), "rim": Color("FFDCA0"), "core": Color("FFF8EC")},
+	"azure": {"main": Color("5EA8FF"), "rim": Color("BCDBFF"), "core": Color("F2F8FF")},
+	"pearl": {"main": Color("DFE8F2"), "rim": Color("FFFFFF"), "core": Color("FFFFFF")}
+}
+
+static func visual_color(vis: Dictionary, fallback := MINT) -> Color:
+	var pk := String(vis.get("palette", ""))
+	if VISUAL_PALETTES.has(pk):
+		return VISUAL_PALETTES[pk].main
+	return fallback
+
+# 可组合矢量弹幕渲染器（樱花瓣/飞剑/月牙剑气/利刃/棱晶/光环/蝶翼/音符/手里剑/三叉戟 + 叠饰 + 轻粒子尾迹）
+static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: float, vis: Dictionary,
+		elapsed: float, dense := false, base_offset := Vector2.ZERO, trail: Array = []) -> void:
+	var pal: Dictionary = VISUAL_PALETTES.get(String(vis.get("palette", "ice")), VISUAL_PALETTES.ice)
+	var col: Color = pal.main
+	var rim: Color = pal.rim
+	var core: Color = pal.core
+	var shape := String(vis.get("shape", "crystal"))
+	var accent := String(vis.get("accent", "none"))
+	var trail_fx := String(vis.get("trail_fx", "none"))
+	var sc := clampf(float(vis.get("scale", 1.0)), 0.75, 1.55) * clampf(0.86 + damage / 42.0, 0.86, 1.28)
+	var spin := float(vis.get("spin", 0.0))
+	var heading := v.angle() if v.length_squared() > 0.1 else 0.0
+	var rot := (heading + elapsed * spin) if spin > 0.05 else heading
+	var r := 9.5 * sc
+
+	# 轻粒子尾迹特效（高密弹幕自动降级以稳帧）
+	if not dense and trail_fx != "none" and not trail.is_empty():
+		var step_i := maxi(1, trail.size() / 3)
+		for k in range(0, trail.size(), step_i):
+			var tp: Vector2 = trail[k]
+			var frac := float(k + 1) / maxf(1.0, float(trail.size()))
+			match trail_fx:
+				"petals":
+					var off := Vector2(sin(elapsed * 7.0 + float(k) * 2.1), cos(elapsed * 6.0 + float(k) * 1.7)) * 4.5
+					var pa := elapsed * 4.5 + float(k) * 1.3
+					var pt := tp + off
+					var d1 := Vector2.from_angle(pa) * (3.2 * frac)
+					var d2 := d1.orthogonal() * 0.55
+					c.draw_colored_polygon(PackedVector2Array([pt + d1, pt + d2, pt - d1, pt - d2]), Color(col, frac * 0.72))
+				"sparks":
+					var sp_off := Vector2(sin(float(k) * 3.7 + elapsed * 12.0), cos(float(k) * 2.9 + elapsed * 11.0)) * 3.5
+					c.draw_circle(tp + sp_off, 1.8 * frac, Color(rim, frac * 0.85))
+				"mist":
+					c.draw_circle(tp, (3.2 + 3.0 * (1.0 - frac)) * sc, Color(col, frac * 0.20))
+				"ribbon":
+					if k + 1 < trail.size():
+						c.draw_line(tp, trail[k + 1], Color(rim, frac * 0.65), 2.4 * frac * sc, true)
+
+	if not dense:
+		glow(c, p, r * 1.15, col)
+
+	c.draw_set_transform(base_offset + p, rot, Vector2(sc, sc))
+	match shape:
+		"petal":
+			# 五瓣樱花（每瓣带精致花瓣微缺口）或单瓣飘樱
+			for pi in 5:
+				var a := float(pi) * TAU / 5.0
+				var dir_p := Vector2.from_angle(a)
+				var side_p := dir_p.orthogonal()
+				var pet := PackedVector2Array([
+					dir_p * 1.6,
+					dir_p * 6.2 + side_p * 3.6,
+					dir_p * 10.2 + side_p * 1.8,
+					dir_p * 8.6,
+					dir_p * 10.2 - side_p * 1.8,
+					dir_p * 6.2 - side_p * 3.6
+				])
+				c.draw_colored_polygon(pet, col)
+				if not dense:
+					var rim_p := pet.duplicate(); rim_p.append(pet[0])
+					c.draw_polyline(rim_p, Color(rim, 0.82), 1.0, true)
+			c.draw_circle(Vector2.ZERO, 2.6, core)
+		"sword":
+			# 沿 +X 疾驰的科幻飞剑（长剑脊 + 剑柄 + 寒光刃芯）
+			var blade := PackedVector2Array([
+				Vector2(15.5, 0.0), Vector2(4.0, -3.2), Vector2(-9.5, -2.4),
+				Vector2(-12.5, 0.0), Vector2(-9.5, 2.4), Vector2(4.0, 3.2)
+			])
+			c.draw_colored_polygon(blade, col)
+			c.draw_line(Vector2(-10.0, 0.0), Vector2(13.5, 0.0), core, 1.8, true)
+			c.draw_rect(Rect2(-13.5, -1.5, 4.5, 3.0), rim)
+			if not dense:
+				var bo := blade.duplicate(); bo.append(blade[0])
+				c.draw_polyline(bo, rim, 1.1, true)
+		"crescent":
+			# 凌厉弧形月牙剑气波（朝 +X 斩出）
+			var arc_poly := PackedVector2Array([
+				Vector2(8.5, 0.0), Vector2(4.5, -7.5), Vector2(-3.5, -12.5),
+				Vector2(1.5, -5.5), Vector2(2.8, 0.0), Vector2(1.5, 5.5),
+				Vector2(-3.5, 12.5), Vector2(4.5, 7.5)
+			])
+			c.draw_colored_polygon(arc_poly, col)
+			c.draw_arc(Vector2(-2.0, 0.0), 10.2, -1.15, 1.15, 14, core, 2.0, true)
+		"blade":
+			# 锋利单翼飞刃/苦无
+			var k_poly := PackedVector2Array([Vector2(13.0, 0.0), Vector2(0.0, -4.4), Vector2(-10.5, 0.0), Vector2(0.0, 4.4)])
+			c.draw_colored_polygon(k_poly, col)
+			c.draw_line(Vector2(-7.0, 0.0), Vector2(11.0, 0.0), core, 1.6, true)
+		"crystal":
+			var hex := PackedVector2Array([
+				Vector2(11.0, 0.0), Vector2(3.5, -6.2), Vector2(-6.5, -4.8),
+				Vector2(-10.5, 0.0), Vector2(-6.5, 4.8), Vector2(3.5, 6.2)
+			])
+			c.draw_colored_polygon(hex, col)
+			if not dense:
+				var ho := hex.duplicate(); ho.append(hex[0])
+				c.draw_polyline(ho, rim, 1.2, true)
+			c.draw_circle(Vector2(1.5, 0.0), 2.8, core)
+		"ring":
+			c.draw_circle(Vector2.ZERO, 8.2, Color(col, 0.24))
+			c.draw_arc(Vector2.ZERO, 8.2, 0.0, TAU, 18, col, 2.4, true)
+			c.draw_arc(Vector2.ZERO, 5.4, 0.0, TAU, 14, core, 1.2, true)
+		"butterfly":
+			for sy in [-1.0, 1.0]:
+				var s := float(sy)
+				var top_w := PackedVector2Array([Vector2(1.0, 0.0), Vector2(7.5, -9.5 * s), Vector2(-1.5, -10.5 * s), Vector2(-2.5, -2.5 * s)])
+				var bot_w := PackedVector2Array([Vector2(-1.0, 0.0), Vector2(-3.5, -6.8 * s), Vector2(-9.5, -4.2 * s), Vector2(-4.5, 0.0)])
+				c.draw_colored_polygon(top_w, col)
+				c.draw_colored_polygon(bot_w, Color(rim, 0.88))
+			c.draw_line(Vector2(-6.5, 0.0), Vector2(7.5, 0.0), core, 1.8, true)
+		"note":
+			c.draw_circle(Vector2(-3.5, 4.0), 4.2, col)
+			c.draw_circle(Vector2(-3.5, 4.0), 1.8, core)
+			c.draw_line(Vector2(0.0, 4.0), Vector2(0.0, -9.5), rim, 2.2, true)
+			c.draw_polyline(PackedVector2Array([Vector2(0.0, -9.5), Vector2(8.5, -6.5), Vector2(6.5, -2.0)]), col, 2.4, true)
+		"shuriken":
+			var sh := PackedVector2Array()
+			for k in 8:
+				var rk := 10.5 if k % 2 == 0 else 3.4
+				sh.append(Vector2.from_angle(float(k) * TAU / 8.0) * rk)
+			c.draw_colored_polygon(sh, col)
+			c.draw_circle(Vector2.ZERO, 2.6, core)
+		"trident":
+			c.draw_line(Vector2(-11.0, 0.0), Vector2(12.5, 0.0), col, 2.4, true)
+			c.draw_colored_polygon(PackedVector2Array([Vector2(14.5, 0.0), Vector2(8.5, -2.6), Vector2(8.5, 2.6)]), core)
+			for sy in [-1.0, 1.0]:
+				var s := float(sy)
+				c.draw_polyline(PackedVector2Array([Vector2(1.5, 0.0), Vector2(4.0, 6.2 * s), Vector2(10.5, 5.2 * s)]), rim, 1.8, true)
+		_:
+			c.draw_circle(Vector2.ZERO, 7.0, col)
+			c.draw_circle(Vector2.ZERO, 3.0, core)
+
+	# 叠加饰件（高密模式下跳过以稳帧）
+	if not dense:
+		match accent:
+			"crossguard":
+				c.draw_line(Vector2(-6.5, -6.8), Vector2(-6.5, 6.8), rim, 2.4, true)
+				c.draw_circle(Vector2(-6.5, 0.0), 2.2, core)
+			"halo":
+				c.draw_arc(Vector2.ZERO, 12.0, elapsed * 3.0, elapsed * 3.0 + TAU * 0.72, 16, Color(rim, 0.72), 1.3, true)
+			"aura_arc":
+				c.draw_arc(Vector2(2.0, 0.0), 12.5, -1.05, 1.05, 12, Color(rim, 0.85), 2.0, true)
+				c.draw_arc(Vector2(4.0, 0.0), 14.5, -0.78, 0.78, 10, Color(col, 0.45), 1.4, true)
+			"core_star":
+				for k in 4:
+					var d := Vector2.from_angle(float(k) * PI * 0.25) * 4.5
+					c.draw_line(-d, d, core, 1.2, true)
+			"twin_wings":
+				for sy in [-1.0, 1.0]:
+					var s := float(sy)
+					c.draw_polyline(PackedVector2Array([Vector2(-2.0, 2.5 * s), Vector2(-8.0, 9.5 * s), Vector2(-12.5, 5.0 * s)]), Color(rim, 0.82), 1.6, true)
+
+	c.draw_set_transform(base_offset)
+
+# 星织 B 分支「寒光折跃穹顶」风格化渲染
+static func draw_skill_dome(c: CanvasItem, p: Vector2, radius: float, life_ratio: float, elapsed: float, overcharged: bool) -> void:
+	var col := Color("7CEEFF") if not overcharged else EF_YELLOW
+	var ice := Color("7CEEFF")
+	var hex := PackedVector2Array()
+	for k in 6:
+		hex.append(p + Vector2.from_angle(elapsed * 0.35 + float(k) * TAU / 6.0) * radius)
+	c.draw_colored_polygon(hex, Color("0A2838", 0.22 if overcharged else 0.16))
+	var rim := hex.duplicate(); rim.append(hex[0])
+	c.draw_polyline(rim, Color(ice, 0.55), 1.6, true)
+	c.draw_arc(p, radius, -PI * 0.5, -PI * 0.5 + TAU * clampf(life_ratio, 0.0, 1.0), 42, Color(col, 0.88), 2.4, true)
+	c.draw_arc(p, radius * 0.64, -elapsed * 1.4, -elapsed * 1.4 + TAU * 0.72, 28, Color(ice, 0.45), 1.4, true)
+	for ti in 6:
+		var v := Vector2.from_angle(elapsed * 0.35 + float(ti) * TAU / 6.0)
+		c.draw_line(p + v * (radius - 7.0), p + v * (radius + 5.0), Color(col, 0.75), 1.6, true)
+	c.draw_circle(p, 11.0, Color("102634", 0.85))
+	c.draw_arc(p, 11.0, 0.0, TAU, 16, col, 1.8, true)
+	c.draw_circle(p, 4.0, Color.WHITE)
+
+# 绯刃 B 分支「绯月回旋斩」原地清弹旋风刃轮渲染
+static func draw_skill_vortex(c: CanvasItem, p: Vector2, radius: float, ang: float, life_ratio: float, overcharged: bool) -> void:
+	var a := clampf(life_ratio * 1.35, 0.22, 1.0)
+	var main_c := EF_YELLOW if overcharged else RED
+	var sub_c := RED if overcharged else GOLD
+	c.draw_circle(p, radius, Color(RED, 0.07 * a))
+	c.draw_arc(p, radius, 0.0, TAU, 40, Color(main_c, 0.34 * a), 1.6, true)
+	var blades := 3 if overcharged else 2
+	for bi in blades:
+		var ba := ang + float(bi) * TAU / float(blades)
+		c.draw_arc(p, radius * 0.94, ba - 0.85, ba + 0.45, 22, Color(main_c, 0.88 * a), 7.5 if overcharged else 6.0, true)
+		c.draw_arc(p, radius * 0.94, ba - 0.55, ba + 0.42, 18, Color(1.0, 0.96, 0.92, 0.92 * a), 2.4, true)
+		c.draw_arc(p, radius * 0.62, -ba - 0.75, -ba + 0.35, 16, Color(sub_c, 0.68 * a), 3.6, true)

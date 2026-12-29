@@ -216,6 +216,7 @@ var tech_free_shop_refresh := false
 var tech_start_skill_energy := 0.0
 var tech_bonus_capacity := 0
 var tech_skill_branch := {"vanguard": "a", "prism": "a", "striker": "a"}
+var tech_skill_mastery := {"vanguard": 1.0, "prism": 1.0, "striker": 1.0}
 var special_stage := {}
 var special_clears := 0
 var last_special_id := ""
@@ -294,6 +295,11 @@ var overdrive_t := 0.0
 var pylons: Array = []
 var pylon_beams: Array = []
 var slash_trails: Array = []
+var skill_domes: Array = []
+var skill_vortexes: Array = []
+var bench_target_count := 3
+var bench_targets_move := false
+var _saved_bench_state := {}
 var sfx: Node
 var nl_modal: CanvasLayer
 var undo_snapshot := {}
@@ -314,39 +320,27 @@ func active_field() -> Rect2:
 func current_predict_goal() -> String:
 	return String(Circuit.PREDICT_GOALS[predict_goal_idx % Circuit.PREDICT_GOALS.size()].id)
 
-func setup_intermission_test_bay() -> void:
-	stop_beam()
-	beam.reset()
-	fade_paths.clear()
-	fade_t = 0.0
-	shots.clear()
-	events.reset()
-	dummy_effects.clear()
-	bursts.clear()
-	ripples.clear()
-	popups.clear()
-	pylon_beams.clear()
-	sparks.clear()
-	bench_hits.clear()
-	bench_dps = 0.0
-	if return_to_tutorial:
-		saved_tut_obs = obstacles.duplicate()
-		saved_tut_pilot = pilot
-	pilot = Vector2(118, 186)
-	aim = Vector2.RIGHT
-	obstacles = [Rect2(456, 228, 22, 48)]
-	# 试射舱顶部内置一面 45° 光学折射镜，装上平行红蓝光即可当场打镜反弹合成超强紫光！
-	var mc_b := Vector2(368, 108)
-	var md_b := Vector2.from_angle(PI * 0.20)
-	mirrors = [{"a": mc_b - md_b * 34.0, "b": mc_b + md_b * 34.0, "n": md_b.orthogonal().normalized()}]
+func bench_target_count_rect() -> Rect2:
+	return Rect2(TEST_BAY.end.x - 328, TEST_BAY.position.y + 10, 68, 24)
+
+func bench_target_move_rect() -> Rect2:
+	return Rect2(TEST_BAY.end.x - 254, TEST_BAY.position.y + 10, 80, 24)
+
+func _rebuild_bench_dummies() -> void:
 	enemies.clear()
-	var d_pts := [Vector2(478, 178), Vector2(624, 138), Vector2(624, 254)]
-	for di in d_pts.size():
+	var pts: Array = []
+	match bench_target_count:
+		1: pts = [Vector2(548, 190)]
+		5: pts = [Vector2(456, 134), Vector2(456, 248), Vector2(560, 190), Vector2(656, 128), Vector2(656, 254)]
+		_: pts = [Vector2(478, 178), Vector2(624, 138), Vector2(624, 254)]
+	for di in pts.size():
+		var dp: Vector2 = pts[di]
 		enemies.append({
 			"id": 9000 + di,
 			"kind": "dummy",
 			"elite": "",
-			"p": d_pts[di],
+			"p": dp,
+			"base_p": dp,
 			"v": Vector2.ZERO,
 			"hp": 99999.0,
 			"max_hp": 99999.0,
@@ -358,7 +352,7 @@ func setup_intermission_test_bay() -> void:
 			"slow_t": 0.0, "slow_mult": 1.0,
 			"flash": 0.0,
 			"fire_cd": 99.0,
-			"ai_t": 0.0,
+			"ai_t": float(di) * 1.3,
 			"telegraph": 0.0,
 			"aim_dir": Vector2.LEFT,
 			"pattern": 0,
@@ -367,6 +361,43 @@ func setup_intermission_test_bay() -> void:
 			"sweep_angle": PI,
 			"sweep_dir": 1.0
 		})
+
+func setup_intermission_test_bay() -> void:
+	stop_beam()
+	beam.reset()
+	fade_paths.clear()
+	fade_t = 0.0
+	shots.clear()
+	events.reset()
+	dummy_effects.clear()
+	bursts.clear()
+	ripples.clear()
+	popups.clear()
+	pylons.clear()
+	pylon_beams.clear()
+	slash_trails.clear()
+	skill_domes.clear()
+	skill_vortexes.clear()
+	dash_ghosts.clear()
+	sparks.clear()
+	bench_hits.clear()
+	bench_dps = 0.0
+	if return_to_tutorial:
+		saved_tut_obs = obstacles.duplicate()
+		saved_tut_pilot = pilot
+	pilot = Vector2(118, 186)
+	aim = Vector2.RIGHT
+	pilot_moving = false
+	dash_t = 0.0
+	dash_cd = 0.0
+	overdrive_t = 0.0
+	skill_energy = SKILL_ENERGY_MAX
+	obstacles = [Rect2(456, 228, 22, 48)]
+	# 试射舱顶部内置一面 45° 光学折射镜，装上平行红蓝光即可当场打镜反弹合成超强紫光！
+	var mc_b := Vector2(368, 108)
+	var md_b := Vector2.from_angle(PI * 0.20)
+	mirrors = [{"a": mc_b - md_b * 34.0, "b": mc_b + md_b * 34.0, "n": md_b.orthogonal().normalized()}]
+	_rebuild_bench_dummies()
 	ammo = plan.capacity
 	fuel_used = 0.0
 	reload_left = 0.0
@@ -455,7 +486,7 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	move_speed_mult = 1.0
 	hp_dmg_per_10 = 0.0
 	if diff_level >= 4:
-		var pool := ["prism_weaver", "abyss_forge", "cryo_arbiter"]
+		var pool := ["prism_weaver", "abyss_forge", "cryo_arbiter", "hive_sovereign", "starfall_seraph", "chrono_monolith"]
 		for i in range(pool.size() - 1, 0, -1):
 			var j := rng.randi_range(0, i)
 			var tmp: String = pool[i]
@@ -500,6 +531,10 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	tech_start_skill_energy = 0.0
 	tech_bonus_capacity = 0
 	tech_skill_branch = {"vanguard": "a", "prism": "a", "striker": "a"}
+	tech_skill_mastery = {"vanguard": 1.0, "prism": 1.0, "striker": 1.0}
+	skill_domes.clear()
+	skill_vortexes.clear()
+	_saved_bench_state = {}
 	last_shards_earned = 0
 	milestone_shards = 0
 	build_pity_waves = 0
@@ -535,6 +570,12 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	_mount_starter_parts(board)
 	if use_prog:
 		apply_tech_bonuses(prof_data)
+	else:
+		var saved_br: Dictionary = prof_data.get("skill_branch", {})
+		for cid_b in ["vanguard", "prism", "striker"]:
+			var bk := String(saved_br.get(cid_b, "a"))
+			if bk in ["a", "b"]:
+				tech_skill_branch[cid_b] = bk
 	plan = board.compile_plan()
 	plan.capacity = int(plan.capacity) + tech_bonus_capacity
 	ammo = plan.capacity
@@ -756,6 +797,9 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	pylons.clear()
 	pylon_beams.clear()
 	slash_trails.clear()
+	skill_domes.clear()
+	skill_vortexes.clear()
+	_saved_bench_state = {}
 	skill_energy = maxf(skill_energy, SKILL_COST_BASIC)
 	pilot = Vector2(342, 420)
 	aim = Vector2.RIGHT
@@ -1391,6 +1435,7 @@ func apply_tech_bonuses(pdata: Dictionary) -> void:
 	tech_start_skill_energy = float(tech_bonuses.start_skill_energy)
 	tech_bonus_capacity = int(tech_bonuses.bonus_capacity)
 	tech_skill_branch = tech_bonuses.skill_branch.duplicate()
+	tech_skill_mastery = tech_bonuses.get("skill_mastery", {"vanguard": 1.0, "prism": 1.0, "striker": 1.0}).duplicate()
 
 var _forced_special_id := ""
 
@@ -1443,6 +1488,9 @@ func start_wave(w: int) -> void:
 	pylons.clear()
 	pylon_beams.clear()
 	slash_trails.clear()
+	skill_domes.clear()
+	skill_vortexes.clear()
+	_saved_bench_state = {}
 	shake_trauma = 0.0
 	hitstop_t = 0.0
 	shots.clear()
@@ -1769,17 +1817,34 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		base_hp = 720.0 * difficulty_hp * cmd_tier * pow(1.14, endless_n)
 		hp_mult = 1.0
 		radius = 34.0
-		speed = 72.0
-		fire_cd = 1.65
+		speed = 112.0
+		fire_cd = 1.50
+		elite_mod = ""
+	elif kind == "hive_guard":
+		base_hp = 155.0 * difficulty_hp * (1.0 + maxf(0.0, float(depth - 4) * 0.14)) * pow(1.13, endless_n)
+		hp_mult = 1.0
+		radius = 20.0
+		speed = 122.0
+		fire_cd = 1.55
+		elite_mod = ""
+	elif kind == "chrono_anchor":
+		base_hp = 190.0 * difficulty_hp * (1.0 + maxf(0.0, float(depth - 4) * 0.14)) * pow(1.13, endless_n)
+		hp_mult = 1.0
+		radius = 21.0
+		speed = 0.0
+		fire_cd = 99.0
 		elite_mod = ""
 	elif kind == "boss":
 		var boss_tier := 1.0 + maxf(0.0, float(depth - 7) * 0.12)
 		if wave < campaign_max_waves() and is_boss_wave(wave):
 			boss_tier *= 0.72
-		base_hp = 2175.0 * difficulty_hp * boss_tier * pow(1.15, endless_n)
+		var b_id := boss_id_for_wave(wave)
+		var b_meta: Dictionary = Roster.BOSS_ARCHETYPES[b_id]
+		var titan_hp_mult := float(b_meta.get("hp_mult", 1.0))
+		base_hp = 2175.0 * difficulty_hp * boss_tier * titan_hp_mult * pow(1.15, endless_n)
 		hp_mult = 1.0
-		radius = 46.0
-		speed = 68.0
+		radius = 54.0 if bool(b_meta.get("titan", false)) else 46.0
+		speed = 74.0 if bool(b_meta.get("titan", false)) else 68.0
 		fire_cd = 1.5
 		elite_mod = ""
 	if elite_mod != "":
@@ -1830,10 +1895,13 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		var data: Dictionary = Roster.BOSS_ARCHETYPES[id]
 		var layers := 3 if id == "abyss_forge" else 0
 		unit.merge({"boss_id":id, "boss_name":data.name, "boss_codename":data.codename, "boss_accent":data.accent,
+			"titan":bool(data.get("titan", false)),
 			"phase_invuln":0.0, "vuln_t":0.0, "armor_layers":layers, "armor_layers_max":layers,
 			"armor_cd":0.0, "fire_boost":1.0, "charge_t":0.0, "charge_dmg":0.0, "charge_cd":10.0,
 			"tp_cd":7.5, "tp_telegraph":0.0, "tp_target":pos, "hazard_cd":3.0, "cryo_marks":0,
-			"node_cd":0.0, "nodes_started":false})
+			"node_cd":0.0, "nodes_started":false,
+			"hive_cd":1.6, "hive_broken_t":0.0,
+			"chrono_phase":"hyper", "chrono_t":8.0, "chrono_anchors_cd":1.2})
 		if layers > 0:
 			unit.shield_max = roundf(max_h * 0.15)
 			unit.shield_hp = unit.shield_max
@@ -2027,7 +2095,12 @@ func _clear_test_bay() -> void:
 	obstacles.clear()
 	mirrors.clear()
 	popups.clear()
+	pylons.clear()
 	pylon_beams.clear()
+	slash_trails.clear()
+	skill_domes.clear()
+	skill_vortexes.clear()
+	dash_ghosts.clear()
 	bursts.clear()
 	sparks.clear()
 	ripples.clear()
@@ -2038,6 +2111,19 @@ func _clear_test_bay() -> void:
 	fuel_used = 0.0
 	reload_left = 0.0
 	cooldown = 0.0
+
+func _restore_pre_bench_state() -> void:
+	if _saved_bench_state.is_empty():
+		return
+	skill_energy = float(_saved_bench_state.get("skill_energy", skill_energy))
+	dash_cd = float(_saved_bench_state.get("dash_cd", 0.0))
+	dash_t = 0.0
+	overdrive_t = float(_saved_bench_state.get("overdrive_t", 0.0))
+	_saved_bench_state = {}
+
+func _leave_bench_cleanup() -> void:
+	_clear_test_bay()
+	_restore_pre_bench_state()
 
 func modify(action: String) -> void:
 	if phase != "intermission":
@@ -2129,7 +2215,7 @@ func modify(action: String) -> void:
 						inside = false
 						editing = false
 						latch_fire_release()
-						_clear_test_bay()
+						_leave_bench_cleanup()
 						pilot = Vector2(318, 396)
 						if is_instance_valid(panel_node):
 							panel_node.visible = false
@@ -2145,7 +2231,7 @@ func modify(action: String) -> void:
 						inside = false
 						editing = false
 						latch_fire_release()
-						_clear_test_bay()
+						_leave_bench_cleanup()
 						obstacles = saved_tut_obs.duplicate()
 						pilot = saved_tut_pilot
 						# 同一帧再按 Tab 也不能重新打开改装台。
@@ -2313,7 +2399,11 @@ func play_sfx(kind: String, pitch := 1.0, gap_ms := 40) -> void:
 		sfx.play(kind, pitch, gap_ms)
 
 func trigger_dash(move_vec := Vector2.ZERO) -> bool:
-	if not tutorial_allows_combat_action("dash") or phase != "combat" or dash_cd > 0.0 or dash_t > 0.0:
+	if phase == "combat" and not tutorial_allows_combat_action("dash"):
+		return false
+	if phase == "intermission" and tutorial_bench_locked():
+		return false
+	if phase not in ["combat", "intermission"] or dash_cd > 0.0 or dash_t > 0.0:
 		return false
 	dash_dir = move_vec.normalized() if move_vec.length_squared() > 0.01 else aim.normalized()
 	if dash_dir.is_zero_approx():
@@ -2456,9 +2546,99 @@ func _skill_tier(oc: bool, scale: float, reach: float, splits: int) -> Dictionar
 	return data
 
 func _skill_shot(sp: Dictionary, distance: float, life: float) -> Dictionary:
-	# 技能弹丸仅继承数值属性（射程/穿甲/暴击率），绝不继承爆炸/链雷/反弹/元素/减速/偏折等模块特效！
-	return {"damage_src":"skill", "shard":true, "life":life, "distance":distance,
+	# 技能弹丸仅继承数值属性（射程/穿甲/暴击率），绝不继承爆炸/链雷/反弹/元素/减速/偏折/武器外观等模块特效！
+	return {"damage_src":"skill", "pure_skill":true, "shard":true, "life":life, "distance":distance,
 		"armor_pierce":sp.armor_pierce, "crit_chance":sp.crit_chance}
+
+func active_skill_info() -> Dictionary:
+	var cid: String = String(char_data.get("id", "vanguard"))
+	var br: String = String(tech_skill_branch.get(cid, "a"))
+	var info: Dictionary = TechTree.SKILL_BRANCHES.get(cid, {}).get(br, {})
+	if info.is_empty():
+		return {"branch": "a", "name": String(char_data.get("skill_name", "主动技")), "role": "主动技", "short": "", "desc": String(char_data.get("skill_desc", ""))}
+	var out := info.duplicate()
+	out["branch"] = br
+	return out
+
+func _skill_dome_bullet_mult(pt: Vector2) -> float:
+	for dm in skill_domes:
+		if Vector2(dm.p).distance_to(pt) <= float(dm.radius):
+			return 0.55
+	return 1.0
+
+func advance_skill_effects(dt: float) -> void:
+	var in_safe := phase in ["hub", "shop"]
+	var in_bench := phase == "intermission"
+	# 1. 星织 B 分支「寒光折跃穹顶」：减速敌机 -42% + 易伤 + 周期破盾脉冲
+	for i in range(skill_domes.size() - 1, -1, -1):
+		var dm: Dictionary = skill_domes[i]
+		dm.life = float(dm.life) - dt
+		if float(dm.life) <= 0.0:
+			skill_domes.remove_at(i)
+			continue
+		var dp: Vector2 = dm.p
+		var dr: float = float(dm.radius)
+		var dm_oc: bool = bool(dm.overcharged)
+		dm.pulse_cd = float(dm.pulse_cd) - dt
+		var do_pulse := float(dm.pulse_cd) <= 0.0
+		if do_pulse:
+			dm.pulse_cd = 0.46 if dm_oc else 0.60
+			if ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": dp, "life": 0.28, "max_life": 0.28, "radius": dr, "color": Display.EF_YELLOW if dm_oc else Display.CYAN})
+			play_sfx("laser_hit", 1.15 if dm_oc else 1.02, 110)
+		var sp: Dictionary = dm.profile
+		if in_safe:
+			if do_pulse and dp.distance_to(ShopRoom.DUMMY_POS) <= dr + ShopRoom.DUMMY_RADIUS:
+				record_shop_dummy_hit(float(dm.dmg), ShopRoom.DUMMY_POS, true)
+			continue
+		for ei in range(enemies.size() - 1, -1, -1):
+			var e_t: Dictionary = enemies[ei]
+			if float(e_t.hp) <= 0.0:
+				continue
+			if dp.distance_to(Vector2(e_t.p)) <= dr + float(e_t.radius):
+				apply_slow(e_t, 0.35, 0.58)
+				e_t["vuln_t"] = maxf(float(e_t.get("vuln_t", 0.0)), 0.75)
+				if do_pulse:
+					var sh_m := 1.65 if (float(e_t.get("shield_hp", 0.0)) > 0.0 or e_t.has("shield_angle")) else 1.0
+					_damage_skill_target(ei, float(dm.dmg) * sh_m, dp, sp)
+		if do_pulse and not in_bench:
+			for pi in range(props.size() - 1, -1, -1):
+				if dp.distance_to(Vector2(props[pi].p)) <= dr + float(props[pi].radius):
+					damage_prop(pi, float(dm.dmg), props[pi].p, true)
+	# 2. 绯刃 B 分支「绯月回旋斩」：原地清弹刃轮 + 多段环斩 + 击杀刷新冲刺与返还 1.5 格能量
+	for i in range(skill_vortexes.size() - 1, -1, -1):
+		var vx: Dictionary = skill_vortexes[i]
+		vx.life = float(vx.life) - dt
+		vx.angle = float(vx.angle) + dt * (11.5 if bool(vx.overcharged) else 9.5)
+		var vr: float = float(vx.radius)
+		if not enemy_shots.is_empty():
+			for si in range(enemy_shots.size() - 1, -1, -1):
+				if pilot.distance_to(Vector2(enemy_shots[si].p)) <= vr + float(enemy_shots[si].r):
+					_hit_sparks(enemy_shots[si].p, 2)
+					enemy_shots.remove_at(si)
+		vx.tick_cd = float(vx.tick_cd) - dt
+		if float(vx.tick_cd) <= 0.0:
+			vx.tick_cd = 0.22
+			var sp_v: Dictionary = vx.profile
+			if in_safe:
+				if pilot.distance_to(ShopRoom.DUMMY_POS) <= vr + ShopRoom.DUMMY_RADIUS:
+					record_shop_dummy_hit(float(vx.dmg), ShopRoom.DUMMY_POS, false)
+			else:
+				var kills_before := kills
+				for ei in range(enemies.size() - 1, -1, -1):
+					var ep: Vector2 = enemies[ei].p
+					if float(enemies[ei].hp) > 0.0 and pilot.distance_to(ep) <= vr + float(enemies[ei].radius):
+						_damage_skill_target(ei, float(vx.dmg), pilot, sp_v, 0.55)
+				if not bool(vx.refunded) and kills > kills_before:
+					vx.refunded = true
+					add_skill_energy(1.5, true)
+					dash_cd = 0.0
+					spawn_popup(pilot, "✦ 绯月连斩 +1.5格 · 冲刺刷新!", Display.GOLD, 13)
+				for pi in range(props.size() - 1, -1, -1):
+					if pilot.distance_to(Vector2(props[pi].p)) <= vr + float(props[pi].radius):
+						damage_prop(pi, float(vx.dmg), props[pi].p)
+		if float(vx.life) <= 0.0:
+			skill_vortexes.remove_at(i)
 
 func _notify_skill_ready(tier := 2) -> void:
 	skill_ready_tier = tier
@@ -2486,7 +2666,8 @@ func add_skill_energy(delta: float, allow_notify := true) -> void:
 
 func trigger_skill() -> bool:
 	var in_safe := phase in ["hub", "shop"]
-	if not (phase == "combat" or in_safe) or (phase == "combat" and not tutorial_allows_combat_action("skill")) or skill_energy < SKILL_COST_BASIC - SKILL_EPSILON:
+	var in_bench := phase == "intermission" and not inside
+	if not (phase == "combat" or in_safe or in_bench) or (phase == "combat" and not tutorial_allows_combat_action("skill")) or skill_energy < SKILL_COST_BASIC - SKILL_EPSILON:
 		return false
 	var is_overcharged: bool = skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
 	var cost: float = SKILL_COST_OVERCHARGE if is_overcharged else SKILL_COST_BASIC
@@ -2500,110 +2681,165 @@ func trigger_skill() -> bool:
 			skill_overcharge_count += 1
 
 	var cid: String = String(char_data.get("id", "vanguard"))
+	var mastery: float = float(tech_skill_mastery.get(cid, 1.0))
 	var sp: Dictionary = weapon_skill_profile()
-	var s_dmg: float = float(sp.dmg_scale)
+	var s_dmg: float = float(sp.dmg_scale) * mastery
 	var tier: Dictionary = sp.skill_summary.overcharge if is_overcharged else sp.skill_summary.basic
 	var dir := aim.normalized()
 	if dir.is_zero_approx():
 		dir = Vector2.RIGHT
 	if cid == "vanguard":
-		# 零式 · A 标准疾射 / B 科技分支「相位分裂·弹幕风暴」
-		ammo = plan.capacity
-		reload_left = 0.0
-		fuel_used = 0.0
 		var is_b_van := String(tech_skill_branch.get("vanguard", "a")) == "b"
-		overdrive_t = minf(4.0, 3.2 + (s_dmg - 1.0) * 0.90) if is_overcharged else minf(2.8, 2.2 + (s_dmg - 1.0) * 0.70)
-		var needle_spec := _skill_shot(sp, tier.range_px, 0.90 * sp.range_scale)
-		needle_spec.seek = 1
 		if is_b_van:
-			needle_spec["steps"] = [{"op": "split", "count": 2, "angle": 28, "ratio": 0.42}]
-		var total_needles: int = ceili(float(tier.count) * (1.5 if is_b_van else 1.0))
-		var fans := 2 if is_overcharged else 1
-		for fan in fans:
-			var per_fan := ceili(float(total_needles - fan) / fans)
-			var side := float(fan * 2 - 1) if is_overcharged else 0.0
-			var origin := pilot + dir.orthogonal() * side * 8.0
-			for k in per_fan:
-				var needle_dir := dir.rotated((k - (per_fan - 1) * 0.5) * 0.20 - side * 0.055)
-				launch(origin + needle_dir * 20.0, needle_dir * (420.0 / 0.90), needle_spec, tier.damage * (0.88 if is_b_van else 1.0))
-		if ripples.size() < budget.effective_max_ripples():
-			ripples.append({"p": pilot, "life": 0.35, "max_life": 0.35, "radius": 86.0 if is_overcharged else 58.0,
-				"color": Display.GOLD if is_overcharged else Display.MINT})
-		play_sfx("skill_cast", 1.12 if is_overcharged else 1.0, 60)
-		if is_b_van:
-			announce("✦ 相位分裂·弹幕风暴！%d 发裂变追猎针齐射！" % total_needles, 1.7)
-		elif is_overcharged:
-			announce("★ 超载·相位风暴 [2/2]！%.1fs 极限爆发 · %d 发追猎针 ×%.2f 伤！" % [overdrive_t, total_needles, s_dmg], 1.7)
-		else:
-			announce("✦ 相位过载 [1/2]！%.1fs 速射爆发 · 武器赋能 ×%.2f 伤" % [overdrive_t, s_dmg], 1.7)
-	elif cid == "prism":
-		# 星织 · A 全息折光塔 / B 科技分支「棱镜寒光塔」
-		var is_b_prism := String(tech_skill_branch.get("prism", "a")) == "b"
-		var deploy_p := push_out_of_obstacles(pilot + dir * 108.0, 20.0)
-		var py_life := minf(6.0, 5.0 + (s_dmg - 1.0) * 1.15) if is_overcharged else minf(4.6, 3.8 + (s_dmg - 1.0) * 0.90)
-		pylons.append({"p": deploy_p, "life": py_life, "max_life": py_life,
-			"range":tier.range_px, "buff_radius":tier.aura, "profile":sp,
-			"fire_cd": 0.10 if is_overcharged else 0.15, "overcharged": is_overcharged, "frost_breaker": is_b_prism})
-		if pylons.size() > 1:
-			pylons.pop_front()
-		if ripples.size() < budget.effective_max_ripples():
-			ripples.append({"p": deploy_p, "life": 0.32, "max_life": 0.32, "radius": 72.0 if is_overcharged else 52.0,
-				"color": Display.CYAN if is_b_prism else (Display.GOLD if is_overcharged else Display.IRIS)})
-		play_sfx("skill_cast", 1.18 if is_b_prism else 0.96, 60)
-		if is_b_prism:
-			announce("❄ 棱镜寒光塔部署！光束 +35% 破盾与寒霜减速！", 1.7)
-		elif is_overcharged:
-			announce("★ 超载·双束折光圣塔 [2/2]！双目标锁射 · 武器赋能 ×%.2f 伤！" % s_dmg, 1.7)
-		else:
-			announce("✦ 全息折光塔 [1/2]！武器赋能 ×%.2f 伤 · ×%.2f 频！" % [s_dmg, float(sp.rate_scale)], 1.7)
-	else:
-		# 绯刃 · A 绯红闪刃 / B 科技分支「疾风连斩」
-		var is_b_striker := String(tech_skill_branch.get("striker", "a")) == "b"
-		var start_p := pilot
-		var cur_p := pilot
-		var steps := 9 if is_overcharged else 7
-		for _step in steps:
-			cur_p = push_out_of_obstacles(cur_p + dir * float(tier.step), 18.0)
-			if _step % 2 == 0:
-				dash_ghosts.append({"p": cur_p, "angle": dir.angle(), "life": 0.28, "max_life": 0.28})
-		pilot = cur_p
-		invuln = maxf(invuln, 0.44 if is_overcharged else 0.30)
-		slash_trails.append({"a": start_p, "b": pilot, "life": 0.32, "max_life": 0.32, "overcharged": is_overcharged})
-		var slash_dmg: float = tier.damage
-		var corridor := 48.0 if is_overcharged else 38.0
-		var kills_before := kills
-		if in_safe:
-			var cl_d := Geometry2D.get_closest_point_to_segment(ShopRoom.DUMMY_POS, start_p, pilot)
-			if ShopRoom.DUMMY_POS.distance_to(cl_d) <= ShopRoom.DUMMY_RADIUS + corridor:
-				record_shop_dummy_hit(slash_dmg, ShopRoom.DUMMY_POS, false)
-		for ei in range(enemies.size() - 1, -1, -1):
-			var ep: Vector2 = enemies[ei].p
-			var closest := Geometry2D.get_closest_point_to_segment(ep, start_p, pilot)
-			if ep.distance_to(closest) <= float(enemies[ei].radius) + corridor:
-				_damage_skill_target(ei, slash_dmg, start_p, sp, 0.65)
-		if is_b_striker and kills > kills_before:
-			add_skill_energy(1.5, true)
-			dash_cd = 0.0
-			spawn_popup(pilot, "✦ 疾风连斩 +1.5格 · 冲刺刷新!", Display.GOLD, 13)
-		for pi in range(props.size() - 1, -1, -1):
-			var prp: Vector2 = props[pi].p
-			var clp := Geometry2D.get_closest_point_to_segment(prp, start_p, pilot)
-			if prp.distance_to(clp) <= float(props[pi].radius) + corridor:
-				damage_prop(pi, slash_dmg, clp)
-		var spark_spec := _skill_shot(sp, tier.spark_range, 0.65 * sp.range_scale)
-		var spark_count: int = tier.count
-		var spark_dmg: float = tier.spark_damage
-		for k in spark_count:
-			var ang := dir.angle() + TAU * float(k) / float(spark_count)
-			launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.45), spark_spec, spark_dmg)
-		add_blast_shake(0.16)
-		play_sfx("skill_cast", 1.20 if is_overcharged else 1.05, 60)
-		if is_overcharged:
+			# 零式 · B「离子力场盾」（清弹反制态：湮灭范围内敌弹 + 震退敌机 + 瞬回护甲 + 纯技能离子震荡波）
+			var pulse_r := 165.0 if is_overcharged else 125.0
+			var cleared := 0
+			for si in range(enemy_shots.size() - 1, -1, -1):
+				if pilot.distance_to(Vector2(enemy_shots[si].p)) <= pulse_r + float(enemy_shots[si].r):
+					_hit_sparks(enemy_shots[si].p, 2)
+					enemy_shots.remove_at(si)
+					cleared += 1
+			var arm_gain := 20.0 if is_overcharged else 12.0
+			player_armor = minf(player_max_armor, player_armor + arm_gain)
+			var push_dmg: float = tier.damage * 1.85 * mastery
+			if in_safe and pilot.distance_to(ShopRoom.DUMMY_POS) <= pulse_r + ShopRoom.DUMMY_RADIUS:
+				record_shop_dummy_hit(push_dmg, ShopRoom.DUMMY_POS, false)
+			for ei in range(enemies.size() - 1, -1, -1):
+				var ep: Vector2 = enemies[ei].p
+				if float(enemies[ei].hp) > 0.0 and pilot.distance_to(ep) <= pulse_r + float(enemies[ei].radius):
+					if String(enemies[ei].kind) not in ["boss", "commander", "dummy", "chrono_anchor"]:
+						var away := pilot.direction_to(ep)
+						if away.is_zero_approx():
+							away = Vector2.RIGHT
+						enemies[ei].p = push_out_of_obstacles(ep + away * (92.0 if is_overcharged else 68.0), float(enemies[ei].radius))
+					_damage_skill_target(ei, push_dmg, pilot, sp, 0.70)
+			var wave_n := 14 if is_overcharged else 8
+			var wave_spec := _skill_shot(sp, (200.0 if is_overcharged else 155.0) * sp.range_scale, 0.44 * sp.range_scale)
+			for k in wave_n:
+				var wd := Vector2.from_angle(dir.angle() + TAU * float(k) / float(wave_n))
+				launch(pilot + wd * 18.0, wd * 430.0, wave_spec, tier.damage * 0.85 * mastery)
 			if ripples.size() < budget.effective_max_ripples():
-				ripples.append({"p": pilot, "life": 0.32, "max_life": 0.32, "radius": 86.0, "color": Display.GOLD})
-			announce("★ 超载·绯红极意闪刃 [2/2]！高伤长距斩击 ×%.2f 伤！" % s_dmg, 1.5)
+				ripples.append({"p": pilot, "life": 0.40, "max_life": 0.40, "radius": pulse_r, "color": Display.EF_YELLOW if is_overcharged else Display.CYAN})
+				ripples.append({"p": pilot, "life": 0.28, "max_life": 0.28, "radius": pulse_r * 0.65, "color": Display.MINT})
+			play_sfx("skill_cast", 1.16 if is_overcharged else 1.04, 60)
+			spawn_popup(pilot + Vector2(0, -18), "+%d 护甲 · 清弹 %d" % [roundi(arm_gain), cleared], Display.CYAN, 12)
+			announce("✦ 离子力场盾%s！清弹 %d · 护甲 +%d · 震退反击！" % [" [2/2]" if is_overcharged else " [1/2]", cleared, roundi(arm_gain)], 1.6)
 		else:
-			announce("✦ %s [1/2]！武器赋能 ×%.2f 伤！" % ["疾风连斩" if is_b_striker else "绯红闪刃", s_dmg], 1.5)
+			# 零式 · A「相位过载」（机动爆发态：瞬满弹匣 + 射速/移速飙升 + 纯能量追猎针）
+			ammo = plan.capacity
+			reload_left = 0.0
+			fuel_used = 0.0
+			overdrive_t = minf(4.0, 3.2 + (s_dmg - 1.0) * 0.90) if is_overcharged else minf(2.8, 2.2 + (s_dmg - 1.0) * 0.70)
+			var needle_spec := _skill_shot(sp, tier.range_px, 0.90 * sp.range_scale)
+			needle_spec.seek = 1
+			var total_needles: int = int(tier.count)
+			var fans := 2 if is_overcharged else 1
+			for fan in fans:
+				var per_fan := ceili(float(total_needles - fan) / fans)
+				var side := float(fan * 2 - 1) if is_overcharged else 0.0
+				var origin := pilot + dir.orthogonal() * side * 8.0
+				for k in per_fan:
+					var needle_dir := dir.rotated((k - (per_fan - 1) * 0.5) * 0.20 - side * 0.055)
+					launch(origin + needle_dir * 20.0, needle_dir * (420.0 / 0.90), needle_spec, tier.damage * mastery)
+			if ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": pilot, "life": 0.35, "max_life": 0.35, "radius": 86.0 if is_overcharged else 58.0,
+					"color": Display.GOLD if is_overcharged else Display.MINT})
+			play_sfx("skill_cast", 1.12 if is_overcharged else 1.0, 60)
+			if is_overcharged:
+				announce("★ 超载·相位风暴 [2/2]！%.1fs 极限爆发 · %d 发追猎针 ×%.2f 伤！" % [overdrive_t, total_needles, s_dmg], 1.7)
+			else:
+				announce("✦ 相位过载 [1/2]！%.1fs 速射爆发 · 武器赋能 ×%.2f 伤" % [overdrive_t, s_dmg], 1.7)
+	elif cid == "prism":
+		var is_b_prism := String(tech_skill_branch.get("prism", "a")) == "b"
+		var deploy_p := push_out_of_obstacles(pilot + dir * (132.0 if is_b_prism else 108.0), 22.0)
+		if is_b_prism:
+			# 星织 · B「寒光折跃穹顶」（广域控场态：大范围减速敌机 -42%、缓速敌弹 -45%、易伤 + 周期破盾脉冲）
+			var d_life := minf(6.2, 5.6 + (s_dmg - 1.0) * 0.6) if is_overcharged else minf(4.8, 4.2 + (s_dmg - 1.0) * 0.5)
+			var d_rad := 132.0 if is_overcharged else 98.0
+			skill_domes.append({"p": deploy_p, "radius": d_rad, "life": d_life, "max_life": d_life,
+				"pulse_cd": 0.10, "overcharged": is_overcharged, "profile": sp, "dmg": tier.damage * 0.95 * mastery})
+			if skill_domes.size() > 1:
+				skill_domes.pop_front()
+			if ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": deploy_p, "life": 0.36, "max_life": 0.36, "radius": d_rad, "color": Display.EF_YELLOW if is_overcharged else Display.CYAN})
+			play_sfx("skill_cast", 1.18 if is_overcharged else 1.04, 60)
+			announce("❄ 寒光折跃穹顶%s！敌机 −42%% / 敌弹 −45%% 减速 + 周期破盾脉冲！" % (" [2/2]" if is_overcharged else " [1/2]"), 1.7)
+		else:
+			# 星织 · A「全息折光塔」（炮台增幅态：自动锁射光束 + 友方增伤光环）
+			var py_life := minf(6.0, 5.0 + (s_dmg - 1.0) * 1.15) if is_overcharged else minf(4.6, 3.8 + (s_dmg - 1.0) * 0.90)
+			pylons.append({"p": deploy_p, "life": py_life, "max_life": py_life,
+				"range":tier.range_px, "buff_radius":tier.aura, "profile":sp, "mastery": mastery,
+				"fire_cd": 0.10 if is_overcharged else 0.15, "overcharged": is_overcharged, "frost_breaker": false})
+			if pylons.size() > 1:
+				pylons.pop_front()
+			if ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": deploy_p, "life": 0.32, "max_life": 0.32, "radius": 72.0 if is_overcharged else 52.0,
+					"color": Display.GOLD if is_overcharged else Display.IRIS})
+			play_sfx("skill_cast", 1.06 if is_overcharged else 0.96, 60)
+			if is_overcharged:
+				announce("★ 超载·双束折光圣塔 [2/2]！双目标锁射 · 武器赋能 ×%.2f 伤！" % s_dmg, 1.7)
+			else:
+				announce("✦ 全息折光塔 [1/2]！武器赋能 ×%.2f 伤 · ×%.2f 频！" % [s_dmg, float(sp.rate_scale)], 1.7)
+	else:
+		var is_b_striker := String(tech_skill_branch.get("striker", "a")) == "b"
+		if is_b_striker:
+			# 绯刃 · B「绯月回旋斩」（原地清弹旋风：安全不撞弹幕 + 劈碎近身敌弹 + 多段环斩 + 击杀刷新冲刺与返能）
+			var v_life := 1.30 if is_overcharged else 0.90
+			var v_rad := 162.0 if is_overcharged else 124.0
+			invuln = maxf(invuln, 0.55 if is_overcharged else 0.38)
+			skill_vortexes.append({"radius": v_rad, "life": v_life, "max_life": v_life,
+				"tick_cd": 0.0, "overcharged": is_overcharged, "profile": sp,
+				"dmg": tier.damage * 0.48 * mastery, "angle": dir.angle(), "refunded": false})
+			if skill_vortexes.size() > 1:
+				skill_vortexes.pop_front()
+			advance_skill_effects(0.001)
+			add_blast_shake(0.14)
+			play_sfx("skill_cast", 1.22 if is_overcharged else 1.08, 60)
+			if ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": pilot, "life": 0.34, "max_life": 0.34, "radius": v_rad, "color": Display.EF_YELLOW if is_overcharged else Display.RED})
+			announce("✦ 绯月回旋斩%s！原地清弹旋风 · 斩杀刷新冲刺并返能！" % (" [2/2]" if is_overcharged else " [1/2]"), 1.6)
+		else:
+			# 绯刃 · A「绯红闪刃」（高速无敌直线突进穿斩 + 落点纯技能火花环）
+			var start_p := pilot
+			var cur_p := pilot
+			var steps := 9 if is_overcharged else 7
+			for _step in steps:
+				cur_p = push_out_of_obstacles(cur_p + dir * float(tier.step), 18.0)
+				if _step % 2 == 0:
+					dash_ghosts.append({"p": cur_p, "angle": dir.angle(), "life": 0.28, "max_life": 0.28})
+			pilot = cur_p
+			invuln = maxf(invuln, 0.44 if is_overcharged else 0.30)
+			slash_trails.append({"a": start_p, "b": pilot, "life": 0.32, "max_life": 0.32, "overcharged": is_overcharged})
+			var slash_dmg: float = tier.damage * mastery
+			var corridor := 48.0 if is_overcharged else 38.0
+			if in_safe:
+				var cl_d := Geometry2D.get_closest_point_to_segment(ShopRoom.DUMMY_POS, start_p, pilot)
+				if ShopRoom.DUMMY_POS.distance_to(cl_d) <= ShopRoom.DUMMY_RADIUS + corridor:
+					record_shop_dummy_hit(slash_dmg, ShopRoom.DUMMY_POS, false)
+			for ei in range(enemies.size() - 1, -1, -1):
+				var ep: Vector2 = enemies[ei].p
+				var closest := Geometry2D.get_closest_point_to_segment(ep, start_p, pilot)
+				if ep.distance_to(closest) <= float(enemies[ei].radius) + corridor:
+					_damage_skill_target(ei, slash_dmg, start_p, sp, 0.65)
+			for pi in range(props.size() - 1, -1, -1):
+				var prp: Vector2 = props[pi].p
+				var clp := Geometry2D.get_closest_point_to_segment(prp, start_p, pilot)
+				if prp.distance_to(clp) <= float(props[pi].radius) + corridor:
+					damage_prop(pi, slash_dmg, clp)
+			var spark_spec := _skill_shot(sp, tier.spark_range, 0.65 * sp.range_scale)
+			var spark_count: int = tier.count
+			var spark_dmg: float = tier.spark_damage * mastery
+			for k in spark_count:
+				var ang := dir.angle() + TAU * float(k) / float(spark_count)
+				launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.45), spark_spec, spark_dmg)
+			add_blast_shake(0.16)
+			play_sfx("skill_cast", 1.20 if is_overcharged else 1.05, 60)
+			if is_overcharged:
+				if ripples.size() < budget.effective_max_ripples():
+					ripples.append({"p": pilot, "life": 0.32, "max_life": 0.32, "radius": 86.0, "color": Display.GOLD})
+				announce("★ 超载·绯红极意闪刃 [2/2]！高伤长距斩击 ×%.2f 伤！" % s_dmg, 1.5)
+			else:
+				announce("✦ 绯红闪刃 [1/2]！武器赋能 ×%.2f 伤！" % s_dmg, 1.5)
 	return true
 
 func settings_menu_btn(i: int) -> Rect2:
@@ -2715,6 +2951,11 @@ func claim_reward(index: int) -> void:
 		announce("✓ 「%s」重复或已满，已自动折算为 +%dG 信用点！" % [title, conv_gold], 2.5)
 
 func enter_intermission() -> void:
+	_saved_bench_state = {
+		"skill_energy": skill_energy,
+		"dash_cd": dash_cd,
+		"overdrive_t": overdrive_t
+	}
 	overload_esc_warned = false
 	tutorial_test_fired = false
 	phase = "intermission"
@@ -2724,6 +2965,8 @@ func enter_intermission() -> void:
 	pylons.clear()
 	pylon_beams.clear()
 	slash_trails.clear()
+	skill_domes.clear()
+	skill_vortexes.clear()
 	overdrive_t = 0.0
 	latch_fire_release()
 	if is_instance_valid(sfx):
@@ -2844,7 +3087,7 @@ func get_player_stats_snapshot() -> Dictionary:
 		"skill_energy": snappedf(skill_energy, 0.05),
 		"skill_segments": int(floor(skill_energy + SKILL_EPSILON)),
 		"skill_overcharge_count": skill_overcharge_count,
-		"skill_name":char_data.skill_name, "skill_sources":sp.sources, "skill_range_scale":sp.range_scale,
+		"skill_name":"[%s] %s" % [String(active_skill_info().branch).to_upper(), String(active_skill_info().name)], "skill_sources":sp.sources, "skill_range_scale":sp.range_scale,
 		"skill_basic_text":sp.skill_summary.basic.text, "skill_overcharge_text":sp.skill_summary.overcharge.text,
 		"skill_dmg_scale": float(sp.dmg_scale),
 		"skill_rate_scale": float(sp.rate_scale),
@@ -3167,6 +3410,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif phase == "intermission":
 			match event.keycode:
 				KEY_Q: modify("back" if inside else "open")
+				KEY_E:
+					if not inside and not tutorial_bench_locked():
+						trigger_skill()
 				KEY_X, KEY_U:
 					var act := "remove" if event.keycode == KEY_X else "upgrade"
 					var hovered: String = panel_node.action_at(get_global_mouse_position())
@@ -3177,7 +3423,14 @@ func _unhandled_input(event: InputEvent) -> void:
 						elif idx > 0:
 							selected = idx
 					modify(act)
-				KEY_R: modify("rotate")
+				KEY_R:
+					var hov_r: String = panel_node.action_at(get_global_mouse_position()) if is_instance_valid(panel_node) else ""
+					if inside or hov_r.begins_with("slot:"):
+						if hov_r.begins_with("slot:") and not inside and hov_r != "slot:0":
+							selected = int(hov_r.get_slice(":", 1))
+						modify("rotate")
+					else:
+						start_reload()
 				KEY_C: modify("core")
 				KEY_G: modify("predict")
 				KEY_H:
@@ -3191,7 +3444,18 @@ func _unhandled_input(event: InputEvent) -> void:
 					if Input.is_key_pressed(KEY_CTRL):
 						undo_last_build()
 				KEY_DELETE, KEY_BACKSPACE: modify("remove")
-				KEY_ENTER, KEY_SPACE, KEY_TAB:
+				KEY_SPACE, KEY_SHIFT:
+					if not inside and not tutorial_bench_locked():
+						var mv_b := Vector2(
+							int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
+							int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))
+						)
+						if dash_cd <= 0.0 and dash_t <= 0.0:
+							dash_dir = mv_b.normalized() if mv_b.length_squared() > 0.01 else aim.normalized()
+							dash_t = 0.14
+							dash_cd = 0.78
+							play_sfx("dash")
+				KEY_ENTER, KEY_TAB:
 					if inside:
 						modify("back")
 					else:
@@ -3255,7 +3519,21 @@ func _unhandled_input(event: InputEvent) -> void:
 					claim_reward(i)
 					return
 		elif phase == "intermission":
+			if event.button_index == MOUSE_BUTTON_RIGHT and not inside and TEST_BAY.has_point(mp) and not tutorial_bench_locked():
+				trigger_skill()
+				return
 			if event.button_index == MOUSE_BUTTON_LEFT and not inside:
+				if bench_target_count_rect().has_point(mp):
+					bench_target_count = 3 if bench_target_count == 1 else (5 if bench_target_count == 3 else 1)
+					_rebuild_bench_dummies()
+					latch_fire_release()
+					play_sfx("ui")
+					return
+				if bench_target_move_rect().has_point(mp):
+					bench_targets_move = not bench_targets_move
+					latch_fire_release()
+					play_sfx("ui")
+					return
 				if res_guide_btn().has_point(mp):
 					res_guide_open = true
 					latch_fire_release()
@@ -3307,7 +3585,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				return_to_title.emit()
 
 func push_out_of_obstacles(p: Vector2, radius: float) -> Vector2:
-	var res := p.clamp(FIELD.position + Vector2.ONE * radius, FIELD.end - Vector2.ONE * radius)
+	var box := active_field()
+	var res := p.clamp(box.position + Vector2.ONE * radius, box.end - Vector2.ONE * radius)
 	for ob in obstacles:
 		var rect: Rect2 = ob
 		var closest := Vector2(clampf(res.x, rect.position.x, rect.end.x), clampf(res.y, rect.position.y, rect.end.y))
@@ -3369,6 +3648,7 @@ func _physics_process(dt: float) -> void:
 			if float(slash_trails[i].life) <= 0.0:
 				slash_trails.remove_at(i)
 		advance_pylons(dt)
+		advance_skill_effects(dt)
 		var smove := Vector2(
 			int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
 			int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))
@@ -3432,9 +3712,41 @@ func _physics_process(dt: float) -> void:
 		if inside:
 			stop_beam()
 			return
+		# 组装台试射舱支持与自由靶场一致的 WASD 走位、Space 冲刺、E/右键放技与靶机巡逻
+		dash_cd = maxf(0.0, dash_cd - dt)
+		overdrive_t = maxf(0.0, overdrive_t - dt)
+		skill_energy = minf(SKILL_ENERGY_MAX, skill_energy + 2.2 * dt)
+		for gi in range(dash_ghosts.size() - 1, -1, -1):
+			dash_ghosts[gi].life = float(dash_ghosts[gi].life) - dt
+			if float(dash_ghosts[gi].life) <= 0.0:
+				dash_ghosts.remove_at(gi)
+		for si in range(slash_trails.size() - 1, -1, -1):
+			slash_trails[si].life = float(slash_trails[si].life) - dt
+			if float(slash_trails[si].life) <= 0.0:
+				slash_trails.remove_at(si)
+		advance_pylons(dt)
+		advance_skill_effects(dt)
+		var bmove := Vector2.ZERO if tutorial_bench_locked() else (bot_move if bot_control else Vector2(
+			int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
+			int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))
+		))
+		if dash_t > 0.0:
+			dash_t = maxf(0.0, dash_t - dt)
+			pilot_moving = true
+			pilot = push_out_of_obstacles(pilot + dash_dir * effective_move_speed() * 2.8 * dt, 18.0)
+			dash_ghosts.append({"p": pilot, "angle": aim.angle(), "life": 0.18, "max_life": 0.18})
+		else:
+			pilot_moving = bmove.length_squared() > 0.01
+			var od_b := 1.25 if overdrive_t > 0.0 else 1.0
+			pilot = push_out_of_obstacles(pilot + bmove.normalized() * effective_move_speed() * od_b * dt, 18.0)
+		for e in enemies:
+			var ep_b: Vector2 = e.p
+			if pilot.distance_to(ep_b) < 38.0:
+				pilot = push_out_of_obstacles(ep_b + ep_b.direction_to(pilot) * 38.0, 18.0)
 		advance_weapon(dt)
 		var bmouse := get_global_mouse_position()
-		var in_bay: bool = tutorial_allows_bench_fire() and TEST_BAY.has_point(bmouse)
+		var over_bay_ctrl := bench_target_count_rect().has_point(bmouse) or bench_target_move_rect().has_point(bmouse)
+		var in_bay: bool = tutorial_allows_bench_fire() and TEST_BAY.has_point(bmouse) and not over_bay_ctrl
 		if in_bay and pilot.distance_to(bmouse) > 4.0:
 			aim = pilot.direction_to(bmouse)
 		var b_trig: bool = in_bay and not require_fire_release and not (is_instance_valid(panel_node) and bool(panel_node.has_pointer())) and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
@@ -3447,6 +3759,18 @@ func _physics_process(dt: float) -> void:
 			fire()
 		for e in enemies:
 			e.flash = maxf(0.0, float(e.flash) - dt)
+			e.slow_t = maxf(0.0, float(e.get("slow_t", 0.0)) - dt)
+			if float(e.slow_t) <= 0.0:
+				e.slow_mult = 1.0
+			if bench_targets_move and e.has("base_p"):
+				e.ai_t = float(e.ai_t) + dt * 1.9 * float(e.slow_mult)
+				var bp: Vector2 = e.base_p
+				e.p = Vector2(bp.x, clampf(bp.y + sin(float(e.ai_t)) * 46.0, TEST_BAY.position.y + 48.0, TEST_BAY.end.y - 26.0))
+			var ev_res: Dictionary = events.advance_target(e, Vector2(e.p), float(e.radius), dt)
+			if float(ev_res.damage) > 0.0:
+				bench_hits.append({"t": elapsed, "d": float(ev_res.damage)})
+				e.flash = 0.05
+		events.advance(self, dt)
 		advance_shots(dt)
 		var b_sum := 0.0
 		for hi in range(bench_hits.size() - 1, -1, -1):
@@ -3510,6 +3834,7 @@ func _physics_process(dt: float) -> void:
 		if float(slash_trails[i].life) <= 0.0:
 			slash_trails.remove_at(i)
 	advance_pylons(dt)
+	advance_skill_effects(dt)
 	advance_spawns(dt)
 	if shot_clock >= 0:
 		shot_clock += dt
@@ -4041,7 +4366,7 @@ func sustain_beam(dt: float) -> void:
 	if phase in ["hub", "shop"]:
 		for contact in beam.contacts:
 			record_shop_dummy_hit(dps * float(contact.scale) * beam_power * used, Vector2(contact.point), true)
-			events.inflict(self, dummy_effects, plan.get("status", {}))
+			events.inflict_all(self, dummy_effects, plan)
 			_apply_elemental_modules_dummy(contact.point, plan, dps * float(contact.scale) * beam_power * used)
 			if beam_ratio >= 1.0 and float(proc_wait.get("dummy", 0.0)) <= 0.000001:
 				proc_wait["dummy"] = 0.45
@@ -4107,6 +4432,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 		"gun_id": spec.get("model", -1), "module_id": spec.get("module_id", ""), "bounces": 0,
 		"base_range": spec.get("reach", spec.get("distance", 400.0)), "hit_wait": {},
 		"star": spec.get("star", false), "orbit": spec.get("orbit", {}), "shard": spec.get("shard", false),
+		"pure_skill": bool(spec.get("pure_skill", false)),
 		"nova": spec.get("nova", {}), "nova_child": spec.get("nova_child", false),
 		"delay": Circuit.INTERVAL, "damage": damage, "source": source, "damage_src": spec.get("damage_src", "proj"),
 		"armed": spec.get("armed", false), "blast": spec.get("blast", 0), "seek": sk_lv,
@@ -4599,6 +4925,49 @@ func _prism_nodes(e: Dictionary) -> Array:
 			nodes.append(node)
 	return nodes
 
+func _hive_guards(e: Dictionary) -> Array:
+	var guards := []
+	for g in enemies:
+		if g.kind == "hive_guard" and float(g.hp) > 0.0 and int(g.get("owner_id", -1)) == int(e.id):
+			guards.append(g)
+	return guards
+
+func _chrono_anchors(e: Dictionary) -> Array:
+	var anchors := []
+	for a in enemies:
+		if a.kind == "chrono_anchor" and float(a.hp) > 0.0 and int(a.get("owner_id", -1)) == int(e.id):
+			anchors.append(a)
+	return anchors
+
+func _spawn_hive_guards(e: Dictionary, want_add: int) -> void:
+	var cur := _hive_guards(e).size()
+	var room := maxi(0, 4 - cur)
+	var cnt := mini(want_add, room)
+	if cnt <= 0:
+		return
+	for k in cnt:
+		var ang := float(e.ai_t) + float(cur + k) * (TAU / maxf(1.0, float(cur + cnt))) + 0.5
+		var pos := push_out_of_obstacles(Vector2(e.p) + Vector2.from_angle(ang) * 112.0, 22.0)
+		var g := make_enemy("hive_guard", pos)
+		g["owner_id"] = e.id
+		enemies.append(g)
+		if ripples.size() < budget.effective_max_ripples():
+			ripples.append({"p": pos, "life": 0.34, "max_life": 0.34, "radius": 44.0, "color": Display.GOLD})
+	announce("🐝 蜂巢母舰放出 %d 台蜂巢护卫！清除护卫前母舰减伤 70%%！" % cnt, 2.2)
+	play_sfx("skill_cast", 0.85, 120)
+
+func _spawn_chrono_anchors(e: Dictionary) -> void:
+	var cur := _chrono_anchors(e).size()
+	var need := maxi(0, 2 - cur)
+	for k in need:
+		var side := -1.0 if (cur + k) % 2 == 0 else 1.0
+		var ap := push_out_of_obstacles(Vector2(e.p.x - 140.0, FIELD.get_center().y + side * 168.0), 24.0)
+		var anc := make_enemy("chrono_anchor", ap)
+		anc["owner_id"] = e.id
+		enemies.append(anc)
+		if ripples.size() < budget.effective_max_ripples():
+			ripples.append({"p": ap, "life": 0.36, "max_life": 0.36, "radius": 48.0, "color": Display.CYAN})
+
 func _restore_nodes(e: Dictionary) -> void:
 	var active := _prism_nodes(e)
 	for i in range(active.size(), 2):
@@ -4694,7 +5063,7 @@ func _gravity_anchor(e: Dictionary) -> Vector2:
 func _apply_elemental_modules(e: Dictionary, hit_pt: Vector2, spec: Dictionary, base_hit: float, rmod: Dictionary) -> float:
 	if spec.is_empty():
 		return 0.0
-	events.inflict(self, e, spec.get("status", {}))
+	events.inflict_all(self, e, spec)
 	var g_anchor := _gravity_anchor(e) if int(spec.get("gravity_level", 0)) > 0 else Vector2(e.p)
 	events.apply_elements(self, e, hit_pt, spec, g_anchor)
 	if int(spec.get("gravity_level", 0)) >= 3:
@@ -4736,6 +5105,12 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		if not e.nodes_started:
 			_restore_nodes(e)
 		eff_amt *= 1.0 - 0.14 * _prism_nodes(e).size()
+	elif boss_id == "hive_sovereign":
+		if not _hive_guards(e).is_empty():
+			eff_amt *= 0.30
+			if float(e.get("hive_dr_pop_t", 0.0)) <= 0.0:
+				e["hive_dr_pop_t"] = 0.65
+				spawn_popup(hit_pt + Vector2(0, -14), "护卫减伤 -70%", Display.GOLD, 11)
 	if float(e.get("vuln_t", 0.0)) > 0.0:
 		eff_amt *= 1.25
 	# 直击使用在途弹丸或当前光束的快照，溅射、链跃和技能不重复触发直击加成。
@@ -4866,6 +5241,25 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 					if parent.node_cd <= 0.0:
 						parent.node_cd = 13.0
 					spawn_popup(parent.p, "✦ 节点击碎 · 本体易伤 +25%!", Display.GOLD, 14)
+			return
+		elif e.kind == "hive_guard":
+			for parent in enemies:
+				if int(parent.id) == int(e.get("owner_id", -1)) and float(parent.hp) > 0.0:
+					if _hive_guards(parent).is_empty():
+						parent["hive_broken_t"] = 2.4
+						_shock(parent.p, 160.0, Display.GOLD)
+						spawn_popup(parent.p, "✦ 护卫全灭 · 全额伤害!", Display.GOLD, 15)
+						announce("✦ 蜂巢护卫已全灭！母舰 70% 减伤解除，快集火输出！", 2.2)
+		elif e.kind == "chrono_anchor":
+			# 击破时律锚点：释放广域冰青时间减速波并令方碑易伤 3.5 秒！
+			_shock(e.p, 210.0, Display.CYAN)
+			for es in enemy_shots:
+				if Vector2(es.p).distance_to(Vector2(e.p)) <= 220.0:
+					es.v = Vector2(es.v) * 0.55
+			for parent in enemies:
+				if int(parent.id) == int(e.get("owner_id", -1)) and float(parent.hp) > 0.0:
+					parent.vuln_t = maxf(float(parent.get("vuln_t", 0.0)), 3.5)
+					spawn_popup(parent.p, "⏳ 锚点击碎 · 易伤 +25%!", Display.CYAN, 14)
 			return
 		kills += 1
 		combo_count += 1
@@ -5323,7 +5717,7 @@ func advance_shots(dt: float) -> void:
 				var is_skill_b := String(b.get("damage_src", "proj")) == "skill"
 				var sk_lv := Circuit.shot_seek_level(b)
 				if not is_skill_b:
-					events.inflict(self, dummy_effects, b.status)
+					events.inflict_all(self, dummy_effects, b)
 					_apply_elemental_modules_dummy(b.p, b, d_dmg)
 					_dummy_on_hit(b.v.normalized(), impact, b.armed, b.blast, false, b.armed_level, sk_lv, b.chain_lightning)
 				_hit_sparks(b.p, 5)
@@ -5556,12 +5950,23 @@ func _boss_status(e: Dictionary) -> String:
 		"prism_weaver": return "折光节点 %d/2%s" % [_prism_nodes(e).size(), " · 易伤 +25%% %.1fs" % e.vuln_t if e.vuln_t > 0.0 else ""]
 		"abyss_forge": return "装甲 %d/3 · 狂暴 +%d%%" % [e.armor_layers, roundi((e.fire_boost - 1.0) * 100)]
 		"cryo_arbiter": return "冰冠 %.1fs · 集火打断" % e.charge_t if e.charge_t > 0 else "冰冠冷却 %.1fs" % e.charge_cd
+		"hive_sovereign":
+			var gn := _hive_guards(e).size()
+			return "护卫联结 −70%% 伤（余 %d 台）" % gn if gn > 0 else "破防全额受击 · 下波 %.1fs" % maxf(0.0, float(e.get("hive_cd", 0.0)))
+		"starfall_seraph":
+			return "星幕终章 · 极繁弹幕海" if e.phase2 else "八重星幕弹幕"
+		"chrono_monolith":
+			var cp := String(e.get("chrono_phase", "hyper"))
+			var vul := " · 易伤 %.1fs" % e.vuln_t if e.vuln_t > 0.0 else ""
+			return ("⏳ 凝滞反演 %.1fs" if cp == "stasis" else "⚡ 极速相位 %.1fs") % maxf(0.0, float(e.get("chrono_t", 0.0))) + vul
 	if e.phase_invuln > 0.0:
 		return "相位无敌"
 	return "过载盾 %d" % ceili(e.shield_hp) if e.phase2 else "半血相位盾"
 
 func _advance_boss(e: Dictionary, dt: float, fire_dt: float, dir: Vector2) -> void:
 	e.vuln_t = maxf(0.0, e.vuln_t - dt)
+	if e.has("hive_dr_pop_t"):
+		e.hive_dr_pop_t = maxf(0.0, float(e.hive_dr_pop_t) - dt)
 	match e.boss_id:
 		"overmind":
 			if e.phase_invuln > 0.0:
@@ -5591,16 +5996,59 @@ func _advance_boss(e: Dictionary, dt: float, fire_dt: float, dir: Vector2) -> vo
 				e.charge_dmg = 0.0
 				announce("聚能冰冠 · 2.4 秒内打掉 8% 生命打断星爆！", 2.4)
 				return
+		"hive_sovereign":
+			e.hive_broken_t = maxf(0.0, float(e.get("hive_broken_t", 0.0)) - dt)
+			e.hive_cd = float(e.get("hive_cd", 1.6)) - dt
+			if float(e.hive_cd) <= 0.0:
+				var want := 3 if (float(e.hp) <= float(e.max_hp) * 0.55 or int(diff_data.level) >= 4) else 2
+				_spawn_hive_guards(e, want)
+				e.hive_cd = 11.5
+		"starfall_seraph":
+			if not e.phase2 and float(e.hp) <= float(e.max_hp) * 0.5:
+				e.phase2 = true
+				e.fire_boost = 1.24
+				_shock(e.p, 260.0, e.boss_accent)
+				announce("✦ 星穹奏者进入「星幕终章」！八重弹幕全面提速！", 2.4)
+		"chrono_monolith":
+			e.chrono_t = float(e.get("chrono_t", 8.0)) - dt
+			if String(e.get("chrono_phase", "hyper")) == "hyper":
+				e.fire_boost = 1.22
+				e.chrono_anchors_cd = float(e.get("chrono_anchors_cd", 1.2)) - dt
+				if float(e.chrono_anchors_cd) <= 0.0:
+					_spawn_chrono_anchors(e)
+					e.chrono_anchors_cd = 12.0
+				if float(e.chrono_t) <= 0.0:
+					e.chrono_phase = "stasis"
+					e.chrono_t = 6.5
+					e.fire_boost = 1.0
+					# 凝滞反演：将场上全部敌弹冻结 0.85s 并齐齐转向玩家二次折射！
+					for es in enemy_shots:
+						if float(es.delay) <= 0.0:
+							es["stasis_t"] = 0.85
+							es["stasis_redirect"] = true
+					_shock(e.p, 240.0, Display.EF_YELLOW)
+					announce("⏳ 时律方碑启动「凝滞反演」！悬停敌弹即将转向齐射！", 2.2)
+			else:
+				if float(e.chrono_t) <= 0.0:
+					e.chrono_phase = "hyper"
+					e.chrono_t = 8.0
+					_spawn_chrono_anchors(e)
+					_shock(e.p, 200.0, Display.CYAN)
+					announce("⚡ 时律方碑切回「极速相位」！击破时律锚点制造易伤！", 2.0)
 	e.fire_cd -= fire_dt * eff_enemy_fire_mult() * e.fire_boost
 	if e.fire_cd > 0.0:
 		return
-	var pat := int(e.pattern) % 7
+	var pat_mod := 8 if e.boss_id == "starfall_seraph" else 7
+	var pat := int(e.pattern) % pat_mod
 	e.pattern += 1
-	e.fire_cd = 2.0
+	e.fire_cd = 1.55 if e.boss_id == "starfall_seraph" else 1.95
 	match e.boss_id:
 		"prism_weaver": _weaver_attack(e, pat, dir)
 		"abyss_forge": _forge_attack(e, pat, dir)
 		"cryo_arbiter": _cryo_attack(e, pat, dir)
+		"hive_sovereign": _hive_attack(e, pat, dir)
+		"starfall_seraph": _seraph_attack(e, pat, dir)
+		"chrono_monolith": _chrono_attack(e, pat, dir)
 
 func _overmind_attack(e: Dictionary, dt: float, fire_dt: float, dir: Vector2) -> void:
 	var b_rate := eff_enemy_fire_mult() * (1.28 if e.phase2 else 1.0)
@@ -5798,6 +6246,128 @@ func _cryo_attack(e: Dictionary, pat: int, dir: Vector2) -> void:
 				var p: Vector2 = e.p + Vector2.from_angle(i * TAU / 9.0) * 112.0
 				spawn_enemy_bullet(p, p.direction_to(pilot) * 320.0, 14.0, Display.RED, 5.5, {"style":"lance", "delay":0.44})
 
+func _hive_attack(e: Dictionary, pat: int, dir: Vector2) -> void:
+	match pat:
+		0:
+			# 蜂巢六角扩散波（双层错位六边形弹群）
+			for layer in 2:
+				_ring(e.p, 12, 185.0 + float(layer) * 65.0, e.ai_t + float(layer) * (PI / 12.0), {"style":"petal", "delay":float(layer) * 0.24})
+		1:
+			# 双肩巢穴交叉追猎蜂刺
+			for side in [-1.0, 1.0]:
+				var bay: Vector2 = e.p + dir.orthogonal() * (float(side) * 58.0)
+				_fan(bay, dir.rotated(float(side) * -0.15), 4, 0.20, 265.0, 13.0, {"style":"lance", "homing_t":0.45})
+		2:
+			# 子母蜂巢爆裂弹（3 枚金核滞空炸出 6 向蜂群）
+			_fan(e.p, dir, 3, 0.42, 178.0, 14.0, {"style":"cluster", "split_t":0.82, "split_n":6})
+		3:
+			# 母舰双旋光束阵列
+			_rays("prism_fan", e.p, dir.angle(), 4, 0.26, 0.78, 0.34)
+		4:
+			# 护卫协同齐射（若护卫存活由护卫补射，否则母舰喷射 14 路扇形蜂针）
+			var gs := _hive_guards(e)
+			if not gs.is_empty():
+				for g in gs:
+					var gd: Vector2 = Vector2(g.p).direction_to(pilot)
+					_fan(g.p, gd, 3, 0.24, 240.0, 12.0, {"style":"lance"})
+			_fan(e.p, dir, 7, 0.17, 250.0, 13.0, {"style":"petal"})
+		5:
+			# 收缩蜂网围猎
+			_collapse(10, e.ai_t)
+		6:
+			# 快速增援冲击：3 连加速蜂刺
+			for wave_i in 3:
+				_fan(e.p, dir, 5, 0.19, 220.0 + float(wave_i) * 45.0, 13.0, {"style":"lance", "delay":float(wave_i) * 0.22})
+
+func _seraph_attack(e: Dictionary, pat: int, dir: Vector2) -> void:
+	var finale: bool = bool(e.phase2)
+	match pat:
+		0:
+			# 招式 1：双反向黄金螺旋星云（16/20 路正反华丽旋臂）
+			var arms := 10 if finale else 8
+			for step_i in 3:
+				var base_a := float(e.ai_t) + float(step_i) * 0.24
+				for k in arms:
+					var d1 := Vector2.from_angle(base_a + TAU * float(k) / float(arms))
+					var d2 := Vector2.from_angle(-base_a + TAU * float(k) / float(arms) + 0.18)
+					spawn_enemy_bullet(e.p + d1 * 46.0, d1 * 210.0, 12.0, Display.RED, 5.2, {"style":"petal", "turn_rate":0.52, "delay":float(step_i) * 0.22})
+					spawn_enemy_bullet(e.p + d2 * 46.0, d2 * 185.0, 12.0, Display.RED, 5.2, {"style":"petal", "turn_rate":-0.52, "delay":float(step_i) * 0.22})
+		1:
+			# 招式 2：交错经纬弹幕格栅（留出清晰安全走位走廊）
+			for row in 2:
+				for i in 12:
+					if (i + row * 2) % 4 == 1:
+						continue
+					var px := FIELD.position.x + 28.0 + float(i) * 102.0
+					var py := FIELD.position.y + 12.0 if row == 0 else FIELD.end.y - 12.0
+					spawn_enemy_bullet(Vector2(px, py), Vector2(0, 192.0 if row == 0 else -192.0), 12.0, Display.RED, 5.8, {"style":"lance", "delay":float(row) * 0.45})
+			_fan(e.p, dir, 5, 0.22, 265.0, 13.0, {"style":"petal", "delay":0.30})
+		2:
+			# 招式 3：玫瑰曲线百花绽放（快中慢三速交叠花瓣波）
+			var petals := 18 if finale else 14
+			for k in petals:
+				var ang := float(e.ai_t) * 0.8 + TAU * float(k) / float(petals)
+				var d := Vector2.from_angle(ang)
+				var wave_v := 165.0 + 95.0 * (0.5 + 0.5 * sin(float(k) * 3.0))
+				spawn_enemy_bullet(e.p + d * 48.0, d * wave_v, 12.0, Display.RED, 5.6, {"style":"petal", "accel":22.0})
+		3:
+			# 招式 4：四核星瀑连爆（4 枚分裂星核空中二次爆出 10 向流星）
+			for ang in [-0.52, -0.18, 0.18, 0.52]:
+				var d := dir.rotated(float(ang))
+				spawn_enemy_bullet(e.p + d * 50.0, d * 215.0, 14.0, Display.RED, 9.5, {"style":"cluster", "split_t":0.66, "split_n":10 if finale else 8})
+		4:
+			# 招式 5：四角星阵内缩（环绕玩家四周延迟齐射，留出明确逃生缝隙）
+			_collapse(12 if finale else 10, e.ai_t, true)
+			_ring(e.p, 12, 220.0, e.ai_t + 0.2, {"style":"petal", "delay":0.35})
+		5:
+			# 招式 6：六翼交叉枪林（左右双翼分批高速光矛交叉压制）
+			for wi in 3:
+				for side in [-1.0, 1.0]:
+					var wp: Vector2 = e.p + Vector2(0.0, float(side) * (36.0 + float(wi) * 26.0))
+					var wd := wp.direction_to(pilot).rotated(float(side) * 0.08)
+					_fan(wp, wd, 3, 0.16, 330.0 + float(wi) * 28.0, 13.0, {"style":"lance", "delay":float(wi) * 0.20})
+		6:
+			# 招式 7：双层涟漪加速弹环
+			for r_i in 3:
+				_ring(e.p, 16 if finale else 12, 135.0 + float(r_i) * 32.0, e.ai_t + float(r_i) * 0.22, {"style":"petal", "accel":68.0, "delay":float(r_i) * 0.26})
+		7:
+			# 招式 8：炽翼扇形交响（左右交替扫出弧形连波）
+			for s_i in 4:
+				var sweep := (float(s_i) - 1.5) * 0.22
+				_fan(e.p, dir.rotated(sweep), 7 if finale else 5, 0.15, 255.0, 13.0, {"style":"petal", "turn_rate":-0.26 if s_i % 2 == 0 else 0.26, "delay":float(s_i) * 0.20})
+
+func _chrono_attack(e: Dictionary, pat: int, dir: Vector2) -> void:
+	var in_stasis := String(e.get("chrono_phase", "hyper")) == "stasis"
+	match pat:
+		0:
+			# 12 时钟指针扫描环（快慢时针交错）
+			_ring(e.p, 12, 240.0, e.ai_t, {"style":"lance"})
+			_ring(e.p, 12, 155.0, e.ai_t + PI / 12.0, {"style":"petal", "delay":0.28})
+		1:
+			# 时停滞空转向弹（射出后滞留 0.65s 齐齐锁定转向再射！）
+			for k in 10:
+				var ang := float(e.ai_t) + float(k) * TAU / 10.0
+				var d := Vector2.from_angle(ang)
+				spawn_enemy_bullet(e.p + d * 54.0, d * 210.0, 14.0, Display.RED, 6.2, {"style":"lance", "stasis_t":0.72 if in_stasis else 0.48, "stasis_redirect":true})
+		2:
+			# 双沙漏对称交叉阵
+			for side in [-1.0, 1.0]:
+				var origin: Vector2 = e.p + Vector2(0.0, float(side) * 78.0)
+				_fan(origin, dir.rotated(float(side) * -0.18), 5, 0.18, 255.0, 13.0, {"style":"petal", "turn_rate":float(side) * 0.36})
+		3:
+			# 十字时律光柱预警扫描
+			_rays("molten_cross", e.p, dir.angle() + 0.35, 4, PI / 2.0, 0.85, 1.35)
+		4:
+			# 时空回弹弹环（碰壁反弹 1 次）
+			_ring(e.p, 14, 218.0, e.ai_t, {"bounces":1, "style":"petal"})
+		5:
+			# 追踪时空裂隙弹
+			_fan(e.p, dir, 5, 0.38, 235.0, 14.0, {"style":"homing", "homing_t":0.95})
+		6:
+			# 三段蓄速时钟齐射
+			for wi in 3:
+				_fan(e.p, dir, 5, 0.18, 175.0, 13.0, {"style":"lance", "accel":95.0, "delay":float(wi) * 0.24})
+
 # 长时间隔墙对峙时才寻路。8px 网格留出精英堡垒半径（29px），按地形延迟构建。
 const DETOUR_CELL := 8.0
 
@@ -5960,12 +6530,12 @@ func advance_enemies(dt: float) -> void:
 					e.aim_dir = dir
 					e.telegraph = 0.65
 		elif e.kind == "commander":
-			# 第 3 回合精英中 Boss「重装棱镜指挥官」：掩体阻挡扫射激光 + 双肩炮连发
-			var hover_c := Vector2(FIELD.end.x - 250.0 + cos(e.ai_t * 0.85) * 95.0, FIELD.get_center().y + sin(e.ai_t * 1.15) * 155.0)
+			# 第 3 回合精英中 Boss「重装棱镜指挥官」：高机动巡航 + 掩体阻挡扫射激光 + 双肩炮连发
+			var hover_c := Vector2(FIELD.end.x - 245.0 + cos(e.ai_t * 1.28) * 124.0, FIELD.get_center().y + sin(e.ai_t * 1.65) * 172.0)
 			if float(e.sweep_t) > 0.0:
 				e.sweep_t = maxf(0.0, float(e.sweep_t) - dt)
-				e.sweep_angle = float(e.sweep_angle) + float(e.sweep_dir) * 0.88 * dt
-				desired_v = (hover_c - e.p).limit_length(e.speed * 0.35)
+				e.sweep_angle = float(e.sweep_angle) + float(e.sweep_dir) * 0.96 * dt
+				desired_v = (hover_c - e.p).limit_length(e.speed * 0.52)
 				var s_dir := Vector2.from_angle(float(e.sweep_angle))
 				var s_end := raycast_arena(Vector2(e.p), s_dir, 920.0)
 				var cpos_s := player_core_pos()
@@ -5973,10 +6543,10 @@ func advance_enemies(dt: float) -> void:
 				if invuln <= 0.0 and cpos_s.distance_to(cl_p) <= CORE_HIT_RADIUS + 7.5:
 					hurt_player(19.0 * eff_enemy_dmg_mult())
 				if float(e.sweep_t) <= 0.0:
-					e.fire_cd = 1.45
+					e.fire_cd = 1.35
 			elif float(e.telegraph) > 0.0:
 				e.telegraph -= dt * fire_rate
-				desired_v = Vector2.ZERO
+				desired_v = (hover_c - e.p).limit_length(e.speed * 0.25)
 				if float(e.telegraph) <= 0.0:
 					e.sweep_t = 1.12
 					play_sfx("laser_tick", 0.72, 60)
@@ -5989,7 +6559,7 @@ func advance_enemies(dt: float) -> void:
 					if cpat == 0:
 						e.sweep_dir = 1.0 if (int(e.pattern) % 4 < 2) else -1.0
 						e.sweep_angle = dir.angle() - float(e.sweep_dir) * 0.48
-						e.telegraph = 0.72
+						e.telegraph = 0.68
 					else:
 						var perp := dir.orthogonal()
 						for side in [-1.0, 1.0]:
@@ -5999,7 +6569,18 @@ func advance_enemies(dt: float) -> void:
 						for ang in [-0.45, -0.22, 0.22, 0.45]:
 							var d_f := dir.rotated(ang)
 							spawn_enemy_bullet(Vector2(e.p) + d_f * 32.0, d_f * 225.0, 12.0, Display.IRIS, 5.4, {"style": "petal"})
-						e.fire_cd = 1.55
+						e.fire_cd = 1.45
+		elif e.kind == "hive_guard":
+			var orbit_d := (dir * (0.65 if dist > 260.0 else -0.35) + dir.orthogonal() * (0.95 if (int(e.id) % 2 == 0) else -0.95)).normalized()
+			desired_v = orbit_d * e.speed
+			e.fire_cd -= fire_dt * fire_rate
+			if e.fire_cd <= 0.0:
+				for ang in [-0.14, 0.14]:
+					var dg := dir.rotated(float(ang))
+					spawn_enemy_bullet(e.p + dg * 22.0, dg * 245.0, 12.0, Display.RED, 5.2, {"style": "lance"})
+				e.fire_cd = rng.randf_range(1.45, 1.95)
+		elif e.kind == "chrono_anchor":
+			desired_v = Vector2.ZERO
 		elif e.kind == "boss":
 			var before_fold: Vector2 = e.p
 			_advance_boss(e, dt, fire_dt, dir)
@@ -6043,6 +6624,14 @@ func advance_enemy_shots(dt: float) -> void:
 		if s.delay > 0.0:
 			s.delay -= dt
 			continue
+		if float(s.get("stasis_t", 0.0)) > 0.0:
+			s.stasis_t = float(s.stasis_t) - dt
+			if float(s.stasis_t) <= 0.0 and bool(s.get("stasis_redirect", false)):
+				s.stasis_redirect = false
+				var redir := Vector2(s.p).direction_to(pilot)
+				if not redir.is_zero_approx():
+					s.v = redir * maxf(215.0, Vector2(s.v).length())
+			continue
 		s.trail.append(s.p)
 		if s.trail.size() > 7:
 			s.trail.pop_front()
@@ -6058,7 +6647,7 @@ func advance_enemy_shots(dt: float) -> void:
 			var diff_a: float = cur_dir.angle_to(want)
 			s.v = cur_dir.rotated(clampf(diff_a, -2.4 * dt, 2.4 * dt)) * s.v.length()
 		var prev_p: Vector2 = s.p
-		s.p += s.v * minf(dt, s.life)
+		s.p += s.v * minf(dt, s.life) * _skill_dome_bullet_mult(s.p)
 		if not mirrors.is_empty() and int(s.get("mirror_bounces", 0)) < 2:
 			for m in mirrors:
 				var hit_m = Geometry2D.segment_intersects_segment(prev_p, s.p, Vector2(m.a), Vector2(m.b))
@@ -6735,6 +7324,32 @@ func draw_enemy_unit(e: Dictionary) -> void:
 			draw_line(p, np, Color("A8FCFF", 0.82), 2.0, true)
 			var mid_t := p.lerp(np, fposmod(elapsed * 1.6, 1.0))
 			draw_circle(mid_t, 3.2, Color.WHITE)
+	elif e.kind == "boss" and String(e.get("boss_id", "")) == "hive_sovereign":
+		# 蜂巢母舰与蜂巢护卫之间的琥珀金减伤联结光链（护卫存活时本体 -70% 伤）
+		var hgs := _hive_guards(e)
+		for g in hgs:
+			var gp: Vector2 = g.p
+			draw_line(p, gp, Color(Display.GOLD, 0.24), 8.0, true)
+			draw_line(p, gp, Color("FFE38A", 0.88), 2.2, true)
+			var flow := gp.lerp(p, fposmod(elapsed * 1.8, 1.0))
+			draw_circle(flow, 3.6, Color.WHITE)
+		if not hgs.is_empty():
+			var h_hex := PackedVector2Array()
+			for hk in 6:
+				h_hex.append(p + Vector2.from_angle(elapsed * 0.65 + float(hk) * TAU / 6.0) * (r * 1.38))
+			draw_colored_polygon(h_hex, Color(Display.GOLD, 0.11))
+			var h_rim := h_hex.duplicate(); h_rim.append(h_hex[0])
+			draw_polyline(h_rim, Color(Display.EF_YELLOW, 0.82), 2.4, true)
+			label(Vector2(p.x - 52.0, p.y - r * 1.48), "蜂巢护幕 −70% 伤", 10, Display.EF_YELLOW, 104.0)
+	elif e.kind == "boss" and String(e.get("boss_id", "")) == "chrono_monolith":
+		for anc in _chrono_anchors(e):
+			var ap: Vector2 = anc.p
+			draw_line(p, ap, Color(Display.CYAN, 0.18), 6.0, true)
+			draw_line(p, ap, Color("A8F8FF", 0.72), 1.6, true)
+		var is_stasis := String(e.get("chrono_phase", "hyper")) == "stasis"
+		var ccol := Display.EF_YELLOW if is_stasis else Display.CYAN
+		draw_arc(p, r * 1.40, elapsed * (0.4 if is_stasis else 2.2), elapsed * (0.4 if is_stasis else 2.2) + TAU * 0.82, 36, Color(ccol, 0.75), 2.4, true)
+		label(Vector2(p.x - 52.0, p.y - r * 1.50), "⏳ 凝滞反演" if is_stasis else "⚡ 极速相位", 10, ccol, 104.0)
 	var col := Display.RED
 	if e.kind == "bastion":
 		col = Color("FF984F")
@@ -6747,6 +7362,10 @@ func draw_enemy_unit(e: Dictionary) -> void:
 	elif e.kind == "boss":
 		col = Color("FF4D88") if e.phase2 else e.boss_accent
 	elif e.kind == "prism_node":
+		col = Display.CYAN
+	elif e.kind == "hive_guard":
+		col = Display.GOLD
+	elif e.kind == "chrono_anchor":
 		col = Display.CYAN
 	if flash:
 		col = Display.TEXT
@@ -6826,6 +7445,24 @@ func draw_enemy_unit(e: Dictionary) -> void:
 			var sa: float = float(e.shield_angle)
 			draw_arc(draw_p, r + 11.0, sa - 1.05, sa + 1.05, 22, Color(Display.CYAN, 0.92), 4.2, true)
 			draw_arc(draw_p, r + 14.5, sa - 0.95, sa + 0.95, 18, Color(Color.WHITE, 0.65), 1.4, true)
+	elif e.kind == "hive_guard":
+		var hg_hex := PackedVector2Array()
+		for k in 6:
+			hg_hex.append(p + Vector2.from_angle(elapsed * 1.5 + float(k) * TAU / 6.0) * r)
+		draw_colored_polygon(hg_hex, Color("2B220F") if not flash else Color.WHITE)
+		var hg_o := hg_hex.duplicate(); hg_o.append(hg_hex[0])
+		draw_polyline(hg_o, Display.EF_YELLOW, 2.4, true)
+		draw_circle(p, r * 0.42, Display.GOLD)
+		draw_circle(p, r * 0.18, Color.WHITE)
+		label(Vector2(p.x - 28.0, p.y - r - 22.0), "蜂巢护卫", 10, Display.EF_YELLOW, 56.0)
+	elif e.kind == "chrono_anchor":
+		var ca_dia := PackedVector2Array([p + Vector2(0, -r), p + Vector2(r * 0.82, 0), p + Vector2(0, r), p + Vector2(-r * 0.82, 0)])
+		draw_colored_polygon(ca_dia, Color("0F2430") if not flash else Color.WHITE)
+		var ca_o := ca_dia.duplicate(); ca_o.append(ca_dia[0])
+		draw_polyline(ca_o, Display.CYAN, 2.4, true)
+		draw_arc(p, r * 1.25, elapsed * 3.0, elapsed * 3.0 + TAU * 0.72, 20, Color(Display.EF_YELLOW, 0.82), 1.6, true)
+		draw_circle(p, 4.5, Color.WHITE)
+		label(Vector2(p.x - 28.0, p.y - r - 22.0), "时律锚点", 10, Display.CYAN, 56.0)
 	elif e.kind == "scout":
 		var dir: Vector2 = (pilot - p).normalized()
 		var pts := PackedVector2Array([p + dir * r, p + dir.rotated(2.2) * (r * 0.9), p - dir * (r * 0.45), p + dir.rotated(-2.2) * (r * 0.9)])
@@ -6950,27 +7587,17 @@ func skill_hud_rect() -> Rect2:
 	return Rect2(36, FIELD.end.y - 58, 308, 48)
 
 func _skill_hover_lines() -> Dictionary:
-	var cid: String = String(char_data.get("id", "vanguard"))
-	var br := String(tech_skill_branch.get(cid, "a"))
-	if cid == "vanguard":
-		if br == "b":
-			return {"basic": "1格：满弹+护盾冲击波(清弹)+2.2s 过载", "oc": "2格超载：大范围清弹+3.2s 过载+8发追踪星弹"}
-		return {"basic": "1格：立即满弹+2.2s 射速爆发+5发追踪星弹", "oc": "2格超载：3.2s 深度过载+8发高伤追踪星弹"}
-	elif cid == "prism":
-		if br == "b":
-			return {"basic": "1格：部署双折射镜阵(敌我弹道皆可折射)", "oc": "2格超载：部署全息折光塔+强化镜阵双线锁敌"}
-		return {"basic": "1格：部署全息折光塔自动电弧+增幅友弹", "oc": "2格超载：双束自动索敌折光塔+更大增幅光环"}
-	if br == "b":
-		return {"basic": "1格：无敌闪现斩击+周身旋刃环绕 2.4s", "oc": "2格超载：远距闪斩+7发爆裂火花+强化旋刃"}
-	return {"basic": "1格：无敌突进斩击+4向爆裂火花飞刃", "oc": "2格超载：远距大走廊斩击+7向爆裂火花飞刃"}
+	var info := active_skill_info()
+	return {"basic": "[%s] %s · %s" % [String(info.branch).to_upper(), String(info.role), String(info.short)], "oc": String(info.desc)}
 
 func _draw_skill_hover_tooltip(sk_r: Rect2, sk_col: Color) -> void:
-	var tip_r := Rect2(sk_r.position.x, sk_r.position.y - 82, 344, 74)
+	var tip_r := Rect2(sk_r.position.x, sk_r.position.y - 88, 396, 80)
 	Display.porcelain_card(self, tip_r, sk_col)
+	var info := active_skill_info()
 	var lines := _skill_hover_lines()
-	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 20), "E · %s（吃武器倍率 · 右键/E 释放）" % String(char_data.get("skill_name", "主动技")), 11, Display.INK_SLATE)
-	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 42), String(lines.basic), 11, Display.READ_BODY)
-	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 62), String(lines.oc), 11, Display.CHAMPAGNE_INK)
+	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 20), "E · [%s] %s（纯技能独立机制 · 右键/E 释放）" % [String(info.branch).to_upper(), String(info.name)], 11, Display.EF_YELLOW)
+	draw_string(font, Vector2(tip_r.position.x + 12, tip_r.position.y + 42), String(lines.basic), HORIZONTAL_ALIGNMENT_LEFT, tip_r.size.x - 24, 11, Display.INK_SLATE)
+	draw_string(font, Vector2(tip_r.position.x + 12, tip_r.position.y + 64), String(lines.oc), HORIZONTAL_ALIGNMENT_LEFT, tip_r.size.x - 24, 10, Display.READ_BODY)
 
 func draw_combat_hud() -> void:
 	# 终末地纯中性深炭极简双轨顶栏（1px 结构线 + 暖黄焦点）
@@ -7097,7 +7724,7 @@ func draw_combat_hud() -> void:
 		var sk_r := skill_hud_rect()
 		var sk_full := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
 		var sk_basic := skill_energy >= SKILL_COST_BASIC - SKILL_EPSILON
-		var sk_active := overdrive_t > 0.0 or not pylons.is_empty()
+		var sk_active := overdrive_t > 0.0 or not pylons.is_empty() or not skill_domes.is_empty() or not skill_vortexes.is_empty()
 		var sk_col: Color = Display.EF_YELLOW if (sk_full or (sk_active and last_skill_overcharged)) else (char_data.accent if (sk_basic or sk_active) else Display.DIM)
 		draw_rect(sk_r, Color("161618", 0.96))
 		draw_rect(sk_r, sk_col if (sk_full or sk_basic) else Color(1.0, 1.0, 1.0, 0.14), false, 1.4 if sk_full else 1.0)
@@ -7115,7 +7742,8 @@ func draw_combat_hud() -> void:
 		var kcap := Rect2(sk_r.position.x + 50.0, sk_r.position.y + 6.0, 20.0, 17.0)
 		draw_rect(kcap, sk_col if (sk_full or sk_basic) else Display.CARD)
 		label(Vector2(kcap.position.x, kcap.position.y + 12.5), "E", 10, Display.INK_DARK if (sk_full or sk_basic) else Display.DIM, kcap.size.x)
-		label(Vector2(sk_r.position.x + 76.0, sk_r.position.y + 19.0), String(char_data.get("skill_name", "主动技")), 13, Display.INK_SLATE)
+		var sk_info_hud := active_skill_info()
+		label(Vector2(sk_r.position.x + 76.0, sk_r.position.y + 19.0), "[%s] %s" % [String(sk_info_hud.branch).to_upper(), String(sk_info_hud.name)], 13, Display.INK_SLATE)
 		var st_pill := Rect2(sk_r.end.x - 76.0, sk_r.position.y + 5.0, 66.0, 18.0)
 		var st_str := "超载 2/2" if sk_full else ("可放 1/2" if sk_basic else ("激活中" if sk_active else "%.0f%%" % (sk_prog * 100.0)))
 		draw_rect(st_pill, Display.EF_YELLOW if sk_full else (Color("2A2616") if sk_basic else Display.CARD))
@@ -7263,12 +7891,20 @@ func draw_intermission_left() -> void:
 	# 核心区 1：超大「即时试射调试舱」（A 骨哑光钛灰框 + 精密光学网格）
 	Display.chamfer_box(self, TEST_BAY, Display.FIELD, Display.SOLAR if TEST_BAY.has_point(mp) else Display.BORDER, 0.0, 1.4)
 	Display.grid(self, TEST_BAY.grow(-2), 32)
-	# 试射舱顶部状态标牌
-	var bay_tag := Rect2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 10, 148, 24)
+	# 试射舱顶部状态标牌 + 迷你靶场控靶钮（靶机数 / 巡逻开关）
+	var bay_tag := Rect2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 10, 188, 24)
 	draw_rect(bay_tag, Color("18181A", 0.94))
 	draw_rect(bay_tag, Display.BORDER, false, 1.0)
 	draw_rect(Rect2(bay_tag.position.x, bay_tag.position.y, 3.0, bay_tag.size.y), Display.SOLAR)
-	label(Vector2(bay_tag.position.x, bay_tag.position.y + 16), "试射舱 · 左键验枪", 11, Display.PORCELAIN, 148)
+	label(Vector2(bay_tag.position.x, bay_tag.position.y + 16), "试射舱 · WASD/Space/E/左键", 10, Display.PORCELAIN, 188)
+	var bc_r := bench_target_count_rect()
+	var bc_hov := bc_r.has_point(mp)
+	var bc_fg := Display.ef_button(self, bc_r, bc_hov, false, "secondary", Display.EF_YELLOW, 3.0)
+	label(Vector2(bc_r.position.x, bc_r.position.y + 16), "靶机:%d" % bench_target_count, 10, bc_fg, bc_r.size.x)
+	var bm_r := bench_target_move_rect()
+	var bm_hov := bm_r.has_point(mp)
+	var bm_fg := Display.ef_button(self, bm_r, bm_hov, bench_targets_move, "tab", Display.EF_YELLOW, 0.0)
+	label(Vector2(bm_r.position.x, bm_r.position.y + 16), "巡逻:%s" % ("开" if bench_targets_move else "关"), 10, bm_fg, bm_r.size.x)
 	var dps_col := Display.SOLAR if bench_dps > 1.0 else Display.DIM
 	var dps_tag := Rect2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 10, 154, 24)
 	draw_rect(dps_tag, Color("18181A", 0.94))
@@ -7304,12 +7940,26 @@ func draw_intermission_left() -> void:
 				if TEST_BAY.has_point(p_a) and TEST_BAY.has_point(p_b):
 					var scol: Color = Fusion.COLORS.get(pair[2], Display.GOLD if plan.star else Display.MINT)
 					draw_line(p_a, p_b, Color(scol, 0.36), 2.0, true)
-	# 3 台全息测试靶机
+	# 全息测试靶机与事件场域
+	Display.draw_events(self, events, elapsed)
+	for dm in skill_domes:
+		Display.draw_skill_dome(self, dm.p, float(dm.radius), float(dm.life) / maxf(0.01, float(dm.max_life)), elapsed, bool(dm.overcharged))
+	for vx in skill_vortexes:
+		Display.draw_skill_vortex(self, pilot, float(vx.radius), float(vx.angle), float(vx.life) / maxf(0.01, float(vx.max_life)), bool(vx.overcharged))
 	for e in enemies:
 		var ep: Vector2 = e.p
 		var fl: bool = float(e.flash) > 0.0
+		Display.status_particles(self, ep, float(e.radius), e.get("ailments", {}), elapsed)
 		Display.target(self, ep, float(e.radius), 75.0, fl, elapsed)
-	# 试射舱内的实时激光/实弹/爆炸/链雷/飘字特效
+	# 试射舱内的实时激光/实弹/爆炸/链雷/飘字/技能特效
+	for py in pylons:
+		Roster.draw_prism_pylon(self, py, elapsed)
+	for sl in slash_trails:
+		var sa_b: float = clampf(float(sl.life) / maxf(0.01, float(sl.max_life)), 0.0, 1.0)
+		var sl_oc_b: bool = bool(sl.get("overcharged", false))
+		draw_line(sl.a, sl.b, Color(Display.GOLD if sl_oc_b else Display.RED, sa_b * 0.36), (32.0 if sl_oc_b else 22.0) * sa_b, true)
+		draw_line(sl.a, sl.b, Color(Display.RED if sl_oc_b else Display.GOLD, sa_b * 0.90), (11.0 if sl_oc_b else 6.5) * sa_b, true)
+		draw_line(sl.a, sl.b, Color(1, 1, 1, sa_b), 2.8 * sa_b, true)
 	for burst in bursts:
 		var bt: float = float(burst.time) / 0.25
 		draw_circle(burst.p, BLAST_RADIUS, Color(Display.GOLD, bt * 0.14))
@@ -7325,7 +7975,24 @@ func draw_intermission_left() -> void:
 	for rip in ripples:
 		var rf: float = 1.0 - float(rip.life) / float(rip.max_life)
 		draw_arc(rip.p, lerpf(6.0, float(rip.radius), rf), 0, TAU, 20, Color(rip.color, (1.0 - rf) * 0.85), 1.8, true)
-	Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 0.96, cooldown, false, Color.WHITE, true)
+	for gh in dash_ghosts:
+		var ga_b := clampf(float(gh.life) / maxf(0.01, float(gh.max_life)), 0.0, 1.0)
+		Roster.draw_character(self, char_data, Vector2(gh.p), float(gh.angle), plan.laser, elapsed, 0.94, 0.0, false, Color(char_data.accent, ga_b * 0.45), false)
+	if overdrive_t > 0.0:
+		draw_arc(pilot, 32.0 + sin(elapsed * 14.0) * 2.2, elapsed * 3.0, elapsed * 3.0 + TAU * 0.8, 24, Color(Display.MINT, 0.72), 2.0, true)
+	Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 0.96, cooldown, pilot_moving, Color.WHITE, true)
+	_draw_pilot_ammo_bar()
+	var pb_x := pilot.x - 24.0
+	var pb_y := pilot.y + 34.5
+	var sk_full_b := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
+	draw_rect(Rect2(pb_x - 1.5, pb_y - 1.0, 51.0, 6.4), Color("0C0C0E", 0.86))
+	for pci in 2:
+		var pcx := pb_x + float(pci) * 26.0
+		var pfill: float = clampf((skill_energy - float(pci) * 2.0) * 0.5, 0.0, 1.0)
+		var pcol: Color = Display.EF_YELLOW if (pci == 1 or sk_full_b) else char_data.accent
+		draw_rect(Rect2(pcx, pb_y, 22.0, 4.2), Color("242426"))
+		if pfill > 0.01:
+			draw_rect(Rect2(pcx, pb_y, 22.0 * pfill, 4.2), pcol)
 	for pop in popups:
 		var pa := clampf(float(pop.life) / maxf(0.01, float(pop.max_life)), 0.0, 1.0)
 		draw_string(font, pop.p, String(pop.text), HORIZONTAL_ALIGNMENT_LEFT, -1, int(pop.get("size", 11)), Color(pop.color, pa))
@@ -7892,8 +8559,9 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 	c.draw_string(font, Vector2(back_r.position.x + (5.0 if back_h else 0.0), back_r.position.y + 24), "←  返回暂停菜单  (Esc)", HORIZONTAL_ALIGNMENT_CENTER, back_r.size.x, 14, Display.INK_DARK)
 
 func _player_shot_color(b: Dictionary) -> Color:
-	if b.tone != "":
-		return Fusion.COLORS[b.tone]
+	var tone := String(b.get("tone", ""))
+	if tone != "":
+		return Fusion.COLORS[tone]
 	if b.star:
 		return Display.GOLD
 	if b.get("shard", false):
@@ -7913,7 +8581,11 @@ func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:
 			continue
 		if b.has("center") and not bounds_rect.has_point(b.p):
 			continue
+		var is_skill_shot := bool(b.get("pure_skill", false)) or String(b.get("damage_src", "")) == "skill"
+		var vis: Dictionary = b.get("visual", {})
 		var color := _player_shot_color(b)
+		if not is_skill_shot and not vis.is_empty() and String(b.get("tone", "")) == "":
+			color = Display.visual_color(vis, color)
 		if dense_shots:
 			var tpts := PackedVector2Array()
 			for tp in b.trail:
@@ -7933,7 +8605,19 @@ func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:
 		var effect := clampf(float(b.get("effect", 0.0)) / 0.22, 0.0, 1.0)
 		if effect > 0.0:
 			draw_arc(b.p, lerpf(21.0, 6.0, effect), 0, TAU, 18, Color(color, effect * 0.9), 1.8, true)
-		if b.star:
+		if not is_skill_shot and not vis.is_empty():
+			Display.draw_custom_bullet(self, b.p, b.v, float(b.damage), vis, elapsed, dense_shots, Vector2.ZERO, b.trail)
+			continue
+		if is_skill_shot:
+			# 纯技能能量针/离子震荡波专属菱锐造型，绝不与玩家子弹外观混淆
+			var s_fwd: Vector2 = b.v.normalized() if Vector2(b.v).length_squared() > 0.1 else Vector2.RIGHT
+			var s_side := s_fwd.orthogonal()
+			var sr := 5.6
+			var s_col: Color = Display.EF_YELLOW if last_skill_overcharged else Color(char_data.accent)
+			var spoly := PackedVector2Array([b.p + s_fwd * (sr * 1.9), b.p + s_side * (sr * 0.72), b.p - s_fwd * (sr * 1.1), b.p - s_side * (sr * 0.72)])
+			draw_colored_polygon(spoly, s_col)
+			draw_circle(b.p + s_fwd * (sr * 0.2), sr * 0.42, Color.WHITE)
+		elif b.star:
 			var sz := 7.0 if b.has("center") else 12.0
 			Display.glow(self, b.p, sz, Display.GOLD)
 			draw_colored_polygon(Pattern.star_points(b.p, sz, b.get("phase", elapsed * 4.0)), Display.GOLD)
@@ -7988,6 +8672,10 @@ func _draw() -> void:
 			var bt: float = float(burst.time) / 0.25
 			draw_circle(burst.p, BLAST_RADIUS, Color(Display.GOLD, bt * 0.14))
 			draw_arc(burst.p, BLAST_RADIUS * (1.0 - bt * bt), 0, TAU, 36, Color(Display.GOLD, bt * 0.85), 2.4, true)
+		for dm in skill_domes:
+			Display.draw_skill_dome(self, dm.p, float(dm.radius), float(dm.life) / maxf(0.01, float(dm.max_life)), elapsed, bool(dm.overcharged))
+		for vx in skill_vortexes:
+			Display.draw_skill_vortex(self, pilot, float(vx.radius), float(vx.angle), float(vx.life) / maxf(0.01, float(vx.max_life)), bool(vx.overcharged))
 		for py in pylons:
 			Roster.draw_prism_pylon(self, py, elapsed)
 		_draw_pylon_beams()
@@ -8160,6 +8848,8 @@ func _draw() -> void:
 		draw_arc(sp.p, r_p * 0.58, -elapsed * 6.0, -elapsed * 6.0 + TAU * 0.6, 20, Display.TEXT, 1.6, true)
 		draw_line(sp.p - Vector2(0, 54 * (1.0 - prog)), sp.p, Color(scol, 0.55), 3.0, true)
 	# 敌人
+	for dm in skill_domes:
+		Display.draw_skill_dome(self, dm.p, float(dm.radius), float(dm.life) / maxf(0.01, float(dm.max_life)), elapsed, bool(dm.overcharged))
 	for e in enemies:
 		draw_enemy_unit(e)
 	_draw_player_shots(FIELD, true)
@@ -8169,6 +8859,10 @@ func _draw() -> void:
 		if s.delay > 0.0:
 			draw_circle(s.p, s.r + 2.0, Color(Display.RED, 0.6), false, 1.5)
 			continue
+		if float(s.get("stasis_t", 0.0)) > 0.0:
+			var st_dir: Vector2 = Vector2(s.p).direction_to(pilot)
+			draw_line(s.p, s.p + st_dir * 68.0, Color(Display.EF_YELLOW, 0.58), 1.4, true)
+			draw_arc(s.p, float(s.r) + 5.0, elapsed * 5.0, elapsed * 5.0 + TAU * 0.72, 16, Display.EF_YELLOW, 1.8, true)
 		var scol: Color = s.color
 		var sr: float = float(s.r)
 		var st: String = String(s.style)
@@ -8225,7 +8919,9 @@ func _draw() -> void:
 		var ptxt := String(pop.text)
 		draw_string(font, Vector2(pop.p) + Vector2(1.0, 1.2), ptxt, HORIZONTAL_ALIGNMENT_LEFT, -1, psz, Color(0.02, 0.04, 0.08, pa * 0.85))
 		draw_string(font, pop.p, ptxt, HORIZONTAL_ALIGNMENT_LEFT, -1, psz, Color(pop.color, pa))
-	# 全息折光塔与协同射束、绯红闪刃轨（区分 2 段基础 vs 4 段金辉超载！）
+	# 全息折光塔、绯月回旋斩与协同射束、绯红闪刃轨（区分 1/2 基础 vs 2/2 金辉超载！）
+	for vx in skill_vortexes:
+		Display.draw_skill_vortex(self, pilot, float(vx.radius), float(vx.angle), float(vx.life) / maxf(0.01, float(vx.max_life)), bool(vx.overcharged))
 	for py in pylons:
 		Roster.draw_prism_pylon(self, py, elapsed, shake_off)
 	_draw_pylon_beams()

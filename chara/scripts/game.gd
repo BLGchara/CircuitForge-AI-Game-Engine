@@ -10,6 +10,7 @@ const LabScene = preload("res://scenes/lab.tscn")
 const ForgeModal = preload("res://scripts/forge_modal.gd")
 const AudioStudio = preload("res://scripts/audio_studio.gd")
 const TechModal = preload("res://scripts/tech_modal.gd")
+const TechTree = preload("res://scripts/tech_tree.gd")
 const Handbook = preload("res://scripts/handbook.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 
@@ -248,6 +249,25 @@ func back_title_btn() -> Rect2:
 func char_rect(i: int) -> Rect2:
 	return Rect2(56 + i * 230, 206, 214, 286)
 
+func setup_skill_branch_btn(idx: int) -> Rect2:
+	return Rect2(68 + idx * 330, 558, 320, 114)
+
+func _current_skill_branch(char_id: String) -> String:
+	var br: Dictionary = profile_data.get("skill_branch", {})
+	var k := String(br.get(char_id, "a"))
+	return k if k in ["a", "b"] else "a"
+
+func _set_setup_skill_branch(branch_key: String) -> void:
+	var cid := String(Roster.CHARACTERS[selected_char].id)
+	var res: Dictionary = TechTree.set_skill_branch(cid, branch_key, profile_path)
+	if res.ok:
+		profile_data = res.profile
+		if is_instance_valid(title_sfx):
+			title_sfx.play("ui", 1.12 if branch_key == "b" else 1.0, 40)
+		var binfo: Dictionary = TechTree.SKILL_BRANCHES[cid][branch_key]
+		show_toast("✦ 已切换 %s 主动技 → [%s] %s（%s）" % [Roster.CHARACTERS[selected_char].name, branch_key.to_upper(), binfo.name, binfo.role], 2.4)
+		queue_redraw()
+
 func diff_rect(lv: int) -> Rect2:
 	return Rect2(772 + (lv - 1) * 92, 206, 84, 64)
 
@@ -313,6 +333,8 @@ func launch_lab() -> void:
 	var lab = LabScene.instantiate()
 	lab.profile_path = profile_path
 	add_child(lab)
+	if lab.has_method("select_character"):
+		lab.select_character(selected_char)
 	active_mode = lab
 	mode_name = "lab"
 	lab_menu = false
@@ -600,6 +622,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				selected_char = (selected_char + Roster.CHARACTERS.size() - 1) % Roster.CHARACTERS.size()
 			KEY_D, KEY_RIGHT:
 				selected_char = (selected_char + 1) % Roster.CHARACTERS.size()
+			KEY_Q:
+				var cur_cid := String(Roster.CHARACTERS[selected_char].id)
+				_set_setup_skill_branch("b" if _current_skill_branch(cur_cid) == "a" else "a")
 			KEY_ENTER, KEY_SPACE:
 				launch_campaign()
 			KEY_ESCAPE:
@@ -612,6 +637,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		for i in Roster.CHARACTERS.size():
 			if char_rect(i).has_point(mp):
 				selected_char = i
+				return
+		for bi in 2:
+			if setup_skill_branch_btn(bi).has_point(mp):
+				_set_setup_skill_branch("a" if bi == 0 else "b")
 				return
 		for lv in range(1, 6):
 			if diff_rect(lv).has_point(mp):
@@ -658,7 +687,7 @@ func draw_title_screen() -> void:
 	Display.tricolor_rule(self, Rect2(0, 0, 1280, 3))
 	draw_line(Vector2(0, 78), Vector2(1280, 78), Color(1.0, 1.0, 1.0, 0.14), 1.0)
 	draw_rect(Rect2(92, 30, 64, 24), Display.EF_YELLOW)
-	txt(Vector2(92, 47), "VER 0.90", 11, Display.INK_DARK, 64)
+	txt(Vector2(92, 47), "VER 0.91", 11, Display.INK_DARK, 64)
 	txt(Vector2(170, 47), "OVERLOAD CIRCUIT   |   TACTICAL SANDBOX", 11, Display.DIM)
 
 	# 右侧复合主视觉：精密光路标尺 × 暖金星轨与通透三棱镜 + 1px 工程引线锚点
@@ -1084,16 +1113,62 @@ func draw_setup_screen() -> void:
 		txt(Vector2(r.position.x + 14, r.position.y + 200), "护甲 %d" % roundi(ch.max_armor), 11, Display.CYAN)
 		Display.segmented_bar(self, Rect2(r.position.x + 66, r.position.y + 192, 132, 7), float(ch.max_armor) / 70.0, Display.CERULEAN, Color("151517"), 5)
 		txt(Vector2(r.position.x + 14, r.position.y + 224), "移速 %d | +%dW | %s" % [roundi(ch.move_speed), int(ch.bonus_watts), "专属激光" if bool(ch.get("laser_exclusive", false)) else "星弧实弹"], 11, Display.CERULEAN if bool(ch.get("laser_exclusive", false)) else Display.READ_BODY)
-		txt(Vector2(r.position.x + 14, r.position.y + 246), "自带：" + "/".join(ch.get("starter_gun_parts", [])) + " | 技:" + String(ch.skill_name), 10, Display.CHAMPAGNE_INK)
+		var ch_br := _current_skill_branch(String(ch.id))
+		var ch_sk_name := String(TechTree.SKILL_BRANCHES.get(String(ch.id), {}).get(ch_br, {}).get("name", String(ch.skill_name)))
+		txt(Vector2(r.position.x + 14, r.position.y + 246), "自带：" + "/".join(ch.get("starter_gun_parts", [])) + " | 技[%s]:%s" % [ch_br.to_upper(), ch_sk_name], 10, Display.CHAMPAGNE_INK)
 		if sel:
 			draw_rect(Rect2(r.end.x - 70, r.end.y - 26, 58, 20), Display.EF_YELLOW)
 			txt(Vector2(r.end.x - 70, r.end.y - 12), "◆ 已选定", 10, Display.INK_DARK, 58)
 
-	var bio := Rect2(56, 514, 674, 102)
+	# 左下角：机师简报 + 终末地风格 A / B 双机制主动技切换面板
+	var bio := Rect2(56, 506, 674, 178)
 	Display.ef_panel(self, bio, cdata.accent, false, 84.0, Display.SURFACE_ELEV)
-	txt(Vector2(76, 542), cdata.name, 17, Display.INK_SLATE)
-	txt(Vector2(76, 569), cdata.desc, 13, Display.READ_BODY)
-	draw_string(font, Vector2(76, 596), "[E] 主动技「%s」：%s" % [String(cdata.skill_name), String(cdata.skill_desc)], HORIZONTAL_ALIGNMENT_LEFT, bio.size.x - 36.0, 12, Display.CHAMPAGNE_INK)
+	txt(Vector2(72, 530), cdata.name, 16, Display.INK_SLATE)
+	draw_string(font, Vector2(174, 530), String(cdata.desc), HORIZONTAL_ALIGNMENT_LEFT, 434.0, 11, Display.READ_BODY)
+	txt(Vector2(614, 530), "主动技 [Q 切换]", 11, Display.EF_YELLOW, 108.0)
+	draw_line(Vector2(68, 544), Vector2(718, 544), Color(1.0, 1.0, 1.0, 0.10), 1.0)
+	var sel_cid := String(cdata.id)
+	var active_br := _current_skill_branch(sel_cid)
+	var br_keys := ["a", "b"]
+	for bi in 2:
+		var bk: String = br_keys[bi]
+		var binfo: Dictionary = TechTree.SKILL_BRANCHES[sel_cid][bk]
+		var br_r := setup_skill_branch_btn(bi)
+		var is_act := (active_br == bk)
+		var bhov := br_r.has_point(mp)
+		var fill_c := Color("242217") if is_act else (Color("212124") if bhov else Color("17171A"))
+		var bd_c := Display.EF_YELLOW if (is_act or bhov) else Color(1.0, 1.0, 1.0, 0.14)
+		draw_rect(br_r, fill_c)
+		draw_rect(br_r, bd_c, false, 1.6 if is_act else 1.0)
+		draw_rect(Rect2(br_r.position.x, br_r.position.y, 4.0, br_r.size.y), Display.EF_YELLOW if is_act else (cdata.accent if bhov else Color("3A3A3E")))
+		if is_act:
+			Display.brackets(self, br_r.grow(2.5), Display.EF_YELLOW, 8.0, 1.6)
+		# 标题行：A/B 编号 + 技能名 + 定位标签 + 已装配标记
+		var badge_r := Rect2(br_r.position.x + 12, br_r.position.y + 10, 22, 18)
+		draw_rect(badge_r, Display.EF_YELLOW if is_act else Color("28282C"))
+		txt(Vector2(badge_r.position.x, badge_r.position.y + 13), bk.to_upper(), 11, Display.INK_DARK if is_act else Display.INK_SLATE, badge_r.size.x)
+		txt(Vector2(br_r.position.x + 42, br_r.position.y + 24), String(binfo.name), 14, Display.EF_YELLOW if is_act else Display.INK_SLATE)
+		var role_r := Rect2(br_r.end.x - 128, br_r.position.y + 10, 58, 18)
+		draw_rect(role_r, Color(cdata.accent, 0.20) if is_act else Color("222226"))
+		draw_rect(role_r, Color(cdata.accent, 0.65), false, 1.0)
+		txt(Vector2(role_r.position.x, role_r.position.y + 13), String(binfo.role), 10, cdata.accent, role_r.size.x)
+		var st_r := Rect2(br_r.end.x - 64, br_r.position.y + 10, 54, 18)
+		draw_rect(st_r, Display.EF_YELLOW if is_act else Color("1F1F22"))
+		txt(Vector2(st_r.position.x, st_r.position.y + 13), "◆ 装配" if is_act else "点击切换", 10, Display.INK_DARK if is_act else Display.DIM, st_r.size.x)
+		# 短概要 + 自动换行两行详述
+		draw_string(font, Vector2(br_r.position.x + 12, br_r.position.y + 46), String(binfo.short), HORIZONTAL_ALIGNMENT_LEFT, br_r.size.x - 22, 11, Display.CHAMPAGNE_INK if is_act else Display.READ_BODY)
+		var desc_s := String(binfo.desc)
+		var dl1 := ""
+		var dl2 := ""
+		for ch_c in desc_s:
+			if dl2 == "" and font.get_string_size(dl1 + ch_c, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x <= br_r.size.x - 24.0:
+				dl1 += ch_c
+			else:
+				dl2 += ch_c
+		draw_string(font, Vector2(br_r.position.x + 12, br_r.position.y + 68), dl1, HORIZONTAL_ALIGNMENT_LEFT, br_r.size.x - 22, 10, Display.READ_BODY if is_act else Display.DIM)
+		if dl2 != "":
+			draw_string(font, Vector2(br_r.position.x + 12, br_r.position.y + 84), dl2, HORIZONTAL_ALIGNMENT_LEFT, br_r.size.x - 22, 10, Display.READ_BODY if is_act else Display.DIM)
+		draw_string(font, Vector2(br_r.position.x + 12, br_r.end.y - 8), "纯技能独立机制 · 继承武器数值不触发子弹特效", HORIZONTAL_ALIGNMENT_LEFT, br_r.size.x - 22, 9, Color(Display.DIM, 0.78))
 
 	# 右侧：难度选择 1–5（斜线纹带标题 + 暖黄选中/悬停 + 齐平微斜纹顶栏简报卡）
 	Display.section_bar(self, font, 772.0, 1224.0, 184.0, "选择挑战难度", "THREAT", Display.EF_YELLOW, 16)

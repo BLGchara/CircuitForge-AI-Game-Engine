@@ -1186,7 +1186,7 @@ class Events:
 			if leech_wait <= 0.000001 and world.leech_health(minf(2.0, op.strength * 6.0)):
 				leech_wait = maxf(0.8, op.seconds * 0.4)
 			return
-		if op.kind == "confuse" and target.get("kind") in ["boss", "commander", "prism_node", "dummy"]:
+		if op.kind == "confuse" and target.get("kind") in ["boss", "commander", "prism_node", "hive_guard", "chrono_anchor", "dummy"]:
 			return
 		if not target.has("ailments"):
 			target.ailments = {}
@@ -1197,6 +1197,15 @@ class Events:
 			return
 		target.ailments[op.kind] = {"life":maxf(op.seconds, old.get("life", 0.0)),
 			"strength":maxf(op.strength, old.get("strength", 0.0)), "wait":old.get("wait", 0.0)}
+
+	func inflict_all(world, target: Dictionary, source: Dictionary) -> void:
+		var list: Array = source.get("statuses", [])
+		if not list.is_empty():
+			for st in list:
+				if st is Dictionary and not st.is_empty():
+					inflict(world, target, st)
+		else:
+			inflict(world, target, source.get("status", {}))
 
 	# 同一击先附着冰火，再检查热震。引力黑洞锚定目标/敌群质心并走智能吞并+冷却节流。
 	func apply_elements(world, e: Dictionary, hit_pt: Vector2, spec: Dictionary, anchor_pt := Vector2.INF) -> void:
@@ -1489,7 +1498,9 @@ func compile_plan() -> Dictionary:
 	var rule := {}
 	var cost := 1
 	var orbit := {}
+	var visual := {}
 	var events := {"zone":{}, "status":{}, "motion":{}, "utility":{}}
+	var events_statuses := []
 	var nova := {}
 	var custom_pierce := 0
 	var muzzle_speed := (240.0 if model==1 else SPEED) + (100 if gun.has("高速") else 0)
@@ -1514,6 +1525,9 @@ func compile_plan() -> Dictionary:
 					if action.op=="star":
 						star = true
 						continue
+					if action.op=="visual":
+						visual = action.duplicate()
+						continue
 					if action.op=="ammo":
 						cost = int(action.cost)
 						continue
@@ -1525,6 +1539,11 @@ func compile_plan() -> Dictionary:
 						continue
 					if action.op=="pierce":
 						custom_pierce += int(action.count)
+						continue
+					if action.op == "status":
+						if events.status.is_empty():
+							events.status = action.duplicate()
+						events_statuses.append(action.duplicate())
 						continue
 					if action.op in Pattern.EVENTS:
 						events[action.op] = action.duplicate()
@@ -1659,8 +1678,8 @@ func compile_plan() -> Dictionary:
 		"burn_level":burn_level, "burn_boosted":burn_boosted,
 		"leech_level":leech_level,
 		"gravity_level":gravity_level, "gravity_boosted":gravity_boosted,
-		"laser":laser, "speed":muzzle_speed, "pierce":pierce, "nova":nova,
-		"zone":events.zone, "status":events.status, "motion":events.motion, "utility":events.utility,
+		"laser":laser, "speed":muzzle_speed, "pierce":pierce, "nova":nova, "visual":visual,
+		"zone":events.zone, "status":events.status, "statuses":events_statuses, "motion":events.motion, "utility":events.utility,
 		"capacity":capacity, "reload":RELOAD[c_idx]*(0.75 if gun.has("快换") else 1.0),
 		"interval":interval, "core":c_idx,
 		"damage":eff_damage, "first":gun.has("首击"), "last":gun.has("尾弹"),

@@ -56,10 +56,12 @@ static func reflect(b: Dictionary,field: Rect2) -> void:
 static func merged_traits(a: Dictionary, b: Dictionary) -> Dictionary:
 	var spec := {"tone":"purple", "pierce_hits":{}, "stack_counts":{}}
 	for parent in [a, b]:
-		for key in ["orbit", "zone", "status", "motion", "utility", "nova"]:
+		for key in ["orbit", "zone", "status", "motion", "utility", "nova", "visual"]:
 			var op: Dictionary = parent.get(key, {})
 			if not op.is_empty() and not spec.has(key):
 				spec[key] = op.duplicate()
+		if not parent.get("statuses", []).is_empty() and not spec.has("statuses"):
+			spec["statuses"] = parent.get("statuses", []).duplicate(true)
 		for key in ["star", "armed", "tracking", "turn_scaled"]:
 			spec[key] = bool(spec.get(key, false)) or bool(parent.get(key, false))
 		for key in ["pierce", "bounces", "seek", "seek_damage_level", "blast", "ricochet",
@@ -75,8 +77,9 @@ static func merged_traits(a: Dictionary, b: Dictionary) -> Dictionary:
 
 # 兼容旧快照中的短字段。命中冷却、已穿透目标和索敌锁定点均属于旧弹体。
 static func init_traits(shot: Dictionary, spec: Dictionary) -> void:
-	for key in ["zone", "status", "motion", "utility"]:
+	for key in ["zone", "status", "motion", "utility", "visual"]:
 		shot[key] = spec.get(key, {})
+	shot["statuses"] = spec.get("statuses", []).duplicate(true) if spec.has("statuses") else ([] if shot.status.is_empty() else [shot.status.duplicate()])
 	if not shot.motion.is_empty():
 		shot.motion_life = shot.life
 		shot.motion_origin = shot.p

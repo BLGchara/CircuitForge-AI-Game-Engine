@@ -259,21 +259,16 @@ func _draw_tree() -> void:
 
 		var ub := String(cur.get("effects", {}).get("unlock_branch", ""))
 		if ub != "":
-			_txt(Vector2(866, 456), "主动技形态切换（局外随时热切）：", 12, Display.INK_MUTED)
+			_txt(Vector2(866, 456), "主动技形态切换（选人界面亦可随时切换）：", 12, Display.INK_MUTED)
 			var cur_k := String(profile_data.get("skill_branch", {}).get(ub, "a"))
 			for key in ["a", "b"]:
 				var binfo: Dictionary = TechTree.SKILL_BRANCHES[ub][key]
 				var br_r := _branch_switch_btn(ub, key)
-				var active: bool = cur_k == String(key) and (String(key) == "a" or done)
-				var locked: bool = String(key) == "b" and not done
-				var bhov := not locked and br_r.has_point(mp)
-				if locked:
-					canvas.draw_rect(br_r, Display.SURFACE_SUB)
-					canvas.draw_rect(br_r, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
-				else:
-					Display.ef_button(canvas, br_r, bhov, active, "tab", Display.EF_YELLOW, 0.0)
-				_txt(Vector2(br_r.position.x + 10, br_r.position.y + 20), ("A 标准" if key == "a" else "B 改型") + (" ✓" if active else ""), 11, Display.INK_DARK if active else (Display.INK_MUTED if locked else (Display.EF_YELLOW if bhov else Display.CHAMPAGNE_INK)))
-				_txt(Vector2(br_r.position.x + 10, br_r.position.y + 39), String(binfo.name).split(" · ")[0], 12, Display.INK_DARK if active else (Display.INK_MUTED if locked else Display.INK_SLATE))
+				var active: bool = cur_k == String(key)
+				var bhov := br_r.has_point(mp)
+				Display.ef_button(canvas, br_r, bhov, active, "tab", Display.EF_YELLOW, 0.0)
+				_txt(Vector2(br_r.position.x + 10, br_r.position.y + 20), ("A " + String(binfo.role) if key == "a" else "B " + String(binfo.role)) + (" ✓" if active else ""), 11, Display.INK_DARK if active else (Display.EF_YELLOW if bhov else Display.CHAMPAGNE_INK))
+				_txt(Vector2(br_r.position.x + 10, br_r.position.y + 39), String(binfo.name), 12, Display.INK_DARK if active else Display.INK_SLATE)
 
 		var ubtn := _unlock_btn()
 		var uhov := ubtn.has_point(mp)

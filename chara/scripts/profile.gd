@@ -190,7 +190,7 @@ static func _profile_data(parsed: Dictionary) -> Dictionary:
 	if raw_br is Dictionary:
 		for cid in ["vanguard", "prism", "striker"]:
 			var v := String(raw_br.get(cid, "a"))
-			clean_br[cid] = "b" if (v == "b" and ("pilot_%s_mod" % cid) in cleaned_nodes) else "a"
+			clean_br[cid] = "b" if v == "b" else "a"
 	data.skill_branch = clean_br
 	return data
 
