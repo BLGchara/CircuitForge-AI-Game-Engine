@@ -13,6 +13,8 @@ const NlForge = preload("res://scripts/nl_forge.gd")
 const Roster = preload("res://scripts/roster.gd")
 const WAREHOUSE_SIZE := 3
 var blueprint_page := 0
+var warehouse_room := "default"
+var _warehouse_user_picked := false
 @onready var lab = get_parent()
 
 var drag := {}
@@ -80,6 +82,11 @@ func begin_pointer(mp: Vector2) -> bool:
 	drag.clear()
 	if act == "":
 		return false
+	if act in ["bp:room_default", "bp:room_player"]:
+		warehouse_room = "default" if act == "bp:room_default" else "player"
+		_warehouse_user_picked = true
+		blueprint_page = 0
+		return true
 	if act in ["bp:prev", "bp:next"]:
 		blueprint_page = posmod(blueprint_page + (-1 if act == "bp:prev" else 1), blueprint_pages())
 		return true
@@ -296,8 +303,45 @@ func shelf(i: int) -> Rect2:
 	# 弹道 16 模块采用紧凑 6 列 × 3 行（底边 462 < 471，与下方实验制品仓库零重叠）
 	return Rect2(831 + (i % 6) * 72, 354 + (i / 6) * 37, 68, 34)
 
+func _warehouse_split() -> Dictionary:
+	var def_idx: Array[int] = []
+	var ply_idx: Array[int] = []
+	if lab.get("default_blueprints") is Array and lab.get("player_blueprints") is Array:
+		var dn: int = lab.default_blueprints.size()
+		for i in dn:
+			if i < lab.blueprints.size():
+				def_idx.append(i)
+		for i in range(dn, lab.blueprints.size()):
+			ply_idx.append(i)
+	else:
+		for i in lab.blueprints.size():
+			if NlForge.is_default_spec(lab.blueprints[i]):
+				def_idx.append(i)
+			else:
+				ply_idx.append(i)
+	return {"default": def_idx, "player": ply_idx}
+
+func _active_warehouse_indices() -> Array[int]:
+	var split := _warehouse_split()
+	var def_idx: Array[int] = split["default"]
+	var ply_idx: Array[int] = split["player"]
+	if not _warehouse_user_picked:
+		if def_idx.is_empty() and not ply_idx.is_empty():
+			warehouse_room = "player"
+		elif not def_idx.is_empty():
+			warehouse_room = "default"
+	return def_idx if warehouse_room == "default" else ply_idx
+
+func warehouse_tab_rect(room: String) -> Rect2:
+	return Rect2(831, 471, 114, 21) if room == "default" else Rect2(951, 471, 148, 21)
+
 func blueprint_pages() -> int:
-	return maxi(1, ceili(float(lab.blueprints.size()) / WAREHOUSE_SIZE))
+	return maxi(1, ceili(float(_active_warehouse_indices().size()) / WAREHOUSE_SIZE))
+
+func focus_blueprint(spec: Dictionary) -> void:
+	warehouse_room = "default" if NlForge.is_default_spec(spec) else "player"
+	_warehouse_user_picked = true
+	blueprint_page = blueprint_pages() - 1
 
 func blueprint_card(i: int) -> Rect2:
 	return Rect2(831 + i * 145, 496, 139, 36)
@@ -306,33 +350,49 @@ func blueprint_arrow(next: bool) -> Rect2:
 	return Rect2(1228 if next else 1144, 471, 30, 22)
 
 func _draw_warehouse(hover: String) -> void:
-	var pages := blueprint_pages()
+	var split := _warehouse_split()
+	var def_idx: Array[int] = split["default"]
+	var ply_idx: Array[int] = split["player"]
+	var active_idx := _active_warehouse_indices()
+	var pages := maxi(1, ceili(float(active_idx.size()) / WAREHOUSE_SIZE))
 	blueprint_page = clampi(blueprint_page, 0, pages - 1)
-	label(Vector2(833, 487), "✨ 实验制品仓库", 13, Display.IRIS)
-	if lab.blueprints.is_empty():
-		chip_rect(Rect2(831, 496, 429, 36), DIM, false)
-		label(Vector2(831, 519), "暂无实验制品 · 黑市商店制作台可购买自制或紫色试制", 12, DIM, 429)
-		return
+	var is_lab_mode := lab.get("default_blueprints") is Array
+	# 明确分舱：默认试制库（不可删除） vs 玩家自制库（独立 20 格，互不冲突）
+	var t_def := warehouse_tab_rect("default")
+	var t_ply := warehouse_tab_rect("player")
+	var def_act := warehouse_room == "default"
+	var ply_act := warehouse_room == "player"
+	Display.chamfer_box(self, t_def, Color(GOLD, 0.22 if def_act else (0.12 if hover == "bp:room_default" else 0.05)), GOLD if def_act else (Color(GOLD, 0.72) if hover == "bp:room_default" else Display.BORDER), 5.0, 1.3 if def_act else 1.0)
+	label(t_def.position + Vector2(0, 14.5), "🏛 默认库 %d" % def_idx.size(), 10, GOLD if def_act else DIM, t_def.size.x)
+	Display.chamfer_box(self, t_ply, Color(Display.IRIS, 0.24 if ply_act else (0.12 if hover == "bp:room_player" else 0.05)), Display.IRIS if ply_act else (Color(Display.IRIS, 0.72) if hover == "bp:room_player" else Display.BORDER), 5.0, 1.3 if ply_act else 1.0)
+	var ply_lbl := ("📦 自制库 %d/%d" % [ply_idx.size(), NlForge.MAX_SAVED]) if is_lab_mode else ("📦 自制库 %d" % ply_idx.size())
+	label(t_ply.position + Vector2(0, 14.5), ply_lbl, 10, Display.IRIS if ply_act else DIM, t_ply.size.x)
 	if pages > 1:
 		for forward in [false, true]:
 			var arrow := blueprint_arrow(forward)
-			chip_rect(arrow, Display.IRIS, hover == ("bp:next" if forward else "bp:prev"))
+			chip_rect(arrow, GOLD if def_act else Display.IRIS, hover == ("bp:next" if forward else "bp:prev"))
 			label(arrow.position + Vector2(0, 16), "▶" if forward else "◀", 12, TEXT, arrow.size.x)
 		label(Vector2(1175, 487), "%d/%d" % [blueprint_page + 1, pages], 11, DIM, 52)
+	if active_idx.is_empty():
+		chip_rect(Rect2(831, 496, 429, 36), DIM, false)
+		var empty_txt := "自制仓库尚空 · 在试制工坊打造后独立存放（上限 20 枚）" if (ply_act and is_lab_mode) else ("尚未合成此舱试制 · 黑市试制制作台可消耗模块+信用点合成" if not is_lab_mode else "默认试制库为空")
+		label(Vector2(831, 519), empty_txt, 11, DIM, 429)
+		return
 	var first := blueprint_page * WAREHOUSE_SIZE
 	var installed: int = lab.blueprints.find(lab.board.design) if lab.board.grid.has(lab.board.CUSTOM) else -1
-	for index in range(first, mini(first + WAREHOUSE_SIZE, lab.blueprints.size())):
+	for pos_i in range(mini(WAREHOUSE_SIZE, active_idx.size() - first)):
+		var index: int = active_idx[first + pos_i]
 		var spec: Dictionary = lab.blueprints[index]
-		var box := blueprint_card(index - first)
-		var meta: Dictionary = Roster.starter_blueprint_meta(String(spec.get("name", "")))
-		var base_col: Color = meta.get("color", Display.IRIS)
+		var box := blueprint_card(pos_i)
+		var meta: Dictionary = Roster.starter_blueprint_meta(String(spec.get("name", ""))) if def_act else {}
+		var base_col: Color = meta.get("color", GOLD if def_act else Display.IRIS)
 		var color := MINT if index == installed else base_col
 		chip_rect(box, color, hover == "blueprint:%d" % index or index == installed)
 		draw_rect(Rect2(box.position.x + 6, box.position.y + 2, box.size.x - 12, 2.2), Color(color, 0.90))
 		Display.module_icon(self, lab.board.CUSTOM, Vector2(box.position.x + 14.0, box.position.y + 19.0), 5.6, color)
-		var prefix := "★" if not meta.is_empty() else ""
+		var prefix := "★" if def_act else ""
 		var suffix := " ✓" if index == installed else ""
-		var fsize := 10 if (not meta.is_empty() or index == installed or String(spec.name).length() >= 5) else 11
+		var fsize := 10 if (def_act or index == installed or String(spec.name).length() >= 5) else 11
 		label(box.position + Vector2(23, 23), "%s%s %dW%s" % [prefix, spec.name, spec.watts, suffix], fsize, color, box.size.x - 26)
 
 # 说明只在内容变化时重新测宽换行，避免逐帧重复排版。
@@ -621,7 +681,12 @@ func action_at(p: Vector2) -> String:
 	if not is_campaign_bench() and power_box().has_point(p):
 		return "power"
 	if not lab.inside:
-		var pages := blueprint_pages()
+		if warehouse_tab_rect("default").has_point(p):
+			return "bp:room_default"
+		if warehouse_tab_rect("player").has_point(p):
+			return "bp:room_player"
+		var active_idx := _active_warehouse_indices()
+		var pages := maxi(1, ceili(float(active_idx.size()) / WAREHOUSE_SIZE))
 		blueprint_page = clampi(blueprint_page, 0, pages - 1)
 		if pages > 1:
 			if blueprint_arrow(false).has_point(p):
@@ -629,9 +694,9 @@ func action_at(p: Vector2) -> String:
 			if blueprint_arrow(true).has_point(p):
 				return "bp:next"
 		for i in WAREHOUSE_SIZE:
-			var index := blueprint_page * WAREHOUSE_SIZE + i
-			if index < lab.blueprints.size() and blueprint_card(i).has_point(p):
-				return "blueprint:%d" % index
+			var pos_idx := blueprint_page * WAREHOUSE_SIZE + i
+			if pos_idx < active_idx.size() and blueprint_card(i).has_point(p):
+				return "blueprint:%d" % active_idx[pos_idx]
 	if lab.inside:
 		for i in 3:
 			if core_box(i).has_point(p):
@@ -1035,9 +1100,9 @@ func _draw() -> void:
 		draw_gun()
 	else:
 		draw_grid()
-	var title := "弹道模块（16枚 · 限 %d 枚 · 点击或拖拽）" % lab.board.MAX_SAME_MODULE
+	var title := "弹道模块（共 %d 种 · 同款最多装 %d 枚 · 点击/拖拽装入）" % [lab.board.FLIGHT_PARTS.size(), lab.board.MAX_SAME_MODULE]
 	if lab.inside:
-		title = "枪械配件（点击或拖拽）"
+		title = "枪械配件（点击或拖拽装入对应部位）"
 	label(Vector2(835, 361 if lab.inside else 349), title, 11 if not lab.inside else 12, DIM)
 	_refresh_res_hints()
 	var in_tut_bench: bool = (lab.get("return_to_tutorial") == true) and not lab.inside
@@ -1244,47 +1309,151 @@ func draw_drag_ghost() -> void:
 			Display.pill(self, pr, Color("071D28", 0.96), Display.CYAN)
 			label(Vector2(pr.position.x, pr.position.y + 14), "✦ 激活「%s」" % rname, 10, Display.CYAN, pr.size.x)
 
-const RES_CODEX_CARD := Rect2(198, 66, 884, 588)
-const RES_CODEX_CLOSE := Rect2(546, 602, 188, 38)
+const RES_CODEX_CARD := Rect2(198, 60, 884, 600)
+const RES_CODEX_TAB_1 := Rect2(224, 114, 214, 32)
+const RES_CODEX_TAB_2 := Rect2(448, 114, 236, 32)
+const RES_CODEX_PREV := Rect2(364, 608, 152, 36)
+const RES_CODEX_CLOSE := Rect2(534, 608, 212, 36)
+const RES_CODEX_NEXT := Rect2(764, 608, 152, 36)
 
-static func draw_resonance_codex(c: CanvasItem, font: Font, board, mp: Vector2) -> void:
-	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.84))
+static func _codex_wrap(font: Font, text: String, max_w: float, sz: int) -> PackedStringArray:
+	var out := PackedStringArray()
+	var line := ""
+	for ch in text:
+		if font.get_string_size(line + ch, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x > max_w:
+			out.append(line)
+			line = ""
+		line += ch
+	if line != "":
+		out.append(line)
+	return out
+
+static func draw_resonance_codex(c: CanvasItem, font: Font, board, mp: Vector2, page := 0) -> void:
+	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.85))
+	var cur_page := clampi(page, 0, 1)
 	var card := RES_CODEX_CARD
-	Display.chamfer_box(c, card, Display.PANEL, Display.CYAN, 14.0, 1.8, Display.CYAN)
-	Display.brackets(c, card, Display.CYAN, 14.0, 2.2)
-	var list: Array = board.resonance_progress()
-	var act_n := 0
-	for it in list:
-		if bool(it.active):
-			act_n += 1
-	c.draw_string(font, Vector2(card.position.x, 104), "✦ 回路羁绊图鉴（%d / %d）" % [act_n, list.size()], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 20, Display.CYAN)
-	c.draw_line(Vector2(224, 122), Vector2(1056, 122), Display.GRID, 1.0)
-	var rows_total := ceili(float(list.size()) / 2.0)
-	var row_h := minf(76.0, 456.0 / maxf(1.0, float(rows_total)))
-	var card_h := row_h - 7.0
-	for i in list.size():
-		var item: Dictionary = list[i]
-		var col: Color = item.color
-		var is_act: bool = bool(item.active)
-		var is_alm: bool = bool(item.almost)
-		var col_i := i % 2
-		var row_i := i / 2
-		var rw := 832.0 if (i == list.size() - 1 and list.size() % 2 == 1) else 408.0
-		var rx := 224.0 + (0.0 if rw > 500.0 else float(col_i) * 424.0)
-		var ry := 134.0 + float(row_i) * row_h
-		var r := Rect2(rx, ry, rw, card_h)
-		var bg := Color(col, 0.14) if is_act else (Color("0F1E2E") if is_alm else Color("0B131E"))
-		var bd := col if is_act else (Display.CYAN if is_alm else Display.BORDER)
-		Display.rounded_box(c, r, bg, bd, 8, 1.6 if is_act else (1.3 if is_alm else 1.0), is_act or is_alm)
-		var st_r := Rect2(r.end.x - 76, r.position.y + 7, 66, 18)
-		var st_col := MINT if is_act else (Display.CYAN if is_alm else Display.DIM)
-		Display.pill(c, st_r, Color(st_col, 0.18), st_col)
-		c.draw_string(font, Vector2(st_r.position.x, st_r.position.y + 13), "✓ 激活" if is_act else ("⚡ 差1" if is_alm else "未激活"), HORIZONTAL_ALIGNMENT_CENTER, st_r.size.x, 9, st_col)
-		c.draw_string(font, Vector2(r.position.x + 12, r.position.y + 20), "✦ %s · %s" % [String(item.name), String(item.bonus)], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 96, 12, col if (is_act or is_alm) else Display.TEXT)
-		c.draw_string(font, Vector2(r.position.x + 12, r.position.y + 39), "配方：" + String(item.recipe), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 24, 10, Display.TEXT if (is_act or is_alm) else Display.DIM)
-		var guide_s := "✓ 当前武装已享受此羁绊全部增益" if is_act else ("→ " + String(item.need))
-		c.draw_string(font, Vector2(r.position.x + 12, r.position.y + 56), guide_s, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 24, 10, MINT if is_act else (GOLD if is_alm else Color("6B8096")))
+	var accent := Display.GOLD if cur_page == 1 else Display.CYAN
+	Display.chamfer_box(c, card, Display.PANEL, accent, 14.0, 1.8, accent)
+	Display.brackets(c, card, accent, 14.0, 2.2)
+	var all_list: Array = board.resonance_progress()
+	var t1_list: Array = []
+	var t2_list: Array = []
+	var t1_active := 0
+	var t2_active := 0
+	var by_id := {}
+	for it in all_list:
+		by_id[String(it.id)] = it
+		if int(it.get("tier", 1)) == 2:
+			t2_list.append(it)
+			if bool(it.active):
+				t2_active += 1
+		else:
+			t1_list.append(it)
+			if bool(it.active):
+				t1_active += 1
+	c.draw_string(font, Vector2(card.position.x, 96), "✦ 回路羁绊图鉴（已激活 %d / %d）" % [t1_active + t2_active, all_list.size()], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 20, accent)
+
+	# 顶部双页签切换条（第 1 页基础羁绊 / 第 2 页高阶组合羁绊）
+	for tab_i in 2:
+		var tr := RES_CODEX_TAB_1 if tab_i == 0 else RES_CODEX_TAB_2
+		var is_cur := cur_page == tab_i
+		var thov := tr.has_point(mp)
+		var tcol := Display.CYAN if tab_i == 0 else Display.GOLD
+		Display.chamfer_box(c, tr, Color(tcol, 0.24 if is_cur else (0.12 if thov else 0.05)), tcol if (is_cur or thov) else Display.BORDER, 7.0, 1.6 if is_cur else 1.0, tcol if is_cur else Color.TRANSPARENT)
+		var tlbl := ("基础羁绊（%d/%d）" % [t1_active, t1_list.size()]) if tab_i == 0 else ("★ 高阶组合羁绊（%d/%d）" % [t2_active, t2_list.size()])
+		c.draw_string(font, Vector2(tr.position.x, tr.position.y + 21), tlbl, HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 12, Color.WHITE if is_cur else (tcol if thov else Display.DIM))
+	c.draw_string(font, Vector2(704, 134), "第 %d / 2 页 · ←/→ 或点击切换" % (cur_page + 1), HORIZONTAL_ALIGNMENT_RIGHT, 352, 11, Display.DIM)
+	c.draw_line(Vector2(224, 154), Vector2(1056, 154), Display.GRID, 1.0)
+
+	if cur_page == 0:
+		# 第 1 页：8 条精选基础与元素羁绊（2 列 × 4 行，清晰克制）
+		var rows_total := ceili(float(t1_list.size()) / 2.0)
+		var row_h := minf(106.0, 434.0 / maxf(1.0, float(rows_total)))
+		var card_h := row_h - 10.0
+		for i in t1_list.size():
+			var item: Dictionary = t1_list[i]
+			var col: Color = item.color
+			var is_act: bool = bool(item.active)
+			var is_alm: bool = bool(item.almost)
+			var col_i := i % 2
+			var row_i := i / 2
+			var rw := 832.0 if (i == t1_list.size() - 1 and t1_list.size() % 2 == 1) else 408.0
+			var rx := 224.0 + (0.0 if rw > 500.0 else float(col_i) * 424.0)
+			var ry := 166.0 + float(row_i) * row_h
+			var r := Rect2(rx, ry, rw, card_h)
+			var bg := Color(col, 0.14) if is_act else (Color("0F1E2E") if is_alm else Color("0B131E"))
+			var bd := col if is_act else (Display.CYAN if is_alm else Display.BORDER)
+			Display.chamfer_box(c, r, bg, bd, 8.0, 1.6 if is_act else (1.3 if is_alm else 1.0), col if is_act else Color.TRANSPARENT)
+			var st_r := Rect2(r.end.x - 74, r.position.y + 8, 64, 18)
+			var st_col := MINT if is_act else (Display.CYAN if is_alm else Display.DIM)
+			Display.pill(c, st_r, Color(st_col, 0.18), st_col)
+			c.draw_string(font, Vector2(st_r.position.x, st_r.position.y + 13), "✓ 激活" if is_act else ("⚡ 差1" if is_alm else "未激活"), HORIZONTAL_ALIGNMENT_CENTER, st_r.size.x, 9, st_col)
+			c.draw_string(font, Vector2(r.position.x + 12, r.position.y + 22), "✦ %s · %s" % [String(item.name), String(item.bonus)], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 94, 12, col if (is_act or is_alm) else Display.TEXT)
+			c.draw_string(font, Vector2(r.position.x + 12, r.position.y + 42), "配方：" + String(item.recipe), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 24, 11, Display.TEXT if (is_act or is_alm) else Display.DIM)
+			c.draw_string(font, Vector2(r.position.x + 12, r.position.y + 62), String(item.tip), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 24, 10, Color("A4BCD0"))
+			var guide_s := "✓ 当前武装已享受此基础羁绊增益" if is_act else ("→ " + String(item.need))
+			c.draw_string(font, Vector2(r.position.x + 12, r.end.y - 10), guide_s, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 24, 10, MINT if is_act else (GOLD if is_alm else Color("6B8096")))
+	else:
+		# 第 2 页：4 条高阶双羁绊升华（2 × 2 宽裕殿堂展示，实时高亮前置基础羁绊达成态）
+		Display.chamfer_box(c, Rect2(224, 164, 832, 30), Color("19140E", 0.92), Color(GOLD, 0.55), 6.0, 1.0)
+		c.draw_string(font, Vector2(224, 183), "★ 同时激活 2 条指定基础羁绊自动触发高阶升华 · 带来高门槛质变机制与额外倍伤", HORIZONTAL_ALIGNMENT_CENTER, 832, 11, GOLD)
+		for i in t2_list.size():
+			var item: Dictionary = t2_list[i]
+			var col: Color = item.color
+			var is_act: bool = bool(item.active)
+			var is_alm: bool = bool(item.almost)
+			var col_i := i % 2
+			var row_i := i / 2
+			var r := Rect2(224.0 + float(col_i) * 424.0, 206.0 + float(row_i) * 196.0, 408.0, 184.0)
+			var bg := Color(col, 0.16) if is_act else (Color("181626") if is_alm else Color("0C121D"))
+			var bd := GOLD if is_act else (col if is_alm else Color(col, 0.36))
+			Display.chamfer_box(c, r, bg, bd, 10.0, 2.0 if is_act else (1.4 if is_alm else 1.1), GOLD if is_act else col)
+			if is_act:
+				Display.brackets(c, r.grow(1.5), GOLD, 8.0, 1.8)
+			var st_r := Rect2(r.end.x - 86, r.position.y + 10, 74, 20)
+			var st_col := GOLD if is_act else (Display.CYAN if is_alm else Display.DIM)
+			Display.pill(c, st_r, Color(st_col, 0.22), st_col)
+			c.draw_string(font, Vector2(st_r.position.x, st_r.position.y + 14), "★ 已升华" if is_act else ("⚡ 差1羁绊" if is_alm else "未激活"), HORIZONTAL_ALIGNMENT_CENTER, st_r.size.x, 9, st_col)
+			c.draw_string(font, Vector2(r.position.x + 14, r.position.y + 26), "★ " + String(item.name), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 108, 15, GOLD if is_act else col)
+			c.draw_string(font, Vector2(r.position.x + 14, r.position.y + 47), String(item.bonus), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 28, 12, GOLD if (is_act or is_alm) else Display.TEXT)
+			# 前置双基础羁绊实时状态徽章
+			var reqs: Array = item.get("requires", [])
+			var bx := r.position.x + 14.0
+			var by := r.position.y + 60.0
+			for rk in reqs.size():
+				var opts := String(reqs[rk]).split("|")
+				var met := false
+				var names := PackedStringArray()
+				for opt_id in opts:
+					var ref_it: Dictionary = by_id.get(opt_id, {})
+					if bool(ref_it.get("active", false)):
+						met = true
+					names.append(String(ref_it.get("name", opt_id)))
+				var btxt := ("%s %s" % ["✓" if met else "○", "/".join(names)])
+				var bw := clampf(font.get_string_size(btxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 18.0, 76.0, 182.0)
+				var bcol := MINT if met else Display.DIM
+				Display.pill(c, Rect2(bx, by, bw, 22), Color(bcol, 0.20 if met else 0.08), Color(bcol, 0.85 if met else 0.45))
+				c.draw_string(font, Vector2(bx, by + 15), btxt, HORIZONTAL_ALIGNMENT_CENTER, bw, 10, MINT if met else Display.TEXT)
+				bx += bw + 6.0
+				if rk == 0:
+					c.draw_string(font, Vector2(bx, by + 15), "+", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, GOLD)
+					bx += 14.0
+			var tip_lines := _codex_wrap(font, String(item.tip), r.size.x - 28.0, 11)
+			for li in mini(2, tip_lines.size()):
+				c.draw_string(font, Vector2(r.position.x + 14, r.position.y + 106 + float(li) * 18.0), tip_lines[li], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 28, 11, Display.TEXT if (is_act or is_alm) else Color("9EB3C6"))
+			var guide_s := "★ 双基础羁绊已就绪 · 当前武装已触发高阶升华！" if is_act else ("→ " + String(item.need))
+			c.draw_string(font, Vector2(r.position.x + 14, r.end.y - 14), guide_s, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 28, 11, GOLD if is_act else (Display.CYAN if is_alm else Color("6B8096")))
+
+	# 底部翻页与关闭按钮栏
+	var pb := RES_CODEX_PREV
+	var nb := RES_CODEX_NEXT
 	var cb := RES_CODEX_CLOSE
+	var phov := cur_page > 0 and pb.has_point(mp)
+	var nhov := cur_page < 1 and nb.has_point(mp)
 	var chov := cb.has_point(mp)
-	Display.rounded_box(c, cb, Display.CYAN if chov else Color(Display.CYAN, 0.16), Display.CYAN, 8, 1.4)
-	c.draw_string(font, Vector2(cb.position.x, cb.position.y + 25), "关闭图鉴  (H / Esc)", HORIZONTAL_ALIGNMENT_CENTER, cb.size.x, 14, Display.BASE if chov else Display.CYAN)
+	Display.chamfer_box(c, pb, Display.CYAN if phov else Color(Display.CYAN, 0.14 if cur_page > 0 else 0.04), Display.CYAN if cur_page > 0 else Display.BORDER, 7.0, 1.2)
+	c.draw_string(font, Vector2(pb.position.x, pb.position.y + 23), "◀ 基础羁绊", HORIZONTAL_ALIGNMENT_CENTER, pb.size.x, 12, Display.BASE if phov else (Display.CYAN if cur_page > 0 else Display.DIM))
+	Display.chamfer_box(c, cb, accent if chov else Color(accent, 0.16), accent, 8.0, 1.4)
+	c.draw_string(font, Vector2(cb.position.x, cb.position.y + 23), "关闭图鉴  (H / Esc)", HORIZONTAL_ALIGNMENT_CENTER, cb.size.x, 13, Display.BASE if chov else accent)
+	Display.chamfer_box(c, nb, GOLD if nhov else Color(GOLD, 0.14 if cur_page < 1 else 0.04), GOLD if cur_page < 1 else Display.BORDER, 7.0, 1.2)
+	c.draw_string(font, Vector2(nb.position.x, nb.position.y + 23), "高阶羁绊 ▶", HORIZONTAL_ALIGNMENT_CENTER, nb.size.x, 12, Display.BASE if nhov else (GOLD if cur_page < 1 else Display.DIM))

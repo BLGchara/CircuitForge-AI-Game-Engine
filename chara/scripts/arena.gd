@@ -245,6 +245,7 @@ var _reserved_boss_id := ""
 var _lava_tick := 0.0
 var _frozen_t := 0.0
 var res_guide_open := false
+var res_guide_page := 0
 var overload_esc_warned := false
 var show_aim_guide := true
 var high_fx := true
@@ -616,7 +617,7 @@ func _ready() -> void:
 		if settings_open:
 			draw_settings_overlay(overlay_draw)
 		elif res_guide_open:
-			PanelScript.draw_resonance_codex(overlay_draw, font, board, get_global_mouse_position())
+			PanelScript.draw_resonance_codex(overlay_draw, font, board, get_global_mouse_position(), res_guide_page)
 		elif stats_open:
 			draw_stats_overlay(overlay_draw)
 		elif tutorial_spotlight_step() > 0 and not (is_instance_valid(nl_modal) and nl_modal.is_open):
@@ -803,7 +804,7 @@ func grant_blueprint_or_gold(spec: Dictionary, popup_pos := Vector2.ZERO) -> Dic
 		return {"converted": true, "gold": gold, "name": bp_name}
 	blueprints.append(spec.duplicate(true))
 	if is_instance_valid(panel_node):
-		panel_node.blueprint_page = panel_node.blueprint_pages() - 1
+		panel_node.focus_blueprint(spec)
 	return {"converted": false, "gold": 0, "name": bp_name}
 
 func custom_cap_notice(spec: Dictionary) -> Dictionary:
@@ -848,8 +849,10 @@ func open_shop_forge() -> bool:
 func refresh_blueprints(saved: Array) -> void:
 	# 局外库存只同步到购买目录，当前战役的掉落和已购数量单独维护。
 	shop_blueprints.clear()
-	for entry in saved:
-		if NlForge.is_entry_usable(entry):
+	for bp in Roster.starter_blueprints():
+		shop_blueprints.append(bp.spec)
+	for entry in saved.slice(0, NlForge.MAX_SAVED):
+		if NlForge.is_entry_usable(entry) and not entry.get("is_default", false):
 			shop_blueprints.append(entry.spec.duplicate(true))
 
 func blueprint_craft_status(spec: Dictionary, wave_override := -1) -> Dictionary:
@@ -945,10 +948,15 @@ func purchase_custom_blueprint(spec: Dictionary, price: int) -> bool:
 		return false
 	# 交易端重新计算，验证引用普通模块 + 紫色万能核心（含 1:1 缺件抵扣） + 信用点 + AI 购买条件校验全部齐备。
 	var w := maxi(3, wave)
-	var balance := NlForge.audit_spec(spec, w)
-	if not balance.ok or price != balance.price or int(spec.watts) != balance.watts:
+	# 官方定瓦只适用于完全相同的内置配方，同名自制件仍须通过实射审核。
+	if not NlForge.is_default_spec(spec):
+		var balance := NlForge.audit_spec(spec, w)
+		if not balance.ok or price != balance.price or int(spec.watts) != balance.watts:
+			return false
+		spec = balance.spec
+	var cs := blueprint_craft_status(spec, w)
+	if price != int(cs.price):
 		return false
-	var cs := blueprint_craft_status(balance.spec, w)
 	if not cs.ok:
 		tip = "合成失败：" + ("已持有该试制" if cs.already_owned else ("缺少 " + String(cs.reason)))
 		announce(tip, 2.4)
@@ -956,11 +964,11 @@ func purchase_custom_blueprint(spec: Dictionary, price: int) -> bool:
 		return false
 	_consume_crafting_recipe(cs)
 	shop_buys += 1
-	var result := grant_blueprint_or_gold(balance.spec)
+	var result := grant_blueprint_or_gold(spec)
 	play_sfx("buy")
 	if not result.converted:
 		var sub_note := ("（✦万能核心抵扣 %d 芯）" % int(cs.wildcards_for_mods)) if int(cs.wildcards_for_mods) > 0 else ""
-		announce("✓ 已合成常驻试制「%s」（消耗 %s）%s · 在改装台右侧仓库随时装卸" % [balance.spec.name, String(cs.recipe.summary), sub_note], 3.0)
+		announce("✓ 已合成常驻试制「%s」（消耗 %s）%s · 在改装台右侧仓库随时装卸" % [spec.name, String(cs.recipe.summary), sub_note], 3.0)
 	tip = banner_text
 	if tutorial_mode:
 		tutorial.forged_blueprint = true
@@ -971,8 +979,9 @@ func purchase_custom_blueprint(spec: Dictionary, price: int) -> bool:
 			refresh_advisor()
 	return true
 
-func record_shop_dummy_hit(amount: float, hit_pt: Vector2, is_laser := false) -> void:
-	amount *= Circuit.incoming_mult(dummy_effects)
+func record_shop_dummy_hit(amount: float, hit_pt: Vector2, is_laser := false, is_burst := false) -> void:
+	if not is_burst:
+		amount *= Circuit.incoming_mult(dummy_effects)
 	shop_dummy_flash = 0.14
 	shop_dummy_total += amount
 	shop_dummy_hits.append({"t": elapsed, "d": amount})
@@ -2500,29 +2509,7 @@ func settings_blast_shake_btn() -> Rect2:
 	return Rect2(646, 376, 242, 36)
 
 func resonance_mods() -> Dictionary:
-	var dmg := 1.0
-	var chg := 1.0
-	var rld := 1.0
-	var bst := 1.0
-	var chain_bonus := 0
-	var cryo_stun := false
-	var vortex_rebound := false
-	var scorch_earth := false
-	var siphon_overcharge := false
-	for r in plan.get("resonances", []):
-		dmg += float(r.get("dmg_bonus", 0.0))
-		chg *= float(r.get("charge_mult", 1.0))
-		rld *= float(r.get("reload_mult", 1.0))
-		bst *= float(r.get("blast_mult", 1.0))
-		chain_bonus += int(r.get("chain_bonus", 0))
-		if bool(r.get("cryo_stun", false)): cryo_stun = true
-		if bool(r.get("vortex_rebound", false)): vortex_rebound = true
-		if bool(r.get("scorch_earth", false)): scorch_earth = true
-		if bool(r.get("siphon_overcharge", false)): siphon_overcharge = true
-	return {"dmg": dmg, "charge": chg, "reload": rld, "blast": bst,
-		"chain_bonus": chain_bonus, "cryo_stun": cryo_stun,
-		"vortex_rebound": vortex_rebound, "scorch_earth": scorch_earth,
-		"siphon_overcharge": siphon_overcharge}
+	return Circuit.resonance_mods(plan.get("resonances", []))
 
 func claim_reward(index: int) -> void:
 	if not (phase in ["hub", "shop", "reward"]) or reward_claimed or index < 0 or index >= reward_choices.size():
@@ -2816,10 +2803,21 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton or (phase == "intermission" and event is InputEventMouseMotion):
 		mp = get_canvas_transform().affine_inverse() * event.position
 	if res_guide_open:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_LEFT, KEY_A, KEY_RIGHT, KEY_D]:
+			res_guide_page = 0 if event.keycode in [KEY_LEFT, KEY_A] else 1
+			return
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_H:
 			res_guide_open = false
 			latch_fire_release()
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			if PanelScript.RES_CODEX_TAB_1.has_point(mp) or (res_guide_page > 0 and PanelScript.RES_CODEX_PREV.has_point(mp)):
+				res_guide_page = 0
+				play_sfx("ui", 1.02, 40)
+				return
+			if PanelScript.RES_CODEX_TAB_2.has_point(mp) or (res_guide_page < 1 and PanelScript.RES_CODEX_NEXT.has_point(mp)):
+				res_guide_page = 1
+				play_sfx("ui", 1.08, 40)
+				return
 			if PanelScript.RES_CODEX_CLOSE.has_point(mp) or not PanelScript.RES_CODEX_CARD.has_point(mp):
 				res_guide_open = false
 				latch_fire_release()
@@ -3189,8 +3187,8 @@ func _physics_process(dt: float) -> void:
 		var smouse := get_global_mouse_position()
 		if FIELD.has_point(smouse) and pilot.distance_to(smouse) > 2.0:
 			aim = pilot.direction_to(smouse)
-		# 允许玩家在安全屋/黑市内直接按住左键向全息沙袋试枪验货（点击设施、顶栏属性卡或底栏购买按钮时绝不误开火）
-		var over_ui := ShopRoom.FOCUS_CARD_RECT.has_point(smouse) or _stats_entry_at(smouse) or not ShopRoom.clicked_interactable(smouse, shop_stock, phase == "shop", reward_choices, reward_claimed).is_empty()
+		# 允许玩家在安全屋/黑市内直接按住左键向全息沙袋试枪验货（点击设施、顶栏属性卡、左下技能栏或底栏购买按钮时绝不误开火）
+		var over_ui := ShopRoom.FOCUS_CARD_RECT.has_point(smouse) or skill_hud_rect().has_point(smouse) or _stats_entry_at(smouse) or not ShopRoom.clicked_interactable(smouse, shop_stock, phase == "shop", reward_choices, reward_claimed).is_empty()
 		var s_trig := FIELD.has_point(smouse) and not over_ui and not require_fire_release and board.can_fire() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		if plan.laser:
 			if s_trig and cooldown <= 0 and reload_left <= 0:
@@ -3775,6 +3773,11 @@ func sustain_beam(dt: float) -> void:
 			positions.append(e.p)
 			health.append(e.hp)
 	beam.trace(plan, pilot, aim, beam_time, positions, health, active_field(), false, used, obstacles, [] if phase in ["hub", "shop"] else mirrors, prop_count, shields)
+	# 只在光头首次到达反射点时触发，持续照射不会逐帧重复回弹。
+	if rmod.vortex_rebound:
+		for reflection in beam.reflections:
+			if float(reflection.time) > beam_time - used:
+				_trigger_vortex_rebound(reflection.p)
 	if phase == "intermission" and return_to_tutorial and used > 0.0 and not beam.paths.is_empty():
 		tutorial_test_fired = true
 	play_sfx("laser_tick", lerpf(0.85, 1.25, beam_ratio), 125)
@@ -3798,6 +3801,12 @@ func sustain_beam(dt: float) -> void:
 		for contact in beam.contacts:
 			record_shop_dummy_hit(dps * float(contact.scale) * beam_power * used, Vector2(contact.point), true)
 			events.inflict(self, dummy_effects, plan.get("status", {}))
+			_apply_elemental_modules_dummy(contact.point, plan, dps * float(contact.scale) * beam_power * used)
+			if beam_ratio >= 1.0 and float(proc_wait.get("dummy", 0.0)) <= 0.000001:
+				proc_wait["dummy"] = 0.45
+				_dummy_on_hit(contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
+					plan.armed_level, plan.seek, int(plan.get("chain_lightning", 0)))
+				_hit_sparks(contact.point, 5)
 	else:
 		var ap_lv: int = int(plan.get("armor_pierce", 0))
 		var ch_lv: int = int(plan.get("chain_lightning", 0))
@@ -3826,7 +3835,9 @@ func sustain_beam(dt: float) -> void:
 	var nova_contacts := []
 	for ct in beam.contacts:
 		var ti := int(ct.target)
-		if ti >= prop_count and ti - prop_count < enemies.size():
+		if phase in ["hub", "shop"]:
+			nova_contacts.append({"point": ct.point, "target": -999})
+		elif ti >= prop_count and ti - prop_count < enemies.size():
 			nova_contacts.append({"point": ct.point, "target": int(enemies[ti - prop_count].id)})
 	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait, nova_contacts, active_field())
 	events.beam_events(self, beam, plan, dps * 0.45 * beam_power, prop_count)
@@ -3957,6 +3968,8 @@ func _homing_target(b: Dictionary, max_range: float) -> Dictionary:
 	var origin: Vector2 = b.p
 	var limit_sq: float = max_range * max_range
 	if phase in ["hub", "shop"]:
+		if int(b.get("source", -1)) == -999 or (b.get("tone", "") == "" and "dummy" in b.get("seen", [])):
+			return Circuit.NO_HOMING_TARGET
 		if origin.distance_squared_to(ShopRoom.DUMMY_POS) <= limit_sq:
 			return Circuit.homing_hit(origin, ShopRoom.DUMMY_POS)
 		return Circuit.NO_HOMING_TARGET
@@ -4377,29 +4390,36 @@ func _trigger_vortex_rebound(pos: Vector2) -> void:
 	var rmod: Dictionary = resonance_mods()
 	if not bool(rmod.vortex_rebound):
 		return
-	events.spawn_zone(pos, {"element": "void", "effect": "pull", "radius": 58.0, "seconds": 0.85, "power": 0.95})
+	events.vortex(pos, rmod.singularity_barrage)
 	if vortex_rebound_cd <= 0.0:
-		vortex_rebound_cd = 0.35
+		vortex_rebound_cd = 0.38 if rmod.singularity_barrage else 0.75
 		ammo = mini(plan.capacity, ammo + 1)
 		spawn_popup(pos + Vector2(0, -14), "✦ 奇点回弹 +1", Color("C29BFF"), 11)
 
-func _apply_elemental_modules(e: Dictionary, hit_pt: Vector2, spec: Dictionary, src: String, is_kill := false) -> void:
-	var fl := int(spec.get("frost_level", 0))
-	if fl > 0:
-		var fb := int(spec.get("frost_boosted", 0))
-		var sm := 0.56 if fl >= 2 else (0.66 if fb > 0 else 0.72)
-		var fd := 2.6 if fl >= 2 else (2.4 if fb > 0 else 2.0)
-		apply_slow(e, fd, sm)
-		events.inflict(self, e, {"kind": "chill", "strength": 1.0 - sm, "seconds": fd})
-		if fl >= 2:
-			events.inflict(self, e, {"kind": "vuln", "strength": 0.15, "seconds": 2.4})
-		if fl >= 3:
-			events.spawn_zone(hit_pt, {"element": "ice", "effect": "slow", "radius": 68.0, "seconds": 2.4, "power": 0.45})
-	var bl := int(spec.get("burn_level", 0))
-	if bl > 0:
-		var bb := int(spec.get("burn_boosted", 0))
-		var sb := (0.42 + 0.16 * float(bl - 1)) * (1.40 if bb > 0 else 1.0)
-		events.inflict(self, e, {"kind": "burn", "strength": sb, "seconds": 2.4 + 0.35 * float(bl - 1)})
+func _gravity_ripple(hit_pt: Vector2, key: Variant) -> void:
+	if float(proc_wait.get(key, 0.0)) <= 0.000001:
+		proc_wait[key] = 0.45
+		if ripples.size() < budget.effective_max_ripples():
+			ripples.append({"p": hit_pt, "life": 0.26, "max_life": 0.26, "radius": 64.0, "color": Color("C29BFF")})
+
+# 将融爆算入本次直击，保留护盾、首领转阶段、击杀及伤害归属的单次结算。
+func _apply_elemental_modules(e: Dictionary, hit_pt: Vector2, spec: Dictionary, base_hit: float, rmod: Dictionary) -> float:
+	if spec.is_empty():
+		return 0.0
+	events.inflict(self, e, spec.get("status", {}))
+	events.apply_elements(self, e, hit_pt, spec)
+	if int(spec.get("gravity_level", 0)) >= 3:
+		_gravity_ripple(hit_pt, int(e.id) + 700000)
+	if rmod.scorch_earth and (spec.get("heavy", false) or int(spec.get("blast", 0)) > 0) and e.get("ailments", {}).has("burn"):
+		events.scorch(e.p)
+	if not rmod.thermal_shock:
+		return 0.0
+	var burst := events.thermal_shock(self, e, e.p, base_hit, rmod, proc_wait, "shock_%d" % int(e.id))
+	if burst > 0.0:
+		spawn_popup(e.p + Vector2(0, -22), "❄🔥 热震!", Display.GOLD, 13)
+	return burst
+
+func _apply_leech(spec: Dictionary, src: String, is_kill: bool) -> void:
 	var ll := int(spec.get("leech_level", 0))
 	if ll > 0 and phase == "combat" and src != "element":
 		if leech_mod_cd <= 0.0:
@@ -4410,17 +4430,6 @@ func _apply_elemental_modules(e: Dictionary, hit_pt: Vector2, spec: Dictionary, 
 		if ll >= 3 and is_kill:
 			leech_health(2.0)
 			add_skill_energy(0.35, true)
-	var gl := int(spec.get("gravity_level", 0))
-	if gl > 0:
-		var gb := int(spec.get("gravity_boosted", 0))
-		var gr := 88.0 if gb > 0 else 68.0
-		events.spawn_zone(hit_pt, {"element": "void", "effect": "pull", "radius": gr, "seconds": 1.25 + 0.25 * float(gl - 1), "power": 0.90 + 0.25 * float(gl - 1)})
-		if gl >= 2:
-			events.inflict(self, e, {"kind": "vuln", "strength": 0.14, "seconds": 2.0})
-		if gl >= 3 and float(proc_wait.get(int(e.get("id", 0)) + 700000, 0.0)) <= 0.0:
-			proc_wait[int(e.get("id", 0)) + 700000] = 0.45
-			if ripples.size() < budget.effective_max_ripples():
-				ripples.append({"p": hit_pt, "life": 0.26, "max_life": 0.26, "radius": 64.0, "color": Color("C29BFF")})
 
 func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", armor_pierce := 0,
 		crit_chance := 0.0, spec: Dictionary = {}) -> void:
@@ -4459,9 +4468,9 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 	if crit_chance > 0.0 and src != "laser" and rng.randf() < crit_chance:
 		eff_amt *= 1.75
 		is_crit = true
+	var rmod_hit := resonance_mods()
 	if String(e.kind) == "dummy":
-		events.inflict(self, e, spec.get("status", {}))
-		_apply_elemental_modules(e, hit_pt, spec, src, false)
+		eff_amt += _apply_elemental_modules(e, hit_pt, spec, eff_amt, rmod_hit)
 		e.flash = 0.08
 		bench_hits.append({"t": elapsed, "d": eff_amt})
 		if eff_amt >= (4.0 if src == "laser" else 2.0):
@@ -4491,14 +4500,11 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 			eff_amt *= Circuit.turn_flank_damage_mult(turn_lv)
 			if flanked:
 				_trigger_vortex_rebound(hit_pt)
-	var rmod_hit: Dictionary = resonance_mods()
 	if bool(rmod_hit.siphon_overcharge) and phase == "combat" and src != "element" and siphon_oc_cd <= 0.0 and (armor_pierce > 0 or int(spec.get("pierce", 0)) > 0 or float(e.get("shield_hp", 0.0)) > 0.0):
 		siphon_oc_cd = 0.60
-		add_skill_energy(0.25, true)
-		player_armor = minf(player_max_armor, player_armor + 2.0)
+		add_skill_energy(0.45 if rmod_hit.overclock_eternity else 0.25, true)
+		player_armor = minf(player_max_armor, player_armor + (4.0 if rmod_hit.overclock_eternity else 2.0))
 		spawn_popup(pilot + Vector2(0, -16), "⚡ 虹吸回能+甲", Color("FF7298"), 11)
-	if bool(rmod_hit.scorch_earth) and (bool(spec.get("heavy", false)) or int(spec.get("blast", 0)) > 0) and (e.get("ailments", {}).has("burn") or int(spec.get("burn_level", 0)) > 0):
-		events.spawn_zone(e.p, {"element": "fire", "effect": "dot", "radius": 70.0, "seconds": 2.2, "power": 1.15})
 	var pulse := false
 	# 护盾溢出时按同一倍率换回未被吸收的原始伤害。
 	if float(e.get("shield_hp", 0.0)) > 0.0:
@@ -4531,16 +4537,16 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 			if pulse:
 				_shield_pulse(e.p, src)
 			return
+	if eff_amt > 0.0:
+		eff_amt += _apply_elemental_modules(e, hit_pt, spec, eff_amt, rmod_hit)
 	var previous_hp := float(e.hp)
 	e.hp = maxf(0.0, previous_hp - eff_amt)
 	if boss_id == "overmind" and not e.phase2 and previous_hp >= e.max_hp * 0.5 and e.hp <= e.max_hp * 0.5:
 		e.hp = e.max_hp * 0.5
 		_phase_shift(e)
 	var dealt := previous_hp - float(e.hp)
-	if dealt > 0.0 and not spec.get("status", {}).is_empty():
-		events.inflict(self, e, spec.status)
 	if dealt > 0.0:
-		_apply_elemental_modules(e, hit_pt, spec, src, e.hp <= 0.0001)
+		_apply_leech(spec, src, e.hp <= 0.0001)
 	if boss_id == "cryo_arbiter":
 		_cryo_hit(e, dealt)
 	e.flash = 0.08
@@ -4727,7 +4733,7 @@ func _apply_splash_and_chain(j: int, damage: float, blast: int, chain_n: int, sr
 		add_blast_shake(0.08)
 		play_sfx("blast", rng.randf_range(0.92, 1.08), 80)
 		if bool(rmod.scorch_earth) and (enemies[j].get("ailments", {}).has("burn") or int(plan.get("burn_level", 0)) > 0):
-			events.spawn_zone(ep, {"element": "fire", "effect": "dot", "radius": 70.0, "seconds": 2.2, "power": 1.15})
+			events.scorch(ep)
 		for i in enemies.size():
 			if enemies[i].hp > 0 and enemies[i].p.distance_to(ep) <= br + float(enemies[i].radius):
 				var splash_ratio := 0.14 if i == j else 0.22
@@ -4754,13 +4760,12 @@ func _apply_splash_and_chain(j: int, damage: float, blast: int, chain_n: int, sr
 			var nxt_p: Vector2 = Vector2(enemies[best_idx].p)
 			visited.append(int(enemies[best_idx].id))
 			pylon_beams.append({"a": cur_p, "b": nxt_p, "life": 0.16, "max_life": 0.16})
-			var was_chilled: bool = float(enemies[best_idx].get("slow_t", 0.0)) > 0.0 or enemies[best_idx].get("ailments", {}).has("chill")
 			damage_enemy(best_idx, damage * 0.55, nxt_p, src)
-			if electrified and best_idx < enemies.size() and float(enemies[best_idx].hp) > 0.0:
-				apply_slow(enemies[best_idx], 0.6, 0.55)
-			if bool(rmod_c.cryo_stun) and was_chilled and best_idx < enemies.size() and float(enemies[best_idx].hp) > 0.0:
-				enemies[best_idx]["stun_t"] = maxf(float(enemies[best_idx].get("stun_t", 0.0)), 0.55)
-				spawn_popup(nxt_p + Vector2(0, -14), "❄⚡ 冻晕!", Color("7CE8FF"), 12)
+			if float(enemies[best_idx].hp) > 0.0:
+				if events.chain_stun(self, enemies[best_idx], nxt_p, rmod_c):
+					spawn_popup(nxt_p + Vector2(0, -14), "❄⚡ 冻晕!", Color("7CE8FF"), 12)
+				if electrified:
+					apply_slow(enemies[best_idx], 0.6, 0.55)
 			cur_p = nxt_p
 		if visited.size() > 1:
 			play_sfx("split", 1.38, 80)
@@ -4816,8 +4821,55 @@ func leech_health(amount: float) -> bool:
 	spawn_popup(pilot, "汲取 +%.1f HP" % gain, Display.MINT, 12)
 	return true
 
+func _hit_sparks(point: Vector2, count: int) -> void:
+	for _i in mini(count, maxi(0, budget.effective_max_sparks() - sparks.size())):
+		sparks.append({"p": point, "v": Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(52, 185),
+			"life": rng.randf_range(0.12, 0.26)})
+
+func _apply_elemental_modules_dummy(hit_pt: Vector2, spec: Dictionary, base_hit := -1.0) -> void:
+	var center := ShopRoom.DUMMY_POS
+	var rmod := resonance_mods()
+	events.apply_elements(self, dummy_effects, hit_pt, spec)
+	if int(spec.get("gravity_level", 0)) >= 3:
+		_gravity_ripple(hit_pt, "dummy_grav")
+	if base_hit < 0.0:
+		base_hit = float(spec.get("damage", 0.0))
+	var burst := events.thermal_shock(self, dummy_effects, center, base_hit, rmod, proc_wait, "dummy_shock")
+	if burst > 0.0:
+		record_shop_dummy_hit(burst, center, false, true)
+		spawn_popup(center + Vector2(0, -22), "❄🔥 热震!", Display.GOLD, 13)
+	if rmod.scorch_earth and (spec.get("heavy", false) or int(spec.get("blast", 0)) > 0) and dummy_effects.get("ailments", {}).has("burn"):
+		events.scorch(center)
+	if rmod.siphon_overcharge and siphon_oc_cd <= 0.0:
+		siphon_oc_cd = 0.60
+		add_skill_energy(0.45 if rmod.overclock_eternity else 0.25)
+
+func _dummy_on_hit(direction: Vector2, damage: float, armed: bool, blast: int, from_laser := false,
+		armed_lv := 0, inherit_seek := 0, inherit_chain := 0) -> void:
+	var center := ShopRoom.DUMMY_POS
+	if blast > 0:
+		if bursts.size() < MAX_BURSTS:
+			bursts.append({"p": center, "time": 0.25})
+		play_sfx("blast", 1.05, 80)
+		if resonance_mods().scorch_earth and (dummy_effects.get("ailments", {}).has("burn") or int(plan.get("burn_level", 0)) > 0):
+			events.scorch(center)
+		record_shop_dummy_hit(damage * 0.14 * blast, center)
+	if armed or armed_lv > 0:
+		Circuit.launch_shards(launch, center, -999, direction, damage, from_laser, maxi(1, armed_lv), inherit_seek, inherit_chain)
+	if inherit_chain > 0:
+		var angle := rng.randf() * TAU
+		var rim := center + Vector2.from_angle(angle) * ShopRoom.DUMMY_RADIUS
+		for k in 3:
+			angle += 0.85
+			var tip_p := center + Vector2.from_angle(angle) * (ShopRoom.DUMMY_RADIUS + rng.randf_range(1.0, 12.0))
+			pylon_beams.append({"a": rim, "b": tip_p, "life": 0.12 + 0.025 * k, "max_life": 0.17})
+			rim = tip_p
+
 func _advance_events(dt: float) -> void:
 	if phase in ["hub", "shop"]:
+		dummy_effects.slow_t = maxf(0.0, float(dummy_effects.get("slow_t", 0.0)) - dt)
+		if dummy_effects.slow_t <= 0.0:
+			dummy_effects.slow_mult = 1.0
 		var result := events.advance_target(dummy_effects, ShopRoom.DUMMY_POS, ShopRoom.DUMMY_RADIUS, dt)
 		if result.damage > 0:
 			record_shop_dummy_hit(result.damage, ShopRoom.DUMMY_POS)
@@ -4868,6 +4920,9 @@ func advance_shots(dt: float) -> void:
 			b.p = b.center + Vector2.from_angle(b.phase) * b.radius
 			b.life -= dt
 			if cur_f.has_point(b.p):
+				if phase in ["hub", "shop"] and "dummy" not in b.seen and b.p.distance_to(ShopRoom.DUMMY_POS) <= ShopRoom.DUMMY_RADIUS + 6.0:
+					b.seen.append("dummy")
+					record_shop_dummy_hit(b.damage, b.p)
 				for j in enemies.size():
 					var e: Dictionary = enemies[j]
 					if e.hp > 0 and e.id not in b.seen and b.p.distance_to(e.p) <= float(e.radius) + 6.0:
@@ -4968,7 +5023,7 @@ func advance_shots(dt: float) -> void:
 		var collided := false
 		if phase in ["hub", "shop"]:
 			var can_hit: bool = float(b.hit_wait.get("dummy", 0.0)) <= 0.000001 if b.tone != "" else "dummy" not in b.seen
-			if can_hit and b.p.distance_to(ShopRoom.DUMMY_POS) <= ShopRoom.DUMMY_RADIUS + 6.0:
+			if b.source != -999 and can_hit and b.p.distance_to(ShopRoom.DUMMY_POS) <= ShopRoom.DUMMY_RADIUS + 6.0:
 				if b.tone != "":
 					b.hit_wait["dummy"] = 0.3
 				else:
@@ -4982,14 +5037,17 @@ func advance_shots(dt: float) -> void:
 				events.inflict(self, dummy_effects, b.status)
 				if d_crit:
 					spawn_popup(b.p + Vector2(0, -14), "⚡暴击!", Display.GOLD, 12)
-				if int(b.get("blast", 0)) > 0 and bursts.size() < MAX_BURSTS:
-					bursts.append({"p": ShopRoom.DUMMY_POS, "time": 0.25})
-					play_sfx("blast", 1.05, 80)
+				var sk_lv := Circuit.shot_seek_level(b)
+				_apply_elemental_modules_dummy(b.p, b, d_dmg)
+				_dummy_on_hit(b.v.normalized(), impact, b.armed, b.blast, false, b.armed_level, sk_lv, b.chain_lightning)
+				_hit_sparks(b.p, 5)
 				if ripples.size() < budget.effective_max_ripples():
 					ripples.append({"p": b.p, "life": 0.16, "max_life": 0.16, "radius": 18.0, "color": Display.GOLD})
 				if not _pierce_hit(b, impact):
-					end_shot(i, impact)
+					end_shot(i, impact, -999)
 					collided = true
+				elif sk_lv >= 3:
+					retarget(b)
 			if expired and not collided and not Circuit.try_boomerang(b):
 				end_shot(i)
 			continue
@@ -5658,7 +5716,24 @@ func advance_enemy_shots(dt: float) -> void:
 			var cur_dir: Vector2 = s.v.normalized()
 			var diff_a: float = cur_dir.angle_to(want)
 			s.v = cur_dir.rotated(clampf(diff_a, -2.4 * dt, 2.4 * dt)) * s.v.length()
+		var prev_p: Vector2 = s.p
 		s.p += s.v * minf(dt, s.life)
+		if not mirrors.is_empty() and int(s.get("mirror_bounces", 0)) < 2:
+			for m in mirrors:
+				var hit_m = Geometry2D.segment_intersects_segment(prev_p, s.p, Vector2(m.a), Vector2(m.b))
+				if hit_m == null:
+					continue
+				var mn: Vector2 = m.n
+				if s.v.dot(mn) > 0.0:
+					mn = -mn
+				s.v = s.v.bounce(mn)
+				s.p = Vector2(hit_m) + s.v.normalized() * 3.0
+				s["mirror_bounces"] = int(s.get("mirror_bounces", 0)) + 1
+				if ripples.size() < budget.effective_max_ripples():
+					ripples.append({"p": hit_m, "life": 0.16, "max_life": 0.16, "radius": 20.0, "color": Display.CYAN})
+				_hit_sparks(hit_m, 3)
+				play_sfx("split", 1.30, 80)
+				break
 		s.life = float(s.life) - dt
 		if float(s.split_t) > 0.0:
 			s.split_t = float(s.split_t) - dt
@@ -6130,6 +6205,32 @@ func _draw_pilot_ammo_bar() -> void:
 	elif surge_free_ammo_t > 0.0:
 		label(Vector2(ax - 8.0, ay - 3.0), "∞", 10, Display.MINT, aw + 16.0)
 
+func skill_hud_rect() -> Rect2:
+	return Rect2(36, FIELD.end.y - 58, 308, 48)
+
+func _skill_hover_lines() -> Dictionary:
+	var cid: String = String(char_data.get("id", "vanguard"))
+	var br := String(tech_skill_branch.get(cid, "a"))
+	if cid == "vanguard":
+		if br == "b":
+			return {"basic": "1格：满弹+护盾冲击波(清弹)+2.2s 过载", "oc": "2格超载：大范围清弹+3.2s 过载+8发追踪星弹"}
+		return {"basic": "1格：立即满弹+2.2s 射速爆发+5发追踪星弹", "oc": "2格超载：3.2s 深度过载+8发高伤追踪星弹"}
+	elif cid == "prism":
+		if br == "b":
+			return {"basic": "1格：部署双折射镜阵(敌我弹道皆可折射)", "oc": "2格超载：部署全息折光塔+强化镜阵双线锁敌"}
+		return {"basic": "1格：部署全息折光塔自动电弧+增幅友弹", "oc": "2格超载：双束自动索敌折光塔+更大增幅光环"}
+	if br == "b":
+		return {"basic": "1格：无敌闪现斩击+周身旋刃环绕 2.4s", "oc": "2格超载：远距闪斩+7发爆裂火花+强化旋刃"}
+	return {"basic": "1格：无敌突进斩击+4向爆裂火花飞刃", "oc": "2格超载：远距大走廊斩击+7向爆裂火花飞刃"}
+
+func _draw_skill_hover_tooltip(sk_r: Rect2, sk_col: Color) -> void:
+	var tip_r := Rect2(sk_r.position.x, sk_r.position.y - 82, 336, 74)
+	Display.chamfer_box(self, tip_r, Color("07101C", 0.97), Color(sk_col, 0.85), 8.0, 1.3, sk_col)
+	var lines := _skill_hover_lines()
+	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 20), "E · %s（吃武器倍率 · 右键/E 释放）" % String(char_data.get("skill_name", "主动技")), 11, sk_col)
+	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 42), String(lines.basic), 11, Display.TEXT)
+	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 62), String(lines.oc), 11, Display.GOLD)
+
 func draw_combat_hud() -> void:
 	# 赛博机能风极简双轨顶栏（立绘头像 + 分段青色回甲槽 + 猩红核心生命槽）
 	draw_rect(Rect2(0, 0, 1280, 56), Color("070D17", 0.95))
@@ -6234,9 +6335,9 @@ func draw_combat_hud() -> void:
 	_draw_stats_button(hud_stats_pill_btn())
 	Display.chamfer_box(self, Rect2(1116, 10, 144, 36), Color("0E1824"), Color(diff_data.color, 0.65), 7.0, 1.2, diff_data.color)
 	label(Vector2(1116, 33), diff_data.name, 12, diff_data.color, 144)
-	# 前后双格主动技充能条（战斗位于左下角，安全屋/黑市位于右下角避开制作台与说明卡）
+	# 前后双格主动技充能条（战斗、安全屋、黑市统一固定左下角；悬停显示简明技能说明）
 	if phase in ["combat", "hub", "shop"]:
-		var sk_r := Rect2(36, FIELD.end.y - 58, 316, 48) if phase == "combat" else Rect2(968, FIELD.end.y - 58, 276, 48)
+		var sk_r := skill_hud_rect()
 		var sk_full := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
 		var sk_basic := skill_energy >= SKILL_COST_BASIC - SKILL_EPSILON
 		var sk_active := overdrive_t > 0.0 or not pylons.is_empty()
@@ -6292,6 +6393,8 @@ func draw_combat_hud() -> void:
 			draw_rect(Rect2(sweep_x, bar_y + 1.0, 20.0, cell_h - 2.0), Color(1.0, 1.0, 1.0, 0.42))
 		var mid_x := bar_x + cell_w + gap_mid * 0.5
 		draw_line(Vector2(mid_x, bar_y - 2.0), Vector2(mid_x, bar_y + cell_h + 2.0), Color.WHITE if sk_basic else Display.DIM, 1.8)
+		if sk_r.has_point(get_global_mouse_position()):
+			_draw_skill_hover_tooltip(sk_r, sk_col)
 		# 右上角连破计数脉冲条（仅战斗中生效：≥2 连破出现，≥4 连破激活 +12% 射速/蓄能飙升）
 		if phase == "combat" and combo_count >= 2 and combo_timer > 0.0:
 			var cb_r := Rect2(FIELD.end.x - 196, FIELD.position.y + 12, 182, 42)
@@ -7036,8 +7139,12 @@ func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:
 					var f: float = float(k + 1) / maxf(1.0, float(b.trail.size()))
 					draw_line(last, b.trail[k], Color(color, f * 0.65), 1.6 + 3.2 * f, true)
 				last = b.trail[k]
+		var effect := clampf(float(b.get("effect", 0.0)) / 0.22, 0.0, 1.0)
+		if effect > 0.0:
+			draw_arc(b.p, lerpf(21.0, 6.0, effect), 0, TAU, 18, Color(color, effect * 0.9), 1.8, true)
 		if b.star:
 			var sz := 7.0 if b.has("center") else 12.0
+			Display.glow(self, b.p, sz, Display.GOLD)
 			draw_colored_polygon(Pattern.star_points(b.p, sz, b.get("phase", elapsed * 4.0)), Display.GOLD)
 			draw_circle(b.p, sz * 0.3, Color.WHITE)
 		else:
@@ -7060,6 +7167,14 @@ func _draw_sparks() -> void:
 		var a := clampf(float(s.life) / 0.34, 0.0, 1.0)
 		draw_line(s.p, s.p - s.v * 0.036, Color(Display.HOT, a), 2.2 * a + 0.8, true)
 
+func _draw_beam_emitter() -> void:
+	if beam_time > 0.0:
+		var emit_p: Vector2 = pilot + aim * 26.0
+		var er: float = lerpf(4.5, 11.5, beam_ratio)
+		Display.glow(self, emit_p, er * 1.4, Display.CYAN if plan.tone == "" else Fusion.COLORS.get(plan.tone, Display.CYAN))
+		draw_arc(emit_p, er, elapsed * 5.0, elapsed * 5.0 + PI * 1.4, 20, Color("F0FFFF", 0.85), 1.6, true)
+		draw_circle(emit_p, er * 0.4, Color.WHITE)
+
 func _draw() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
 	if phase == "intermission":
@@ -7067,11 +7182,13 @@ func _draw() -> void:
 		return
 	if phase in ["hub", "shop"]:
 		ShopRoom.draw_room(self, self, elapsed)
+		Display.status_particles(self, ShopRoom.DUMMY_POS, ShopRoom.DUMMY_RADIUS, dummy_effects.get("ailments", {}), elapsed)
 		if fade_t > 0.0 and not fade_paths.is_empty():
 			Display.beam(self, fade_paths, [], fade_width, elapsed, Vector2.ZERO, 1.0, fade_t / 0.16)
 		Display.beam(self, beam.paths, beam.contacts, beam_width, beam_time, Vector2.ZERO, 1.0, 1.0, beam.reflections)
 		Display.beam_pulls(self, beam.pull_links, elapsed)
 		Display.homing_pulls(self, shots, FIELD, elapsed)
+		_draw_beam_emitter()
 		for gh in dash_ghosts:
 			var ga: float = clampf(float(gh.life) / maxf(0.01, float(gh.max_life)), 0.0, 1.0)
 			Roster.draw_character(self, char_data, Vector2(gh.p), float(gh.angle), plan.laser, elapsed, 1.0, 0.0, true, Color(char_data.accent, ga * 0.42), false)
@@ -7257,12 +7374,7 @@ func _draw() -> void:
 	Display.beam(self, beam.paths, beam.contacts, beam_width, beam_time, Vector2.ZERO, 1.0, 1.0, beam.reflections)
 	Display.beam_pulls(self, beam.pull_links, elapsed)
 	Display.homing_pulls(self, shots, FIELD, elapsed)
-	if beam_time > 0.0:
-		var emit_p: Vector2 = pilot + aim * 26.0
-		var er: float = lerpf(4.5, 11.5, beam_ratio)
-		Display.glow(self, emit_p, er * 1.4, Display.CYAN if plan.tone == "" else Fusion.COLORS.get(plan.tone, Display.CYAN))
-		draw_arc(emit_p, er, elapsed * 5.0, elapsed * 5.0 + PI * 1.4, 20, Color("F0FFFF", 0.85), 1.6, true)
-		draw_circle(emit_p, er * 0.4, Color.WHITE)
+	_draw_beam_emitter()
 	for rip in ripples:
 		var f: float = 1.0 - float(rip.life) / float(rip.max_life)
 		draw_arc(rip.p, lerpf(8.0, float(rip.radius), f), 0, TAU, 24, Color(rip.color, (1.0 - f) * 0.85), 2.0, true)

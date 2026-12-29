@@ -1049,6 +1049,66 @@ class Events:
 		target.ailments[op.kind] = {"life":maxf(op.seconds, old.get("life", 0.0)),
 			"strength":maxf(op.strength, old.get("strength", 0.0)), "wait":old.get("wait", 0.0)}
 
+	# 同一击先附着冰火，再检查热震。区域按元素合并，持续光束不会重复堆叠。
+	func apply_elements(world, e: Dictionary, hit_pt: Vector2, spec: Dictionary) -> void:
+		var fl := int(spec.get("frost_level", 0))
+		if fl > 0:
+			var fb := int(spec.get("frost_boosted", 0))
+			var sm := 0.56 if fl >= 2 else (0.66 if fb > 0 else 0.72)
+			var fd := 2.6 if fl >= 2 else (2.4 if fb > 0 else 2.0)
+			e.slow_t = maxf(float(e.get("slow_t", 0.0)), fd)
+			e.slow_mult = minf(float(e.get("slow_mult", 1.0)), sm)
+			inflict(world, e, {"kind": "chill", "strength": 1.0 - sm, "seconds": fd})
+			if fl >= 2:
+				inflict(world, e, {"kind": "vuln", "strength": 0.15, "seconds": 2.4})
+			if fl >= 3:
+				spawn_zone(hit_pt, {"element": "ice", "effect": "slow", "radius": 68.0, "seconds": 2.4, "power": 0.45})
+		var bl := int(spec.get("burn_level", 0))
+		if bl > 0:
+			var bb := int(spec.get("burn_boosted", 0))
+			var sb := (0.42 + 0.16 * float(bl - 1)) * (1.40 if bb > 0 else 1.0)
+			inflict(world, e, {"kind": "burn", "strength": sb, "seconds": 2.4 + 0.35 * float(bl - 1)})
+		var gl := int(spec.get("gravity_level", 0))
+		if gl > 0:
+			var gb := int(spec.get("gravity_boosted", 0))
+			var gr := 88.0 if gb > 0 else 68.0
+			spawn_zone(hit_pt, {"element": "void", "effect": "pull", "radius": gr, "seconds": 1.25 + 0.25 * float(gl - 1), "power": 0.90 + 0.25 * float(gl - 1)})
+			if gl >= 2:
+				inflict(world, e, {"kind": "vuln", "strength": 0.14, "seconds": 2.0})
+
+	func scorch(center: Vector2, enhanced := false) -> void:
+		spawn_zone(center, {"element": "fire", "effect": "dot", "radius": 82.0 if enhanced else 70.0,
+			"seconds": 2.6 if enhanced else 2.2, "power": 1.35 if enhanced else 1.15})
+
+	func thermal_shock(world, target: Dictionary, center: Vector2, base_hit: float, mods: Dictionary,
+			waits: Dictionary, key: String) -> float:
+		var ailments: Dictionary = target.get("ailments", {})
+		if not mods.thermal_shock or float(waits.get(key, 0.0)) > 0.000001 or not (ailments.has("chill") and ailments.has("burn")):
+			return 0.0
+		waits[key] = 0.60
+		inflict(world, target, {"kind": "vuln", "strength": 0.15, "seconds": 2.5})
+		if mods.cataclysm:
+			scorch(center, true)
+		for color in [Color("7CE8FF"), Color("FF8C4A")]:
+			if world.ripples.size() < world.budget.effective_max_ripples():
+				var life := 0.32 if color.b > color.r else 0.23
+				world.ripples.append({"p": center, "life": life, "max_life": life, "radius": 76.0, "color": color})
+		return maxf(4.0, base_hit * 0.18)
+
+	func vortex(pos: Vector2, advanced: bool) -> void:
+		spawn_zone(pos, {"element": "void", "effect": "pull", "radius": 58.0 * (1.35 if advanced else 1.0),
+			"seconds": 0.85, "power": 0.95})
+
+	func chain_stun(world, target: Dictionary, pos: Vector2, mods: Dictionary) -> bool:
+		var ailments: Dictionary = target.get("ailments", {})
+		var chilled := float(target.get("slow_t", 0.0)) > 0.0 or ailments.has("chill")
+		if not mods.cryo_stun or not (chilled or (mods.thunder_freeze and ailments.has("burn"))):
+			return false
+		target.stun_t = maxf(float(target.get("stun_t", 0.0)), 0.95 if mods.thunder_freeze else 0.55)
+		if mods.thunder_freeze and world.ripples.size() < world.budget.effective_max_ripples():
+			world.ripples.append({"p": pos, "life": 0.25, "max_life": 0.25, "radius": 54.0, "color": Color("7CE8FF")})
+		return true
+
 	# 每个目标独立计时，连续激光刷新持续时间，不重置跳伤时钟。
 	func advance_target(target: Dictionary, p: Vector2, radius: float, dt: float) -> Dictionary:
 		var damage := 0.0
@@ -1419,7 +1479,7 @@ func compile_plan() -> Dictionary:
 	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"ricochet":ricochet,"ricochet_stacks":ricochet_stacks,"armor_pierce":armor_pierce,"chain_lightning":chain_lightning,"crit_chance":crit_chance,"seek":seek,"stages":stages,"base_reach":base_reach,
 		"resonances":resonances,"ray_scale":ray_scale,"focused":gun.has("收束"),
 		"max_branches":max_branches,"split_depth":split_count,"condensed":condensed,
-		"charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":rays, "path":path, "steps":steps, "timing":timing,
+		"heavy":steps.has("重弹"), "charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":rays, "path":path, "steps":steps, "timing":timing,
 		"life":life, "armed":armed, "distance":distance, "reach":limit,
 		"stack_counts":stack_counts, "masteries":masteries, "armed_level":armed_level,
 		"slow_level":slow_level, "turn_level":turn_level, "turn_boosted":turn_boosted,
@@ -1434,211 +1494,137 @@ func compile_plan() -> Dictionary:
 		"damage":eff_damage, "first":gun.has("首击"), "last":gun.has("尾弹"),
 		"idle":grid.size()-grid.count("")-path.size()}
 
+# 每个配方需满足两组条件，组内用 | 表示任选其一。高阶只读取已激活的基础羁绊。
 const RESONANCE_RECIPES := [
-	{"id": "cascade", "name": "聚焦裂变", "bonus": "伤害 +28%", "color": Color("4FEAC8"), "recipe": "弹道板：「分裂」 + 「索敌」（常驻属性，任意顺序生效）", "tip": "分裂出的 3 支子弹/光束全部自动锁敌，单点与清杂皆顶级"},
-	{"id": "prism", "name": "超导光棱", "bonus": "蓄能 -25% · 伤害 +24%", "color": Color("5DEAFF"), "recipe": "星织专属激光 + 「分裂 / 穿透 / 反弹」任一", "tip": "星织·棱镜专属羁绊，满蓄速度与穿刺输出质变"},
-	{"id": "kinetic", "name": "动能过载", "bonus": "爆炸范围 +35% · 伤害 +25%", "color": Color("FFC262"), "recipe": "「加速 / 高速」 + 「重弹 / 爆炸 / 穿甲」任一", "tip": "开局自带基础模块即可轻松凑出的前期最强羁绊"},
-	{"id": "barrage", "name": "连环弹幕", "bonus": "换弹 -25% · 伤害 +22%", "color": Color("B38CFF"), "recipe": "「速射 / 扇射 / 并排」 + 「命散 / 暴击 / 收束 / 首击 / 尾弹」任一", "tip": "整枪配件联动羁绊，大幅缩短换弹空窗并拉高爆发"},
-	{"id": "ricochet_hunt", "name": "跳弹追猎", "bonus": "伤害 +24%", "color": Color("65AEFF"), "recipe": "弹道板：「反弹」 + 「索敌」", "tip": "实弹与激光碰墙/掩体后弹射增伤并自动拐弯锁敌"},
-	{"id": "storm_arc", "name": "雷暴链裂", "bonus": "伤害 +26%", "color": Color("7CF4FF"), "recipe": "弹道板：「链雷」 + 「分裂 / 爆炸」任一", "tip": "多体清屏神技，高频电弧与范围爆破连锁引爆"},
-	{"id": "cryo_arc", "name": "超导冻雷", "bonus": "机制：冻晕 0.55s · 链跃 +1", "color": Color("7CE8FF"), "recipe": "弹道板：「寒霜 / 减速」 + 「链雷」", "tip": "链雷命中寒缓目标触发麻痹冻晕与额外链跃，极致控场"},
-	{"id": "vortex_rebound", "name": "折射奇点", "bonus": "机制：弹射/绕盾聚怪 · 回弹 +1", "color": Color("C29BFF"), "recipe": "弹道板：「引力」 + 「反弹 / 偏折」任一", "tip": "弹射或绕盾命中生成聚怪漩涡并回复弹药，收割成群敌机"},
-	{"id": "scorch_earth", "name": "焦土余烬", "bonus": "机制：爆裂留火海 · 爆心 +20%", "color": Color("FF8C4A"), "recipe": "弹道板：「灼烧」 + 「爆炸 / 重弹」任一", "tip": "爆炸或重弹命中点燃目标在地面铺设 2.2s 余烬灼烧区"},
-	{"id": "siphon_overcharge", "name": "虹吸超频", "bonus": "机制：破盾/穿透回能 +0.25 · 回甲 +2", "color": Color("FF7298"), "recipe": "「汲取」 + 「穿甲 / 速射」任一", "tip": "穿刺与破盾持续回充主动技与护甲，越打越稳的高能续航"},
-	{"id": "overdrive", "name": "多重共鸣", "bonus": "额外伤害 +20%", "color": Color("FF7184"), "recipe": "同时激活任意 2 条及以上羁绊自动触发", "tip": "后期毕业终极增益，多羁绊叠乘威力超标"}
+	{"id": "cascade", "tier": 1, "name": "聚焦裂变", "color": Color("4FEAC8"),
+		"parts": ["分裂", "索敌"], "recipe": "「分裂」+「索敌」",
+		"bonus": "伤害 +24%", "tip": "分裂后的子弹与光束会各自索敌，模块顺序不限。",
+		"dmg_bonus": 0.24},
+	{"id": "kinetic", "tier": 1, "name": "动能过载", "color": Color("FFC262"),
+		"parts": ["加速|高速", "重弹|爆炸|穿甲"], "recipe": "「加速 / 高速」+「重弹 / 爆炸 / 穿甲」",
+		"bonus": "伤害 +22% · 爆炸范围 +30%", "tip": "提高弹速后，用重弹、爆炸或穿甲打击密集目标。",
+		"dmg_bonus": 0.22, "blast_mult": 1.30},
+	{"id": "barrage", "tier": 1, "name": "连环弹幕", "color": Color("B38CFF"),
+		"parts": ["速射|扇射|并排", "命散|暴击|收束|首击|尾弹"], "recipe": "「速射 / 扇射 / 并排」+「命散 / 暴击 / 收束 / 首击 / 尾弹」",
+		"bonus": "伤害 +20% · 换弹时间 -25%", "tip": "多发或速射搭配弹药强化，缩短持续射击的换弹空窗。",
+		"dmg_bonus": 0.20, "reload_mult": 0.75},
+	{"id": "thermal_shock", "tier": 1, "name": "冰火热震", "color": Color("79E5FF"),
+		"parts": ["寒霜", "灼烧"], "recipe": "「寒霜」+「灼烧」",
+		"bonus": "伤害 +12% · 热震融爆 +18%", "tip": "冰火同时附着时引发热震，施加 15% 易伤 2.5 秒。每个目标冷却 0.60 秒。",
+		"dmg_bonus": 0.12, "thermal_shock": true},
+	{"id": "cryo_arc", "tier": 1, "name": "超导冻雷", "color": Color("7CE8FF"),
+		"parts": ["寒霜", "链雷"], "recipe": "「寒霜」+「链雷」",
+		"bonus": "伤害 +12% · 链雷 +1 跳", "tip": "链雷命中寒缓目标时冻晕 0.55 秒。减速模块不能替代寒霜。",
+		"dmg_bonus": 0.12, "chain_bonus": 1, "cryo_stun": true},
+	{"id": "scorch_earth", "tier": 1, "name": "焦土余烬", "color": Color("FF8C4A"),
+		"parts": ["灼烧", "爆炸|重弹"], "recipe": "「灼烧」+「爆炸 / 重弹」",
+		"bonus": "伤害 +12% · 爆炸范围 +22%", "tip": "重弹或爆炸击中燃烧目标时留下持续 2.2 秒的火海。",
+		"dmg_bonus": 0.12, "blast_mult": 1.22, "scorch_earth": true},
+	{"id": "vortex_rebound", "tier": 1, "name": "折射奇点", "color": Color("C29BFF"),
+		"parts": ["引力", "反弹|偏折"], "recipe": "「引力」+「反弹 / 偏折」",
+		"bonus": "伤害 +10% · 回弹 +1", "tip": "弹射或绕盾时生成漩涡并回复一发弹药，回弹冷却 0.75 秒。",
+		"dmg_bonus": 0.10, "vortex_rebound": true},
+	{"id": "siphon_overcharge", "tier": 1, "name": "虹吸超频", "color": Color("FF7298"),
+		"parts": ["汲取", "穿甲|速射"], "recipe": "「汲取」+「穿甲 / 速射」",
+		"bonus": "伤害 +10% · 回能 +0.25 · 回甲 +2", "tip": "穿透或命中护盾时回复技能能量与护甲。",
+		"dmg_bonus": 0.10, "siphon_overcharge": true},
+	{"id": "elemental_cataclysm", "tier": 2, "name": "极寒焚天", "color": Color("FF885C"),
+		"requires": ["thermal_shock", "scorch_earth"], "recipe": "「冰火热震」+「焦土余烬」",
+		"bonus": "伤害 +26% · 爆炸范围 +25%", "tip": "热震在爆心留下半径 82 的强化火海，持续 2.6 秒。",
+		"dmg_bonus": 0.26, "blast_mult": 1.25, "cataclysm": true},
+	{"id": "thunder_freeze", "tier": 2, "name": "绝零雷狱", "color": Color("8BF6FF"),
+		"requires": ["thermal_shock", "cryo_arc"], "recipe": "「冰火热震」+「超导冻雷」",
+		"bonus": "伤害 +24% · 链雷再 +1 跳", "tip": "链雷命中寒缓或燃烧目标时引发雷暴，冻晕延长到 0.95 秒。",
+		"dmg_bonus": 0.24, "chain_bonus": 1, "thunder_freeze": true},
+	{"id": "singularity_barrage", "tier": 2, "name": "奇点星爆", "color": Color("D3A3FF"),
+		"requires": ["vortex_rebound", "cascade"], "recipe": "「折射奇点」+「聚焦裂变」",
+		"bonus": "伤害 +24% · 聚怪半径 +35%", "tip": "回弹冷却缩短到 0.38 秒，分裂支路自动锁定漩涡附近的敌人。",
+		"dmg_bonus": 0.24, "singularity_barrage": true},
+	{"id": "overclock_eternity", "tier": 2, "name": "永动超频", "color": Color("FF719F"),
+		"requires": ["siphon_overcharge", "kinetic|barrage"], "recipe": "「虹吸超频」+「动能过载 / 连环弹幕」",
+		"bonus": "伤害 +22% · 换弹时间再 -15%", "tip": "穿透或命中护盾时回复 0.45 能量与 4 点护甲。",
+		"dmg_bonus": 0.22, "reload_mult": 0.85, "overclock_eternity": true}
 ]
 
 func resonance_progress() -> Array:
 	var p := compile_plan()
-	var active_ids := {}
-	for r in p.get("resonances", []):
-		active_ids[String(r.id)] = true
-	var has_split := false
-	var has_seek := int(p.get("seek", 0)) > 0
-	var has_speed := gun.has("高速")
-	var has_heavy := false
-	for i in p.steps.size():
-		var s = p.steps[i]
-		if s is Dictionary:
-			if s.op == "split":
-				has_split = true
-			elif s.op == "speed" and float(s.factor) > 1.0:
-				has_speed = true
-			elif s.op == "seek":
-				has_seek = true
-		else:
-			if s in ["分裂", "分裂Ⅱ"]:
-				has_split = true
-			elif s in ["索敌", "索敌Ⅱ"]:
-				has_seek = true
-			elif s in ["加速", "加速Ⅱ"]:
-				has_speed = true
-			elif s == "重弹":
-				has_heavy = true
-	var has_blast := int(p.blast) > 0
-	var has_rico := int(p.get("ricochet", 0)) > 0
-	var has_ap := int(p.get("armor_pierce", 0)) > 0
-	var has_chain := int(p.get("chain_lightning", 0)) > 0
-	var has_armed := bool(p.armed)
-	var has_frost := int(p.get("frost_level", 0)) > 0 or int(p.get("slow_level", 0)) > 0
-	var has_burn := int(p.get("burn_level", 0)) > 0
-	var has_leech := int(p.get("leech_level", 0)) > 0
-	var has_grav := int(p.get("gravity_level", 0)) > 0
-	var has_turn := int(p.get("turn_level", 0)) > 0
-	var has_barrage_a := gun.has("速射") or gun.has("扇射") or gun.has("并排")
-	var has_barrage_b := has_armed or gun.has("首击") or gun.has("尾弹") or gun.has("收束") or gun.has("暴击")
+	return detect_resonances(p.steps, p.laser, p.blast, p.armed, p.ricochet, p.armor_pierce,
+		p.chain_lightning, p.seek, p.stack_counts, true)
+
+func detect_resonances(steps: Array, _laser: bool, blast: int, armed: bool, ricochet := 0,
+		armor_pierce := 0, chain_lightning := 0, seek := 0, stack_counts: Dictionary = {}, progress := false) -> Array:
+	var parts := {"爆炸": blast, "命散": int(armed), "反弹": ricochet, "穿甲": armor_pierce,
+		"链雷": chain_lightning, "索敌": seek}
+	for key in ["寒霜", "灼烧", "汲取", "引力", "偏折"]:
+		parts[key] = int(stack_counts.get(key, 0))
+	for part in gun:
+		if part != "":
+			parts[part] = 1
+	for step in steps:
+		if step is String:
+			parts[step.trim_suffix("Ⅱ")] = 1
+		elif step.op == "split":
+			parts["分裂"] = 1
+		elif step.op == "seek":
+			parts["索敌"] = 1
+		elif step.op == "speed" and float(step.factor) > 1.0:
+			parts["加速"] = 1
+	var active_basic := {}
 	var out: Array = []
 	for rec in RESONANCE_RECIPES:
-		var rid := String(rec.id)
-		var is_act: bool = active_ids.has(rid)
-		var almost := false
-		var need_txt := ""
-		if not is_act:
-			match rid:
-				"cascade":
-					if has_split:
-						almost = true
-						need_txt = "差「索敌」" + ("（库存有！）" if available("索敌") > 0 else "（待获取）")
-					elif has_seek:
-						almost = true
-						need_txt = "差「分裂」" + ("（库存有！）" if available("分裂") > 0 else "（待获取）")
-					else:
-						need_txt = "装「分裂」+「索敌」即可激活"
-				"prism":
-					if not innate_laser:
-						need_txt = "仅「星织 · 棱镜」专属激光可用"
-					else:
-						almost = true
-						need_txt = "差「分裂 / 穿透 / 反弹」任一"
-				"kinetic":
-					if has_speed:
-						almost = true
-						need_txt = "差「重弹 / 爆炸 / 穿甲」任一"
-					elif has_heavy or has_blast or has_ap:
-						almost = true
-						need_txt = "差「加速」或「高速」"
-					else:
-						need_txt = "装「加速」+「重弹/爆炸/穿甲」"
-				"barrage":
-					if has_barrage_a:
-						almost = true
-						need_txt = "差「命散 / 暴击 / 收束 / 尾弹 / 首击」任一"
-					elif has_barrage_b:
-						almost = true
-						need_txt = "差「速射 / 扇射 / 并排」任一"
-					else:
-						need_txt = "装「速射/扇射」+「命散/暴击/收束」"
-				"ricochet_hunt":
-					if has_rico:
-						almost = true
-						need_txt = "差「索敌」" + ("（库存有！）" if available("索敌") > 0 else "（待获取）")
-					elif has_seek:
-						almost = true
-						need_txt = "差「反弹」" + ("（库存有！）" if available("反弹") > 0 else "（待获取）")
-					else:
-						need_txt = "装「反弹」+「索敌」"
-				"storm_arc":
-					if has_chain:
-						almost = true
-						need_txt = "差「分裂」或「爆炸」"
-					elif has_split or has_blast:
-						almost = true
-						need_txt = "差「链雷」" + ("（库存有！）" if available("链雷") > 0 else "（待获取）")
-					else:
-						need_txt = "装「链雷」+「分裂/爆炸」"
-				"cryo_arc":
-					if has_chain:
-						almost = true
-						need_txt = "差「寒霜」或「减速」"
-					elif has_frost:
-						almost = true
-						need_txt = "差「链雷」" + ("（库存有！）" if available("链雷") > 0 else "（待获取）")
-					else:
-						need_txt = "装「寒霜/减速」+「链雷」"
-				"vortex_rebound":
-					if has_grav:
-						almost = true
-						need_txt = "差「反弹」或「偏折」"
-					elif has_rico or has_turn:
-						almost = true
-						need_txt = "差「引力」" + ("（库存有！）" if available("引力") > 0 else "（待获取）")
-					else:
-						need_txt = "装「引力」+「反弹/偏折」"
-				"scorch_earth":
-					if has_burn:
-						almost = true
-						need_txt = "差「爆炸」或「重弹」"
-					elif has_blast or has_heavy:
-						almost = true
-						need_txt = "差「灼烧」" + ("（库存有！）" if available("灼烧") > 0 else "（待获取）")
-					else:
-						need_txt = "装「灼烧」+「爆炸/重弹」"
-				"siphon_overcharge":
-					if has_leech:
-						almost = true
-						need_txt = "差「穿甲」或「速射」"
-					elif has_ap or gun.has("速射"):
-						almost = true
-						need_txt = "差「汲取」" + ("（库存有！）" if available("汲取") > 0 else "（待获取）")
-					else:
-						need_txt = "装「汲取」+「穿甲/速射」"
-				"overdrive":
-					var non_od := active_ids.size()
-					almost = (non_od == 1)
-					need_txt = "再凑齐 1 条任意羁绊即可激活！" if non_od == 1 else "需同时激活 2 条其他羁绊"
-		out.append({
-			"id": rid, "name": String(rec.name), "bonus": String(rec.bonus),
-			"color": rec.color, "recipe": String(rec.recipe), "tip": String(rec.tip),
-			"active": is_act, "almost": almost, "need": need_txt
-		})
+		var basic: bool = rec.tier == 1
+		var keys: Array = rec.parts if basic else rec.requires
+		var present: Dictionary = parts if basic else active_basic
+		var missing := 0
+		var need := ""
+		for k in keys.size():
+			var met := false
+			for option in String(keys[k]).split("|"):
+				if int(present.get(option, 0)) > 0:
+					met = true
+					break
+			if not met:
+				missing += 1
+				if not progress:
+					break
+				need = String(rec.recipe).get_slice("+", k)
+				if basic and "|" not in keys[k]:
+					need += "（库存有！）" if available(keys[k]) > 0 else "（待获取）"
+		if missing == 0 and basic:
+			active_basic[rec.id] = 1
+		if progress or missing == 0:
+			var entry: Dictionary = rec.duplicate()
+			entry.short = rec.bonus
+			if progress:
+				entry.requires = rec.get("requires", [])
+				entry.active = missing == 0
+				entry.almost = missing == 1
+				entry.need = "" if missing == 0 else ("差" + need if missing == 1 else "需" + rec.recipe)
+			out.append(entry)
 	return out
 
-# 11 组强调「机制质变与内外层协同」的回路共振（含 4 组非纯增伤型机制羁绊）
-func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool, ricochet := 0, armor_pierce := 0, chain_lightning := 0, seek := 0, stack_counts: Dictionary = {}) -> Array:
-	var list := []
-	var has_split := false
-	var has_seek := seek > 0
-	var has_speed := gun.has("高速")
-	var has_heavy := false
-	for i in steps.size():
-		var s = steps[i]
-		if s is Dictionary:
-			if s.op == "split": has_split = true
-			elif s.op == "speed" and float(s.factor) > 1.0: has_speed = true
-			elif s.op == "seek": has_seek = true
-		else:
-			if s in ["分裂", "分裂Ⅱ"]: has_split = true
-			elif s in ["索敌", "索敌Ⅱ"]: has_seek = true
-			elif s in ["加速", "加速Ⅱ"]: has_speed = true
-			elif s == "重弹": has_heavy = true
-	var has_frost := int(stack_counts.get("寒霜", 0)) > 0 or int(stack_counts.get("减速", 0)) > 0
-	var has_burn := int(stack_counts.get("灼烧", 0)) > 0
-	var has_leech := int(stack_counts.get("汲取", 0)) > 0
-	var has_grav := int(stack_counts.get("引力", 0)) > 0
-	var has_turn := int(stack_counts.get("偏折", 0)) > 0
-	if has_split and has_seek:
-		list.append({"id":"cascade","name":"聚焦裂变","short":"分裂+索敌 · 全支路锁敌 伤+28%","color":Color("4FEAC8"),"dmg_bonus":0.28})
-	if laser and (has_split or gun.has("穿透") or ricochet > 0):
-		list.append({"id":"prism","name":"超导光棱","short":"专属激光+分裂/穿透/反弹 · 蓄能-25% 伤+24%","color":Color("5DEAFF"),"dmg_bonus":0.24,"charge_mult":0.75})
-	if has_speed and (has_heavy or blast > 0 or armor_pierce > 0):
-		list.append({"id":"kinetic","name":"动能过载","short":"提速+重弹/爆炸/穿甲 · 范围+35% 伤+25%","color":Color("FFC262"),"dmg_bonus":0.25,"blast_mult":1.35})
-	if (gun.has("速射") or gun.has("扇射") or gun.has("并排")) and (armed or gun.has("首击") or gun.has("尾弹") or gun.has("收束") or gun.has("暴击")):
-		list.append({"id":"barrage","name":"连环弹幕","short":"多发/速射+协同 · 换弹-25% 伤+22%","color":Color("B38CFF"),"dmg_bonus":0.22,"reload_mult":0.75})
-	if ricochet > 0 and has_seek:
-		list.append({"id":"ricochet_hunt","name":"跳弹追猎","short":"反弹+索敌 · 弹射锁敌 伤+24%","color":Color("65AEFF"),"dmg_bonus":0.24})
-	if chain_lightning > 0 and (has_split or blast > 0):
-		list.append({"id":"storm_arc","name":"雷暴链裂","short":"链雷+分裂/爆炸 · 电弧过载 伤+26%","color":Color("7CF4FF"),"dmg_bonus":0.26})
-	if has_frost and chain_lightning > 0:
-		list.append({"id":"cryo_arc","name":"超导冻雷","short":"寒霜/减速+链雷 · 麻痹冻晕 0.55s · 链跃+1","color":Color("7CE8FF"),"dmg_bonus":0.10,"chain_bonus":1,"cryo_stun":true})
-	if has_grav and (ricochet > 0 or has_turn):
-		list.append({"id":"vortex_rebound","name":"折射奇点","short":"引力+反弹/偏折 · 弹射聚怪回弹 +1","color":Color("C29BFF"),"dmg_bonus":0.08,"vortex_rebound":true})
-	if has_burn and (blast > 0 or has_heavy):
-		list.append({"id":"scorch_earth","name":"焦土余烬","short":"灼烧+爆炸/重弹 · 留火海 · 爆心+20%","color":Color("FF8C4A"),"dmg_bonus":0.10,"blast_mult":1.20,"scorch_earth":true})
-	if has_leech and (armor_pierce > 0 or gun.has("速射")):
-		list.append({"id":"siphon_overcharge","name":"虹吸超频","short":"汲取+穿甲/速射 · 破盾穿透回能回甲","color":Color("FF7298"),"dmg_bonus":0.08,"siphon_overcharge":true})
-	if list.size() >= 2:
-		list.append({"id":"overdrive","name":"多重共鸣","short":"双共振叠加 · 额外伤+20%","color":Color("FF7184"),"dmg_bonus":0.20})
-	return list
+# 战役、试射和安全屋共用同一套叠加规则。裸枪标定传空列表。
+const NEUTRAL_MODS := {
+	"dmg": 1.0, "charge": 1.0, "reload": 1.0, "blast": 1.0, "chain_bonus": 0,
+	"cryo_stun": false, "vortex_rebound": false, "scorch_earth": false, "siphon_overcharge": false,
+	"thermal_shock": false, "cataclysm": false, "thunder_freeze": false,
+	"singularity_barrage": false, "overclock_eternity": false
+}
+
+static func resonance_mods(resonances: Array) -> Dictionary:
+	if resonances.is_empty():
+		return NEUTRAL_MODS
+	var mods := NEUTRAL_MODS.duplicate()
+	for r in resonances:
+		mods.dmg += float(r.get("dmg_bonus", 0.0))
+		mods.charge *= float(r.get("charge_mult", 1.0))
+		mods.reload *= float(r.get("reload_mult", 1.0))
+		mods.blast *= float(r.get("blast_mult", 1.0))
+		mods.chain_bonus += int(r.get("chain_bonus", 0))
+		for flag in r:
+			if r[flag] is bool and r[flag] and mods.has(flag):
+				mods[flag] = true
+	return mods
 
 
 func random_build(inside: bool) -> void:

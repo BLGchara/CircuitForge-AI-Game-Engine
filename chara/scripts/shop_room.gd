@@ -12,10 +12,10 @@ const Roster = preload("res://scripts/roster.gd")
 const NlForge = preload("res://scripts/nl_forge.gd")
 
 const MERCHANT_POS := Vector2(653, 158)
-const DUMMY_POS := Vector2(165, 126)
+const DUMMY_POS := Vector2(165, 118)
 const DUMMY_RADIUS := 24.0
-const WORKBENCH_RECT := Rect2(62, 198, 206, 214)
-const FORGE_STATION_RECT := Rect2(62, 424, 206, 232)
+const WORKBENCH_RECT := Rect2(62, 184, 206, 198)
+const FORGE_STATION_RECT := Rect2(62, 412, 206, 204)
 const FORGE_BUTTON := FORGE_STATION_RECT
 const PORTAL_RECT := Rect2(1036, 272, 176, 224)
 
@@ -42,8 +42,8 @@ const REFRESH_POS := Vector2(837, 522)
 const INTERACT_RADIUS_LOOT := 74.0
 const INTERACT_RADIUS_ITEM := 68.0
 const INTERACT_RADIUS_REFRESH := 68.0
-const WORKBENCH_MARGIN := 32.0
-const FORGE_MARGIN := 32.0
+const WORKBENCH_MARGIN := 26.0
+const FORGE_MARGIN := 26.0
 const PORTAL_MARGIN := 28.0
 const FOCUS_CARD_RECT := Rect2(356, 604, 594, 78)
 const FOCUS_CTA_RECT := Rect2(812, 626, 122, 34)
@@ -446,7 +446,7 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			c.draw_string(font, Vector2(sb.position.x, sb.position.y + 19), speech, HORIZONTAL_ALIGNMENT_CENTER, sb.size.x, 12, Display.TEXT)
 
 	# 2.5 左上角全息试枪靶（安全屋与黑市通用，左键验枪 / 按 E 测主动技看实时 DPS）
-	var dbox := Rect2(62, 78, 206, 108)
+	var dbox := Rect2(62, 72, 206, 100)
 	Display.chamfer_box(c, dbox, Color("0A1422", 0.90), Color(Display.GOLD, 0.55), 10.0, 1.3, Display.GOLD)
 	var dflash: float = float(arena.shop_dummy_flash)
 	var dcol := Display.TEXT if dflash > 0.0 else Display.GOLD
@@ -462,34 +462,47 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	c.draw_arc(dp, 13.0, 0.0, TAU, 18, Color(dcol, 0.72), 1.6, true)
 	c.draw_circle(dp, 5.0, Display.HOT if dflash > 0.0 else Display.GOLD)
 	var dps_v: float = float(arena.shop_dummy_dps)
-	c.draw_string(font, Vector2(dbox.position.x, dbox.end.y - 10), "DPS  %.1f" % dps_v, HORIZONTAL_ALIGNMENT_CENTER, dbox.size.x, 12, Display.MINT if dps_v > 0.1 else Display.DIM)
+	c.draw_string(font, Vector2(dbox.position.x, dbox.end.y - 9), "DPS  %.1f" % dps_v, HORIZONTAL_ALIGNMENT_CENTER, dbox.size.x, 12, Display.MINT if dps_v > 0.1 else Display.DIM)
 
-	# 3. 左中实体「武器改装台」（2D 赛博全息工作台立绘，靠近按 F 或点击交互）
-	var wb_in_range := is_near_workbench(pilot)
+	# 预先解算全场唯一最近交互焦点 active_near，确保任意时刻至多只有 1 个设施高亮，且全部设施视觉格式严格统一！
+	var stock: Array = arena.shop_stock if is_shop else []
+	var rcost: int = int(arena.shop_refresh_cost)
+	var active_near: Dictionary = nearest_interactable(pilot, stock, rcost, is_shop, rewards, reward_claimed)
+	var near_kind: String = String(active_near.get("kind", ""))
+	var near_idx: int = int(active_near.get("index", -1))
+
+	# 3. 左中实体「武器改装台」（2D 赛博全息工作台立绘，单一焦点高亮 + 统一底栏格式）
+	var wb_in_range := (near_kind == "workbench")
 	var wb_hov := WORKBENCH_RECT.has_point(mp)
-	Display.chamfer_box(c, WORKBENCH_RECT, Color("0A1624", 0.92), Display.MINT if wb_in_range else (Color(Display.GOLD, 0.72) if wb_hov else Color(Display.CYAN, 0.45)), 12.0, 2.0 if wb_in_range else 1.2, Display.MINT if wb_in_range else Display.CYAN)
-	var wbc := WORKBENCH_RECT.get_center()
-	Display.chamfer_box(c, Rect2(WORKBENCH_RECT.position.x + 34, WORKBENCH_RECT.position.y + 8, WORKBENCH_RECT.size.x - 68, 22), Color("0B202C", 0.96), Display.MINT if wb_in_range else Color(Display.CYAN, 0.65), 6.0, 1.1)
-	c.draw_string(font, Vector2(WORKBENCH_RECT.position.x, WORKBENCH_RECT.position.y + 23), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, WORKBENCH_RECT.size.x, 12, Display.MINT)
-	Roster.draw_workbench(c, wbc + Vector2(0.0, 4.0), 146.0, elapsed, wb_in_range or wb_hov)
+	var wb_accent := Display.MINT
+	var wb_bd := wb_accent if wb_in_range else (Color(wb_accent, 0.78) if wb_hov else Color(wb_accent, 0.44))
+	Display.chamfer_box(c, WORKBENCH_RECT, Color("0A1624", 0.93), wb_bd, 12.0, 2.0 if wb_in_range else 1.2, wb_accent if wb_in_range else Color(wb_accent, 0.55))
 	if wb_in_range:
-		var wb_cta := Rect2(WORKBENCH_RECT.position.x + 18, WORKBENCH_RECT.end.y - 34, WORKBENCH_RECT.size.x - 36, 26)
-		Display.chamfer_box(c, wb_cta, Display.MINT, Display.MINT, 6.0, 1.3)
-		c.draw_string(font, Vector2(wb_cta.position.x, wb_cta.position.y + 18), "[F] 打开改装", HORIZONTAL_ALIGNMENT_CENTER, wb_cta.size.x, 11, Display.BASE)
+		Display.brackets(c, WORKBENCH_RECT.grow(2.5), wb_accent, 9.0, 2.0)
+	var wbc := WORKBENCH_RECT.get_center()
+	Display.chamfer_box(c, Rect2(WORKBENCH_RECT.position.x + 34, WORKBENCH_RECT.position.y + 8, WORKBENCH_RECT.size.x - 68, 22), Color("0B1E2A", 0.96), wb_accent if wb_in_range else Color(wb_accent, 0.62), 6.0, 1.1)
+	c.draw_string(font, Vector2(WORKBENCH_RECT.position.x, WORKBENCH_RECT.position.y + 23), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, WORKBENCH_RECT.size.x, 12, wb_accent)
+	Roster.draw_workbench(c, wbc + Vector2(0.0, 0.0), 130.0, elapsed, wb_in_range or wb_hov)
+	var wb_cta := Rect2(WORKBENCH_RECT.position.x + 18, WORKBENCH_RECT.end.y - 34, WORKBENCH_RECT.size.x - 36, 26)
+	Display.chamfer_box(c, wb_cta, wb_accent if wb_in_range else Color("0E1A28", 0.92), wb_accent if wb_in_range else Color(wb_accent, 0.34), 6.0, 1.2)
+	c.draw_string(font, Vector2(wb_cta.position.x, wb_cta.position.y + 18), "[F] 打开改装" if wb_in_range else "靠近按 F 打开", HORIZONTAL_ALIGNMENT_CENTER, wb_cta.size.x, 11, Display.BASE if wb_in_range else Display.DIM)
 
-	# 3.5 左下实体「试制制作台」（仅黑市开放，专属 2D 全息紫晶工坊立绘，靠近按 F 或点击打开合成永久试制芯片！）
-	var fs_in_range := is_shop and is_near_forge_station(pilot)
+	# 3.5 左下实体「试制制作台」（仅黑市开放，与改装台采用完全一致的卡片、标题与底栏视觉规范！）
+	var fs_in_range := is_shop and (near_kind == "forge_station")
 	var fs_hov := is_shop and FORGE_STATION_RECT.has_point(mp)
 	if is_shop:
-		Display.chamfer_box(c, FORGE_STATION_RECT, Color("140D24", 0.94), Display.IRIS if fs_in_range else (Color(Display.GOLD, 0.78) if fs_hov else Color(Display.IRIS, 0.52)), 12.0, 2.0 if fs_in_range else 1.2, Display.IRIS)
-		var fsc := FORGE_STATION_RECT.get_center()
-		Display.chamfer_box(c, Rect2(FORGE_STATION_RECT.position.x + 34, FORGE_STATION_RECT.position.y + 8, FORGE_STATION_RECT.size.x - 68, 22), Color("1D1234", 0.96), Display.GOLD if fs_in_range else Color(Display.IRIS, 0.72), 6.0, 1.1)
-		c.draw_string(font, Vector2(FORGE_STATION_RECT.position.x, FORGE_STATION_RECT.position.y + 23), "试制制作台", HORIZONTAL_ALIGNMENT_CENTER, FORGE_STATION_RECT.size.x, 12, Display.IRIS)
-		Roster.draw_forge_station(c, fsc + Vector2(0.0, 2.0), 156.0, elapsed, fs_in_range or fs_hov)
+		var fs_accent := Display.IRIS
+		var fs_bd := fs_accent if fs_in_range else (Color(fs_accent, 0.78) if fs_hov else Color(fs_accent, 0.44))
+		Display.chamfer_box(c, FORGE_STATION_RECT, Color("130D24", 0.94), fs_bd, 12.0, 2.0 if fs_in_range else 1.2, fs_accent if fs_in_range else Color(fs_accent, 0.55))
 		if fs_in_range:
-			var fs_cta := Rect2(FORGE_STATION_RECT.position.x + 18, FORGE_STATION_RECT.end.y - 34, FORGE_STATION_RECT.size.x - 36, 26)
-			Display.chamfer_box(c, fs_cta, Display.IRIS, Display.GOLD, 6.0, 1.3)
-			c.draw_string(font, Vector2(fs_cta.position.x, fs_cta.position.y + 18), "[F] 打开制作台", HORIZONTAL_ALIGNMENT_CENTER, fs_cta.size.x, 11, Display.BASE)
+			Display.brackets(c, FORGE_STATION_RECT.grow(2.5), fs_accent, 9.0, 2.0)
+		var fsc := FORGE_STATION_RECT.get_center()
+		Display.chamfer_box(c, Rect2(FORGE_STATION_RECT.position.x + 34, FORGE_STATION_RECT.position.y + 8, FORGE_STATION_RECT.size.x - 68, 22), Color("1B1232", 0.96), fs_accent if fs_in_range else Color(fs_accent, 0.62), 6.0, 1.1)
+		c.draw_string(font, Vector2(FORGE_STATION_RECT.position.x, FORGE_STATION_RECT.position.y + 23), "试制制作台", HORIZONTAL_ALIGNMENT_CENTER, FORGE_STATION_RECT.size.x, 12, fs_accent)
+		Roster.draw_forge_station(c, fsc + Vector2(0.0, -2.0), 132.0, elapsed, fs_in_range or fs_hov)
+		var fs_cta := Rect2(FORGE_STATION_RECT.position.x + 18, FORGE_STATION_RECT.end.y - 34, FORGE_STATION_RECT.size.x - 36, 26)
+		Display.chamfer_box(c, fs_cta, fs_accent if fs_in_range else Color("17122A", 0.92), fs_accent if fs_in_range else Color(fs_accent, 0.34), 6.0, 1.2)
+		c.draw_string(font, Vector2(fs_cta.position.x, fs_cta.position.y + 18), "[F] 打开制作台" if fs_in_range else "靠近按 F 打开", HORIZONTAL_ALIGNMENT_CENTER, fs_cta.size.x, 11, Display.BASE if fs_in_range else Display.DIM)
 
 	# 4. 右侧实体「下一回合跃迁传送门」+ 顶部下波情报预告卡（帮助玩家在进门前针对性改装！）
 	var next_w := int(arena.wave) + 1
@@ -507,28 +520,27 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	Display.chamfer_box(c, intel_r, Color("0A1220", 0.94), Color(intel_col, 0.78), 6.0, 1.2, intel_col)
 	c.draw_string(font, Vector2(intel_r.position.x, intel_r.position.y + 17), intel_txt, HORIZONTAL_ALIGNMENT_CENTER, intel_r.size.x, 11, intel_col)
 
-	var pt_in_range := is_near_portal(pilot)
+	var pt_in_range := (near_kind == "portal")
 	var pt_hov := PORTAL_RECT.has_point(mp)
-	Display.chamfer_box(c, PORTAL_RECT, Color("0B1C22", 0.92), Display.MINT if pt_in_range else (Color(Display.GOLD, 0.72) if pt_hov else Color(Display.MINT, 0.45)), 12.0, 2.0 if pt_in_range else 1.2, Display.MINT if pt_in_range else Color.TRANSPARENT)
+	var pt_accent := Display.MINT
+	Display.chamfer_box(c, PORTAL_RECT, Color("0B1C22", 0.93), pt_accent if pt_in_range else (Color(pt_accent, 0.78) if pt_hov else Color(pt_accent, 0.44)), 12.0, 2.0 if pt_in_range else 1.2, pt_accent if pt_in_range else Color(pt_accent, 0.55))
+	if pt_in_range:
+		Display.brackets(c, PORTAL_RECT.grow(2.5), pt_accent, 9.0, 2.0)
 	var pc := PORTAL_RECT.get_center() + Vector2(0, -10)
-	c.draw_circle(pc, 46.0, Color(Display.MINT, 0.16 if pt_in_range else 0.08))
-	c.draw_arc(pc, 46.0, elapsed * 2.2, elapsed * 2.2 + TAU * 0.78, 32, Display.MINT, 2.8, true)
+	c.draw_circle(pc, 46.0, Color(pt_accent, 0.16 if pt_in_range else 0.08))
+	c.draw_arc(pc, 46.0, elapsed * 2.2, elapsed * 2.2 + TAU * 0.78, 32, pt_accent, 2.8, true)
 	c.draw_arc(pc, 32.0, -elapsed * 3.1, -elapsed * 3.1 + TAU * 0.65, 24, Display.CYAN, 2.0, true)
 	c.draw_circle(pc, 12.0 + sin(elapsed * 5.0) * 2.0, Color("D4FFF6", 0.85))
-	c.draw_string(font, Vector2(PORTAL_RECT.position.x, PORTAL_RECT.position.y + 28), "跃迁传送门", HORIZONTAL_ALIGNMENT_CENTER, PORTAL_RECT.size.x, 14, Display.MINT)
-	var pt_cta := Rect2(PORTAL_RECT.position.x + 18, PORTAL_RECT.end.y - 46, PORTAL_RECT.size.x - 36, 30)
-	Display.chamfer_box(c, pt_cta, Display.MINT if pt_in_range else Color("121E2C"), Display.MINT if pt_in_range else Display.BORDER, 7.0, 1.2)
-	var pt_lbl := "[F] 第 %d 波 →" % next_w if pt_in_range else "第 %d 波 →" % next_w
-	c.draw_string(font, Vector2(pt_cta.position.x, pt_cta.position.y + 20), pt_lbl, HORIZONTAL_ALIGNMENT_CENTER, pt_cta.size.x, 12, Display.BASE if pt_in_range else Display.MINT)
+	Display.chamfer_box(c, Rect2(PORTAL_RECT.position.x + 24, PORTAL_RECT.position.y + 8, PORTAL_RECT.size.x - 48, 22), Color("0A1F24", 0.96), pt_accent if pt_in_range else Color(pt_accent, 0.62), 6.0, 1.1)
+	c.draw_string(font, Vector2(PORTAL_RECT.position.x, PORTAL_RECT.position.y + 23), "跃迁传送门", HORIZONTAL_ALIGNMENT_CENTER, PORTAL_RECT.size.x, 12, pt_accent)
+	var pt_cta := Rect2(PORTAL_RECT.position.x + 18, PORTAL_RECT.end.y - 34, PORTAL_RECT.size.x - 36, 26)
+	Display.chamfer_box(c, pt_cta, pt_accent if pt_in_range else Color("0E1A28", 0.92), pt_accent if pt_in_range else Color(pt_accent, 0.34), 6.0, 1.2)
+	var pt_lbl := "[F] 第 %d 波 →" % next_w if pt_in_range else "靠近进入第 %d 波" % next_w
+	c.draw_string(font, Vector2(pt_cta.position.x, pt_cta.position.y + 18), pt_lbl, HORIZONTAL_ALIGNMENT_CENTER, pt_cta.size.x, 11, Display.BASE if pt_in_range else Display.DIM)
 
 	# 5. 场景内实体「3 选 1 掉落战利品底座」+ 黑市商品（严格以单一最近目标 active_near 为准，杜绝高亮与 F/底栏不一致！）
-	var stock: Array = arena.shop_stock if is_shop else []
-	var rcost: int = int(arena.shop_refresh_cost)
-	var active_near: Dictionary = nearest_interactable(pilot, stock, rcost, is_shop, rewards, reward_claimed)
-	var near_kind: String = String(active_near.get("kind", ""))
-	var near_idx: int = int(active_near.get("index", -1))
 	var focus_card := {}
-	if is_shop and (fs_in_range or fs_hov):
+	if is_shop and (fs_in_range or (fs_hov and near_kind == "")):
 		focus_card = {
 			"kind": "forge_station", "in_range": fs_in_range, "can_buy": true, "color": Display.IRIS,
 			"head": "[试制工坊] 实体试制制作台  ·  仅此处合成永久试制芯片",

@@ -39,6 +39,9 @@ var alternative_btn: Button
 var status_lbl: Label
 var forge_tab: Button
 var library_tab: Button
+var default_tab: Button
+var warehouse_room := "player"
+var default_library: Array = []
 var forge_page := Control.new()
 var lib_row := Control.new()
 var auto_save := CheckBox.new()
@@ -110,10 +113,11 @@ func _ready() -> void:
 	card.size = Vector2(1000, 644)
 	card.add_theme_stylebox_override("panel", _box(Display.PANEL, Color(Display.IRIS, 0.72), 12))
 	backdrop.add_child(card)
-	library_tab = _button(card, "", Rect2(24, 20, 316, 40), Display.IRIS, show_library)
-	forge_tab = _button(card, "✨ 现场打造试制", Rect2(350, 20, 188, 40), Display.MINT, show_forge)
-	api_button = _button(card, "○ API 未配置", Rect2(548, 20, 148, 40), Display.DIM, show_api_config)
-	page_title = _label(card, "", Rect2(706, 22, 150, 42), Display.GOLD, 13)
+	default_tab = _button(card, "🏛 默认试制库（4）", Rect2(24, 20, 174, 40), Display.GOLD, show_default_library)
+	library_tab = _button(card, "", Rect2(206, 20, 212, 40), Display.IRIS, show_library)
+	forge_tab = _button(card, "✨ 现场打造试制", Rect2(426, 20, 152, 40), Display.MINT, show_forge)
+	api_button = _button(card, "○ API 未配置", Rect2(586, 20, 134, 40), Display.DIM, show_api_config)
+	page_title = _label(card, "", Rect2(726, 22, 130, 42), Display.GOLD, 13)
 	page_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_button(card, "关闭  Esc", Rect2(862, 20, 114, 40), Display.DIM, close_modal)
 	for container in [forge_page, lib_row]:
@@ -213,6 +217,7 @@ func open_modal(context := "lab") -> void:
 	is_open = true
 	visible = true
 	page = 0
+	warehouse_room = "player"
 	parsed_spec = {}
 	review = {}
 	forge_tab.visible = mode != "library"
@@ -239,7 +244,7 @@ func open_modal(context := "lab") -> void:
 		show_forge()
 
 func _sync_tab_styles(active_tab: Button) -> void:
-	for pair in [[forge_tab, Display.MINT], [library_tab, Display.IRIS]]:
+	for pair in [[default_tab, Display.GOLD], [forge_tab, Display.MINT], [library_tab, Display.IRIS]]:
 		var btn: Button = pair[0]
 		var col: Color = pair[1]
 		if btn == active_tab:
@@ -261,6 +266,7 @@ func show_forge() -> void:
 	forge_page.show()
 	forge_tab.disabled = true
 	library_tab.disabled = _teaching()
+	default_tab.disabled = _teaching()
 	_sync_tab_styles(forge_tab)
 	auto_save.visible = mode == "shop"
 	save_btn.visible = not _teaching()
@@ -269,21 +275,35 @@ func show_forge() -> void:
 	refresh_parse()
 	input.grab_focus()
 
+func show_default_library() -> void:
+	_show_warehouse("default", true)
+
 func show_library(reload_saved := true) -> void:
+	_show_warehouse("player", reload_saved)
+
+func _show_warehouse(room: String, reload_saved: bool) -> void:
 	if not is_open or _teaching() or busy or is_instance_valid(subdialog):
 		return
+	if warehouse_room != room:
+		warehouse_room = room
+		page = 0
+	if room == "default" and default_library.is_empty():
+		default_library = NlForge.default_library()
 	input.release_focus()
 	forge_page.hide()
 	save_btn.hide()
 	install_btn.hide()
 	lib_row.show()
-	library_tab.disabled = true
+	default_tab.disabled = room == "default"
+	library_tab.disabled = room == "player"
 	forge_tab.disabled = mode == "library"
-	_sync_tab_styles(library_tab)
+	_sync_tab_styles(default_tab if room == "default" else library_tab)
 	pending_delete = ""
 	refresh_library_ui(reload_saved)
 	status_lbl.size.x = 625
 	status_lbl.text = "只读仓库 · 前往「自由训练靶场」可打造、修改、删除或配置外接 API 审核。" if mode == "library" else "仓库跨局保存 · 仅过审配方可试射或购买。"
+	if room == "default":
+		status_lbl.text = "🔒 默认试制 · 不可删　不会占用自制仓库的 20 个位置。"
 	status_lbl.add_theme_color_override("font_color", Display.DIM)
 
 func _input(event: InputEvent) -> void:
@@ -325,14 +345,18 @@ func close_modal() -> void:
 
 func _turn_page(offset: int) -> void:
 	page += offset
-	show_library()
+	_show_warehouse(warehouse_room, false)
+
+func _warehouse_items() -> Array:
+	return default_library if warehouse_room == "default" else saved_library
 
 func _sorted_library_view() -> Array:
+	var items := _warehouse_items()
 	if mode != "shop":
-		return saved_library
+		return items
 	var ranked: Array = []
-	for idx in saved_library.size():
-		var item: Dictionary = saved_library[idx]
+	for idx in items.size():
+		var item: Dictionary = items[idx]
 		var usable := NlForge.is_entry_usable(item)
 		var tier := 3
 		var miss_n := 999
@@ -371,7 +395,7 @@ func _sorted_library_view() -> Array:
 func refresh_library_ui(reload_saved := true) -> void:
 	if reload_saved:
 		saved_library = NlForge.load_library(library_path)
-		library_tab.text = "📦 自制仓库（%d / %d · +4 初始）" % [saved_library.size(), NlForge.MAX_SAVED]
+		library_tab.text = "📦 自制仓库（%d/%d）" % [saved_library.size(), NlForge.MAX_SAVED]
 		if host.has_method("refresh_blueprints"):
 			host.refresh_blueprints(saved_library)
 	if not lib_row.visible:
@@ -386,12 +410,14 @@ func refresh_library_ui(reload_saved := true) -> void:
 	_button(lib_row, "◀ 上一页", Rect2(670, 496, 132, 44), Display.CYAN, _turn_page.bind(-1)).disabled = page == 0
 	_button(lib_row, "下一页 ▶", Rect2(818, 496, 134, 44), Display.CYAN, _turn_page.bind(1)).disabled = page + 1 >= pages
 	if view_list.is_empty():
-		_label(lib_row, "自制仓库尚空（上限 20 枚，不含 4 枚初始试制）", Rect2(146, 108, 660, 36), Display.IRIS, 17)
-		_label(lib_row, "初始 4 枚差异化试制已在自由靶场就绪：星环（灼烧火海）· 霜痕（寒冰路径）· 风铃（延时五向环爆）· 紫晶裂变（红蓝超强紫光）", Rect2(76, 154, 800, 62), Display.DIM, 13)
+		_label(lib_row, "自制仓库尚空（上限 20 枚）", Rect2(146, 108, 660, 36), Display.IRIS, 17)
+		_label(lib_row, "「默认试制库」提供星环、霜痕、风铃与紫晶裂变。", Rect2(146, 154, 660, 36), Display.DIM, 13)
 	for i in range(page * PAGE_SIZE, mini((page + 1) * PAGE_SIZE, view_list.size())):
 		_draw_library_item(view_list[i], i % PAGE_SIZE)
 
 func _badge(item: Dictionary) -> String:
+	if item.get("is_default", false):
+		return "🔒 默认试制 · 不可删"
 	if item.audit_status == "unaudited":
 		return "⏳ 未审核草稿"
 	return "🌐 外接审核" if item.audit_source == "api" else "🛡 本地审核"
@@ -409,13 +435,13 @@ func _draw_library_item(item: Dictionary, index: int) -> void:
 	_label(tile, title, Rect2(10, 8, 285, 26), tint, 15)
 	_label(tile, _badge(item), Rect2(320, 10, 146, 26), Display.MINT if usable else Display.DIM, 13)
 	if usable:
-		_label(tile, "定瓦 %dW  ·  %s" % [d.watts, String(d.get("recipe_text", "%dG" % d.price))], Rect2(15, 35, 442, 22), Display.GOLD, 12)
+		_label(tile, "定瓦 %dW  ·  %s" % [item.spec.watts, String(d.get("recipe_text", "%dG" % d.price))], Rect2(15, 35, 442, 22), Display.GOLD, 12)
 	var summary := _label(tile, d.chain_text if usable else NlForge.sanitize_player_text(item.prompt), Rect2(15, 56 if usable else 42, 436, 40), Display.TEXT if usable else Display.DIM, 13)
 	summary.max_lines_visible = 2
 	summary.clip_text = true
 	summary.tooltip_text = d.chain_text + "\n" + d.effect_text if usable else summary.text
 	summary.mouse_filter = Control.MOUSE_FILTER_PASS
-	if mode == "lab":
+	if mode == "lab" and warehouse_room == "player":
 		_button(tile, "载入编辑", Rect2(14, 100, 106, 34), Display.CYAN, _load_item.bind(item, false))
 		_button(tile, "确认删除" if pending_delete == item.name else "删除", Rect2(130, 100, 98, 34), Display.RED, _delete_item.bind(item.name))
 	else:
@@ -443,9 +469,9 @@ func _draw_library_item(item: Dictionary, index: int) -> void:
 	action.disabled = blocked
 
 func _load_item(item: Dictionary, primary: bool) -> void:
-	if not is_open or not lib_row.visible or is_instance_valid(subdialog) or _teaching() or item not in saved_library:
+	if not is_open or not lib_row.visible or is_instance_valid(subdialog) or _teaching() or item not in _warehouse_items():
 		return
-	if mode == "library" or (mode == "shop" and not primary):
+	if mode == "library" or (not primary and (mode == "shop" or warehouse_room == "default")):
 		show_details(item)
 		return
 	if primary:
@@ -467,10 +493,10 @@ func _load_item(item: Dictionary, primary: bool) -> void:
 		show_forge()
 
 func _delete_item(key: String) -> void:
-	if mode != "lab" or not is_open or not lib_row.visible or is_instance_valid(subdialog):
+	if warehouse_room != "player" or mode != "lab" or not is_open or not lib_row.visible or is_instance_valid(subdialog):
 		return
 	if pending_delete == key:
-		NlForge.delete_blueprint(key, library_path)
+		NlForge.delete_blueprint(key, library_path, warehouse_room)
 		pending_delete = ""
 	else:
 		pending_delete = key
@@ -491,7 +517,10 @@ func _report(item: Dictionary) -> String:
 		lines.append(pa_sum)
 	lines.append("\n36 帧实射　单体 ×%.2f　群伤 ×%.2f　峰值 %d 颗　耗时 %.2f ms" % [r.single_ratio, r.aoe_ratio, r.peak_shots, r.sim_ms])
 	lines.append("裸枪 → 试制　主靶 %.1f → %.1f　　三靶合计 %.1f → %.1f" % [r.base_single_dmg, r.mod_single_dmg, r.base_total_dmg, r.mod_total_dmg])
-	lines.append(NlForge.balance_summary(d))
+	if item.get("is_default", false):
+		lines.append("默认功耗 %dW" % int(item.spec.watts))
+	else:
+		lines.append(NlForge.balance_summary(d))
 	lines.append(d.balance_note)
 	if item.get("ai_note", "") != "":
 		lines.append("AI 说明　" + NlForge.sanitize_player_text(str(item.ai_note)))
@@ -716,7 +745,7 @@ func _dispose_subdialog() -> void:
 		subdialog = null
 
 func show_details(item: Dictionary) -> void:
-	if not is_open or not lib_row.visible or is_instance_valid(subdialog) or item not in saved_library:
+	if not is_open or not lib_row.visible or is_instance_valid(subdialog) or item not in _warehouse_items():
 		return
 	_open_subdialog("📦  试制详情    /    只读", "返回仓库")
 	detail_lbl = _report_area(subdialog, Rect2(28, 84, 944, 530))
@@ -869,6 +898,7 @@ func _request_audit() -> void:
 		return
 	busy = true
 	library_tab.disabled = true
+	default_tab.disabled = true
 	_render_review()
 	var original := submitted
 	ApiAuditor.run_external_audit(self, name_input.text, input.text, _wave(), cfg, func(result):
@@ -876,6 +906,7 @@ func _request_audit() -> void:
 		if not is_open or mode == "library" or _teaching():
 			return
 		library_tab.disabled = false
+		default_tab.disabled = false
 		cfg.status = "error" if result.audit_status == "error" else "connected"
 		_refresh_api_status()
 		if original != _signature():

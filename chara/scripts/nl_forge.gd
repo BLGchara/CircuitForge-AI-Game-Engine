@@ -457,6 +457,32 @@ static func balance_summary(balance: Dictionary) -> String:
 	var rec_s := String(balance.get("recipe_text", balance.get("recipe", {}).get("summary", "🪙%dG" % int(balance.price))))
 	return "AI 定瓦：%dW（含引用模块功耗，最低 6W）｜ 合成成本：%s" % [int(balance.watts), rec_s]
 
+# 官方蓝图来自只读的内置资源，不创建玩家存档，也不占用 MAX_SAVED。
+static func default_library() -> Array:
+	var out: Array = []
+	for bp in Roster.starter_blueprints():
+		var spec: Dictionary = bp.spec
+		var report := evaluate_balance(spec)
+		var entry := {"name": bp.name, "prompt": bp.desc, "spec": spec, "audit_status": "approved",
+			"audit_source": "default", "locked": true, "is_default": true, "audit_report": report,
+			"spec_hash": spec_hash(spec), "prompt_hash": prompt_hash(bp.name, bp.desc)}
+		for step in spec.steps:
+			step.make_read_only()
+		spec.steps.make_read_only()
+		spec.make_read_only()
+		report.make_read_only()
+		entry.make_read_only()
+		out.append(entry)
+	out.make_read_only()
+	return out
+
+static func is_default_name(name_key: String) -> bool:
+	return not Roster.starter_blueprint_meta(name_key).is_empty()
+
+static func is_default_spec(spec: Dictionary) -> bool:
+	var bp := Roster.starter_blueprint_meta(String(spec.get("name", "")))
+	return not bp.is_empty() and spec == bp.spec
+
 static func is_entry_usable(entry: Variant) -> bool:
 	if not entry is Dictionary or entry.get("audit_status") != "approved" or Pattern.validate(entry.get("spec")) != "":
 		return false
@@ -558,9 +584,14 @@ static func save_draft(custom_name: String, prompt_text: String, unknown_terms, 
 		return {"ok": false, "error": "请输入 1 至 300 字的草稿。"}
 	return _save(_draft(resolve_name(custom_name, prompt, "未审稿"), prompt, PackedStringArray(unknown_terms)), path)
 
-static func delete_blueprint(name_key: String, path := LIBRARY_PATH) -> Array:
+static func delete_blueprint(name_key: String, path := LIBRARY_PATH, room := "") -> Array:
 	var lib := load_library(path)
+	# 明确从自制页删除时允许处理与默认蓝图同名的玩家作品。
+	if room == "default" or (room != "player" and is_default_name(name_key)):
+		return lib
 	var filtered := lib.filter(func(item): return item.name != name_key)
+	if filtered.size() == lib.size():
+		return lib
 	return filtered if _write_library(filtered, path) else lib
 
 static func _regex_first(pattern_s: String, text: String) -> RegExMatch:

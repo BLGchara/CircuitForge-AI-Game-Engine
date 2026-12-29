@@ -78,6 +78,7 @@ func run() -> void:
 	await _test_v63_polish()
 	await _test_v70_polish_and_economy()
 	await _test_v80_milestone()
+	await _test_v81_milestone()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -621,7 +622,7 @@ func _test_v59_warehouse_permissions_and_drafts(a: Node2D, training: Node2D, pat
 	var mixed := lib + [forged, rewritten, {"spec":good.spec, "audit_status":"unaudited"}]
 	training.refresh_blueprints(mixed)
 	a.refresh_blueprints(mixed)
-	check(training.blueprints.size() == V57Roster.starter_blueprints().size()+1 and a.shop_blueprints.size() == 1 and a.blueprints.is_empty(), "过滤草稿与指纹不符者，不能免费入局")
+	check(training.blueprints.size() == V57Roster.starter_blueprints().size()+1 and a.shop_blueprints.size() == training.blueprints.size() and a.blueprints.is_empty(), "过滤草稿与指纹不符者，不能免费入局")
 	var modal: CanvasLayer = training.nl_modal
 	modal.open_modal("library")
 	var buttons := _v59_buttons(modal.lib_row)
@@ -1394,7 +1395,7 @@ func test_flight() -> void:
 	frames(1)
 	check(lab.shots.size()==3 and lab.shots[1].index==1,"在途快照和分裂")
 	for shot in lab.shots:
-		check(is_equal_approx(shot.damage,6.0),"分裂每支 6 点（总伤 +20%）")
+		check(is_equal_approx(shot.damage, 6.0 * 1.24), "分裂每支 6 点，保留发射时聚焦裂变 +24% 快照")
 	frames(12)
 	for shot in lab.shots:
 		check(is_equal_approx(shot.v.length(),300) and shot.index==2,"分裂继承下游加速")
@@ -1588,13 +1589,13 @@ func test_gun() -> void:
 	lab.advance_weapon(1.2)
 	lab.fire()
 	lab.fire()
-	check(lab.ammo==13 and lab.shots.size()==1 and is_equal_approx(lab.shots[0].damage,28.75) and lab.shots[0].v.length()==300,"首击、初速、冷却")
+	check(lab.ammo==13 and lab.shots.size()==1 and is_equal_approx(lab.shots[0].damage,28.75 * 1.24) and lab.shots[0].v.length()==300,"聚焦裂变叠加首击、初速、冷却")
 	lab.advance_weapon(0.8)
 	check(lab.board.equip(true, 7, "") and lab.board.equip(true, 4, "尾弹"), "卸首击并用尾弹替换快换")
 	lab.plan = lab.board.compile_plan()
 	lab.ammo = 1
 	lab.fire()
-	check(is_equal_approx(lab.shots.back().damage,29.9) and lab.ammo==0 and lab.reload_left>0,"末发和自动装填")
+	check(is_equal_approx(lab.shots.back().damage,29.9 * 1.24) and lab.ammo==0 and lab.reload_left>0,"聚焦裂变叠加末发和自动装填")
 	lab.advance_weapon(1.6)
 	check(lab.ammo==14 and lab.reload_left==0,"换弹结束")
 	lab.modify("open")
@@ -1766,7 +1767,7 @@ func test_beam() -> void:
 	lab.modify("upgrade")
 	lab.fire()
 	frames(12)
-	check(lab.shots.size()==3 and is_equal_approx(lab.shots[0].damage,7.0) and is_equal_approx(lab.shots[2].damage,7.0) and lab.board.power()==10,"升级分裂和功耗")
+	check(lab.shots.size()==3 and is_equal_approx(lab.shots[0].damage,7.0 * 1.24) and is_equal_approx(lab.shots[2].damage,7.0 * 1.24) and lab.board.power()==10,"升级分裂、聚焦裂变与功耗")
 	var panel = lab.get_node("CircuitPanel")
 	lab.modify(panel.action_at(lab.weapon_button(1).get_center()))
 	check(lab.board.model==1 and lab.plan.laser and lab.ammo==12 and lab.plan.speed==240 and lab.plan.damage==12,"星弧激光模式独立属性")
@@ -2862,9 +2863,9 @@ func test_campaign() -> void:
 	# 新模块机制：反弹、穿甲、链雷与新共振
 	var nmod_b := Circuit.new(0, 0)
 	nmod_b.grid.fill(""); nmod_b.grid[0] = "枪械"
-	nmod_b.equip(false, 1, "反弹"); nmod_b.equip(false, 2, "索敌"); nmod_b.equip(false, 3, "链雷")
+	nmod_b.equip(false, 1, "反弹"); nmod_b.equip(false, 2, "引力"); nmod_b.equip(false, 3, "链雷")
 	var nmod_p: Dictionary = nmod_b.compile_plan()
-	check(int(nmod_p.ricochet) == 1 and int(nmod_p.chain_lightning) == 1 and nmod_p.resonances.any(func(x): return x.id == "ricochet_hunt"), "新模块反弹+索敌+链雷正确编译并激活「跳弹追猎」共振")
+	check(int(nmod_p.ricochet) == 1 and int(nmod_p.chain_lightning) == 1 and nmod_p.resonances.any(func(x): return x.id == "vortex_rebound"), "新模块反弹+引力+链雷正确编译并激活「折射奇点」共振")
 	# 链雷实战跃迁测试
 	dash_arena.start_wave(2)
 	dash_arena.enemies.clear()
@@ -3092,7 +3093,7 @@ func test_campaign() -> void:
 	prog_b.clear_layer(false)
 	prog_b.equip(false, 1, "分裂")
 	var pr1: Array = prog_b.resonance_progress()
-	check(pr1.size() == 11 and bool(pr1[0].almost) and not bool(pr1[0].active) and String(pr1[0].need).contains("索敌"), "羁绊图鉴准确识别「聚焦裂变」差 1 枚索敌并提示库存状态")
+	check(pr1.size() == 12 and bool(pr1[0].almost) and not bool(pr1[0].active) and String(pr1[0].need).contains("索敌"), "羁绊图鉴准确识别「聚焦裂变」差 1 枚索敌并提示库存状态")
 	prog_b.clear_layer(false)
 	prog_b.equip(false, 1, "索敌"); prog_b.equip(false, 2, "分裂")
 	var pr_rev: Array = prog_b.resonance_progress()
@@ -4309,9 +4310,9 @@ func test_v54_laser() -> void:
 	var custom_bps: Array = []
 	for bp in preload("res://scripts/roster.gd").CUSTOM_BLUEPRINTS:
 		custom_bps.append(bp.spec)
-	# v5.7 固定装配基线（限 5 件、每部位 2 件、三组互斥），取实测值下界。
-	var base_scores := {"aoe": 5246.392, "burst": 2254.184, "seek": 3729.055, "sustain": 1450.244}
-	var custom_scores := {"aoe": 29996.356, "burst": 15721.797, "seek": 21340.131, "sustain": 8707.418}
+	# v8.1 移除激光专属、跳弹追猎、雷暴链裂和任意双羁绊加成后，按相同库存与目标重测。
+	var base_scores := {"aoe": 3554.698, "burst": 1391.057, "seek": 2531.321, "sustain": 984.440}
+	var custom_scores := {"aoe": 20324.061, "burst": 9701.926, "seek": 13169.003, "sustain": 5373.351}
 	for specs in [[], custom_bps]:
 		for goal in ["aoe", "burst", "seek", "sustain"]:
 			sim.board = Circuit.new(1)
@@ -4326,7 +4327,7 @@ func test_v54_laser() -> void:
 			print("%s predict %.2fms score %.6f" % [label, predict_ms, result.score])
 			var baseline: float = base_scores[goal] if specs.is_empty() else custom_scores[goal]
 			check(sim.board.verify_invariants() == "" and is_equal_approx(result.score, sim.board.evaluate_build_score(goal))
-				and result.score >= baseline, label + " 配装合法且评分不低于 v5.7 基线")
+				and result.score >= baseline, label + " 配装合法且评分不低于 v8.1 基线")
 			if goal not in ["aoe", "burst"]:
 				continue
 			var beam: RefCounted = sim.beam
@@ -5447,7 +5448,10 @@ func _test_v57_ai_balance_and_warehouse(path: String) -> void:
 	training.refresh_blueprints(V57Forge.load_library(path))
 	var panel: Node2D = training.get_node("CircuitPanel")
 	var point: Vector2 = panel.blueprint_card(0).get_center()
-	check(training.blueprints.size() == 23 and panel.blueprint_pages() == 8, "初始四枚与本地配方合并、分页")
+	check(training.blueprints.size() == 23 and panel.warehouse_room == "default" and panel.blueprint_pages() == 2, "默认试制库 4 枚独立分 2 页")
+	panel.begin_pointer(panel.warehouse_tab_rect("player").get_center())
+	check(panel.warehouse_room == "player" and panel.blueprint_pages() == 7, "玩家自制库 19 枚独立分 7 页，与默认库互不冲突")
+	panel.begin_pointer(panel.warehouse_tab_rect("default").get_center())
 	check(panel.shelf(11).end.y < panel.blueprint_arrow(true).position.y and panel.blueprint_card(0).end.y < panel.button(0).position.y, "右侧仓库与货架、操作行分离")
 	for spec in training.blueprints:
 		var view := V57Forge.describe_spec(spec)
@@ -5530,8 +5534,10 @@ func _test_v57_shop_only_forge(a: Node2D) -> void:
 	check(not a.purchase_custom_blueprint(spec, price) and a.blueprints.size() == 2, "已持有同款试制拒绝重复扣材料合成")
 	var high: Dictionary = V57Roster.CUSTOM_BLUEPRINTS[3].spec
 	a.grant_blueprint_or_gold(high)
+	check(panel.warehouse_room == "default" and panel.blueprint_page == 0, "新增默认试制自动切至默认库")
+	a.grant_blueprint_or_gold(V57Roster.CUSTOM_BLUEPRINTS[4].spec)
 	a.grant_blueprint_or_gold(V57Roster.CUSTOM_BLUEPRINTS[5].spec)
-	check(panel.blueprint_page == 1, "新增制品自动定位到最新页")
+	check(panel.warehouse_room == "player" and panel.blueprint_page == 1, "新增自制试制自动切至自制库并定位到最新页")
 	a.install_blueprint(2)
 	check(a.armed_single_use_name() == "" and a.consume_single_use_blueprints().is_empty() and a.blueprints.count(high) == 1, "v7.0 紫晶裂变永久常驻，零熔毁消耗")
 	a.start_wave(4)
@@ -5722,14 +5728,14 @@ func _test_v58_forge_tab_order_and_default(a: Node2D, training: Node2D) -> void:
 	var modal: CanvasLayer = a.nl_modal
 	modal.saved_library = [{"old":true}]
 	a.open_shop_forge()
-	check(modal.library_tab.get_rect() == Rect2(24, 20, 316, 40) and modal.forge_tab.get_rect() == Rect2(350, 20, 188, 40), "仓库左置与打造页签精确坐标")
+	check(modal.default_tab.get_rect() == Rect2(24, 20, 174, 40) and modal.library_tab.get_rect() == Rect2(206, 20, 212, 40) and modal.forge_tab.get_rect() == Rect2(426, 20, 152, 40), "默认、自制与打造三页签精确坐标")
 	check(modal.saved_library.is_empty() and modal.forge_page.visible and modal.forge_tab.disabled, "空黑市仓库忽略旧缓存并默认打造")
 	modal._use_prompt("「飞星」星形 爆炸")
 	check(modal.save_current_to_library(), "写入独立 v5.8 测试仓库")
 	modal.close_modal()
 	modal.saved_library.clear()
 	_v53_key(a, KEY_N)
-	check(modal.lib_row.visible and modal.library_tab.disabled and not modal.forge_tab.disabled and "1 / 20" in modal.library_tab.text, "有库存的黑市默认打开仓库并高亮")
+	check(modal.lib_row.visible and modal.library_tab.disabled and not modal.forge_tab.disabled and "1/20" in modal.library_tab.text, "有库存的黑市默认打开仓库并高亮")
 	_v53_key(a, KEY_ESCAPE)
 	check(not modal.is_open and not a.editing, "Esc 还原黑市操作")
 	training.nl_modal.open_modal("lab")
@@ -6586,6 +6592,363 @@ func _test_v70_polish_and_economy() -> void:
 	a.wildcard_cores = 1
 	check(a.blueprint_craft_status(frost_spec).ok and a.purchase_custom_blueprint(frost_spec, frost_bal.price), "v7.0 备齐穿甲+万能核心+金币成功合成霜痕")
 	check(a.wildcard_cores == 0 and int(a.board.owned.get("穿甲", 0)) == 0 and not a.board.grid.has("穿甲") and a.blueprints.size() == 1, "v7.0 合成精准扣除万能核心与已装穿甲模块并自动同步电路板")
+	a.queue_free()
+	await process_frame
+
+func _v81_board(parts: Array, laser := false) -> Circuit:
+	var board := Circuit.new(int(laser))
+	board.unlimited = true
+	board.clear_layer(false)
+	var slots := [1, 2, 3, 7, 6, 5, 4, 8, 9, 10, 11]
+	for i in parts.size():
+		var part = parts[i]
+		if part is Dictionary:
+			check(board.install(slots[i], part) == "", "v8.1 装入默认蓝图 " + part.name)
+		else:
+			board.owned[part] = 3
+			check(board.equip(false, slots[i], part), "v8.1 串联 " + part)
+	return board
+
+func _v81_dual_beams() -> void:
+	var beam := preload("res://scripts/beam.gd").new()
+	var area := Rect2(0, 0, 1600, 1000)
+	var origin := Vector2(230, 500)
+	for config in [[1, false, false, 24], [2, false, false, 24], [2, true, false, 24],
+			[2, true, false, 14], [2, false, true, 24], [2, true, true, 24]]:
+		var board := _v81_board([V57Roster.STARTER_BLUEPRINTS[3].spec, "分裂"], true)
+		if config[0] == 2:
+			board.equip(false, 3, "分裂")
+			board.upgrade(false, 2)
+		if config[1]:
+			board.equip(true, 0, "扇射")
+		if config[2]:
+			board.equip(true, 1, "收束")
+		var p := board.compile_plan()
+		beam.max_paths = config[3]
+		beam.trace(p, origin, Vector2.RIGHT, 3.0, [], [], area, true)
+		# 融合会裁掉部分支路。按追迹原始记录的根对与分支 ID 去重，不能以光段数代替。
+		for pair in range(1, p.rays.size() + 1):
+			var red := {}
+			var blue := {}
+			for path in beam.raw_paths:
+				if path.pair == pair and path.tone == "red":
+					red[path.branch_id] = true
+				if path.pair == pair and path.tone == "blue":
+					blue[path.branch_id] = true
+			var expected := 1 if config[2] else (3 if config[0] == 1 else 9)
+			var half := beam.max_paths >> 1
+			expected = mini(expected, int(half / p.rays.size()) + int(pair <= half % p.rays.size()))
+			check(red.size() == expected and blue.size() == expected, "v8.1 红蓝分支对称 %s 根%d 红%d 蓝%d" % [config, pair, red.size(), blue.size()])
+		check(beam.branches <= beam.max_paths and beam.segments_used <= beam.MAX_SEGMENTS and beam.branch_cap == beam.max_paths and beam.seg_cap == beam.MAX_SEGMENTS, "v8.1 紫光恢复完整预算且总量受限")
+		if config[2]:
+			check(beam.paths.any(func(path): return path.tone == "purple" and path.split), "v8.1 收束在融合后分裂")
+		var cold := preload("res://scripts/beam.gd").new()
+		cold.max_paths = beam.max_paths
+		for dir in [Vector2.RIGHT, Vector2.from_angle(0.15)]:
+			cold.reset()
+			for solver in [beam, cold]:
+				solver.trace(p, origin, dir, 3.0, [origin + Vector2(10, 20)], [75.0], area, true)
+			check(not beam.contacts.is_empty() and beam.contacts == cold.contacts and beam.paths == cold.paths and beam.fused_events == cold.fused_events, "v8.1 换靶和转向后交点复用与冷启动一致")
+	# 专项验证：红蓝中央续束在远处融合时，按时间因果截断，绝不误杀早已分叉出去的同色兄弟光束！
+	var diag_b := _v81_board(["分裂", "分裂", V57Roster.STARTER_BLUEPRINTS[3].spec], true)
+	var diag_bm := preload("res://scripts/beam.gd").new()
+	diag_bm.trace(diag_b.compile_plan(), Vector2(180, 260), Vector2(0.86, 0.50).normalized(), 0.85, [], [], Rect2(48, 126, 726, 470))
+	var vis_r := 0
+	var vis_bl := 0
+	for vp in diag_bm.paths:
+		if vp.tone == "red": vis_r += 1
+		elif vp.tone == "blue": vis_bl += 1
+	check(vis_r >= 10 and vis_bl >= 10 and abs(vis_r - vis_bl) <= 2, "v8.1 融合时间因果截断保留全部前置同色分支（可见红%d 蓝%d）" % [vis_r, vis_bl])
+
+func _v81_resonances(a: Node2D, t: Node2D) -> void:
+	var ice := _v81_board(["寒霜", "灼烧"])
+	var guide := ice.resonance_progress()
+	check(guide.filter(func(r): return r.tier == 1).size() == 8 and guide.filter(func(r): return r.tier == 2).size() == 4, "v8.1 图鉴 8 基础 + 4 高阶")
+	check(guide[3].active and guide[3].id == "thermal_shock" and guide[8].almost and "焦土余烬" in guide[8].need and not guide[10].almost, "v8.1 高阶缺件只列缺失的基础羁绊")
+	check(_v81_board(["减速", "链雷"]).compile_plan().resonances.is_empty(), "v8.1 减速不能代替寒霜")
+	var cat := _v81_board(["寒霜", "灼烧", "爆炸"])
+	var ids: Array = cat.compile_plan().resonances.map(func(r): return r.id)
+	check(ids == ["thermal_shock", "scorch_earth", "elemental_cataclysm"] and cat.resonance_progress()[8].active, "v8.1 两个指定基础羁绊解锁极寒焚天")
+	var thunder := _v81_board(["寒霜", "灼烧", "链雷"])
+	var vortex := _v81_board(["引力", "反弹", "分裂", "索敌"])
+	var charge := _v81_board(["汲取", "穿甲", "加速"])
+	var barrage := _v81_board(["汲取", "命散"])
+	barrage.equip(true, 6, "速射")
+	check(charge.resonance_progress()[11].active and barrage.resonance_progress()[11].active, "v8.1 永动超频的动能和弹幕两种前置均可用")
+	for world in [a, t]:
+		world.res_guide_open = true
+		_v53_key(world, KEY_RIGHT)
+		check(world.res_guide_page == 1, "v8.1 图鉴方向键翻到高阶")
+		_v53_key(world, KEY_A)
+		check(world.res_guide_page == 0, "v8.1 图鉴 A 返回基础")
+		world.res_guide_open = false
+		world.board = vortex
+		world.plan = vortex.compile_plan()
+		world.ammo = 0
+		world._trigger_vortex_rebound(Vector2(408, 320))
+		check(world.resonance_mods().singularity_barrage and is_equal_approx(world.vortex_rebound_cd, 0.38) and world.ammo == 1 and is_equal_approx(world.events.zones[-1].radius, 78.3), "v8.1 奇点星爆漩涡扩大且回弹冷却减半")
+		world.events.reset()
+		world.board = thunder
+		world.plan = thunder.compile_plan()
+		check(world.resonance_mods().thunder_freeze and world.resonance_mods().chain_bonus == 2, "v8.1 绝零雷狱额外增加链跃")
+	a.phase = "combat"
+	a.props.clear()
+	a.obstacles.clear()
+	a.enemies = [a.make_enemy("scout", Vector2(500, 350)), a.make_enemy("scout", Vector2(550, 350))]
+	a.enemies[1].slow_t = 1.0
+	t.set_target_count(2)
+	t._target_state(1).slow_t = 1.0
+	a.on_hit(0, Vector2.RIGHT, 10.0, false, 0, false, 1)
+	t.on_hit(0, Vector2.RIGHT, 10.0, false, 0, false, 0, 0, 1)
+	check(is_equal_approx(a.enemies[1].stun_t, 0.95) and is_equal_approx(t.target_effects[1].stun_t, 0.95), "v8.1 战役与靶场冻晕均延长至 0.95 秒")
+	a.enemies[0].hp = 500.0
+	a.board = ice
+	a.plan = ice.compile_plan()
+	a.damage_enemy(0, 50.0, a.enemies[0].p, "proj", 0, 0.0, a.plan)
+	check(is_equal_approx(a.enemies[0].hp, 441.0) and is_equal_approx(a.enemies[0].ailments.vuln.strength, 0.15), "v8.1 实战热震额外 18% 并施加易伤")
+	a.damage_enemy(0, 20.0, a.enemies[0].p, "proj", 0, 0.0, a.plan)
+	check(is_equal_approx(a.enemies[0].hp, 418.0), "v8.1 实战热震冷却中只结算易伤")
+	a.advance_weapon(0.61)
+	a.board = cat
+	a.plan = cat.compile_plan()
+	a.damage_enemy(0, 10.0, a.enemies[0].p, "proj", 0, 0.0, a.plan)
+	check(a.events.zones.any(func(z): return z.element == "fire" and z.radius == 82.0 and is_equal_approx(z.power, 1.35) and is_equal_approx(z.life, 2.6)), "v8.1 极寒焚天在爆心留下强化火海")
+	a.board = charge
+	a.plan = charge.compile_plan()
+	a.skill_energy = 0.0
+	a.player_armor = 0.0
+	a.damage_enemy(0, 1.0, a.enemies[0].p, "proj", 1, 0.0, a.plan)
+	check(is_equal_approx(a.skill_energy, 0.45) and is_equal_approx(a.player_armor, 4.0), "v8.1 永动超频穿甲回复受上限限制")
+	t.board = cat
+	t.plan = cat.compile_plan()
+	t.set_target_count(2)
+	for j in 2:
+		t.strike(j, t.targets[j], Vector2.RIGHT, 50.0, false, 0, t.plan)
+		check(is_equal_approx(t.hp[j], t.MAX_HP - 59.0) and is_equal_approx(t.target_effects[j].ailments.vuln.life, 2.5), "v8.1 靶场每靶独立触发融爆及易伤")
+	check(t.events.zones.size() == 2 and t.events.zones[0].radius == 82.0, "v8.1 靶场强化火海")
+	t.board = barrage
+	t.plan = barrage.compile_plan()
+	t.ammo = 0
+	t.start_reload()
+	check(is_equal_approx(t.reload_duration, t.plan.reload * 0.75 * 0.85), "v8.1 连环弹幕与永动超频换弹叠乘")
+
+func _v81_dummy_and_mirror(a: Node2D) -> void:
+	var center: Vector2 = V57Shop.DUMMY_POS
+	a.setup_run(0, 1, 8102)
+	a.wave = 3
+	a.enter_hub(false, false)
+	a.board = _v81_board([V57Roster.STARTER_BLUEPRINTS[2].spec, "寒霜", "灼烧", "引力", "命散", "链雷"])
+	a.plan = a.board.compile_plan()
+	var shot: Dictionary = a.plan.duplicate()
+	shot.frost_level = 3
+	shot.burn_boosted = 1
+	shot.gravity_level = 3
+	shot.status = {"kind": "poison", "strength": 0.1, "seconds": 1.0}
+	a.launch(center - Vector2(2, 0), Vector2.RIGHT * 200.0, shot, 50.0)
+	a.advance_shots(0.01)
+	check(a.dummy_effects.ailments.has_all(["chill", "burn", "vuln", "poison"]) and a.dummy_effects.slow_t > 0.0 and is_equal_approx(a.dummy_effects.ailments.burn.strength, 0.42 * 1.4), "v8.1 沙袋附着冰火、易伤与试制异常")
+	check(a.proc_wait.has_all(["dummy_grav", "dummy_shock"]) and a.events.zones.any(func(z): return z.element == "void") and a.events.zones.any(func(z): return z.element == "ice") and a.events.zones.any(func(z): return z.element == "fire" and z.radius == 82.0), "v8.1 沙袋冰区、引力场、极寒焚天")
+	check(a.shop_dummy_total > 59.0 and a.sparks.size() >= 5 and not a.pylon_beams.is_empty() and not a.bursts.is_empty() and a.ripples.any(func(r): return r.radius == 76.0), "v8.1 沙袋融爆、溅射、命中火花与链雷反馈")
+	check(a.shots.size() == 8 and a.shots.all(func(b): return b.source == -999) and a.shots.filter(func(b): return b.nova_child).size() == 5, "v8.1 命散与风铃同时生成三枚碎片和五枚环爆弹")
+	a.advance_shots(0.02)
+	check(a.shots.size() == 8 and a.shots.all(func(b): return not a._homing_target(b, 999.0).found and b.p.distance_to(center) > 1.0), "v8.1 沙袋派生弹不回撞、不锁回")
+	a.shots.clear()
+	a.launch(center, Vector2.RIGHT * 200, {"pierce": 1, "seek": 3}, 6.0)
+	a.advance_shots(0.01)
+	check(a.shots.size() == 1 and "dummy" in a.shots[0].seen and not a._homing_target(a.shots[0], 999.0).found, "v8.1 三级穿透索敌不会重锁已命中沙袋")
+	a.shots.clear()
+	a.launch(center, Vector2.ZERO, {"star": true}, 8.0)
+	a.shots[0].merge({"center": center, "phase": 0.0, "omega": 1.0, "radius": 10.0})
+	var prev_total: float = a.shop_dummy_total
+	a.advance_shots(0.01)
+	check(a.shop_dummy_total > prev_total and "dummy" in a.shots[0].seen, "v8.1 环绕星命中沙袋")
+	prev_total = a.shop_dummy_total
+	a.advance_shots(0.01)
+	check(is_equal_approx(a.shop_dummy_total, prev_total), "v8.1 同一环绕星不重复命中")
+	a.shots.clear()
+	a.phase = "shop"
+	a.board = _v81_board([V57Roster.STARTER_BLUEPRINTS[2].spec, "寒霜", "灼烧", "命散"], true)
+	a.plan = a.board.compile_plan()
+	a.dummy_effects.clear()
+	a.proc_wait.clear()
+	a.pilot = center - Vector2(130, 0)
+	a.aim = Vector2.RIGHT
+	a.ammo = a.plan.capacity
+	a.beam_time = 2.0
+	a.sustain_beam(0.016)
+	check(not a.beam.contacts.is_empty() and a.proc_wait.get("dummy", 0.0) == 0.45 and a.dummy_effects.get("ailments", {}).has_all(["burn", "chill"]), "v8.1 黑市激光附着元素并触发满蓄命散")
+	check(a.shots.size() == 8 and a.shots.all(func(b): return b.source == -999 and b.shard) and a.shots.filter(func(b): return b.nova_child).size() == 5, "v8.1 黑市激光风铃五向环爆继承沙袋来源")
+	a.sustain_beam(0.016)
+	a.advance_shots(0.016)
+	check(a.shots.size() == 8, "v8.1 激光命散和环爆遵守冷却且飞离沙袋")
+	a.stop_beam()
+	a.phase = "combat"
+	a.obstacles.clear()
+	a.enemy_shots.clear()
+	a.sparks.clear()
+	a.ripples.clear()
+	var mid := Vector2(480, 360)
+	var axis := Vector2(40, 40)
+	a.mirrors = [{"a": mid - axis, "b": mid + axis, "n": axis.orthogonal().normalized()}]
+	a.spawn_enemy_bullet(mid - Vector2(12, 0), Vector2.RIGHT * 200, 5.0, Color.RED)
+	var bullet: Dictionary = a.enemy_shots[0]
+	for attempt in 3:
+		bullet.p = mid - Vector2(12, 0)
+		bullet.v = Vector2.RIGHT * 200
+		a.advance_enemy_shots(0.1)
+		var expected := Vector2.DOWN if attempt < 2 else Vector2.RIGHT
+		check(bullet.v.is_equal_approx(expected * 200) and bullet.get("mirror_bounces", 0) == mini(attempt + 1, 2), "v8.1 敌弹折射方向、速度及两次上限 %d" % attempt)
+	check(a.ripples.size() == 2 and a.sparks.size() == 6, "v8.1 每次敌弹折射一圈三火花")
+
+func _v81_warehouses(a: Node2D, t: Node2D) -> void:
+	var path := "user://smoke_v81_%d.json" % Time.get_ticks_usec()
+	var defaults := V57Forge.default_library()
+	check(defaults.size() == 4 and defaults.is_read_only() and defaults.all(func(item): return item.is_default and item.locked and item.spec.is_read_only() and V57Forge.is_entry_usable(item)), "v8.1 默认库四枚独立只读蓝图")
+	for item in defaults:
+		check(V57Forge.is_default_name(item.name) and V57Forge.delete_blueprint(item.name, path).is_empty() and not FileAccess.file_exists(path), "v8.1 默认蓝图不可删除且不写玩家文件 " + item.name)
+	for k in 20:
+		var spec := {"name": "星环" if k == 0 else "自制%d" % k, "watts": 6, "steps": [{"op": "blast"}]}
+		check(V57Forge.save_blueprint(spec, "", path).ok, "v8.1 保存独立自制芯片 %d" % k)
+	var saved := V57Forge.load_library(path)
+	t.refresh_blueprints(saved)
+	check(saved.size() == 20 and t.default_blueprints.size() == 4 and t.player_blueprints.size() == 20 and t.blueprints.size() == 24 and V57Forge.default_library().size() == 4, "v8.1 玩家 20 枚与默认 4 枚互不占位")
+	var modal: CanvasLayer = t.nl_modal
+	modal.library_path = path
+	modal.open_modal("lab")
+	modal.default_tab.pressed.emit()
+	var buttons := _v59_buttons(modal.lib_row)
+	check(modal.warehouse_room == "default" and buttons.has_all(["查看详情", "装入试射"]) and not buttons.has("删除") and not buttons.has("载入编辑"), "v8.1 默认试制库无删除和编辑")
+	modal._delete_item("星环")
+	modal._delete_item("星环")
+	check(V57Forge.load_library(path).size() == 20, "v8.1 默认页拒绝删除同名玩家作品")
+	modal.show_details(modal.default_library[0])
+	check("默认试制" in modal.detail_lbl.text, "v8.1 默认蓝图只读报告")
+	modal.handle_escape()
+	modal.library_tab.pressed.emit()
+	check(modal.warehouse_room == "player" and modal._sorted_library_view().size() == 20 and _v59_buttons(modal.lib_row).has_all(["删除", "载入编辑", "装入试射"]), "v8.1 玩家仓库独立操作")
+	modal._delete_item("星环")
+	modal._delete_item("星环")
+	check(V57Forge.load_library(path).size() == 19 and V57Forge.default_library()[0].name == "星环", "v8.1 玩家可删除同名作品而不影响默认库")
+	modal.show_default_library()
+	t.board = _v81_board([])
+	t.plan = t.board.compile_plan()
+	modal._load_item(modal.default_library[2], true)
+	check(not modal.is_open and t.board.design.get("name") == "风铃", "v8.1 靶场默认蓝图装入试射")
+	a.setup_run(0, 1, 8103)
+	a.wave = 3
+	a.enter_hub(true, false)
+	a.nl_modal.library_path = path
+	for item in defaults:
+		a.credits = 1000
+		a.wildcard_cores = 6
+		a.open_shop_forge()
+		a.nl_modal.show_default_library()
+		var cs: Dictionary = a.blueprint_craft_status(item.spec)
+		check(cs.ok and a.shop_blueprints.size() == 23 and item.spec in a.shop_blueprints, "v8.1 黑市双库可合成 " + item.name)
+		a.nl_modal._load_item(a.nl_modal.default_library[defaults.find(item)], true)
+		check(not a.nl_modal.is_open and a.credits == 1000 - cs.price and a.blueprint_craft_status(item.spec).already_owned and item.spec in a.blueprints, "v8.1 默认合成按配方扣费并禁止重复购买 " + item.name)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func _v81_lab(t: Node2D) -> void:
+	t.board = _v81_board(["分裂", "索敌"])
+	t.plan = t.board.compile_plan()
+	t.reset_lab()
+	t.fire()
+	var boosted: float = t.shots[0].damage
+	t.simulation = true
+	t.reset_lab()
+	t.fire()
+	check(is_equal_approx(boosted, t.shots[0].damage * 1.24) and is_equal_approx(t.shots[0].damage, t.plan.damage), "v8.1 交互靶场吃聚焦裂变，模拟标定保持裸枪倍率")
+	t.simulation = false
+	t.reset_lab()
+	t.set_targets_moving(false)
+	for count in [1, 2, 3, 5]:
+		t.set_target_count(count)
+		t.elapsed += 0.5
+		t.patrol_targets()
+		check(t.targets.size() == count and t.target_dps.size() == count and t.target_hits.size() == count and t.hp.size() == count and t.proc_wait.size() == count, "v8.1 换靶所有数组同步 %d" % count)
+		check(t.targets == t.target_bases and t.targets.all(func(p): return t.FIELD.has_point(p)), "v8.1 固定靶位不巡逻 %d" % count)
+		t.apply_damage(count - 1, 7.5)
+		t._physics_process(0.016)
+		check(is_equal_approx(t.lab_dps, 3.0) and is_equal_approx(t.target_dps[count - 1], 3.0) and (count == 1 or t.target_dps[0] == 0.0), "v8.1 分靶与总 DPS 一致、记录不串靶")
+	t.set_target_count(4)
+	check(t.target_count == 5, "v8.1 非法人数不改变现有布局")
+	for rect in [t.lab_target_count_rect(), t.lab_inf_hp_rect(), t.lab_move_rect()]:
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = true
+		press.position = t.get_canvas_transform() * rect.get_center()
+		t._input(press)
+		check(t.blocked_click, "v8.1 靶机按钮不触发射击")
+	check(t.target_count == 1 and t.targets_infinite_hp and t.targets_moving, "v8.1 三个靶机控制按钮生效")
+	t.toggle_targets_moving()
+	t.apply_damage(0, 500.0)
+	t._physics_process(0.016)
+	check(t.hp[0] == t.MAX_HP and t.reboot[0] == 0.0 and t.destroyed == 0 and is_equal_approx(t.target_dps[0], 200.0) and is_equal_approx(t.lab_dps, 200.0), "v8.1 无限血不重启仍记录全部伤害")
+	t._target_state(0).offset = Vector2(5, 0)
+	t.patrol_targets()
+	check(t.targets[0] == Vector2(581, 361), "v8.1 静止靶仍受引力偏移")
+	t.elapsed += 2.51
+	t._physics_process(0.016)
+	check(t.lab_dps == 0.0 and t.target_dps[0] == 0.0, "v8.1 总计与分靶伤害同步过期")
+	t.toggle_targets_infinite_hp()
+	t.apply_damage(0, 100.0)
+	check(t.hp[0] == 0.0 and t.reboot[0] > 0.0, "v8.1 关闭无限血恢复正常击破")
+	t.board = _v81_board(["引力", "反弹", "分裂", "索敌"], true)
+	t.plan = t.board.compile_plan()
+	t.reset_lab()
+	t.pilot = Vector2(t.FIELD.end.x - 16, 361)
+	t.aim = Vector2.RIGHT
+	t.ammo = 2
+	t.sustain_beam(0.1)
+	check(t.ammo == 3 and t.events.zones.any(func(z): return z.element == "void" and is_equal_approx(z.radius, 78.3)), "v8.1 激光反射触发奇点星爆")
+	t.vortex_rebound_cd = 0.0
+	t.sustain_beam(0.01)
+	check(t.ammo == 3, "v8.1 同一个激光反射点不会逐帧重复回弹")
+	t.board = _v81_board(["加速", "爆炸"], true)
+	t.plan = t.board.compile_plan()
+	t.plan.resonances.append({"charge_mult": 0.75})
+	for raw in [false, true]:
+		t.simulation = raw
+		t.reset_lab()
+		t.pilot = Vector2(476, 361)
+		t.aim = Vector2.RIGHT
+		t.proc_wait[0] = 0.45 # 单独核对持续伤害，不叠加满蓄溅射。
+		t.beam_time = t.plan.charge * 0.75 - 0.01
+		t.sustain_beam(0.01)
+		var expected: float = Circuit.beam_dps(t.plan, t.beam_ratio) * t.beam_power * 0.01 * (1.0 if raw else 1.22)
+		check(is_equal_approx(t.beam_ratio, 0.75 if raw else 1.0) and not t.beam.contacts.is_empty() and is_equal_approx(t.hp[0], t.MAX_HP - expected), "v8.1 靶场激光伤害与蓄能区分模拟和实射")
+	t.simulation = false
+
+func _test_v81_milestone() -> void:
+	_v81_dual_beams()
+	var a: Node2D = preload("res://scripts/arena.gd").new()
+	a.skip_profile_save = true
+	var t: Node2D = preload("res://scenes/lab.tscn").instantiate()
+	root.add_child(a)
+	root.add_child(t)
+	a.set_physics_process(false)
+	t.set_physics_process(false)
+	a.setup_run(0, 1, 8101)
+	_v81_resonances(a, t)
+	_v81_dummy_and_mirror(a)
+	_v81_lab(t)
+	_v81_warehouses(a, t)
+	# UI 布局与交互验收：左下固定技能栏零重叠 + 双台间单一焦点 + 羁绊图鉴双页点击切换
+	const V81Shop = preload("res://scripts/shop_room.gd")
+	const V81Panel = preload("res://scripts/panel.gd")
+	var skr: Rect2 = a.skill_hud_rect()
+	check(skr.position.x < 100.0 and not skr.intersects(V81Shop.FORGE_STATION_RECT) and not skr.intersects(V81Shop.FOCUS_CARD_RECT), "v8.1 主动技条保持左下角且与制作台及底栏零重叠")
+	var mid_near: Dictionary = V81Shop.nearest_interactable(Vector2(284, 396), [], 15, true, [], true)
+	check(String(mid_near.get("kind", "")) in ["workbench", "forge_station"], "v8.1 站立于双台之间仅解算单一最近交互焦点")
+	a.res_guide_open = true
+	a.res_guide_page = 0
+	_v53_click(a, V81Panel.RES_CODEX_TAB_2.get_center())
+	check(a.res_guide_open and a.res_guide_page == 1, "v8.1 点击高阶羁绊页签切换至第 2 页")
+	_v53_click(a, V81Panel.RES_CODEX_TAB_1.get_center())
+	check(a.res_guide_open and a.res_guide_page == 0, "v8.1 点击基础羁绊页签切回第 1 页")
+	a.res_guide_open = false
+	t.queue_free()
 	a.queue_free()
 	await process_frame
 

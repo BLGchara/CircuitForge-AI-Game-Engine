@@ -35,6 +35,8 @@ var obstacles: Array = []
 var mirrors: Array = []
 var branches := 0
 var max_paths := MAX_PATHS
+var branch_cap := MAX_PATHS
+var seg_cap := MAX_SEGMENTS
 var segments_used := 0
 var condensed_splits := 0
 var cur_plan: Dictionary
@@ -60,6 +62,8 @@ var raw_paths := []
 var _muzzle_key: Array = []
 var _muzzle_paths: Array = []
 var _muzzle_fusions: Array = []
+var _intersection_key: Array = []
+var _intersections: Array = []
 var seek_headings := {}
 var active_seek_keys := {}
 var claimed_targets := {}
@@ -97,6 +101,8 @@ func reset() -> void:
 	_muzzle_key.clear()
 	_muzzle_paths.clear()
 	_muzzle_fusions.clear()
+	_intersection_key.clear()
+	_intersections.clear()
 	active_seek_keys.clear()
 	claimed_targets.clear()
 	stage_reached = 0
@@ -169,6 +175,8 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 	next_branch_id = 0
 	branches = 0
 	segments_used = 0
+	branch_cap = max_paths
+	seg_cap = MAX_SEGMENTS
 	condensed_splits = 0
 	if not full and beam_time <= 0.000001:
 		seek_headings.clear()
@@ -226,9 +234,16 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 		if is_dual:
 			pair_seq += 1
 			var meet_p: Vector2 = (base_origin + base_dir * meet_dist).clamp(field.position + Vector2.ONE * 2.0, field.end - Vector2.ONE * 2.0)
+			# 每对根光束领取相同的配额。余数按对分配，预留至少 16% 的段数给融合紫光。
+			var roots: int = plan.rays.size()
+			var half := max_paths >> 1
+			var share := int(half / roots) + int(root_idx <= half % roots)
+			var segment_share := int(MAX_SEGMENTS * 0.42 / roots)
+			if share == 0:
+				break
 			for side in [-1, 1]:
-				if branches >= max_paths:
-					break
+				branch_cap = mini(max_paths, branches + share)
+				seg_cap = mini(MAX_SEGMENTS, segments_used + segment_share)
 				var start_p: Vector2 = base_origin + base_dir.orthogonal() * (side * dual_spread)
 				start_p = start_p.clamp(field.position + Vector2.ONE * 2.0, field.end - Vector2.ONE * 2.0)
 				if has_obstacles:
@@ -413,7 +428,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 		var head_speed: float = maxf(20.0, seg_speed * HEAD_SCALE * minf(speed_mult * seek_boost, max_sm))
 		var reached_end := true
 		while distance > 0.0001:
-			if segments_used >= MAX_SEGMENTS:
+			if segments_used >= seg_cap:
 				reached_end = false
 				break
 			if finite_time and time_left <= 0.000001:
@@ -530,7 +545,7 @@ func follow(state: Dictionary, stages: Array, index: int) -> void:
 		if is_split:
 			var count: int = int(chip.count) if chip is Dictionary else 3
 			scale *= float(chip.ratio) if chip is Dictionary else (7.0 if chip == "分裂Ⅱ" else 6.0) / 15.0
-			if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= max_paths:
+			if int(state.depth) >= MAX_SPLIT_DEPTH or branches >= branch_cap:
 				condensed_splits += count - 1
 				scale *= float(count) * Circuit.condense_bonus(state, plan_stack_counts)
 				continue
@@ -581,7 +596,7 @@ func fork(state: Dictionary, stages: Array, i: int, angles: Array) -> void:
 	var base_mult: float = state.speed_mult
 	var base_depth: int = state.depth
 	var want_extra: int = ordered.size() - 1
-	var extra_allowed: int = 0 if base_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, max_paths - branches))
+	var extra_allowed: int = 0 if base_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, branch_cap - branches))
 	var skipped: int = want_extra - extra_allowed
 	var condense_mult := 1.0
 	if skipped > 0:
@@ -1038,8 +1053,9 @@ func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2
 	rp.super_fused = is_super
 	rp.node_kind = "fused"
 	rp.growing = false
-	# follow() 为严格深度优先：path_idx 之后由 dead_ids 派生出的全部子分支必然发生在融合截断点之后，无条件精确级联裁剪！
-	var dead_ids := {branch_id: true}
+	# 按时间因果精确级联裁剪：中央续束共用父 branch_id，因此只裁剪起始时间 >= 融合时刻的下游段与子分支，
+	# 绝不误杀在融合点之前早已分叉出去的同色兄弟光束！
+	var dead_times := {branch_id: t_fuse}
 	var dropped_child_branches := 0
 	for k in range(path_idx + 1, raw_paths.size()):
 		var rk: Dictionary = raw_paths[k]
@@ -1047,33 +1063,40 @@ func truncate_branch(branch_id: int, path_idx: int, seg_idx: int, hit_p: Vector2
 			continue
 		var rbid: int = int(rk.branch_id)
 		var rpid: int = int(rk.get("parent_branch", 0))
-		if dead_ids.has(rbid):
+		var start_t: float = float(rk.times[0]) if not rk.times.is_empty() else INF
+		if dead_times.has(rbid) and start_t >= float(dead_times[rbid]) - 0.0001:
 			rk.dropped = true
-		elif rpid > 0 and dead_ids.has(rpid):
+		elif rpid > 0 and dead_times.has(rpid) and start_t >= float(dead_times[rpid]) - 0.0001:
 			rk.dropped = true
-			if not dead_ids.has(rbid):
-				dead_ids[rbid] = true
+			if not dead_times.has(rbid):
+				dead_times[rbid] = start_t
 				dropped_child_branches += 1
 	for k in range(contacts.size() - 1, -1, -1):
 		var cbid: int = int(contacts[k].branch_id)
-		if dead_ids.has(cbid) and (cbid != branch_id or contacts[k].time > t_fuse + 0.0001):
+		if dead_times.has(cbid) and float(contacts[k].time) > float(dead_times[cbid]) + 0.0001:
 			contacts.remove_at(k)
 	for k in range(tips.size() - 1, -1, -1):
-		if dead_ids.has(int(tips[k].get("branch_id", -1))):
+		if dead_times.has(int(tips[k].get("branch_id", -1))):
 			tips.remove_at(k)
 	for k in range(pull_links.size() - 1, -1, -1):
-		if dead_ids.has(int(pull_links[k].branch_id)):
+		if dead_times.has(int(pull_links[k].branch_id)):
 			pull_links.remove_at(k)
 	for k in range(reflections.size() - 1, -1, -1):
 		var rfbid: int = int(reflections[k].get("branch_id", -1))
-		if dead_ids.has(rfbid) and (rfbid != branch_id or float(reflections[k].get("time", 0.0)) > t_fuse + 0.0001):
+		if dead_times.has(rfbid) and float(reflections[k].get("time", 0.0)) > float(dead_times[rfbid]) + 0.0001:
 			reflections.remove_at(k)
 	return dropped_child_branches
 
-func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> void:
-	var rule: Dictionary = cur_plan.get("rule", {})
-	if rule.is_empty():
-		return
+# 未收束的双光束会产生大量红蓝候选段。只复用上帧完全相同的线段求交结果，
+# 靶位、命中、分支裁剪和紫光的后续追踪仍逐帧重算。
+func _fusion_candidates(rule: Dictionary, is_focused_plan: bool) -> Array:
+	var geometry := [rule.scope, rule.contact, is_focused_plan]
+	if raw_paths.size() >= 12:
+		for path in raw_paths:
+			geometry.append([path.tone, path.pair, path.gun_id, path.module_id, path.dropped,
+				path.points, path.times, path.seg_bounced])
+		if geometry == _intersection_key:
+			return _intersections
 	var red_idx: Array[int] = []
 	var blue_idx: Array[int] = []
 	var initial_count := raw_paths.size()
@@ -1086,13 +1109,12 @@ func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> voi
 		elif rp.tone == "blue":
 			blue_idx.append(idx)
 	if red_idx.is_empty() or blue_idx.is_empty():
-		return
-	var used_branches := {}
-	var spawned := []
+		return []
 	var candidates := []
 	var pair_checks := 0
-	var is_focused_plan := bool(cur_plan.get("focused", false))
-	var rico_lv: int = int(cur_plan.get("ricochet", 0))
+	var eff_scope: String = rule.scope
+	if not is_focused_plan and eff_scope == "pair":
+		eff_scope = "gun"
 	var pad_seg := 14.0 if rule.contact in ["body", "touch"] else 8.0
 	for i in red_idx:
 		if pair_checks >= 2800:
@@ -1106,9 +1128,6 @@ func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> voi
 			if rb.dropped:
 				continue
 			# 收束模式保持逐对出膛汇聚（扇射+收束稳出 3 束）；非收束下同武器任意红蓝光束（如扇射/分裂/反弹交叉重合）均可融合！
-			var eff_scope: String = String(rule.scope)
-			if not is_focused_plan and eff_scope == "pair":
-				eff_scope = "gun"
 			if not Fusion.compatible(ra, rb, eff_scope):
 				continue
 			if not ra_box.intersects(rb.bbox):
@@ -1150,7 +1169,20 @@ func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> voi
 				candidates.append(best_pair)
 	# 全局按真实融合时间升序结算：防止同一分支较晚的段抢先截断较早的真实交叉！
 	candidates.sort_custom(func(x, y): return float(x.t) < float(y.t))
-	for best in candidates:
+	if raw_paths.size() >= 12:
+		_intersection_key = geometry
+		_intersections = candidates
+	return candidates
+
+func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> void:
+	var rule: Dictionary = cur_plan.get("rule", {})
+	if rule.is_empty():
+		return
+	var used_branches := {}
+	var spawned := []
+	var is_focused_plan := bool(cur_plan.get("focused", false))
+	var rico_lv: int = int(cur_plan.get("ricochet", 0))
+	for best in _fusion_candidates(rule, is_focused_plan):
 		var ra_win: Dictionary = raw_paths[best.ri]
 		var rb_win: Dictionary = raw_paths[best.bi]
 		if ra_win.dropped or rb_win.dropped or used_branches.has(ra_win.branch_id) or used_branches.has(rb_win.branch_id):
@@ -1196,6 +1228,8 @@ func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> voi
 	_follow_fused(spawned, budget, stages, rico_lv)
 
 func _follow_fused(spawned: Array, budget: float, stages: Array, rico_lv: int) -> void:
+	branch_cap = max_paths
+	seg_cap = MAX_SEGMENTS
 	var purple_spawned := 0
 	var fused_stages: Array = []
 	var last_resume := -1
@@ -1206,7 +1240,7 @@ func _follow_fused(spawned: Array, budget: float, stages: Array, rico_lv: int) -
 		if purple_spawned >= max_paths:
 			continue
 		purple_spawned += 1
-		branches = mini(max_paths, branches + 1)
+		# resolve_fusion 已将两个输入分支折算成一个紫光根，不能再重复占位。
 		next_branch_id += 1
 		var rem_time: float = INF if is_inf(budget) else maxf(0.0, budget - float(sp.t))
 		# 融合紫光束完整继承电路板上剩余的下游形变芯片（分裂/索敌/试制转向/变速等）！
