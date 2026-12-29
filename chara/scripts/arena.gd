@@ -182,6 +182,9 @@ var bursts: Array = []
 var popups: Array = []
 var impact_slashes: Array = []
 const MAX_IMPACT_SLASHES := 12
+var obstacle_hits: Array = []
+const MAX_OBSTACLE_HITS := 24
+var _beam_ob_hit_cd := 0.0
 var pickups: Array = []
 var proc_wait: Dictionary = {}
 var reward_choices: Array = []
@@ -1628,6 +1631,8 @@ func _cover(x: float, y: float, width: float, height: float) -> void:
 
 func build_obstacles(w: int) -> void:
 	_detour_grid = null
+	# setup_run 也经由 start_wave 重建场地，旧的掩体下标不再有效。
+	_clear_obstacle_hits()
 	obstacles.clear()
 	terrain_name = ""
 	# 专属场地不改写上一个普通地形，避免回到普通场地时重抽同款。
@@ -2010,6 +2015,7 @@ func undo_last_build() -> void:
 	tip = "已按事务快照回滚至上一次配装。"
 
 func _clear_test_bay() -> void:
+	_clear_obstacle_hits()
 	stop_beam()
 	beam.reset()
 	fade_paths.clear()
@@ -3334,6 +3340,11 @@ func _physics_process(dt: float) -> void:
 	if settings_open or stats_open or res_guide_open or (is_instance_valid(nl_modal) and nl_modal.is_open):
 		return
 	elapsed += dt
+	_beam_ob_hit_cd = maxf(0.0, _beam_ob_hit_cd - dt)
+	for i in range(obstacle_hits.size() - 1, -1, -1):
+		obstacle_hits[i].life -= dt
+		if obstacle_hits[i].life <= 0.0:
+			obstacle_hits.remove_at(i)
 	banner_timer = maxf(0.0, banner_timer - dt)
 	interact_ping_t = maxf(0.0, interact_ping_t - dt)
 	transition_t = maxf(0.0, transition_t - dt)
@@ -3996,6 +4007,8 @@ func sustain_beam(dt: float) -> void:
 			positions.append(e.p)
 			health.append(e.hp)
 	beam.trace(plan, pilot, aim, beam_time, positions, health, active_field(), false, used, obstacles, [] if phase in ["hub", "shop"] else mirrors, prop_count, shields)
+	if _beam_ob_hit_cd <= 0.0 and not obstacles.is_empty():
+		_beam_obstacle_hits()
 	# 只在光头首次到达反射点时触发，持续照射不会逐帧重复回弹。
 	if rmod.vortex_rebound:
 		for reflection in beam.reflections:
@@ -4236,6 +4249,48 @@ func spawn_impact_slash(pos: Vector2, col: Color, rad := 26.0) -> void:
 	if impact_slashes.size() >= MAX_IMPACT_SLASHES:
 		return
 	impact_slashes.append({"p": pos, "col": col, "rad": rad, "ang": rng.randf_range(-0.6, 0.6), "life": 0.22, "max_life": 0.22})
+
+func _clear_obstacle_hits() -> void:
+	obstacle_hits.clear()
+	_beam_ob_hit_cd = 0.0
+
+func spawn_obstacle_hit(ob_idx: int, pos: Vector2, col: Color, hit_dir := Vector2.ZERO) -> void:
+	if obstacle_hits.size() >= MAX_OBSTACLE_HITS:
+		obstacle_hits.pop_front()
+	obstacle_hits.append({"ob": ob_idx, "p": pos, "col": col, "dir": hit_dir, "life": 0.20, "max_life": 0.20})
+	# 逆入射方向抛出短火花。纯视觉效果不消耗关卡随机序列。
+	var back := Vector2.UP if hit_dir.is_zero_approx() else -hit_dir.normalized()
+	var count := mini(3, maxi(0, budget.effective_max_sparks() - sparks.size()))
+	for k in count:
+		var v := back.rotated((k - (count - 1) * 0.5) * 0.62) * (88.0 + k * 29.0)
+		sparks.append({"p": pos, "v": v, "life": 0.14 + k * 0.02, "col": col})
+
+func _beam_obstacle_hits() -> void:
+	# 仅取融合裁剪后的可见末端，分支共用一次节流。
+	for path in beam.paths:
+		var pts: PackedVector2Array = path.points
+		if pts.size() < 2:
+			continue
+		var end_p := pts[-1]
+		for oi in obstacles.size():
+			var ob: Rect2 = obstacles[oi]
+			if not ob.grow(2.5).has_point(end_p) or ob.grow(-2.5).has_point(end_p):
+				continue
+			var col := Display.GOLD if path.star else Display.MINT
+			if path.depth > 0:
+				col = Display.BLUE if path.hue < 0 else (Display.IRIS if path.hue > 0 else Display.CYAN)
+			col = Fusion.COLORS.get(path.tone, col)
+			if path.tone == "purple" and path.super_fused:
+				col = Color("E66BFF")
+			spawn_obstacle_hit(oi, end_p, col, pts[-2].direction_to(end_p))
+			_beam_ob_hit_cd = 0.07
+			break
+
+func _shot_obstacle_hit(oi: int, prev: Vector2, pos: Vector2, col: Color) -> void:
+	# 回溯本步的入射点，避免高速弹的闪光落在墙内。不改动弹丸坐标或反弹判定。
+	var dir := prev.direction_to(pos)
+	var t := _ray_rect_t(prev, dir, obstacles[oi], prev.distance_to(pos))
+	spawn_obstacle_hit(oi, prev + dir * t, col, dir)
 
 func _ray_rect_t(origin: Vector2, dir: Vector2, rect: Rect2, max_t: float) -> float:
 	var tmin := 0.0
@@ -5188,10 +5243,12 @@ func advance_shots(dt: float) -> void:
 					break
 		# 障碍物碰撞：光幕弹与「反弹」模块可弹射，普通弹遇障碍物终结
 		var hit_obstacle := false
-		for ob in obstacles:
-			var rect: Rect2 = ob
+		for oi in obstacles.size():
+			var rect: Rect2 = obstacles[oi]
 			if rect.has_point(b.p):
-				if b.tone != "" or int(b.get("ricochet", 0)) > 0:
+				var bounce: bool = b.tone != "" or int(b.get("ricochet", 0)) > 0
+				_shot_obstacle_hit(oi, prev_p, b.p, Display.CYAN if bounce else _player_shot_color(b))
+				if bounce:
 					if prev_p.x < rect.position.x or prev_p.x > rect.end.x:
 						b.v.x *= -1.0
 					else:
@@ -5210,9 +5267,6 @@ func advance_shots(dt: float) -> void:
 					hit_obstacle = true
 				break
 		if hit_obstacle:
-			var sp_n: int = mini(3, maxi(0, MAX_SPARKS - sparks.size()))
-			for _k in sp_n:
-				sparks.append({"p": prev_p, "v": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(40, 130), "life": 0.14})
 			end_shot(i)
 			continue
 		if b.tone != "":
@@ -6037,8 +6091,9 @@ func advance_enemy_shots(dt: float) -> void:
 			s.p = Vector2(s.p).clamp(FIELD.position + Vector2.ONE, FIELD.end - Vector2.ONE)
 			hit_wall = false
 		if not hit_wall:
-			for ob in obstacles:
-				if ob.has_point(s.p):
+			for oi in obstacles.size():
+				if obstacles[oi].has_point(s.p):
+					_shot_obstacle_hit(oi, prev_p, s.p, s.get("col", s.get("color", Display.RED)))
 					hit_wall = true
 					break
 		if hit_wall or float(s.life) <= 0:
@@ -6165,66 +6220,471 @@ func _process(_dt: float) -> void:
 func label(p: Vector2, value: String, size: int, color: Color, w := -1.0) -> void:
 	draw_string(font, p, value, HORIZONTAL_ALIGNMENT_CENTER if w > 0 else HORIZONTAL_ALIGNMENT_LEFT, w, size, color)
 
+# 建筑图层始终在机关、弹道和角色之下，沿用战场的震屏变换。
 func draw_scifi_map() -> void:
-	draw_rect(FIELD, theme.floor_a)
 	var mid := FIELD.get_center()
-	draw_circle(mid, 420.0, Color(theme.ambient, 0.26))
-	draw_circle(mid, 210.0, Color(theme.ambient, 0.22))
-	# 交错式科幻甲板板块（替代单调靶场方格）
-	var tile := 112.0
-	var row := 0
-	var y := FIELD.position.y
-	while y < FIELD.end.y:
-		var x := FIELD.position.x - (tile * 0.5 if row % 2 == 1 else 0.0)
-		while x < FIELD.end.x:
-			var r := Rect2(x + 3, y + 3, tile - 6, tile - 6).intersection(FIELD)
-			if r.size.x > 8 and r.size.y > 8:
-				var alt := ((int(x / tile) + row) % 2 == 0)
-				draw_rect(r, Color(theme.floor_b, 0.55) if alt else Color(theme.floor_a, 0.35))
-				draw_rect(r, Color(theme.plate_line, 0.48), false, 1.0)
-				draw_circle(r.position + Vector2(6, 6), 1.3, Color(theme.plate_line, 0.7))
-			x += tile
-		y += tile
-		row += 1
-	# 地面能量导管流光
-	for cy_off in [-180.0, 0.0, 180.0]:
-		var ly: float = mid.y + float(cy_off)
-		draw_line(Vector2(FIELD.position.x + 12, ly), Vector2(FIELD.end.x - 12, ly), Color(theme.conduit, 0.12), 4.0)
-		draw_line(Vector2(FIELD.position.x + 12, ly), Vector2(FIELD.end.x - 12, ly), Color(theme.conduit, 0.24), 1.2)
-		var pulse_x := FIELD.position.x + fposmod(elapsed * 95.0 + absf(cy_off) * 1.9, FIELD.size.x - 24.0)
-		draw_line(Vector2(pulse_x, ly), Vector2(minf(FIELD.end.x - 12, pulse_x + 42.0), ly), Color(theme.conduit, 0.55), 2.2)
-	# 边缘工业警示条纹
-	for sx in range(int(FIELD.position.x) + 18, int(FIELD.end.x) - 18, 28):
-		draw_line(Vector2(sx, FIELD.position.y + 2), Vector2(sx + 10, FIELD.position.y + 8), Color(theme.hazard, 0.28), 2.0)
-		draw_line(Vector2(sx, FIELD.end.y - 8), Vector2(sx + 10, FIELD.end.y - 2), Color(theme.hazard, 0.28), 2.0)
-	# 飘浮微粒
+	var sector_idx := int(theme.code) - 1
+	if _cover_layout != obstacles:
+		_rebuild_cover_meshes()
+	draw_rect(FIELD, theme.floor_a)
+	draw_texture_rect(Display._ensure_glow_tex(), FIELD, false, Color(theme.ambient, 0.92))
+	_draw_sector_deck(mid)
+	Display.contours(self, FIELD, 300 + sector_idx * 17, 0.92, false)
+	# 巨型低对比环境编号水印 + 右下角清爽战区标识（避开左上状态栏与左下技能条）
+	label(mid + Vector2(-584, 218), theme.code, 206, Color(theme.stencil, 0.085))
+	var sec_sub := "CRYO BASIN" if theme.id == "cryo_basin" else ("OCHRE FOUNDRY" if theme.id == "ochre_foundry" else "ASTRAL SANCTUM")
+	draw_string(font, Vector2(FIELD.end.x - 246, FIELD.end.y - 36), "SEC-%s  //  %s" % [theme.code, sec_sub], HORIZONTAL_ALIGNMENT_RIGHT, 224, 12, Color(theme.stencil, 0.46))
+	_draw_sector_motifs(mid)
+	# 首领、镜阵和教学各有专属障碍物，terrain_id 可能仍是上一波的编号。
+	if not terrain_name.is_empty() and not tutorial_mode:
+		_draw_terrain_landmarks(mid)
+	if not special_stage.is_empty():
+		_draw_special_stage_floor(mid)
 	if high_fx:
 		for m in motes:
-			draw_circle(m.p, m.r, Color(theme.conduit, 0.22))
-	draw_rect(FIELD, Color(theme.wall_edge, 0.42), false, 1.6)
+			draw_circle(m.p, m.r, Color(theme.conduit, 0.24))
+	draw_rect(FIELD, Color(theme.wall_edge, 0.48), false, 1.6)
 	Display.brackets(self, FIELD, theme.wall_edge, 14.0, 2.0)
-	# 立体战术掩体（障碍物）
-	for ob in obstacles:
-		var r: Rect2 = ob
-		draw_rect(Rect2(r.position + Vector2(6, 8), r.size), Color("03060B", 0.55))
-		Display.rounded_box(self, r, theme.wall_fill, Color(theme.wall_edge, 0.62), 6, 1.4, true)
-		var inner := r.grow(-5)
-		if inner.size.x > 4 and inner.size.y > 4:
-			Display.rounded_box(self, inner, theme.wall_top, Color(theme.plate_line, 0.8), 4, 1.0)
-			draw_line(inner.position + Vector2(4, 4), Vector2(inner.end.x - 4, inner.position.y + 4), Color(theme.wall_edge, 0.45), 1.6)
-	# 45° 光学反射镜柱（玩家激光与实弹击中可折射并获得 +15% 增伤！）
+	_draw_cover()
+	_draw_obstacle_hits()
+	# 45° 光学反射镜柱
 	for m in mirrors:
 		var ma: Vector2 = m.a
 		var mb: Vector2 = m.b
 		draw_line(ma, mb, Color(Display.CYAN, 0.24), 14.0, true)
 		draw_line(ma, mb, Color("A8F8FF"), 4.6, true)
 		draw_line(ma, mb, Color.WHITE, 1.8, true)
-		draw_circle(ma, 5.2, Color("1A2A3B"))
-		draw_circle(ma, 3.0, Display.CYAN)
-		draw_circle(mb, 5.2, Color("1A2A3B"))
-		draw_circle(mb, 3.0, Display.CYAN)
+		for p in [ma, mb]:
+			draw_circle(p, 7.2, Color("1C1C20"))
+			draw_arc(p, 5.6, 0, TAU, 16, theme.wall_trim, 1.4, true)
+			draw_circle(p, 2.7, Display.CYAN)
 		var mc := (ma + mb) * 0.5
 		label(Vector2(mc.x - 32, minf(ma.y, mb.y) - 10.0), "◇折射镜", 10, Display.CYAN, 64)
+
+# 三大战区各自拥有独立的风格化地坪建筑平面（冰川切面台地 / 重工双通道厂坪 / 八角星穹圣坛）
+func _draw_sector_deck(mid: Vector2) -> void:
+	match theme.id:
+		"cryo_basin":
+			# 错层冰川观测台地：锐角冷青切面阶地，视觉轻盈通透
+			for side in [-1, 1]:
+				var s := float(side)
+				var shelf := PackedVector2Array([
+					mid + Vector2(-594, -284) * s, mid + Vector2(-148, -284) * s,
+					mid + Vector2(-72, -208) * s, mid + Vector2(-248, -32) * s,
+					mid + Vector2(-438, -32) * s, mid + Vector2(-516, 46) * s,
+					mid + Vector2(-594, 46) * s
+				])
+				draw_colored_polygon(shelf, Color(theme.floor_b, 0.92))
+				var shelf_l := shelf.duplicate(); shelf_l.append(shelf[0])
+				draw_polyline(shelf_l, Color(theme.plate_line, 0.88), 1.2)
+				var terrace := PackedVector2Array([
+					mid + Vector2(-594, 96) * s, mid + Vector2(-462, 96) * s,
+					mid + Vector2(-334, 224) * s, mid + Vector2(-108, 224) * s,
+					mid + Vector2(-46, 284) * s, mid + Vector2(-594, 284) * s
+				])
+				draw_colored_polygon(terrace, Color(theme.accent_soft, 0.30))
+				var ter_l := terrace.duplicate(); ter_l.append(terrace[0])
+				draw_polyline(ter_l, Color(theme.plate_line, 0.78), 1.0)
+				for pt in [shelf[2], shelf[4], terrace[2]]:
+					Display.crosshair_mark(self, pt, 5.0, Color(theme.stencil, 0.42))
+		"ochre_foundry":
+			# 重装工业熔炉双通道厂坪：粗犷矩形卸货区 + 中央脊梁压痕 + 温暖炉火余辉
+			var spine := Rect2(mid.x - 588, mid.y - 48, 1176, 96)
+			draw_rect(spine, Color(theme.floor_b, 0.90))
+			draw_line(Vector2(spine.position.x, spine.position.y), Vector2(spine.end.x, spine.position.y), Color(theme.plate_line, 0.92), 1.4)
+			draw_line(Vector2(spine.position.x, spine.end.y), Vector2(spine.end.x, spine.end.y), Color(theme.plate_line, 0.92), 1.4)
+			for sx in [-1, 1]:
+				for sy in [-1, 1]:
+					var bay := Rect2(mid + Vector2(sx * 246 - 178, sy * 176 - 86), Vector2(356, 172))
+					draw_rect(bay, Color(theme.floor_b, 0.72))
+					draw_rect(bay, Color(theme.plate_line, 0.82), false, 1.2)
+					draw_rect(Rect2(bay.position.x, bay.position.y if sy < 0 else bay.end.y - 4.0, bay.size.x, 4.0), Color(theme.conduit, 0.24))
+					Display.crosshair_mark(self, bay.get_center(), 6.0, Color(theme.stencil, 0.34))
+			# 熔炉中心微暖底光
+			draw_texture_rect(Display._ensure_glow_tex(), Rect2(mid - Vector2(320, 210), Vector2(640, 420)), false, Color(theme.conduit, 0.14))
+		"astral_sanctum":
+			# 仪式感八角星穹圣坛：中央双层阶梯八角台地 + 东西仪轨长廊
+			for rad_i in [[348.0, 248.0, Color(theme.floor_b, 0.88), 0.92], [238.0, 170.0, Color(theme.accent_soft, 0.36), 0.78]]:
+				var oct := PackedVector2Array()
+				for k in 8:
+					var a := PI * 0.125 + float(k) * PI * 0.25
+					oct.append(mid + Vector2(cos(a) * float(rad_i[0]), sin(a) * float(rad_i[1])))
+				draw_colored_polygon(oct, rad_i[2])
+				var oct_l := oct.duplicate(); oct_l.append(oct[0])
+				draw_polyline(oct_l, Color(theme.plate_line, float(rad_i[3])), 1.3, true)
+			for side in [-1, 1]:
+				var alcove := PackedVector2Array([
+					mid + Vector2(592 * side, -162), mid + Vector2(416 * side, -162),
+					mid + Vector2(376 * side, -110), mid + Vector2(376 * side, 110),
+					mid + Vector2(416 * side, 162), mid + Vector2(592 * side, 162)
+				])
+				draw_colored_polygon(alcove, Color(theme.floor_b, 0.78))
+				var al_l := alcove.duplicate(); al_l.append(alcove[0])
+				draw_polyline(al_l, Color(theme.plate_line, 0.82), 1.1)
+				Display.diamond(self, mid + Vector2(486 * side, 0), 9.0, Color(theme.wall_trim, 0.38), false)
+
+var _astrolabe_orbits: Array[PackedVector2Array] = []
+
+func _draw_sector_motifs(mid: Vector2) -> void:
+	var ink := Color(theme.stencil, 0.30)
+	var lines := PackedVector2Array()
+	match theme.id:
+		"cryo_basin":
+			for side in [-1, 1]:
+				var start := mid + Vector2(-520, 278) * float(side)
+				var run := Vector2(226, -556) * float(side)
+				var axis := run.normalized()
+				var normal := axis.orthogonal()
+				draw_line(start, start + run, Color(theme.shadow, 0.62), 24.0)
+				draw_line(start, start + run, Color(theme.accent_soft, 0.52), 16.0)
+				for off in [-10, 10]:
+					draw_line(start + normal * off, start + run + normal * off, Color(theme.conduit, 0.34), 1.2)
+				for i in 7:
+					var p := start + run * (0.02 + 0.96 * fposmod(i + elapsed * 0.21, 7.0) / 7.0)
+					var wing := p - axis * 6.5
+					lines.append_array(PackedVector2Array([wing - normal * 6.5, p, p, wing + normal * 6.5]))
+				for i in range(-28, 29):
+					var tick := mid + Vector2(i * 20, side * 307)
+					lines.append(tick)
+					lines.append(tick - Vector2(0, side * (13 if i % 5 == 0 else 5)))
+			draw_multiline(lines, Color(theme.conduit, 0.38), 1.3)
+			draw_arc(mid, 130, 0, TAU, 80, Color(theme.stencil, 0.22), 1.1, true)
+			for q in 4:
+				var a := q * PI * 0.5
+				draw_arc(mid, 138, a - 0.30, a + 0.30, 14, ink, 1.8, true)
+				draw_line(mid + Vector2.from_angle(a) * 118, mid + Vector2.from_angle(a) * 150, ink, 1.2)
+		"ochre_foundry":
+			for side in [-1, 1]:
+				var grate := Rect2(mid + Vector2(side * 476 - 31, -112), Vector2(62, 224))
+				draw_rect(grate.grow(5), theme.plate_line)
+				draw_rect(grate, theme.shadow)
+				draw_rect(grate.grow(-4), Color(theme.conduit, 0.34))
+				draw_rect(grate.grow(-12), Color(theme.wall_trim, 0.28))
+				var slats := PackedVector2Array()
+				for y in range(10, 218, 13):
+					slats.append(grate.position + Vector2(2, y))
+					slats.append(grate.position + Vector2(60, y))
+				draw_multiline(slats, theme.floor_b, 8.0)
+				draw_multiline(slats, Color(theme.wall_top, 0.92), 2.2)
+				var joint := mid + Vector2(0, 234 * side)
+				draw_line(joint - Vector2(564, 0), joint + Vector2(564, 0), Color(theme.shadow, 0.72), 4.0)
+				draw_line(joint - Vector2(564, 2), joint + Vector2(564, -2), theme.plate_line, 1.2)
+				for i in range(-11, 12):
+					var tip := mid + Vector2(i * 44, 288 * side)
+					lines.append_array(PackedVector2Array([tip + Vector2(-14, side * 12), tip, tip, tip + Vector2(14, side * 12)]))
+			draw_multiline(lines, Color(theme.hazard, 0.42), 5.0)
+		"astral_sanctum":
+			if _astrolabe_orbits.is_empty():
+				for tilt in [-0.35, 0.35]:
+					var orbit := PackedVector2Array()
+					for i in 97:
+						var pt := Vector2.from_angle(i * TAU / 96.0) * Vector2(522, 192)
+						orbit.append(mid + pt.rotated(tilt))
+					_astrolabe_orbits.append(orbit)
+			for orbit in _astrolabe_orbits:
+				draw_polyline(orbit, Color(theme.wall_trim, 0.30), 1.4, true)
+			for dir in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				var dist := 282.0 if dir.x == 0 else 566.0
+				draw_line(mid + dir * 34, mid + dir * dist, ink, 1.2)
+				for r in [dist - 20, 164]:
+					Display.diamond(self, mid + dir * r, 7, Color(theme.wall_trim, 0.48), false)
+			if is_boss_wave(wave):
+				var pulse := 0.5 + 0.5 * sin(elapsed * 2.6)
+				draw_arc(mid, 180 + 6 * pulse, 0, TAU, 88, Color(theme.conduit, 0.14 + 0.10 * pulse), 5.0, true)
+				draw_arc(mid, 174, 0, TAU, 88, Color(theme.wall_trim, 0.32), 1.2, true)
+
+func _draw_terrain_landmarks(mid: Vector2) -> void:
+	var ink := Color(theme.stencil, 0.28)
+	var accent := Color(theme.conduit, 0.34)
+	var lines := PackedVector2Array()
+	match terrain_id:
+		0: # 双翼掩体堡
+			for side in [-1, 1]:
+				var lane := Rect2(mid + Vector2(-376, 112 * side - 23), Vector2(752, 46))
+				draw_rect(lane, Color(theme.accent_soft, 0.25))
+				draw_rect(lane, ink, false, 1.0)
+				Display.brackets(self, lane, accent, 14, 2.0)
+			Display.crosshair_mark(self, mid, 42, accent)
+			Display.brackets(self, Rect2(mid - Vector2(18, 18), Vector2(36, 36)), ink, 7, 1.0)
+		1: # 十字断墙街区
+			for side in [-1, 1]:
+				for gap in [51, 60]:
+					var dx := Vector2(gap * side, 0)
+					var dy := Vector2(0, gap * side)
+					lines.append_array(PackedVector2Array([mid + dx - Vector2(0, 273), mid + dx + Vector2(0, 273),
+						mid + dy - Vector2(524, 0), mid + dy + Vector2(524, 0)]))
+			Display.brackets(self, Rect2(mid - Vector2(80, 80), Vector2(160, 160)), accent, 20, 2.2)
+		2: # 斜向棱镜走廊，导轨与四级错位墙平行
+			var slope := Vector2(520, 520 * 62.0 / 160.0)
+			for side in [-1, 1]:
+				var center := mid + Vector2(0, side * 24)
+				draw_line(center - slope, center + slope, ink, 1.4, true)
+				for i in range(-3, 4):
+					var p := center + slope * (i * 0.25)
+					lines.append(p)
+					lines.append(p + Vector2(-3, 8) * side)
+		3: # 双核环形岛
+			for side in [-1, 1]:
+				var center := mid + Vector2(210 * side, 0)
+				draw_arc(center, 104, 0, TAU, 64, accent, 1.8, true)
+				for q in 4:
+					var a := q * PI / 2
+					draw_arc(center, 116, a - 0.58, a + 0.58, 16, ink, 3.0, true)
+		4: # 残垣散柱阵
+			var centers := PackedVector2Array()
+			for ob in obstacles:
+				centers.append(ob.get_center())
+				Display.brackets(self, ob.grow(11), accent, 10, 1.5)
+			for i in range(1, centers.size()):
+				lines.append(centers[i - 1])
+				lines.append(centers[i])
+				if i >= 2:
+					lines.append(centers[i - 2])
+					lines.append(centers[i])
+		5: # 太极旋臂阵
+			for side in [-1, 1]:
+				var shift := Vector2(38 * side, 0)
+				var start := 0.0 if side > 0 else PI
+				draw_arc(mid + shift, 152, start, start + PI, 54, accent, 1.6, true)
+				draw_arc(mid - shift, 228, start + PI, start + TAU, 68, ink, 1.6, true)
+		6: # 断层的施工槽沿 Z / T / L 整体轮廓外扩
+			for block in _cover_shapes:
+				draw_polyline(block.bay, ink, 6.0, true)
+				draw_polyline(block.bay, Color(theme.shadow, 0.26), 3.0)
+		7: # 回字核心井
+			var well := PackedVector2Array()
+			for i in 8:
+				well.append(mid + Vector2.from_angle(PI / 8 + i * PI / 4) * 76)
+			draw_colored_polygon(well, Color(theme.shadow, 0.26))
+			well.append(well[0])
+			draw_polyline(well, ink, 2.0, true)
+			for x in range(-60, 61, 10):
+				var h := minf(66, 96 - absf(x))
+				lines.append(mid + Vector2(x, -h))
+				lines.append(mid + Vector2(x, h))
+			draw_arc(mid, 86, 0, TAU, 64, Color(theme.hazard, 0.24), 2.0, true)
+		8: # 琴键韵律阵
+			for i in 6:
+				var x := mid.x - 340 + 136 * i
+				var side := 1 if i % 2 else -1
+				var key := Rect2(x - 29, mid.y - 211 + 43 * side, 58, 422)
+				draw_rect(key, Color(theme.accent_soft, 0.26))
+				draw_rect(key, ink, false, 1.0)
+				for n in 3:
+					var y := mid.y - side * (150 - 8 * n)
+					lines.append(Vector2(x - 19, y))
+					lines.append(Vector2(x + 19, y))
+		9: # 星门菱阵
+			var dx := Vector2(340, 0)
+			var dy := Vector2(0, 210)
+			draw_polyline(PackedVector2Array([mid + dx, mid + dy, mid - dx, mid - dy, mid + dx]), ink, 1.6, true)
+			draw_rect(Rect2(mid - Vector2(170, 105), Vector2(340, 210)), ink, false, 1.6)
+			for sx in [-1, 1]:
+				for sy in [-1, 1]:
+					lines.append(mid)
+					lines.append(mid + Vector2(sx * 170, sy * 105))
+			Display.diamond(self, mid, 38, accent, false)
+	if not lines.is_empty():
+		draw_multiline(lines, ink, 1.0)
+
+# 特殊关卡在两侧边台喷涂对应图形。避开主通道，不与实弹、预警线和拾取物争亮度。
+func _draw_special_stage_floor(mid: Vector2) -> void:
+	var ink := Color(theme.stencil, 0.24)
+	var accent := Color(special_stage.get("color", theme.conduit), 0.19)
+	for side in [-1, 1]:
+		var p := mid + Vector2(side * 549, 0)
+		match special_stage.id:
+			"mirror_labyrinth":
+				for offset in [-12, 0, 12]:
+					var top := p + Vector2(offset, -58)
+					draw_polyline(PackedVector2Array([top, p + Vector2(offset - side * 25, 0), top + Vector2(0, 116)]), accent, 2.0, true)
+			"powder_keg", "blast_workshop":
+				var box := Rect2(p - Vector2(24, 47), Vector2(48, 94))
+				Display.stripe_band(self, box, accent, 9)
+				Display.brackets(self, box.grow(5), ink, 11, 2.0)
+			"bounty_blitz", "bounty_hunt":
+				draw_arc(p, 27, 0, TAU, 32, accent, 2.0, true)
+				Display.crosshair_mark(self, p, 36, ink)
+				Display.diamond(self, p, 13, accent, false)
+			"laser_grid":
+				for n in range(-2, 3):
+					draw_line(p + Vector2(-25, n * 14), p + Vector2(25, n * 14), accent, 1.6)
+					draw_line(p + Vector2(n * 11, -32), p + Vector2(n * 11, 32), ink)
+			"overclock_arena":
+				for n in range(-3, 4):
+					var half := Vector2(24 - 4 * absi(n), 0)
+					var c := p + Vector2(0, n * 12)
+					draw_line(c - half, c + half, accent, 6.0)
+			"swarm_tide":
+				for d in [Vector2(0, -24), Vector2(-14, 0), Vector2(14, 0), Vector2(0, 24)]:
+					draw_arc(p + d, 14, PI / 6, TAU + PI / 6, 7, ink, 1.4, true)
+			"elite_frenzy":
+				for n in range(-1, 2):
+					var tip := p + Vector2(0, n * 16 - 7)
+					draw_polyline(PackedVector2Array([tip + Vector2(-23, 14), tip, tip + Vector2(23, 14)]), accent, 5.0, true)
+			"hyper_rush":
+				for n in range(-2, 3):
+					var c := p + Vector2(0, 30 * n)
+					draw_line(c + Vector2(-18, 24), c + Vector2(18, -24), accent, 3.0, true)
+			"titan_phalanx":
+				for n in range(-1, 2):
+					var c := p + Vector2(0, 47 * n)
+					draw_polyline(PackedVector2Array([c + Vector2(19, -18), c + Vector2(19, 8), c + Vector2(0, 18),
+						c + Vector2(-19, 8), c + Vector2(-19, -18), c + Vector2(19, -18)]), ink, 2.5, true)
+
+# 只缓存绘制几何。碰撞、寻路和弹道仍使用原来的独立 Rect2。
+var _cover_layout: Array = []
+var _cover_shapes: Array = []
+var _cover_by_index: Array[Dictionary] = []
+var _cover_face_marks := PackedVector2Array()
+const COVER_FACE := 8.0
+
+func _offset_outline(poly: PackedVector2Array, distance: float) -> PackedVector2Array:
+	var rings := Geometry2D.offset_polygon(poly, distance, Geometry2D.JOIN_MITER)
+	if rings.is_empty():
+		return PackedVector2Array()
+	var ring: PackedVector2Array = rings[0]
+	ring.append(ring[0])
+	return ring
+
+func _rebuild_cover_meshes() -> void:
+	_cover_layout = obstacles.duplicate()
+	_cover_shapes.clear()
+	_cover_by_index.clear()
+	_cover_by_index.resize(obstacles.size())
+	_cover_face_marks.clear()
+	var outlines: Array[PackedVector2Array] = []
+	for ob in obstacles:
+		var r: Rect2 = ob
+		# 仅吸附投影有重叠的邻边，保留 T / Z 型接缝两端外露的部分。
+		for other in obstacles:
+			var b: Rect2 = other
+			if absf(r.end.x - b.position.x) < 2.5 and r.position.y < b.end.y and r.end.y > b.position.y:
+				r.end.x = b.position.x
+			if absf(r.end.y - b.position.y) < 2.5 and r.position.x < b.end.x and r.end.x > b.position.x:
+				r.end.y = b.position.y
+		var poly := PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)])
+		for i in range(outlines.size() - 1, -1, -1):
+			var union := Geometry2D.merge_polygons(poly, outlines[i])
+			if union.size() == 1:
+				poly = union[0]
+				outlines.remove_at(i)
+		outlines.append(poly)
+	for base in outlines:
+		if Geometry2D.is_polygon_clockwise(base):
+			base.reverse()
+		# 在屏幕坐标中，向左的横边为迎光台面下沿，抬升后露出 8px 前壁。
+		var roof := base.duplicate()
+		var lip := PackedVector2Array()
+		for i in base.size():
+			var j := (i + 1) % base.size()
+			if base[i].x > base[j].x:
+				roof[i].y = base[i].y - COVER_FACE
+				roof[j].y = base[j].y - COVER_FACE
+				var mark := minf(9.0, (base[i].x - base[j].x) * 0.18)
+				var left := base[j] + Vector2(4, -4)
+				var right := base[i] + Vector2(-4, -4)
+				_cover_face_marks.append_array(PackedVector2Array([left, left + Vector2(mark, 0), right, right - Vector2(mark, 0)]))
+			elif base[i].x < base[j].x:
+				lip.append(base[i] + Vector2(0, 2))
+				lip.append(base[j] + Vector2(0, 2))
+		var roof_fill := roof.duplicate()
+		var crown_rings := Geometry2D.offset_polygon(roof_fill, -4.0, Geometry2D.JOIN_MITER)
+		var crown_fill: PackedVector2Array = crown_rings[0] if not crown_rings.is_empty() else PackedVector2Array()
+		var frame := _offset_outline(roof_fill, -8.0)
+		var bay := _offset_outline(base, 16.0)
+		base.append(base[0])
+		roof.append(roof[0])
+		_cover_shapes.append({"base": base, "roof": roof, "roof_fill": roof_fill, "lip": lip, "crown_fill": crown_fill, "frame": frame, "bay": bay})
+		for oi in obstacles.size():
+			if Geometry2D.is_point_in_polygon(obstacles[oi].get_center(), base):
+				_cover_by_index[oi] = _cover_shapes[-1]
+
+func _draw_cover() -> void:
+	# 所有投影先落地，避免后一块的阴影覆盖前一块的屋顶。
+	for r in obstacles:
+		draw_rect(Rect2(r.position + Vector2(7, 10), r.size), Color(theme.shadow, 0.60))
+	for r in obstacles:
+		draw_rect(r, theme.wall_side)
+	if not _cover_face_marks.is_empty():
+		draw_multiline(_cover_face_marks, Color(theme.wall_trim, 0.44), 1.5)
+	for block in _cover_shapes:
+		draw_colored_polygon(block.roof_fill, theme.wall_fill)
+		if not block.crown_fill.is_empty():
+			draw_colored_polygon(block.crown_fill, theme.wall_top)
+		draw_polyline(block.roof, Color(theme.wall_edge, 0.86), 1.5, true)
+		match theme.id:
+			"cryo_basin":
+				draw_multiline(block.lip, Color(theme.wall_edge, 0.72), 2.2)
+			"ochre_foundry":
+				draw_multiline(block.lip, Color(theme.conduit, 0.82), 2.2)
+			"astral_sanctum":
+				if not block.frame.is_empty():
+					draw_polyline(block.frame, Color(theme.wall_trim, 0.66), 1.3, true)
+	# 构件内的细节保留拼装节奏，只有整体外轮廓发亮。
+	for r in obstacles:
+		var panel := Rect2(r.position + Vector2(8, 8), r.size - Vector2(16, 16 + COVER_FACE))
+		if not panel.has_area():
+			continue
+		var c := panel.get_center()
+		match theme.id:
+			"cryo_basin":
+				var louvers := PackedVector2Array()
+				var horizontal := panel.size.x >= panel.size.y
+				var axis := Vector2.RIGHT if horizontal else Vector2.DOWN
+				var span := maxf(panel.size.x, panel.size.y)
+				var across := minf(panel.size.x, panel.size.y)
+				var n := clampi(int(across / 10.0), 1, 5)
+				for i in n:
+					var offset := (float(i + 1) / (n + 1) - 0.5) * across
+					var p := c + axis.orthogonal() * offset
+					louvers.append(p - axis * span * 0.44)
+					louvers.append(p + axis * span * 0.44)
+				draw_multiline(louvers, Color(theme.shadow, 0.42), 2.4)
+				draw_multiline(louvers, Color(theme.wall_edge, 0.34), 1.0)
+			"ochre_foundry":
+				Display.stripe_band(self, panel, Color(theme.wall_trim, 0.28), 10.0)
+				for sx in [-1, 1]:
+					for sy in [-1, 1]:
+						draw_circle(c + panel.size * Vector2(sx, sy) * 0.5, 1.9, Color(theme.hazard, 0.75))
+			"astral_sanctum":
+				var radius := minf(11.0, minf(panel.size.x, panel.size.y) * 0.38)
+				Display.diamond(self, c, radius, theme.wall_trim, false)
+				Display.diamond(self, c, radius * 0.42, theme.wall_edge)
+
+func _draw_obstacle_hits() -> void:
+	for h in obstacle_hits:
+		if h.ob < 0 or h.ob >= _cover_by_index.size():
+			continue
+		var p: Vector2 = h.p
+		var col: Color = h.col
+		var fade := clampf(float(h.life) / float(h.max_life), 0.0, 1.0)
+		var block := _cover_by_index[h.ob]
+		# 将真实着弹点映射到外轮廓的同一段屋檐，在转角处裁短闪光。
+		if not block.is_empty():
+			var base: PackedVector2Array = block.base
+			var roof: PackedVector2Array = block.roof
+			var best := INF
+			var edge := 0
+			for i in range(base.size() - 1):
+				var d := p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, base[i], base[i + 1]))
+				if d < best:
+					edge = i
+					best = d
+			var a := roof[edge]
+			var b := roof[edge + 1]
+			var center := Geometry2D.get_closest_point_to_segment(p, a, b)
+			var delta := a.direction_to(b) * (12.0 + 14.0 * fade)
+			var start := Geometry2D.get_closest_point_to_segment(center - delta, a, b)
+			var end := Geometry2D.get_closest_point_to_segment(center + delta, a, b)
+			draw_line(start, end, Color(col, 0.30 * fade), 6.0)
+			draw_line(start, end, Color(col.lightened(0.45), fade), 2.0)
+		# 细长的白热火星与圆形敌弹保持不同的轮廓。
+		var back := Vector2.UP if h.dir.is_zero_approx() else -Vector2(h.dir).normalized()
+		var wing := back.orthogonal() * (5.0 * fade)
+		Display.glow(self, p, 10.0 * fade, Color(col, fade))
+		draw_line(p - wing, p + wing, Color(col.lightened(0.55), fade), 2.0, true)
+		draw_line(p - back * 2, p + back * (12 * fade), Color(1, 1, 1, fade), 1.6, true)
 
 func enemy_telegraph_end(origin: Vector2, dir: Vector2, max_dist: float) -> Vector2:
 	return raycast_arena(origin, dir, max_dist)
@@ -7434,6 +7894,17 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 	Display.solid_cta(c, back_r, back_h, Display.EF_YELLOW)
 	c.draw_string(font, Vector2(back_r.position.x + (5.0 if back_h else 0.0), back_r.position.y + 24), "←  返回暂停菜单  (Esc)", HORIZONTAL_ALIGNMENT_CENTER, back_r.size.x, 14, Display.INK_DARK)
 
+func _player_shot_color(b: Dictionary) -> Color:
+	if b.tone != "":
+		return Fusion.COLORS[b.tone]
+	if b.star:
+		return Display.GOLD
+	if b.get("shard", false):
+		return Display.CYAN
+	if b.v.length() > Circuit.SPEED + 1:
+		return Display.BLUE
+	return Display.GOLD if b.source >= 0 or b.armed else Display.MINT
+
 func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:
 	# 玩家弹丸（高密弹幕自动切换单次 draw_polyline 绘制，保持流畅帧率）
 	var lod_cut: int = budget.effective_lod_shots()
@@ -7445,15 +7916,7 @@ func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:
 			continue
 		if b.has("center") and not bounds_rect.has_point(b.p):
 			continue
-		var color := Display.GOLD if b.source >= 0 or b.armed else Display.MINT
-		if b.get("shard", false):
-			color = Display.CYAN
-		elif b.v.length() > Circuit.SPEED + 1:
-			color = Display.BLUE
-		if b.star:
-			color = Display.GOLD
-		if b.tone != "":
-			color = Fusion.COLORS[b.tone]
+		var color := _player_shot_color(b)
 		if dense_shots:
 			var tpts := PackedVector2Array()
 			for tp in b.trail:
@@ -7496,7 +7959,7 @@ func _draw_pylon_beams() -> void:
 func _draw_sparks() -> void:
 	for s in sparks:
 		var a := clampf(float(s.life) / 0.34, 0.0, 1.0)
-		draw_line(s.p, s.p - s.v * 0.036, Color(Display.HOT, a), 2.2 * a + 0.8, true)
+		draw_line(s.p, s.p - s.v * 0.036, Color(s.get("col", Display.HOT), a), 2.2 * a + 0.8, true)
 
 func _draw_beam_emitter() -> void:
 	if beam_time > 0.0:

@@ -11,9 +11,9 @@
 | :---: | :---: |
 | ![Title Screen](docs/screenshots/01_title_screen.png) | ![Combat Mirror & Commander](docs/screenshots/02_combat_mirror_commander.png) |
 
-| 元气骑士风居中对称黑市安全屋（左下固定技能栏+悬浮卡 · 单一焦点设施 · 沙袋全特效验枪） | 自由靶场 v8.1（1/2/3/5 控靶 · 无限血 · 静止/移动 · 分靶 DPS · 默认/自制双舱仓库） |
+| 元气骑士风居中对称黑市安全屋（左下固定技能栏+悬浮卡 · 单一焦点设施 · 沙袋全特效验枪） | 自由靶场 v0.81（1/2/3/5 控靶 · 无限血 · 静止/移动 · 分靶 DPS · 默认/自制双舱仓库） |
 | :---: | :---: |
-| ![Shop Room & Forge Station](docs/screenshots/03_shop_room_dummy.png) | ![Training Lab v8.1](docs/screenshots/12_lab_v80.png) |
+| ![Shop Room & Forge Station](docs/screenshots/03_shop_room_dummy.png) | ![Training Lab v0.81](docs/screenshots/12_lab_v80.png) |
 
 | 两页双层羁绊图鉴（第 2 页：双基础羁绊升华高阶组合羁绊） | 红蓝双光束对称分裂与光学融合（时间因果截断零误杀） |
 | :---: | :---: |
@@ -32,7 +32,7 @@
 - **零分配光学求交、高密光束合批与 C++20 GDExtension 原型**（[chara/scripts/beam.gd](chara/scripts/beam.gd) + [chara/scripts/instruments.gd](chara/scripts/instruments.gd) + [CircuitForge/native_proto/beam_kernel.hpp](CircuitForge/native_proto/beam_kernel.hpp)）：过载合束能量守恒计入 `分裂×3` 专精后误差 **`0.000%`**；空白直跳 + 共线合点 + 高密光束 `draw_multiline` 合批使最重 24 束障碍索敌压测降至 **`1.85–2.22 ms/帧`**（实机 60 FPS 余量 >14.4 ms），无限制 63 束预测激光实机满帧 **`71.7 FPS`**。
 
 ### 2. 完整可玩肉鸽游戏本体（`chara/` · 零外部依赖双击即玩）
-- **终末地瑞士工业线条 × 暖黄护眼深炭（`#E8D422`）全量 UI、热重载视听与声画联动试听台**：基于工业级网格与无框瑞士列表、缓存域扭曲地形等高线、`1:1:4` 印刷三色标尺、暖黄变形交互按钮（零刺眼纯白悬停，危险红仅悬停显现）与 AIC 正交 90° 科技树电路图，覆盖从全息三棱镜封面、出击页、三栏玩家机制手册、左导航设置台、改装调试舱（实时 DPS）、安全屋（下波情报卡）、20 段无畏舰首领 HUD 到电影级六角评级复盘台的全部 12 个 UI 模块；3 位 2D 二次元女性 Q 版机师（星织独享**角色专属激光**）+ 9 款赛博机甲敌机/中 Boss/**4 位独立立绘与机制的终极 Boss** + 2D 黑市商人「露娜」；零外部音频内置 **26 组音效 + 4 首轻柔配乐**，开放 `.ogg/.wav` 与 ComfyUI PNG 零重编译热重载及 **`F8`「🎧 声画联动试听台」**（手册见 [chara/AUDIO_AND_ASSET_GUIDE.md](chara/AUDIO_AND_ASSET_GUIDE.md)）。
+- **终末地瑞士工业线条 × 暖黄护眼深炭（`#E8D422`）全量 UI 与三大风格化建筑战区地图**：12 个 UI 模块全面落地无框瑞士列表、缓动缓存地形等高线、`1:1:4` 印刷三色标尺、暖黄变形交互按钮（零刺眼白悬停，危险红仅悬停显现）与 AIC 正交 90° 科技树电路图；战斗场地则刻意与中性深炭 UI 拉开视觉氛围，呈现「**苍青冰川测站 / 赭红锈铁熔炉 / 靛墨星穹圣殿**」三大独立建筑地坪与色板、10 种地形专属地标、9 种奇遇地面标识、2.5D 无缝拼接建筑掩体及实弹/激光受击边缘火花；搭配 3 位 2D 二次元女性 Q 版机师（星织独享**角色专属激光**）+ 9 款赛博机甲敌机/中 Boss/**4 位独立立绘与机制的终极 Boss** + 2D 黑市商人「露娜」；零外部音频内置 **26 组音效 + 4 首轻柔配乐**，开放 `.ogg/.wav` 与 ComfyUI PNG 零重编译热重载及 **`F8`「🎧 声画联动试听台」**（手册见 [chara/AUDIO_AND_ASSET_GUIDE.md](chara/AUDIO_AND_ASSET_GUIDE.md)）。
 - **通用事件-动作微虚拟机（Micro-VM）双审核 AI 工坊 + 实体试制制作台 + 默认/自制双舱仓库**：内置 **4 族 19 原语通用安全微虚拟机**（`zone` / `status` / `motion` / `utility`），本地/外接 OpenAI 兼容 API 编译后经 **36 帧无头物理沙盒终审（引用模块功耗累加 + AI 购买条件校验 + 一键自动调平 + 三段兜底）** 即刻实装；黑市商摊严禁直售蓝图，改为左下角物理 **2D 实体试制制作台**（按可购度智能排序）以**「引用普通模块 + 紫色万能核心（上限 6 溢出折现，可替代独有效果或 1:1 抵扣任意缺失模块）+ 信用点」**永久合成复用；仓库彻底拆分为 **「🏛 默认试制库（4 枚只读不可删）」** 与 **「📦 玩家自制库（独立 20 格零冲突）」**；自由靶场支持 3 机师切换、实时主动技、真实羁绊倍伤、**靶数 1/2/3/5・无限血・移动开关与分靶/总计双 DPS 遥测**。
 - **28 枚模块 / 8+4 两页双层羁绊 + 双向折射镜 + 9 种高爽感奇遇与星图科技树**：全库涵盖 **16 弹道（含寒霜/灼烧/汲取/引力 + 2/3 反弹通用增伤 + 星环全倍率继承）+ 12 整枪** 与 **两页 12 组双层羁绊**（第 1 页 8 组基础/元素羁绊含 `寒霜+灼烧`「冰火热震」；第 2 页 4 组高门槛双羁绊升华「极寒焚天 / 绝零雷狱 / 奇点星爆 / 永动超频」）；45° 光学折射镜敌我双方弹道通用，红蓝双光束对称分叉与时间因果截断零误杀；采用**「红血 HP + 薄甲自动回充」双轨生存**与脚下弹匣/左下固定双格技能 HUD（含鼠标悬浮简明说明卡）；实战引入敌我双伤 TNT/液氮桶/电磁诱饵柱、**9 种高爽感奇遇关卡**（含 2.5× 蜂群潮汐清屏回弹、精英狂潮双倍掉率、极速过载、巨像盾阵、超导过载场等）、多批次无缝增援、清场跃迁黑洞与 **局外 3 线 12 节点星图研发科技树（`F7`）**。
 
@@ -46,7 +46,7 @@
 | OS 级 Windows Job 沙盒 & 攻防拦截 | `python CircuitForge/benchmark_suite.py` | 10 类注入 / 穿越 / 未鉴权 / 并发 / OS 内存与进程配额 **`10 / 10 (100%)` 拦截**（峰值 `116.3 MB / 512 MB`） |
 | 8 阶段实时 MCP + 热更新现场演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B / 优化 / 进化 / AI 试玩 / **Live 热更与回滚**全通过 |
 | 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：**16/16 弹道模块全 `OK`**，8 蓝图瓦效健康，双人格曲线均衡 |
-| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`5588 + 206 + 8 + 13 + 4 = 5819` 全部 `0` 失败** |
+| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`5661 + 206 + 8 + 13 + 4 = 5892` 全部 `0` 失败** |
 
 ---
 
@@ -67,7 +67,7 @@ python .\CircuitForge\balance_auditor.py --write-report
 ```
 
 更多技术文档：
-- 完整演进开发日志（v0.8 → v9.1）：[DEVLOG.md](DEVLOG.md)
+- 完整演进开发日志（v0.08 → v0.90）：[DEVLOG.md](DEVLOG.md)
 - 自定义音效剪辑与 ComfyUI 角色素材替换手册：[chara/AUDIO_AND_ASSET_GUIDE.md](chara/AUDIO_AND_ASSET_GUIDE.md)
 - 系统架构图与 6 层 + OS 级安全沙盒详述：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 3 分钟面试实机讲解与追问速答：[INTERVIEW_DEMO.md](INTERVIEW_DEMO.md)

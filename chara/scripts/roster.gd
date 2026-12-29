@@ -194,43 +194,31 @@ const DIFFICULTIES := [
 	}
 ]
 
-# 告别单调靶场网格：三套科幻工业/生态反应堆/红警核心战场视觉主题
+# 战区风格化建筑色板（与中性深炭 UI 形成鲜明氛围反差，同时严控明度保障弹幕锐利可读）。
 const MAP_THEMES := [
 	{
-		"name": "SECTOR 01 · 苍蓝冷凝甲板",
-		"floor_a": Color("0A141E"),
-		"floor_b": Color("0E1B28"),
-		"plate_line": Color("1C3347"),
-		"conduit": Color("31C7B8"),
-		"hazard": Color("D8A648"),
-		"wall_fill": Color("152435"),
-		"wall_top": Color("223A52"),
-		"wall_edge": Color("4FEAC8"),
-		"ambient": Color("173952")
+		"id": "cryo_basin", "code": "01", "name": "SECTOR 01 · 苍青冰川测站",
+		"floor_a": Color("102029"), "floor_b": Color("162B36"), "ambient": Color("1E485C"),
+		"plate_line": Color("2E5466"), "conduit": Color("54E4D4"), "hazard": Color("E2C462"),
+		"wall_fill": Color("203948"), "wall_side": Color("0E1B24"), "wall_top": Color("2F5063"),
+		"wall_edge": Color("74F2E2"), "wall_trim": Color("EAD06E"), "shadow": Color("04090D"),
+		"accent_soft": Color("245064"), "stencil": Color("94D0DE")
 	},
 	{
-		"name": "SECTOR 02 · 琥珀工业熔炉",
-		"floor_a": Color("14100E"),
-		"floor_b": Color("1B1512"),
-		"plate_line": Color("352821"),
-		"conduit": Color("FF9E4F"),
-		"hazard": Color("FFC262"),
-		"wall_fill": Color("251B17"),
-		"wall_top": Color("382923"),
-		"wall_edge": Color("FFB05C"),
-		"ambient": Color("462516")
+		"id": "ochre_foundry", "code": "02", "name": "SECTOR 02 · 赭红锈铁熔炉",
+		"floor_a": Color("211510"), "floor_b": Color("2D1D15"), "ambient": Color("5A2C17"),
+		"plate_line": Color("543829"), "conduit": Color("FA9F48"), "hazard": Color("F0C84B"),
+		"wall_fill": Color("3C261B"), "wall_side": Color("1B100B"), "wall_top": Color("523526"),
+		"wall_edge": Color("FFB45C"), "wall_trim": Color("EE724E"), "shadow": Color("090503"),
+		"accent_soft": Color("64351E"), "stencil": Color("E6AE86")
 	},
 	{
-		"name": "SECTOR 03 · 紫晶核心",
-		"floor_a": Color("100B18"),
-		"floor_b": Color("171024"),
-		"plate_line": Color("2D2044"),
-		"conduit": Color("B57BFF"),
-		"hazard": Color("FF6482"),
-		"wall_fill": Color("201633"),
-		"wall_top": Color("32234F"),
-		"wall_edge": Color("CA82FF"),
-		"ambient": Color("381952")
+		"id": "astral_sanctum", "code": "03", "name": "SECTOR 03 · 靛墨星穹圣殿",
+		"floor_a": Color("161126"), "floor_b": Color("211938"), "ambient": Color("422670"),
+		"plate_line": Color("4B3675"), "conduit": Color("C38CFF"), "hazard": Color("EAD06B"),
+		"wall_fill": Color("2E204B"), "wall_side": Color("130D22"), "wall_top": Color("412E68"),
+		"wall_edge": Color("D49EFF"), "wall_trim": Color("ECD06B"), "shadow": Color("06040C"),
+		"accent_soft": Color("4F337F"), "stencil": Color("C9B6EE")
 	}
 ]
 

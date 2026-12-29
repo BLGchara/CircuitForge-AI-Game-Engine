@@ -155,20 +155,21 @@ const SEEK_RANGE_T2 := 340.0
 const SEEK_RANGE_T3 := 460.0
 const NO_HOMING_TARGET := {"found": false, "pos": Vector2.ZERO, "dist": INF, "dir": Vector2.ZERO}
 const CORE_NAMES := ["标准","增压","轻量"]
-const WATTS := [18, 26, 14]
-const RELOAD := [1.5, 2.2, 0.9]
-const CORE_DMG_MULT := [1.00, 1.24, 0.84]
-const CORE_INTERVAL_MULT := [1.00, 1.22, 0.78]
-const CORE_LASER_DPS_MULT := [1.00, 1.15, 0.90]
+const WATTS := [18, 24, 14]
+const RELOAD := [1.5, 2.4, 0.85]
+const CORE_DMG_MULT := [1.00, 1.15, 0.88]
+const CORE_INTERVAL_MULT := [1.00, 1.38, 0.74]
+const CORE_LASER_DPS_MULT := [1.00, 0.95, 1.05]
+const CORE_CHARGE_MULT := [1.00, 1.20, 0.80]
 const CORE_DESCS := [
-	"标准核心 · 18W · 伤害 100% · 射速 100% · 换弹 1.5s",
-	"增压核心 · 26W · 伤害 +24% · 射速 -18% · 换弹 2.2s（重炮大回路）",
-	"轻量核心 · 14W · 伤害 -16% · 射速 +28% · 换弹 0.9s（高频连射）"
+	"标准核心 · 18W · 伤害 100% · 射速 100% · 蓄能 100% · 换弹 1.5s",
+	"增压核心 · 24W · 实弹+15%/射速-28% · 激光-5%/蓄能慢20% · 换弹 2.4s（大回路上限）",
+	"轻量核心 · 14W · 实弹-12%/射速+35% · 激光+5%/蓄能快25% · 换弹 0.85s（高频快蓄）"
 ]
 const CORE_SHORT := [
 	"均衡 · 换弹 1.5s",
-	"伤+24% 慢射 · 2.2s",
-	"伤-16% 速射 · 0.9s"
+	"+6W 大回路 · 慢射 2.4s",
+	"速射/快蓄 · 0.85s"
 ]
 const GUN_NAMES := ["星弧", "星弧"]
 const BEAM_SCALE := 0.75
@@ -1650,7 +1651,7 @@ func compile_plan() -> Dictionary:
 	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"ricochet":ricochet,"ricochet_stacks":ricochet_stacks,"armor_pierce":armor_pierce,"chain_lightning":chain_lightning,"crit_chance":crit_chance,"seek":seek,"stages":stages,"base_reach":base_reach,
 		"resonances":resonances,"ray_scale":ray_scale,"focused":gun.has("收束"),
 		"max_branches":max_branches,"split_depth":split_count,"condensed":condensed,
-		"heavy":steps.has("重弹"), "charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":rays, "path":path, "steps":steps, "timing":timing,
+		"heavy":steps.has("重弹"), "charge":(base_reach/(muzzle_speed*HEAD_SCALE))*float(CORE_CHARGE_MULT[c_idx]),"rays":rays, "path":path, "steps":steps, "timing":timing,
 		"life":life, "armed":armed, "distance":distance, "reach":limit,
 		"stack_counts":stack_counts, "masteries":masteries, "armed_level":armed_level,
 		"slow_level":slow_level, "turn_level":turn_level, "turn_boosted":turn_boosted,
@@ -1954,7 +1955,8 @@ func evaluate_build_score(goal := "burst", shield_wave := false) -> float:
 		var base_dps: float = float(p.dps) * rays * split_mult * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * reach_factor * orbit_mult * fusion_mult * res_mult
 		var sustain: float = float(p.capacity) * SECONDS_PER_ROUND / maxf(1.0, float(p.cost))
 		var uptime: float = sustain / (sustain + float(p.reload))
-		raw_score = base_dps * uptime * (1.0 + 0.08 * (1 if p.first else 0) + 0.12 * (1 if p.last else 0))
+		var charge_factor: float = clampf(1.2 / maxf(0.4, float(p.charge)), 0.86, 1.16)
+		raw_score = base_dps * uptime * charge_factor * (1.0 + 0.08 * (1 if p.first else 0) + 0.12 * (1 if p.last else 0))
 	else:
 		var shot_dmg: float = (float(p.damage) + heavy_bonus * float(p.get("ray_scale", 1.0))) * split_mult
 		var avg_bonus: float = ((float(p.damage) * 0.25 if p.first else 0.0) + (float(p.damage) * 0.30 if p.last else 0.0)) / maxf(1.0, float(p.capacity) / maxf(1.0, float(p.cost)))

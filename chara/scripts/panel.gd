@@ -1048,7 +1048,7 @@ func draw_specs() -> void:
 		label(box.position+Vector2(0,41),lab.board.CORE_SHORT[i],11,TEXT if active else DIM,178)
 		var bar := Rect2(box.position+Vector2(18,54),Vector2(142,4))
 		draw_rect(bar,Display.GRID)
-		draw_rect(Rect2(bar.position,Vector2(bar.size.x*(lab.board.WATTS[i]/26.0),bar.size.y)),Display.EF_YELLOW if active else Color("4A4A4E"))
+		draw_rect(Rect2(bar.position,Vector2(bar.size.x*(float(lab.board.WATTS[i])/float(lab.board.WATTS[1])),bar.size.y)),Display.EF_YELLOW if active else Color("4A4A4E"))
 
 func draw_gun() -> void:
 	draw_specs()

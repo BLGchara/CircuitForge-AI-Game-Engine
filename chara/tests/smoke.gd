@@ -80,6 +80,7 @@ func run() -> void:
 	await _test_v80_milestone()
 	await _test_v81_milestone()
 	_test_v83_balance_dot_terrains()
+	await _test_v090_maps()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -1553,9 +1554,9 @@ func test_gun() -> void:
 	var panel = lab.get_node("CircuitPanel")
 	lab.modify("open")
 	lab.modify(panel.action_at(panel.core_box(1).get_center()))
-	check(lab.board.limit()==26 and is_equal_approx(lab.plan.reload,2.2),"增压核心")
+	check(lab.board.limit()==24 and is_equal_approx(lab.plan.reload,2.4),"增压核心")
 	lab.modify("core")
-	check(lab.board.limit()==14 and is_equal_approx(lab.plan.reload,0.9),"轻量核心")
+	check(lab.board.limit()==14 and is_equal_approx(lab.plan.reload,0.85),"轻量核心")
 	lab.modify("core")
 	lab.modify("slot:3")
 	lab.modify("part:扩容")
@@ -7194,21 +7195,24 @@ func _v83_pity(a: Node2D) -> void:
 		and V57Roster.reward_cap_notice(bare, [], full_pack).gold > 0, "v8.3 满配核心包明确标注折现")
 	a.setup_run(0, 1, 8331)
 	check(a.build_pity_waves == 0 and a.milestone_shards == 0, "v8.3 新局重置保底与里程碑")
-	# v8.4 综合回归：三核心四维差异化 + 泰坦上限5扣30上限 + 血契固定左下10% + 冰火W2掉落 + 信标总量随机防赖皮 + 三栏机制手册
+	# v0.84 / v0.90 三核心铁三角平衡 + 泰坦上限5扣30上限 + 血契固定左下10% + 冰火W2掉落 + 信标总量随机防赖皮 + 三栏机制手册
 	var cb := Circuit.new(0, 0)
 	cb.clear_layer(false); cb.clear_layer(true)
 	cb.core = 0; var p_std := cb.compile_plan()
 	cb.core = 1; var p_hv := cb.compile_plan()
 	cb.core = 2; var p_lt := cb.compile_plan()
-	check(cb.WATTS == [18, 26, 14] and p_hv.damage > p_std.damage and p_std.damage > p_lt.damage
+	check(cb.WATTS == [18, 24, 14] and p_hv.damage > p_std.damage and p_std.damage > p_lt.damage
 		and p_hv.interval > p_std.interval and p_std.interval > p_lt.interval
-		and p_hv.reload > p_std.reload and p_std.reload > p_lt.reload, "v8.4 枪械三核心在供电/伤害/射速/换弹四维均有显著差异")
+		and p_hv.reload > p_std.reload and p_std.reload > p_lt.reload
+		and (p_hv.damage / p_hv.interval) < (p_std.damage / p_std.interval)
+		and (p_lt.damage / p_lt.interval) > (p_std.damage / p_std.interval), "v0.90 枪械三核心铁三角：增压裸爆发低于标准（换+6W上限），轻量高频持续反超")
 	var cb_l := Circuit.new(1, 1)
 	cb_l.clear_layer(false); cb_l.clear_layer(true)
 	cb_l.core = 0; var lp_std := cb_l.compile_plan()
 	cb_l.core = 1; var lp_hv := cb_l.compile_plan()
 	cb_l.core = 2; var lp_lt := cb_l.compile_plan()
-	check(lp_hv.dps > lp_std.dps and lp_std.dps > lp_lt.dps, "v8.4 激光同样完整响应三核心出力差异")
+	check(lp_lt.dps > lp_std.dps and lp_std.dps > lp_hv.dps
+		and lp_hv.charge > lp_std.charge and lp_std.charge > lp_lt.charge, "v0.90 激光响应三核心平衡：轻量快蓄高裸DPS，增压慢蓄低裸DPS换+6W大回路")
 
 	# 冰火模块（寒霜/灼烧）第 2 回合起才掉落与进池
 	var w1_board := Circuit.new(0, 0)
@@ -7589,3 +7593,109 @@ func _test_v80_milestone() -> void:
 	tlab.queue_free()
 	a.queue_free()
 	await process_frame
+
+# v0.90 战区、地形与掩体反馈。通过真实重绘验证各主题与地形可组合，且不改变碰撞矩形。
+func _test_v090_maps() -> void:
+	var a := preload("res://scripts/arena.gd").new()
+	a.skip_profile_save = true
+	root.add_child(a)
+	a.set_physics_process(false)
+	a.bot_control = true
+	a.setup_run(0, 1, 9001)
+	var ids := ["cryo_basin", "ochre_foundry", "astral_sanctum"]
+	var keys := ["id", "code", "name", "floor_a", "floor_b", "ambient", "plate_line", "conduit", "hazard",
+		"wall_fill", "wall_side", "wall_top", "wall_edge", "wall_trim", "shadow", "accent_soft", "stencil"]
+	check(V57Roster.MAP_THEMES.size() == 3 and a.TERRAIN_NAMES.size() == 10, "v0.90 三战区与十地形")
+	var merged_counts := [5, 4, 8, 2, 8, 2, 3, 4, 6, 8]
+	for i in ids.size():
+		var w: int = [1, 3, 7][i]
+		a.start_wave(w)
+		var sector := V57Roster.theme_for_wave(w, a.is_boss_wave(w))
+		check(sector.has_all(keys) and sector.id == ids[i] and sector.code == "0%d" % (i + 1)
+			and a.theme == sector and not a.obstacles.is_empty(), "v0.90 波次色板与障碍物 " + ids[i])
+		# 首领使用专属四柱，额外用圣殿色板逐一重绘普通地形，覆盖全部 30 种组合。
+		for tid in 10:
+			a.obstacles.clear()
+			a.terrain_id = tid
+			a.terrain_name = a.TERRAIN_NAMES[tid]
+			a._build_terrain()
+			a.spawn_mirrors(w)
+			var layout := a.obstacles.duplicate()
+			a.queue_redraw()
+			await process_frame
+			check(a.obstacles == layout and a._cover_layout == layout and a._cover_shapes.size() == merged_counts[tid]
+				and a._cover_by_index.size() == layout.size() and a._cover_by_index.all(func(block): return block.has("roof")),
+				"v0.90 拼接外轮廓且碰撞不变 " + sector.code + " " + a.terrain_name)
+	# 两块仅部分相接，2px 的缝合并，3px 的间隙保持独立。
+	a.obstacles = [Rect2(400, 300, 80, 40), Rect2(482, 310, 40, 80), Rect2(525, 310, 40, 80)]
+	a._rebuild_cover_meshes()
+	check(a._cover_shapes.size() == 2 and a._cover_by_index[0] == a._cover_by_index[1]
+		and a.obstacles[0].end.x == 480 and a.obstacles[1].position.x == 482, "v0.90 邻边 2.5px 容差仅用于视觉拼接")
+	check(a.SPECIAL_STAGES.size() == 9, "v0.90 九种奇遇地面标记")
+	for stage in a.SPECIAL_STAGES:
+		a.start_special_wave(2, stage)
+		a.queue_redraw()
+		await process_frame
+		check(a.special_stage.id == stage and not a.obstacles.is_empty() and a._cover_layout == a.obstacles
+			and a.theme == V57Roster.theme_for_wave(2), "v0.90 奇遇场地初始化 " + stage)
+	await _v090_cover_hits(a)
+	a.free()
+
+func _v090_cover_hits(a: Node2D) -> void:
+	a.setup_run(0, 1, 9010)
+	var p := Vector2(480, 340)
+	a.obstacles = [Rect2(480, 300, 48, 80)]
+	a.mirrors.clear()
+	a.props.clear()
+	a.spawn_obstacle_hit(0, p, Color.PINK, Vector2.RIGHT)
+	check(a.obstacle_hits.size() == 1 and a.obstacle_hits[0].ob == 0 and a.obstacle_hits[0].p == p
+		and a.obstacle_hits[0].dir == Vector2.RIGHT and a.obstacle_hits[0].col == Color.PINK
+		and a.obstacle_hits[0].life == 0.20 and a.obstacle_hits[0].max_life == 0.20
+		and a.sparks.size() in [2, 3] and a.sparks[0].v.x < 0.0, "v0.90 掩体着弹坐标、方向、颜色与火花")
+	for i in 40:
+		a.spawn_obstacle_hit(0, p + Vector2(0, i), Color.SKY_BLUE)
+	check(a.obstacle_hits.size() == a.MAX_OBSTACLE_HITS and a.MAX_OBSTACLE_HITS == 24
+		and a.obstacle_hits[-1].p == p + Vector2(0, 39) and a.sparks.size() <= a.budget.effective_max_sparks(),
+		"v0.90 保留最近 24 次命中且火花不超预算")
+	a._physics_process(0.10)
+	check(a.obstacle_hits.size() == 24 and is_equal_approx(a.obstacle_hits[0].life, 0.10), "v0.90 掩体高光寿命递减")
+	a._physics_process(0.11)
+	check(a.obstacle_hits.is_empty(), "v0.90 掩体高光在 0.20s 后消失")
+	a.launch(p - Vector2(3, 0), Vector2(200, 0), {})
+	a.advance_shots(0.04)
+	check(a.shots.is_empty() and a.obstacle_hits.size() == 1 and a.obstacle_hits[0].p.is_equal_approx(p)
+		and a.obstacle_hits[0].col == a.Display.MINT, "v0.90 玩家实弹终止时回溯至掩体边缘")
+	a.launch(p - Vector2(3, 0), Vector2(200, 0), {"ricochet": 1})
+	a.advance_shots(0.04)
+	check(a.shots.size() == 1 and a.shots[0].v.x < 0 and a.obstacle_hits.size() == 2
+		and a.obstacle_hits[-1].col == a.Display.CYAN, "v0.90 弹射保留反弹与青色闪光")
+	a.spawn_enemy_bullet(p - Vector2(1, 0), Vector2(240, 0), 3.0, Color.RED)
+	var enemy_color: Color = a.enemy_shots[-1].color
+	a.advance_enemy_shots(0.04)
+	check(a.enemy_shots.is_empty() and a.obstacle_hits.size() == 3 and a.obstacle_hits[-1].col == enemy_color
+		and a.obstacle_hits[-1].p.is_equal_approx(p), "v0.90 敌弹命中使用实际威胁色")
+	a.queue_redraw()
+	await process_frame
+	a.setup_run(1, 1, 9011)
+	check(a.obstacle_hits.is_empty(), "v0.90 新局清除掩体命中")
+	a.board.clear_layer(false)
+	a.board.clear_layer(true)
+	a.start_wave(1)
+	a.obstacles = [Rect2(480, 300, 48, 80)]
+	a.mirrors.clear()
+	a.props.clear()
+	a.pilot = p - Vector2(132, 0)
+	a.aim = Vector2.RIGHT
+	a.sustain_beam(0.8)
+	a.sustain_beam(0.01)
+	check(a.obstacle_hits.size() == 1 and a.obstacle_hits[0].p.is_equal_approx(p)
+		and is_equal_approx(a._beam_ob_hit_cd, 0.07), "v0.90 持续光束只在掩体末端触发且节流")
+	a.bot_fire = true
+	a._physics_process(0.08)
+	a.bot_fire = false
+	check(a.obstacle_hits.size() == 2, "v0.90 持续照射在冷却结束后再次闪光")
+	a.start_wave(2)
+	check(a.obstacle_hits.is_empty() and a._beam_ob_hit_cd == 0.0, "v0.90 换波清除掩体命中与激光冷却")
+	a.spawn_obstacle_hit(0, a.obstacles[0].position, Color.WHITE)
+	a.enter_hub(false, false)
+	check(a.obstacle_hits.is_empty(), "v0.90 进入安全屋清除掩体命中")
