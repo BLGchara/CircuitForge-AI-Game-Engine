@@ -141,6 +141,8 @@ var spawn_portals: Array = []
 var wave_timer := 0.0
 var enemy_shots: Array = []
 var shots: Array = []
+var events := Circuit.Events.new()
+var dummy_effects := {}
 # 弹丸倒序遍历结束后再执行星环吞并，避免删除较小下标使在途弹重复推进。
 var pending_burns: Array = []
 var advancing_shots := false
@@ -259,6 +261,8 @@ func setup_intermission_test_bay() -> void:
 	fade_paths.clear()
 	fade_t = 0.0
 	shots.clear()
+	events.reset()
+	dummy_effects.clear()
 	bursts.clear()
 	ripples.clear()
 	popups.clear()
@@ -791,6 +795,7 @@ func purchase_custom_blueprint(spec: Dictionary, price: int) -> bool:
 	return true
 
 func record_shop_dummy_hit(amount: float, hit_pt: Vector2, is_laser := false) -> void:
+	amount *= Circuit.incoming_mult(dummy_effects)
 	shop_dummy_flash = 0.14
 	shop_dummy_total += amount
 	shop_dummy_hits.append({"t": elapsed, "d": amount})
@@ -1050,7 +1055,14 @@ func boss_id_for_wave(w: int) -> String:
 		return _reserved_boss_id
 	return vanguard_boss_id if w < campaign_max_waves() and is_boss_wave(w) else campaign_boss_id
 
+# 只渐进应用难度增量。波次自身的成长和无尽上限保持独立。
+func diff_wave_ramp(w: int) -> float:
+	if int(diff_data.level) == 1 or w >= 4:
+		return 1.0
+	return [0.40, 0.65, 0.85][maxi(1, w) - 1]
+
 func _endless_scale(base: float, cap: float) -> float:
+	base = lerpf(1.0, base, diff_wave_ramp(wave))
 	var n := maxi(0, wave - campaign_max_waves())
 	return minf(cap, lerpf(base, cap, 1.0 - pow(0.95, n)))
 
@@ -1093,6 +1105,8 @@ func start_wave(w: int) -> void:
 	shake_trauma = 0.0
 	hitstop_t = 0.0
 	shots.clear()
+	events.reset()
+	dummy_effects.clear()
 	enemy_shots.clear()
 	_clear_boss_effects()
 	if is_boss_wave(w):
@@ -1256,7 +1270,8 @@ func free_spawn_pos(min_x: float, max_x: float, radius: float) -> Vector2:
 func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 	var depth := mini(wave, campaign_max_waves())
 	var endless_n := maxi(0, wave - depth)
-	var hp_mult: float = float(diff_data.enemy_hp_mult) * (1.0 + (depth - 1) * 0.14) * pow(1.13, endless_n)
+	var difficulty_hp := lerpf(1.0, float(diff_data.enemy_hp_mult), diff_wave_ramp(wave))
+	var hp_mult: float = difficulty_hp * (1.0 + (depth - 1) * 0.14) * pow(1.13, endless_n)
 	var base_hp := 52.0
 	var radius := 19.0
 	var speed := 112.0
@@ -1278,7 +1293,7 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		fire_cd = 1.75
 	elif kind == "commander":
 		var cmd_tier := 1.0 + maxf(0.0, float(depth - 3) * 0.22)
-		base_hp = 480.0 * float(diff_data.enemy_hp_mult) * cmd_tier * pow(1.14, endless_n)
+		base_hp = 480.0 * difficulty_hp * cmd_tier * pow(1.14, endless_n)
 		hp_mult = 1.0
 		radius = 34.0
 		speed = 72.0
@@ -1288,7 +1303,7 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		var boss_tier := 1.0 + maxf(0.0, float(depth - 7) * 0.12)
 		if wave < campaign_max_waves() and is_boss_wave(wave):
 			boss_tier *= 0.72
-		base_hp = 1450.0 * float(diff_data.enemy_hp_mult) * boss_tier * pow(1.15, endless_n)
+		base_hp = 1450.0 * difficulty_hp * boss_tier * pow(1.15, endless_n)
 		hp_mult = 1.0
 		radius = 46.0
 		speed = 68.0
@@ -1366,10 +1381,13 @@ func spawn_wave_enemies(w: int) -> void:
 	if is_boss_wave(w):
 		queue_portal("boss", Vector2(FIELD.end.x - 210, FIELD.get_center().y), 1.0)
 		return
+	var extra := int(diff_data.extra_enemies)
+	if w <= 2:
+		extra = 0 if w == 1 and int(diff_data.level) <= 3 else mini(1, extra)
 	if is_midboss_wave(w):
 		queue_portal("commander", Vector2(FIELD.end.x - 220, FIELD.get_center().y), 0.95)
-		var escorts := ["scout", "warden", "sniper", "bastion"]
-		var esc_n := mini(5, 2 + int(diff_data.extra_enemies))
+		var escorts := ["scout", "sniper", "bastion"] if w < 4 else ["scout", "warden", "sniper", "bastion"]
+		var esc_n := mini(5, 2 + extra)
 		for i in esc_n:
 			var ek: String = escorts[i % escorts.size()]
 			if i < 2:
@@ -1377,9 +1395,14 @@ func spawn_wave_enemies(w: int) -> void:
 			else:
 				pending_spawns.append({"kind": ek, "elite": "swift" if i == esc_n - 1 else "", "at": 4.2 + float(i - 2) * 3.4})
 		return
-	var total := mini(12, 3 + mini(w, 6) + int(diff_data.extra_enemies))
-	var kinds := ["scout", "bastion", "sniper", "warden"]
-	var elite_mods := ["swift", "shielded", "splitter"]
+	var total := mini(12, 3 + mini(w, 6) + extra)
+	var kinds := ["scout", "bastion"]
+	var elite_mods := ["swift", "splitter"]
+	if w >= 2:
+		kinds.append("sniper")
+	if w >= 4:
+		kinds.append("warden")
+		elite_mods.append("shielded")
 	var list := []
 	for i in total:
 		if i == 0:
@@ -1387,13 +1410,12 @@ func spawn_wave_enemies(w: int) -> void:
 		elif i == 1:
 			list.append("bastion")
 		elif i == 2 and w >= 2:
-			list.append("warden" if w == 2 else "sniper")
-		elif i == 3 and w >= 3:
+			list.append("sniper")
+		elif i == 3 and w >= 4:
 			list.append("warden")
 		else:
-			list.append(kinds[rng.randi() % (2 if w == 1 else 4)])
-	# 从第 2 回合起生成 1–2 台黄金精英敌机（高难度更多），击破必定掉落补给！
-	var elite_slots: int = 0 if w == 1 else (1 if (w == 2 and int(diff_data.level) <= 2) else 2)
+			list.append(kinds[rng.randi() % kinds.size()])
+	var elite_slots := clampi(w - 1, 0, 2)
 	var vanguard := mini(list.size(), 2 if w == 1 else 3)
 	for i in list.size():
 		var emod := ""
@@ -1471,6 +1493,8 @@ func _clear_test_bay() -> void:
 	fade_paths.clear()
 	fade_t = 0.0
 	shots.clear()
+	events.reset()
+	dummy_effects.clear()
 	enemies.clear()
 	obstacles.clear()
 	mirrors.clear()
@@ -3163,6 +3187,7 @@ func sustain_beam(dt: float) -> void:
 	if phase in ["hub", "shop"]:
 		for contact in beam.contacts:
 			record_shop_dummy_hit(dps * float(contact.scale) * beam_power * used, Vector2(contact.point), true)
+			events.inflict(self, dummy_effects, plan.get("status", {}))
 	else:
 		var ap_lv: int = int(plan.get("armor_pierce", 0))
 		var ch_lv: int = int(plan.get("chain_lightning", 0))
@@ -3189,6 +3214,7 @@ func sustain_beam(dt: float) -> void:
 				on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
 					ch_lv, plan.armed_level, plan.seek, ch_lv, plan.stack_counts)
 	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait)
+	events.beam_events(self, beam, plan, dps * 0.45 * beam_power, prop_count)
 	var op: Dictionary = plan.orbit
 	if plan.laser and not op.is_empty() and beam_orbit_wait <= 0.000001:
 		var points := Lab.beam_orbit_points(beam, prop_count)
@@ -3228,6 +3254,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 		"homing_active": false, "homing_target_pos": Vector2.ZERO, "homing_strength": 0.0,
 		"trail": [], "effect": 0.0, "pierce": spec.get("pierce", 0), "seen": [], "tracking": sk_lv >= 2, "split_depth": 0
 	}
+	Fusion.init_traits(shot_d, spec)
 	if source != -1:
 		shot_d.seen.append(source)
 	shots.append(shot_d)
@@ -3280,6 +3307,7 @@ func process_chip(b: Dictionary) -> void:
 		"加速", "加速Ⅱ", "减速", "重弹":
 			b.v = b.v.normalized() * Circuit.speed_after(b.v.length(), chip)
 			if chip == "重弹":
+				b.heavy = true
 				b.damage += 3.0 * effective_damage_mult() * float(plan.get("ray_scale", 1.0))
 				b.remaining -= Circuit.HEAVY_PENALTY
 		"分裂", "分裂Ⅱ":
@@ -3518,7 +3546,7 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 	if boss_id == "overmind" and e.phase_invuln > 0.0:
 		spawn_popup(hit_pt, "相位无敌", Display.CYAN, 12)
 		return
-	var eff_amt := amount
+	var eff_amt := amount * Circuit.incoming_mult(e)
 	if boss_id == "prism_weaver":
 		if not e.nodes_started:
 			_restore_nodes(e)
@@ -3545,6 +3573,7 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		eff_amt *= 1.75
 		is_crit = true
 	if String(e.kind) == "dummy":
+		events.inflict(self, e, spec.get("status", {}))
 		e.flash = 0.08
 		bench_hits.append({"t": elapsed, "d": eff_amt})
 		if eff_amt >= (4.0 if src == "laser" else 2.0):
@@ -3609,6 +3638,8 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		e.hp = e.max_hp * 0.5
 		_phase_shift(e)
 	var dealt := previous_hp - float(e.hp)
+	if dealt > 0.0 and not spec.get("status", {}).is_empty():
+		events.inflict(self, e, spec.status)
 	if boss_id == "cryo_arbiter":
 		_cryo_hit(e, dealt)
 	e.flash = 0.08
@@ -3799,18 +3830,61 @@ func end_shot(index: int, impact := -1.0) -> void:
 	var b: Dictionary = shots[index]
 	shots.remove_at(index)
 	Circuit.launch_nova(launch, b.p, b, impact if impact >= 0 else float(b.damage))
+	events.impact(self, b, "end", impact if impact >= 0.0 else b.damage)
 	var op: Dictionary = b.orbit
 	if not op.is_empty():
 		spawn_orbit_ring(b.p, b.damage * op.ratio, op)
 
 func _pierce_hit(b: Dictionary, impact: float) -> bool:
-	if b.tone == "":
+	events.impact(self, b, "hit", impact)
+	if b.tone == "" and not Circuit.returning_shot(b):
 		if b.pierce <= 0:
 			return false
 		b.pierce -= 1
 	if not b.orbit.is_empty():
 		spawn_orbit_ring(b.p, impact * float(b.orbit.ratio), b.orbit)
 	return true
+
+func device_target(origin: Vector2) -> Variant:
+	if phase in ["hub", "shop"]:
+		return ShopRoom.DUMMY_POS
+	var nearest := _nearest_homing_target(origin, [], enemies, INF)
+	return nearest.pos if nearest.found else null
+
+func take_enemy_shots(center: Vector2) -> Array:
+	var origins := []
+	for i in range(enemy_shots.size() - 1, -1, -1):
+		if center.distance_squared_to(enemy_shots[i].p) <= 96.0 * 96.0:
+			origins.append(enemy_shots[i].p)
+			enemy_shots.remove_at(i)
+			if origins.size() == 6:
+				break
+	return origins
+
+func leech_health(amount: float) -> bool:
+	if phase != "combat" or player_hp <= 0.0 or player_hp >= player_max_hp:
+		return false
+	var gain := minf(amount, player_max_hp - player_hp)
+	player_hp += gain
+	spawn_popup(pilot, "汲取 +%.1f" % gain, Display.MINT, 12)
+	return true
+
+func _advance_events(dt: float) -> void:
+	if phase in ["hub", "shop"]:
+		var result := events.advance_target(dummy_effects, ShopRoom.DUMMY_POS, ShopRoom.DUMMY_RADIUS, dt)
+		if result.damage > 0:
+			record_shop_dummy_hit(result.damage, ShopRoom.DUMMY_POS)
+	else:
+		for j in enemies.size():
+			var e: Dictionary = enemies[j]
+			if e.hp <= 0 or (events.zones.is_empty() and not e.has("zone_waits") and not e.has("ailments")):
+				continue
+			var result := events.advance_target(e, e.p, e.radius, dt)
+			if not result.shift.is_zero_approx() and e.kind not in ["dummy","prism_node"]:
+				e.p = push_out_of_obstacles(e.p + result.shift, e.radius)
+			if result.damage > 0:
+				damage_enemy(j, result.damage, e.p, "element")
+	events.advance(self, dt)
 
 func advance_shots(dt: float) -> void:
 	advancing_shots = true
@@ -3862,7 +3936,7 @@ func advance_shots(dt: float) -> void:
 		var prev_p: Vector2 = b.p
 		var speed: float = b.v.length()
 		var step := minf(dt, minf(b.life, b.remaining / maxf(1.0, speed)))
-		b.p += b.v * step
+		Circuit.move_shot(b, step)
 		b.flight_time += step
 		b.life -= step
 		b.remaining -= speed * step
@@ -3934,6 +4008,8 @@ func advance_shots(dt: float) -> void:
 			b.p = b.p.clamp(cur_f.position, cur_f.end)
 			end_shot(i)
 			continue
+		if not b.zone.is_empty():
+			events.trail(self, b, prev_p)
 		b.delay -= step
 		if b.delay <= 0.000001 and b.life > 0.000001 and b.remaining > 0.001 and b.index < b.steps.size():
 			process_chip(b)
@@ -3952,6 +4028,7 @@ func advance_shots(dt: float) -> void:
 				if d_crit:
 					d_dmg *= 1.75
 				record_shop_dummy_hit(d_dmg, b.p)
+				events.inflict(self, dummy_effects, b.status)
 				if d_crit:
 					spawn_popup(b.p + Vector2(0, -14), "⚡暴击!", Display.GOLD, 12)
 				if int(b.get("blast", 0)) > 0 and bursts.size() < MAX_BURSTS:
@@ -4017,6 +4094,7 @@ func advance_shots(dt: float) -> void:
 		spawn_orbit_ring(pending.p, pending.damage, pending.op)
 	pending_burns.clear()
 	Fusion.resolve(self)
+	_advance_events(dt)
 	for i in range(enemies.size() - 1, -1, -1):
 		if enemies[i].hp <= 0:
 			enemies.remove_at(i)
@@ -4576,6 +4654,10 @@ func advance_enemies(dt: float) -> void:
 				continue # 折跃落地帧保持预告坐标和安全距离。
 			var hover := Vector2(FIELD.end.x - 240.0 + cos(e.ai_t * 0.7) * 90.0, FIELD.get_center().y + sin(e.ai_t * 1.05) * 165.0)
 			desired_v = (hover - e.p).limit_length(e.speed * (1.25 if e.phase2 else 1.0))
+		var confusion: Dictionary = e.get("ailments", {}).get("confuse", {})
+		if not confusion.is_empty() and e.kind not in ["boss", "commander"]:
+			var angle: float = e.ai_t * (5.0 + 8.0 * confusion.strength) + float(e.id % 17)
+			desired_v = Vector2.from_angle(angle) * e.speed
 		e.p = push_out_of_obstacles(e.p + desired_v * dt * eff_slow_mult, float(e.radius))
 		# 接触伤害（以胸口核心点精准判定）
 		if invuln <= 0 and e.p.distance_to(player_core_pos()) < float(e.radius) + CORE_HIT_RADIUS + 4.0:
@@ -4762,16 +4844,26 @@ func draw_scifi_map() -> void:
 		var mc := (ma + mb) * 0.5
 		label(Vector2(mc.x - 32, minf(ma.y, mb.y) - 10.0), "◇折射镜", 10, Display.CYAN, 64)
 
+func enemy_telegraph_end(origin: Vector2, dir: Vector2, max_dist: float) -> Vector2:
+	return raycast_arena(origin, dir, max_dist)
+
+func _draw_enemy_telegraph(origin: Vector2, dir: Vector2, reach: float, boss: bool) -> void:
+	var tip := enemy_telegraph_end(origin, dir, reach)
+	var a := 0.35 + 0.45 * absf(sin(elapsed * (24.0 if boss else 26.0)))
+	draw_line(origin, tip, Color(Display.IRIS if boss else Display.RED, a * 0.35), 7.0 if boss else 5.0, true)
+	draw_line(origin, tip, Color(Display.RED, a), 2.0 if boss else 1.6, true)
+	if origin.distance_to(tip) < reach - 0.01:
+		Display.glow(self, tip, 8.0, Color("FF163E", a))
+		draw_circle(tip, 2.6, Color("FF3251"))
+		draw_circle(tip, 1.2, Color("FFE5EA"))
+
 func draw_enemy_unit(e: Dictionary) -> void:
 	var p: Vector2 = e.p
 	var r: float = float(e.radius)
 	var flash: bool = float(e.flash) > 0.0
 	var ratio: float = clampf(float(e.hp) / maxf(1.0, float(e.max_hp)), 0.0, 1.0)
 	if e.kind == "sniper" and float(e.telegraph) > 0.0:
-		var t_end: Vector2 = p + e.aim_dir * 720.0
-		var a := 0.35 + 0.45 * absf(sin(elapsed * 26.0))
-		draw_line(p, t_end, Color(Display.RED, a * 0.35), 5.0, true)
-		draw_line(p, t_end, Color(Display.RED, a), 1.6, true)
+		_draw_enemy_telegraph(p, e.aim_dir, 720.0, false)
 	if e.kind == "commander" and float(e.telegraph) > 0.0:
 		var t_dir := Vector2.from_angle(float(e.sweep_angle))
 		var t_end := raycast_arena(p, t_dir, 920.0)
@@ -4788,10 +4880,7 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		Display.glow(self, s_end, 14.0, Display.IRIS)
 	if e.kind == "boss" and float(e.telegraph) > 0.0:
 		for ang in [-0.30, 0.0, 0.30]:
-			var d: Vector2 = e.aim_dir.rotated(ang)
-			var a := 0.35 + 0.45 * absf(sin(elapsed * 24.0))
-			draw_line(p, p + d * 880.0, Color(Display.IRIS, a * 0.35), 7.0, true)
-			draw_line(p, p + d * 880.0, Color(Display.RED, a), 2.0, true)
+			_draw_enemy_telegraph(p, e.aim_dir.rotated(ang), 880.0, true)
 	if e.kind == "boss" and e.tp_telegraph > 0.0:
 		var tprog := clampf(1.0 - float(e.tp_telegraph) / 0.75, 0.0, 1.0)
 		var tr_r := lerpf(r * 1.65, r * 0.92, tprog)
@@ -4824,6 +4913,7 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		col = Display.CYAN
 	if flash:
 		col = Display.TEXT
+	Display.status_particles(self, p, r, e.get("ailments", {}), elapsed)
 	var elite_tag := String(e.get("elite", ""))
 	if elite_tag != "":
 		draw_arc(p, r + 8.5, elapsed * 2.4, elapsed * 2.4 + TAU * 0.72, 24, Color(Display.GOLD, 0.78), 2.0, true)
@@ -5759,6 +5849,7 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 	c.draw_string(font, Vector2(bsr.position.x, bsr.position.y + 23), "爆炸抖动：" + ("开" if blast_shake_enabled else "关"), HORIZONTAL_ALIGNMENT_CENTER, bsr.size.x, 13, bs_col if bsh else Display.TEXT)
 
 func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:
+	Display.draw_events(self, events, elapsed)
 	# 玩家弹丸（高密弹幕自动切换单次 draw_polyline 绘制，保持流畅帧率）
 	var lod_cut: int = budget.effective_lod_shots()
 	var dense_shots := allow_lod and shots.size() > lod_cut

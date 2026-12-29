@@ -123,6 +123,11 @@ static func chip_visual_kind(chip: Variant) -> String:
 	return ""
 
 func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, positions: Array, health: Array, area: Rect2, full := false, dt := 1.0 / 60.0, blocks: Array = [], mirror_list: Array = [], prio_n := 0, target_shields: Dictionary = {}) -> void:
+	# 摆动先于求交，实际命中、光路、遮挡和采样点保持一致。
+	var motion: Dictionary = plan.get("motion", {})
+	if not motion.is_empty():
+		var amplitude := float(motion.amp) * (0.0005 if motion.style == "boomerang" else 0.001)
+		aim = aim.rotated(amplitude * sin(beam_time * TAU * motion.freq))
 	shield_targets = target_shields if int(plan.get("turn_level", 0)) > 0 else {}
 	targets = PackedVector2Array(positions)
 	hp = health
@@ -302,6 +307,47 @@ func _finish_trace() -> void:
 	for rp in raw_paths:
 		if not rp.dropped:
 			paths.append(rp)
+
+# 只对融合裁剪后的可见光路采样。先给末端和穿透点留位，再按所有线段的
+# 总弧长等距布点，避免长紫束/多段反射耗尽上限后挤掉真正的命中点。
+func _add_zone_point(out: PackedVector2Array, p: Vector2) -> void:
+	for pt in out:
+		if pt.distance_squared_to(p) <= 28.0 * 28.0:
+			return
+	out.append(p)
+
+func zone_points(trigger: String, prop_count := 0) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for tip in tips:
+		if trigger != "hit" and tip.complete:
+			_add_zone_point(out, tip.p)
+			if out.size() >= Circuit.MAX_ZONES:
+				return out
+	for hit in contacts:
+		if trigger != "end" and int(hit.target) >= prop_count:
+			_add_zone_point(out, hit.point)
+			if out.size() >= Circuit.MAX_ZONES:
+				return out
+	if trigger != "trail":
+		return out
+	var total := 0.0
+	for path in paths:
+		var pts: PackedVector2Array = path.points
+		for i in range(1, pts.size()):
+			total += pts[i-1].distance_to(pts[i])
+	var stride := maxf(Circuit.ZONE_SPACING, total / (Circuit.MAX_ZONES - out.size()))
+	var offset := minf(total, stride * 0.5)
+	for path in paths:
+		var pts: PackedVector2Array = path.points
+		for i in range(1, pts.size()):
+			var length := pts[i-1].distance_to(pts[i])
+			while offset <= length and length > 0.0:
+				_add_zone_point(out, pts[i-1].lerp(pts[i], offset / length))
+				if out.size() >= Circuit.MAX_ZONES:
+					return out
+				offset += stride
+			offset -= length
+	return out
 
 func push_path(line: PackedVector2Array, times: PackedFloat32Array, seg_bounced: PackedByteArray, state: Dictionary, scale: float, joint: bool, split: bool, growing: bool, node_kind := "", stage_idx := 0) -> void:
 	var bbox := Rect2(line[0], Vector2.ZERO)

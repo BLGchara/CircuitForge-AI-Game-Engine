@@ -72,6 +72,8 @@ func run() -> void:
 	test_v57()
 	await test_v58()
 	await test_v59()
+	_test_v60_wave1()
+	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
 	quit(1 if failed else 0)
@@ -548,9 +550,12 @@ func _test_v59_colloquial_and_unknown_terms() -> void:
 		var op := V57Forge.parse(text)
 		check(op.ok and op.spec.steps[0].count == 3 and op.spec.steps[0].op == ("pierce" if text.begins_with("穿") else "bounce"), "同义词 " + text)
 	check(V57Forge._normalize_cn_digits("一颗二发两枚三个四次五倍六度") == "1颗2发2枚3个4次5倍6度", "中文数字和单位")
-	for term in ["冰冻","黑洞","回旋","吸引","穿墙","附着","闪电","雷电","冻结","召唤","秒杀","无敌","隐身","毒雾","吸血","传染","分身","时间倒流"]:
-		var res := V57Forge.parse("分裂3发并且永久"+term+"敌人")
+	for term in ["冰冻","吸引","穿墙","附着","冻结","召唤","秒杀","无敌","隐身","传染","分身","时间倒流"]:
+		var res := V57Forge.parse("分裂3发并且"+term+"敌人")
 		check(not res.ok and res.audit_status == "needs_external" and term in res.error and res.unknown_terms is PackedStringArray, "未知词不能混入本地审核 " + term)
+	for term in ["黑洞","回旋","闪电","雷电","毒雾","吸血"]:
+		var res := V57Forge.parse("分裂3发并且永久"+term+"敌人")
+		check(not res.ok and res.audit_status == "needs_external" and "永久" in res.unknown_terms, "已支持的能力也不允许永久生效 " + term)
 	check(not V57Forge.parse("等待等待等待等待等待等待等待").ok, "超过六步不能静默截断")
 
 func _test_v59_sandbox_audit_pricing_and_autobalance() -> void:
@@ -660,6 +665,7 @@ func _test_v59_api_auditor_protocol_and_double_lock(path: String) -> void:
 	var body: Dictionary = JSON.parse_string(req.body)
 	for op in V59Pattern.RULES:
 		check(op in body.messages[0].content, "外接协议包含白名单 " + op)
+	check("fallback_spec" in body.messages[0].content and "approved:false" in body.messages[0].content and "严禁英文" in body.messages[0].content, "外接审核必须附带中文说明与可玩替代")
 	var ok := V59Api.parse_test_response(0,200,_v59_response("OK"),37)
 	check(ok.ok and ok.latency_ms == 37, "200 延迟反馈")
 	for pair in [[401,"密钥"],[403,"密钥"],[404,"地址"],[429,"频控"],[503,"服务异常"]]:
@@ -744,7 +750,7 @@ func _test_v59_glossary_and_modal_subdialogs(training: Node2D) -> void:
 		check(term.has_all(["op","name","category","summary","params","example","insert_snippet"]) and V59Pattern.RULES.has(term.op), "术语字段 " + term.op)
 		var parsed := V57Forge.parse(term.example)
 		check(parsed.has("spec") and parsed.spec.steps.any(func(s):return s.op == term.op), "术语例句可编译 " + term.op)
-	check(ops.size() == 15 and ops.size() == V59Pattern.RULES.size(), "术语覆盖全部动作")
+	check(ops.size() == 19 and ops.size() == V59Pattern.RULES.size(), "术语覆盖全部动作")
 	var modal: CanvasLayer = training.nl_modal
 	modal.open_modal("lab")
 	modal._use_prompt("星形")
@@ -765,6 +771,558 @@ func _test_v59_glossary_and_modal_subdialogs(training: Node2D) -> void:
 	check(modal.is_open and not is_instance_valid(modal.subdialog), "Esc 只关闭配置")
 	modal._input(esc)
 	check(not modal.is_open, "末层 Esc 关闭工作坊")
+
+const V60Ice := {"op":"zone", "trigger":"trail", "element":"ice", "effect":"slow", "power":0.4, "radius":34, "seconds":2.0}
+const V60Venom := {"op":"status", "kind":"poison", "seconds":2.0, "strength":0.35}
+const V60Wave := {"op":"motion", "style":"wave", "amp":24, "freq":2.0}
+const V60Turret := {"op":"utility", "kind":"turret", "seconds":3.0, "power":0.35}
+const V60Ring := {"op":"orbit", "count":3, "radius":28, "rpm":60, "seconds":1.0, "ratio":0.1}
+const V60Rule := {"op":"fusion", "scope":"pair", "contact":"body", "range_scale":1.0, "gain":1.0}
+
+func _test_v60_wave1() -> void:
+	var tmp := ProjectSettings.globalize_path("user://smoke_v60_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	check(DirAccess.make_dir_recursive_absolute(tmp) == OK, "创建独立音画测试目录")
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	root.add_child(arena)
+	arena.set_physics_process(false)
+	var training: Node2D = preload("res://scenes/lab.tscn").instantiate()
+	root.add_child(training)
+	training.set_physics_process(false)
+	training.nl_modal.library_path = tmp.path_join("library.json")
+	training.nl_modal.api_path = tmp.path_join("api.json")
+	_test_v60_waves(arena)
+	_test_v60_forge(training.nl_modal)
+	_test_v60_zones(arena, training)
+	_test_v60_events(arena, training)
+	_test_v60_fusion(arena, training)
+	arena.free()
+	training.free()
+	_test_v60_media(tmp)
+	check(DirAccess.remove_absolute(tmp) == OK, "临时目录清空，未写入存档或审核配置")
+
+func _test_v60_waves(a: Node2D) -> void:
+	var origin := Vector2(300, 360)
+	a.obstacles = [Rect2(400, 288, 30, 144)]
+	for angle in [-0.3, 0.0, 0.3]:
+		var dir := Vector2.RIGHT.rotated(angle)
+		var end: Vector2 = a.enemy_telegraph_end(origin, dir, 880.0)
+		check(is_equal_approx(end.x, 400.0) and end.is_equal_approx(a.raycast_arena(origin, dir, 880.0)), "三叉预警截断于掩体")
+	check(a.enemy_telegraph_end(origin, Vector2.RIGHT, 720.0) == Vector2(400, 360), "狙击红线被掩体拦截")
+	check(a.enemy_telegraph_end(origin, Vector2.UP, 720.0).y == a.FIELD.position.y, "预警不穿场地边界")
+	check(a.enemy_telegraph_end(origin, Vector2.RIGHT, 55.0).x == 355.0, "近距离不越过最大射程")
+	a.obstacles.clear()
+	a.rng.seed = 6001
+	for d in V57Roster.DIFFICULTIES:
+		a.diff_data = d
+		for w in range(1, 5):
+			a.wave = w
+			var ramp: float = 1.0 if d.level == 1 else [0.40, 0.65, 0.85, 1.0][w - 1]
+			check(is_equal_approx(a.diff_wave_ramp(w), ramp) and is_equal_approx(a.eff_enemy_dmg_mult(), lerpf(1, d.enemy_dmg_mult, ramp))
+				and is_equal_approx(a.eff_enemy_fire_mult(), lerpf(1, d.enemy_fire_mult, ramp)) and is_equal_approx(a.eff_enemy_speed_mult(), lerpf(1, d.enemy_speed_mult, ramp)), "难度增量按波次渐进")
+			check(a.make_enemy("scout", origin).hp == roundf(52 * lerpf(1, d.enemy_hp_mult, ramp) * (1 + (w - 1) * 0.14)), "基础耐久与波次成长独立")
+			var warden := false
+			var shielded := false
+			var valid := true
+			for attempt in 12:
+				a.spawn_wave_enemies(w)
+				var elites := 0
+				for item in a.spawn_portals + a.pending_spawns:
+					warden = warden or item.kind == "warden"
+					shielded = shielded or item.elite == "shielded"
+					if item.elite != "":
+						elites += 1
+					if w == 1:
+						valid = valid and item.kind in ["scout", "bastion"] and item.elite == ""
+					elif w < 4:
+						valid = valid and (item.kind in ["scout","bastion","sniper"] or (w == 3 and item.kind == "commander")) and item.elite in ["","swift","splitter"]
+				valid = valid and (w != 2 or elites <= 1)
+			check(valid and warden == (w == 4) and shielded == (w == 4), "传送门和增援池的护盾门槛 %d/%d" % [d.level, w])
+
+func _test_v60_forge(modal: CanvasLayer) -> void:
+	for phrase in ["寒冰路径","冰霜路径","冰道","冰霜轨迹","留下寒冰","寒冰带","结冰路径","寒冰减速","冰霜减速"]:
+		var parsed := V57Forge.parse(phrase)
+		check(parsed.ok and parsed.spec.steps == [V60Ice] and parsed.frames == 36 and parsed.mod_total_dmg > parsed.base_total_dmg
+			and is_equal_approx(parsed.min_slow_mult, 0.6), "寒冰路径实射增伤减速 " + phrase)
+	var ice := V57Forge.parse("沿途留下寒冰路径，持续2.5秒，减速48％，穿透两次")
+	check(ice.ok and ice.spec.steps.size() == 2 and ice.spec.steps[0].seconds == 2.5 and ice.spec.steps[0].power == 0.48
+		and ice.spec.steps[1].op == "pierce" and "易伤18%" in V57Forge.describe_spec(ice.spec).effect_text, "减速百分比不误编译为弹速")
+	var mixed := V57Forge.parse("持续三秒的寒冰减速45%，3颗小星星环绕，持续1.2秒，每颗10%")
+	check(mixed.ok and mixed.spec.steps[0].seconds == 3.0 and mixed.spec.steps[0].power == 0.45
+		and mixed.spec.steps[1].seconds == 1.2 and mixed.spec.steps[1].ratio == 0.1, "冰区和星焰各自读取时长和比例")
+	for step in [V60Ice,V60Venom,V60Wave,V60Turret]:
+		var limits: Dictionary = V59Pattern.RULES[step.op]
+		check(V59Pattern.validate({"name":"复核","steps":[step,step],"watts":6}) != "", "事件不可重复 " + step.op)
+		for key in limits:
+			var invalid: Dictionary = step.duplicate()
+			invalid[key] = "非法选项" if limits[key] is Dictionary else limits[key][1] + 0.01
+			check(V59Pattern.validate({"name":"复核","steps":[invalid],"watts":6}) != "", "枚举及上限 " + key)
+			if limits[key] is Array:
+				invalid[key] = limits[key][0] - 0.01
+				check(V59Pattern.validate({"name":"复核","steps":[invalid],"watts":6}) != "", "下限 " + key)
+	var codes := "orbit/NOVA/split/trail/fusion/bounce/pierce/heavy/seek/blast/wait/speed/turn/ammo/star/watts/steps/ratio/count/angle/range_scale/slow_mult/op/spec/JSON"
+	codes += "/zone/status/motion/utility/trigger/element/effect/boomerang/spiral/wave/confuse/leech/vuln/chill/poison/turret/convert_shots/void/volt/dot/pull/shock/amp/freq/power/kind/style/fallback_spec/strength"
+	var clean := V57Forge.sanitize_player_text(codes)
+	check("元素场域" in clean and "转化敌弹" in clean and "星焰燃烧" in clean and "射程倍率" in clean and "功耗" in clean and not V57Forge._regex_first("[a-zA-Z_]",clean), "字段代号全部译为中文")
+	var model := {"approved":true, "spec":{"name":"霜花","watts":6,"steps":[V60Ice]}, "rationale":codes}
+	for accepted in [true,false]:
+		model.approved = accepted
+		var reply := V59Api.parse_and_verify_audit_response(0,200,_v59_response(JSON.stringify(model)),"","冰道",3)
+		check(reply.ok == accepted and (reply.ai_note == clean if accepted else reply.reason == clean and reply.error == clean), "外接说明和拒绝均清洗")
+		if not accepted:
+			check(reply.suggestions.size() == 1 and reply.suggestions[0].audit.frames == 36, "拒绝时也能接收常规配方字段作为近似建议")
+	model.approved = true
+	model.spec.steps = [V60Venom.duplicate()]
+	model.spec.steps[0].strength = 0.7
+	var bad := V59Api.parse_and_verify_audit_response(0,200,_v59_response(JSON.stringify(model)),"","",3)
+	check(not bad.ok and "强度" in bad.error and bad.error == bad.reason, "返回白名单范围错误时不外泄字段")
+	for text in ["寒冰路径","毒雾路径","毒雾轨迹","火焰路径","引力黑洞","雷池","回旋飞镖","蛇形弹","螺旋展开","召唤浮游炮","转化敌弹","混乱敌人","吸血","命中附加燃烧"]:
+		var direct := V57Forge.parse(text)
+		check(direct.ok and direct.audit_source == "local" and direct.frames == 36 and direct.spec.steps.size() == 1, "本地真执行 " + text)
+	var unusual := V57Forge.parse("终点生成毒雾，牵引聚怪，半径70，持续3秒，威力25%，命中附加燃烧，强度40%，持续1.5秒")
+	check(unusual.ok and unusual.spec.steps[0] == {"op":"zone","element":"poison","effect":"pull","trigger":"end","radius":70.0,"seconds":3.0,"power":0.25}
+		and unusual.spec.steps[1] == {"op":"status","kind":"burn","strength":0.40,"seconds":1.5}, "元素、触发、效果与状态独立组合和取参")
+	var poison := V57Forge.parse("毒雾轨迹")
+	check(poison.spec.steps[0].trigger == "trail" and poison.spec.steps[0].effect == "dot"
+		and poison.mod_total_dmg > poison.base_total_dmg and poison.min_slow_mult == 1.0, "毒雾路径实测持续伤害，不附送冰缓")
+	for idea in ["雾","寒冰路径和火焰路径","混乱敌人，命中附加燃烧"]:
+		var proposal := V57Forge.parse(idea)
+		check(not proposal.ok and proposal.audit_status == "needs_external" and not proposal.suggestions.is_empty(), "暂不可直接编译时保留审核与建议 " + idea)
+		if "路径" in idea:
+			check(proposal.suggestions[0].audit.spec.steps[0] == V60Ice, "冲突场域优先保留玩家原意中的可行部分")
+	var combined := V57Forge.parse("毒雾轨迹，混乱敌人，蛇形弹，召唤浮游炮")
+	check(combined.ok and combined.spec.steps.map(func(s):return s.op) == ["zone","status","motion","utility"], "模板外四组正交动作组合")
+	var turret := V57Forge.parse("召唤浮游炮")
+	check(turret.mod_total_dmg > turret.base_total_dmg and turret.frames == 36, "浮游炮首轮实射有输出")
+	for term in ["穿墙","召唤","传染","秒杀","冰冻","把首领变成青蛙跳出窗口"]:
+		var result := V57Forge.parse("命中后" + term, "试验", 6)
+		check(result.audit_status == "needs_external" and result.suggestions.size() in [1,2], "超出能力提供近似选项 " + term)
+		for option in result.suggestions:
+			check(option.audit.ok and option.audit.wave == 6 and option.reason.to_upper() == option.reason.to_lower()
+				and V57Forge.parse(option.prompt,"试验",6).spec == option.audit.spec, "平替可复核 " + term)
+	modal.open_modal("lab")
+	modal.name_input.text = "冷星"
+	modal._use_prompt("永久冰冻敌人")
+	check(modal.alternative_btn.visible and modal.review.suggestions[0].reason in modal.preview_lbl.text, "弹窗明确平替差异")
+	modal.alternative_btn.pressed.emit()
+	check(modal.review.ok and modal.review.audit_source == "local" and modal.review.spec.name == "冷星" and "寒冰路径" in modal.input.text and not modal.alternative_btn.visible, "一键平替保留命名且通过本地终审")
+	modal._use_prompt("让首领变成青蛙跳出窗口")
+	var proposal := {"name":"涡流","steps":[V60Ice.duplicate(),V60Venom],"watts":2}
+	proposal.steps[0].element = "void"
+	proposal.steps[0].effect = "pull"
+	proposal.steps[0].power = 0.26
+	var reply_data := {"approved":false,"fallback_spec":proposal,"rationale":"无法改变外形，改用void和pull形成牵引并附加poison。"}
+	var reply := V59Api.parse_and_verify_audit_response(0,200,_v59_response(JSON.stringify(reply_data)),"冷星",modal.input.text,3)
+	check(not reply.ok and reply.audit_status == "needs_external" and reply.suggestions.size() == 1 and reply.suggestions[0].audit.frames == 36
+		and reply.suggestions[0].audit.spec.watts >= 6 and not V57Forge._regex_first("[A-Za-z_]",reply.reason), "外接建议独立终审与去代号")
+	modal._show_audit_result(reply)
+	check(modal.save_btn.visible and modal.save_btn.text == "💡 保存创意提案草稿" and modal.alternative_btn.visible and not modal.apply_to_host(), "待确认建议无法直接使用且原案可保存")
+	check(modal.save_current_to_library() and modal.saved_library[0].prompt == "让首领变成青蛙跳出窗口", "保留原始描述草稿")
+	var approved_spec: Dictionary = reply.suggestions[0].audit.spec.duplicate(true)
+	modal.alternative_btn.pressed.emit()
+	check(modal.review.ok and modal.review.audit_source == "api" and modal.review.spec.name == "冷星"
+		and V57Forge.is_entry_usable(modal.review), "一键采纳外接审核，保留自定义名称与有效签名")
+	check(modal.review.get("spec", {}) == approved_spec and is_equal_approx(approved_spec.steps[0].power, 0.26)
+		and approved_spec.steps[0].effect == "pull" and approved_spec.steps[1].kind == "poison", "精确使用终审后的外接参数，不重新猜测配方")
+	reply_data.fallback_spec.steps = [{"op":"unregistered"}]
+	var blocked := V59Api.parse_and_verify_audit_response(0,200,_v59_response(JSON.stringify(reply_data)),"","",3)
+	check(not blocked.ok and blocked.suggestions.is_empty(), "非法平替不能绕过白名单")
+	modal.close_modal()
+	var legacy := {"name":"旧芯","watts":6,"steps":[{"op":"retired"}]}
+	var saved := {"name":"旧芯","spec":legacy,"audit_status":"approved","prompt":"寒冰路径",
+		"spec_hash":V57Forge.spec_hash(legacy),"prompt_hash":V57Forge.prompt_hash("旧芯","寒冰路径")}
+	var tampered := saved.duplicate(true)
+	tampered.prompt = "修改过的描述"
+	check(V57Forge._write_library([saved, tampered],modal.library_path), "写入隔离的旧版测试配方")
+	var drafts := V57Forge.load_library(modal.library_path)
+	check(drafts.size() == 1 and drafts[0].spec.is_empty() and not V57Forge.is_entry_usable(drafts[0])
+		and V57Forge.parse(drafts[0].prompt).ok, "退役动作仅保留可重新编译的原文，指纹失配拒收")
+	check(DirAccess.remove_absolute(modal.library_path) == OK, "清理创意草稿")
+
+func _test_v60_zones(a: Node2D, t: Node2D) -> void:
+	var p := Vector2(320,360)
+	var events := Circuit.Events.new()
+	var zones := events.zones
+	events.spawn_zone(p, V60Ice)
+	events.advance(t, 0.5)
+	check(not events.spawn_zone(p + Vector2(28,0), V60Ice) and zones.size() == 1 and zones[0].life == 2.0, "同元素同效果相邻续时")
+	var other := V60Ice.duplicate()
+	other.element = "fire"
+	check(events.spawn_zone(p, other), "不同元素独立存在")
+	other.effect = "dot"
+	check(events.spawn_zone(p, other), "同元素不同效果独立存在")
+	for i in range(1,20):
+		events.spawn_zone(p + Vector2(i * 42,0), V60Ice)
+	check(zones.size() == 14 and zones[0].p == p + Vector2(252,0), "14块场域上限")
+	events.advance(t, 2.1)
+	check(zones.is_empty(), "过期冰面释放")
+	a.setup_run(0, 1, 6002)
+	a.props.clear()
+	a.obstacles.clear()
+	a.mirrors.clear()
+	var e: Dictionary = a.make_enemy("bastion",p)
+	a.enemies = [e]
+	t.reset_lab()
+	t.targets[0] = p
+	for world in [a,t]:
+		world.events.spawn_zone(p, V60Ice)
+		world.events.spawn_zone(p + Vector2(42,0), V60Ice)
+		world.advance_shots(0.01)
+		var state: Dictionary = e if world == a else t.target_effects[0]
+		check(state.chill_vuln_t > 0.0 and is_equal_approx(state.slow_mult, 0.6), "实战与靶场均触发寒冰减速易伤")
+		var before: float = e.hp if world == a else t.hp[0]
+		world.advance_shots(0.28)
+		check((e.hp if world == a else t.hp[0]) == before, "相邻冰面不重复灼痛")
+		world.advance_shots(0.02)
+		var after: float = e.hp if world == a else t.hp[0]
+		check(is_equal_approx(before - after, 1.5 * 1.18), "每0.30秒结算寒霜灼痛")
+		if world == a:
+			a.damage_enemy(0, 10, p)
+		else:
+			t.apply_damage(0, 10)
+		check(is_equal_approx(after - (e.hp if world == a else t.hp[0]), 11.8), "低温易伤额外18%")
+		world.events.zones.clear()
+		world.advance_shots(0.15)
+		check(state.chill_vuln_t == 0, "离开冰面易伤消退")
+	a.enemies.clear()
+	t.reset_lab()
+
+	var probe := {}
+	var stream := Circuit.Events.new()
+	for kind in ["chill","burn","vuln"]:
+		stream.inflict(a,probe,{"kind":kind,"strength":0.3,"seconds":1.0})
+	var tick := stream.advance_target(probe,p,24.0,0.01)
+	check(is_equal_approx(tick.damage,2.4) and is_equal_approx(probe.slow_mult,0.7)
+		and is_equal_approx(Circuit.incoming_mult(probe),1.3), "燃烧跳伤、寒缓减速和易伤可分别结算")
+	stream.inflict(a,probe,{"kind":"burn","strength":0.3,"seconds":1.0})
+	check(stream.advance_target(probe,p,24.0,0.1).damage == 0.0, "重复命中不重置持续伤害时钟")
+	stream.advance_target(probe,p,24.0,1.1)
+	check(probe.ailments.is_empty() and Circuit.incoming_mult(probe) == 1.0, "状态结束不再增伤")
+
+func _test_v60_events(a: Node2D, t: Node2D) -> void:
+	var p := Vector2(320,360)
+	var target: Dictionary = a.make_enemy("bastion",p)
+	a.enemies = [target]
+	t.targets[0] = p
+	for world in [a,t]:
+		world.events.reset()
+		var pull: Dictionary = V57Forge.parse("引力黑洞").spec.steps[0]
+		world.events.spawn_zone(p + Vector2(32,0), pull)
+		world.advance_shots(0.1)
+		check((target.p.x if world == a else t.targets[0].x) > p.x, "牵引实际改变位置")
+		world.events.reset()
+		world.launch(p, Vector2.RIGHT*200, {"zone":V57Forge.parse("雷池").spec.steps[0], "status":V60Venom}, 2.0)
+		world.advance_shots(0.01)
+		var state: Dictionary = target if world == a else t.target_effects[0]
+		check(state.ailments.has("poison") and world.events.zones.size() == 1 and world.events.zones[0].effect == "shock", "命中同时附加剧毒与感电场")
+		world.events.reset()
+		var before: float = target.hp if world == a else t.hp[0]
+		world.advance_shots(0.31)
+		check((target.hp if world == a else t.hp[0]) < before, "剧毒离开场域后仍跳伤")
+		world.advance_shots(2.1)
+		check(state.ailments.is_empty(), "状态到期")
+		var terminal: Dictionary = V57Forge.parse("终点生成火焰路径").spec.steps[0]
+		world.launch(p + Vector2(0,120), Vector2.RIGHT * 200, {"zone":terminal,"life":0.3})
+		world.advance_shots(0.22)
+		check(world.events.zones.is_empty(), "终点场域不提前生成")
+		world.advance_shots(0.1)
+		check(world.events.zones.size() == 1 and world.events.zones[0].effect == "dot", "终点触发火焰灼烧")
+		world.events.reset()
+		for i in 3:
+			world.launch(p + Vector2(0,80+i*10), Vector2.RIGHT * 200, {"utility":V60Turret,"life":0.01})
+			world.advance_shots(0.02)
+		check(world.events.turrets.size() == 2 and world.events.turrets[0].p.y == p.y+90 and world.shots.any(func(b):return b.shard and b.utility.is_empty()), "浮游炮淘汰最早且无递归")
+		world.events.advance(world, 3.2)
+		check(world.events.turrets.is_empty(), "浮游炮定时消失")
+		world.shots.clear()
+	var confuse: Dictionary = V57Forge.parse("混乱敌人").spec.steps[0]
+	a.events.inflict(a, target, confuse)
+	var boss: Dictionary = a.make_enemy("boss", p)
+	a.events.inflict(a, boss, confuse)
+	check(target.ailments.has("confuse") and not boss.has("ailments"), "普通敌机混乱，首领免疫")
+	var old: Vector2 = target.p
+	a.advance_enemies(0.05)
+	check(target.p != old, "混乱状态仍在移动")
+	a.player_hp = a.player_max_hp - 10
+	var hp0: float = a.player_hp
+	var leech := {"op":"status","kind":"leech","seconds":1.0,"strength":0.5}
+	for i in 4:
+		a.damage_enemy(0, 1, target.p, "proj", 0, 0.0, {"status":leech})
+	check(a.player_hp == hp0 + 2, "汲取同帧最多回复2点")
+	a.advance_shots(0.79)
+	a.events.inflict(a, target, leech)
+	check(a.player_hp == hp0+2, "汲取冷却至少0.8秒")
+	a.advance_shots(0.02)
+	a.events.inflict(a, target, leech)
+	check(a.player_hp == hp0+4, "冷却结束可再次回复")
+	a.enemy_shots.clear()
+	for i in 8:
+		a.spawn_enemy_bullet(p+Vector2(0,i*5), Vector2.DOWN, 1, Color.RED)
+	a.spawn_enemy_bullet(p+Vector2(120,0), Vector2.DOWN, 1, Color.RED)
+	var convert: Dictionary = V57Forge.parse("转化敌弹").spec.steps[0]
+	a.events.deploy(a,p,convert,10.0)
+	check(a.enemy_shots.size() == 3 and a.shots.size() == 6 and a.shots[0].shard and a.enemy_shots[-1].p.x == 440, "只转化96像素内的6颗敌弹")
+	t.events.deploy(t,p,convert,10.0)
+	check(not t.ripples.is_empty() and t.ripples[-1].radius == 96.0, "无敌弹时发出轻型脉冲")
+	t.reset_lab()
+	t.targets = [p,Vector2(580,260),Vector2(580,460)]
+	var origin := p - Vector2(80,0)
+	var back: Dictionary = V57Forge.parse("回旋飞镖").spec.steps[0]
+	t.launch(origin, Vector2.RIGHT * 200, {"motion":back}, 5.0)
+	var turned := false
+	for frame in 120:
+		t.advance_shots(1.0/60.0)
+		if not t.shots.is_empty() and t.shots[0].v.x < 0:
+			turned = true
+	check(turned and t.hp[0] == t.MAX_HP - 10.0, "飞镖折返二次命中同一目标")
+	for style in ["wave","spiral"]:
+		var motion := V60Wave.duplicate()
+		motion.style = style
+		t.launch(origin, Vector2.RIGHT * 200, {"motion":motion})
+		t.advance_shots(0.12)
+		check(absf(t.shots[0].p.y - origin.y) > 1.0, "真实横向运动 " + style)
+		t.shots.clear()
+	t.reset_lab()
+	a.shots.clear()
+	a.enemy_shots.clear()
+	a.enemies.clear()
+	a.events.reset()
+
+func _test_v60_fusion(a: Node2D, t: Node2D) -> void:
+	var p := Vector2(200, 360)
+	var hit := p + Vector2(84,0)
+	for world in [a,t]:
+		world.shots.clear()
+		world.events.zones.clear()
+		world.launch(p, Vector2(200,0), {"tone":"red","rule":V60Rule,"pair":9,"orbit":V60Ring,"nova":V59Nova,
+			"star":true,"pierce":2,"heavy":true,"chain":1,"bounces":2}, 5.0)
+		world.launch(p, Vector2(200,0), {"tone":"blue","pair":9,"zone":V60Ice,"status":V60Venom,"motion":V60Wave,"utility":V60Turret,"blast":1,"slow":2,
+			"homing":true,"ricochet":2}, 5.0)
+		for parent in world.shots:
+			parent.trail.append(p - Vector2.RIGHT)
+			parent.seen.append(0)
+			parent.hit_wait[0] = 0.3
+			parent.pierce_hits[0] = true
+		preload("res://scripts/fusion.gd").resolve(world)
+		var purple: Dictionary = world.shots[0]
+		check(world.shots.size() == 1 and purple.tone == "purple" and purple.orbit == V60Ring and purple.zone == V60Ice and purple.status == V60Venom and purple.motion == V60Wave and purple.utility == V60Turret and purple.nova == V59Nova
+			and purple.star and purple.heavy and purple.pierce == 2 and purple.bounces == 2 and purple.tracking and purple.chain_lightning == 1
+			and purple.blast == 1 and purple.slow_level == 2 and purple.ricochet == 2, "红蓝双方非空属性完整传到紫弹")
+		check(purple.seen.is_empty() and purple.hit_wait.is_empty() and purple.pierce_hits.is_empty(), "紫弹重置穿透和命中历史")
+		purple.motion = {} # 单独复核直线距离与星焰碰撞。
+		purple.utility = {}
+		if world == a:
+			a.enemies = [a.make_enemy("bastion", hit)]
+		else:
+			t.targets[0] = hit
+		world.advance_shots(0.35)
+		check(world.events.zones.size() == 2 and world.events.zones[0].p.is_equal_approx(p + Vector2(42,0))
+			and world.shots.any(func(b):return b.get("burn_zone",false)), "紫弹穿透点留下星焰，沿途每42像素结冰")
+		purple.p = p + Vector2(210,0)
+		world.end_shot(world.shots.find(purple))
+		check(world.shots.filter(func(b):return b.get("burn_zone",false)).size() == 2
+			and world.shots.filter(func(b):return b.get("nova_child",false)).size() == 5, "紫弹终点星焰与环爆")
+		world.shots.clear()
+		world.events.zones.clear()
+		var spec := {"name":"霜火","watts":6,"steps":[{"op":"trail","tone":"dual"},V60Rule,V60Ring,V60Ice]}
+		world.board = Circuit.new(1)
+		world.board.clear_layer(false)
+		check(world.board.install(1, spec) == "", "融合霜火激光试装")
+		world.plan = world.board.compile_plan()
+		world.plan.focused = true
+		world.aim = Vector2.RIGHT
+		world.pilot = p
+		world.ammo = world.plan.capacity
+		world.beam_time = 5.0
+		world.sustain_beam(0.01)
+		check(world.plan.zone == V60Ice and not world.beam.fused_events.is_empty() and world.beam.paths.any(func(path):return path.tone == "purple")
+			and not world.beam.contacts.is_empty() and not world.beam.tips.is_empty(), "融合紫束保留触点与末端")
+		var points := preload("res://scripts/lab.gd").beam_orbit_points(world.beam)
+		check(points.size() >= 2 and world.events.zones.size() >= 3 and world.events.beam_wait > 0, "紫束沿线均匀铺冰并冷却")
+		for point in points:
+			check(world.events.zones.any(func(z):return z.p.distance_to(point.p) <= 28.0)
+				and world.shots.any(func(b):return b.get("burn_zone",false) and b.center.distance_to(point.p) <= b.radius), "紫束穿透与末端双区域触发")
+		world.shots.clear()
+		world.events.zones.clear()
+		world.sustain_beam(0.01)
+		check(world.shots.is_empty() and world.events.zones.is_empty(), "冰区与星焰不会逐帧刷屏")
+		var contacts: PackedVector2Array = world.beam.zone_points("hit")
+		var ends: PackedVector2Array = world.beam.zone_points("end")
+		check(not contacts.is_empty() and not ends.is_empty()
+			and contacts.size() <= world.beam.contacts.size() and ends.size() <= world.beam.tips.size(), "激光命中与终点各自筛选")
+		for trigger in ["hit","end"]:
+			world.events.reset()
+			world.plan.zone = V60Ice.duplicate()
+			world.plan.zone.trigger = trigger
+			world.plan.utility = V60Turret
+			world.plan.status = V60Venom
+			world.plan.motion = V60Wave
+			world.sustain_beam(0.01)
+			var expected: PackedVector2Array = world.beam.zone_points(trigger)
+			check(not expected.is_empty() and world.events.zones.map(func(z):return z.p) == Array(expected)
+				and world.events.turrets.size() == 1, "紫束按触发条件布点，兼容摆动和装置 " + trigger)
+			var state: Dictionary = a.enemies[0] if world == a else t.target_effects[0]
+			check(state.get("ailments",{}).has("poison"), "激光施加剧毒")
+		world.events.reset()
+
+# 带奇数 JUNK 块的短 PCM 样本。文件与合成缓存分开构造，以便验证声道、符号和帧数。
+func _v60_wav(path: String, rate: int, channels: int, bits: int) -> void:
+	var bytes := PackedByteArray()
+	bytes.resize(800 * channels * bits / 8)
+	bytes.fill(128)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string("RIFF")
+	file.store_32(36 + 12 + bytes.size())
+	file.store_string("WAVEJUNK")
+	file.store_32(3)
+	file.store_32(0)
+	file.store_string("fmt ")
+	file.store_32(16)
+	file.store_16(1)
+	file.store_16(channels)
+	file.store_32(rate)
+	file.store_32(rate * channels * bits / 8)
+	file.store_16(channels * bits / 8)
+	file.store_16(bits)
+	file.store_string("data")
+	file.store_32(bytes.size())
+	file.store_buffer(bytes)
+	file.close()
+
+# 8 kHz 单声道、800 个零样本的 Vorbis 夹具。压缩后随测试携带，运行时不依赖编码器。
+func _v60_silence() -> PackedByteArray:
+	var encoded := (
+		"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"
+		+ "8VQWMxLi/wBOGj/p"
+	)
+	return Marshalls.base64_to_raw(encoded).decompress(2678, FileAccess.COMPRESSION_DEFLATE)
+
+func _test_v60_media(tmp: String) -> void:
+	var sfx := tmp.path_join("sfx")
+	var bgm := tmp.path_join("bgm")
+	var secondary := tmp.path_join("secondary")
+	for dir in [sfx, bgm, secondary]:
+		check(DirAccess.make_dir_recursive_absolute(dir) == OK, "创建临时素材目录")
+	var fx := sfx.path_join("shoot.wav")
+	var song := bgm.path_join("starlight.wav")
+	var lower := secondary.path_join("shoot.wav")
+	_v60_wav(fx, 8000, 1, 8)
+	_v60_wav(lower, 44100, 2, 16)
+	_v60_wav(song, 16000, 2, 16)
+	var roots := [tmp, {"sfx":secondary}]
+	var audio := V510Audio.new()
+	root.add_child(audio)
+	var original_muted := V510Audio.muted
+	var original_bgm_muted := V510Audio.bgm_muted
+	var original_track := V510Audio.selected_bgm
+	if audio.headless:
+		# 用无头音频驱动验证播放器切换，保持真实设备和用户音量设置不变。
+		audio.headless = false
+		audio.bgm_player = AudioStreamPlayer.new()
+		audio.add_child(audio.bgm_player)
+		var player := AudioStreamPlayer.new()
+		audio.add_child(player)
+		audio.players.append(player)
+		V510Audio.muted = false
+		V510Audio.bgm_muted = false
+		V510Audio.selected_bgm = "starlight"
+	audio.current_bgm = "title"
+	audio.last_played.shoot = 12
+	V510Audio.reload_custom_audio(audio, roots)
+	var info := V510Audio.sample_info("shoot")
+	var track := V510Audio.bgm_info("starlight")
+	var wav: AudioStreamWAV = V510Audio._cache.shoot
+	var music: AudioStreamWAV = V510Audio._bgm_cache.starlight
+	check(info.source == "custom" and info.path == fx and is_equal_approx(info.duration_sec,0.1) and audio.last_played.is_empty(), "自定义根目录优先级与播放器刷新")
+	check(wav.format == AudioStreamWAV.FORMAT_8_BITS and not wav.stereo and wav.data[0] == 0 and V510Audio.sample_bytes("shoot") == 800, "8位单声道偏移与扩展块跳过")
+	check(track.source == "custom" and track.path == song and music.stereo and music.mix_rate == 16000 and music.loop_mode == AudioStreamWAV.LOOP_FORWARD
+		and music.loop_end == 800 and is_equal_approx(track.duration_sec, 0.05), "16位立体声配乐按帧循环")
+	_v60_wav(fx, 32000, 2, 16)
+	V510Audio.reload_custom_audio(audio, roots)
+	check(V510Audio._cache.shoot.mix_rate == 32000 and V510Audio._cache.shoot != wav, "同路径替换立即生效")
+	var ogg := _v60_silence()
+	var ogg_fx := sfx.path_join("shoot.ogg")
+	var ogg_bgm := bgm.path_join("starlight.ogg")
+	for path in [ogg_fx,ogg_bgm]:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		file.store_buffer(ogg)
+		file.close()
+	V510Audio.reload_custom_audio(audio, roots)
+	check(V510Audio.sample_info("shoot").path == ogg_fx and V510Audio._cache.shoot is AudioStreamOggVorbis
+		and not V510Audio._cache.shoot.loop and V510Audio.sample_bytes("shoot") == ogg.size(), "同目录优先 Vorbis，音效不循环")
+	check(V510Audio.bgm_info("starlight").path == ogg_bgm and V510Audio._bgm_cache.starlight is AudioStreamOggVorbis
+		and V510Audio._bgm_cache.starlight.loop and V510Audio._bgm_cache.combat == V510Audio._bgm_cache.starlight, "Vorbis 配乐循环和兼容别名")
+	if DisplayServer.get_name() == "headless":
+		audio.play("shoot")
+		check(audio.players[0].stream == V510Audio._cache.shoot and audio.bgm_player.stream == V510Audio._bgm_cache.starlight, "音效池与在播配乐同步切换 Vorbis")
+	for path in [ogg_fx,ogg_bgm]:
+		check(DirAccess.remove_absolute(path) == OK, "清理临时 Vorbis")
+	var bad := FileAccess.open(fx, FileAccess.WRITE)
+	bad.store_string("RIFF")
+	bad.close()
+	V510Audio.reload_custom_audio(audio, roots)
+	check(V510Audio.sample_info("shoot").path == lower, "坏文件顺延至下一根目录")
+	for path in [fx,song,lower]:
+		check(DirAccess.remove_absolute(path) == OK, "移除测试音频")
+	V510Audio.reload_custom_audio(audio, roots)
+	check(V510Audio.sample_info("shoot").source == "builtin" and V510Audio.bgm_info("starlight").source == "builtin" and V510Audio.sample_bytes("graze") > 0, "删除自定义音频后回退且兼容擦弹音")
+	var ids := {}
+	for item in V510Audio.SFX_CATALOG:
+		ids[item.id] = true
+		check(item.has_all(["name","category","trigger","play_mode","rec_dur","min_gap_ms","pitch_range","anim_tag"])
+			and V510Audio.sample_bytes(item.id) > 0 and V510Audio.sample_info(item.id).duration_sec > 0, "试听台目录与合成兜底 " + item.id)
+	check(ids.size() == 26 and V510Audio.SFX_CATALOG.size() == 26, "26组音效无重复")
+	if DisplayServer.get_name() == "headless":
+		check(audio.players[0].stream == null and audio.bgm_player.stream == V510Audio._bgm_cache.starlight, "回退后播放器不保留旧资源")
+	audio.set_bgm("")
+	if is_instance_valid(audio.bgm_player):
+		audio.bgm_player.stream = null
+	V510Audio.muted = original_muted
+	V510Audio.bgm_muted = original_bgm_muted
+	V510Audio.selected_bgm = original_track
+	audio.free()
+	V510Audio.reload_custom_audio()
+	var data: Dictionary = V57Roster.CHARACTERS[0]
+	var png := tmp.path_join(data.id + ".png")
+	for size in [12,18]:
+		var img := Image.create(size, 10, false, Image.FORMAT_RGBA8)
+		img.fill(Color.AQUA)
+		check(img.save_png(png) == OK, "生成临时机师贴图")
+		V57Roster.reload_custom_sprites(tmp)
+		check(V57Roster.get_sprite(data).get_width() == size, "同名机师贴图热重载")
+	check(DirAccess.remove_absolute(png) == OK, "清理临时机师贴图")
+	check(V57Roster.reload_custom_sprites(tmp)[data.id] == data.sprite_path and V57Roster.get_sprite(data) != null, "机师回退到原贴图")
+	V57Roster.reload_custom_sprites()
+	for dir in [sfx,bgm,secondary]:
+		check(DirAccess.remove_absolute(dir) == OK, "清理临时素材目录")
 
 func fresh() -> void:
 	lab.board = Circuit.new()
@@ -4097,7 +4655,12 @@ func _test_v55_schedule(arena: Node2D) -> void:
 			elif commander:
 				check(arena.spawn_portals[0].kind == "commander", context + " 指挥官出场")
 			else:
-				check(arena.remaining_enemy_count() == 3 + mini(w, 6) + arena.diff_data.extra_enemies, context + " 常规敌机数封顶")
+				var extra: int = arena.diff_data.extra_enemies
+				if w == 1:
+					extra = 1 if i >= 3 else 0
+				elif w == 2:
+					extra = mini(1, extra)
+				check(arena.remaining_enemy_count() == 3 + mini(w, 6) + extra, context + " 常规敌机数封顶")
 		arena.endless_mode = true
 		for offset in range(1, 11):
 			var w: int = last + offset

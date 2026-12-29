@@ -497,6 +497,80 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		if not hit_lines.is_empty():
 			c.draw_multiline(hit_lines, Color(HOT, 0.78), 1.8)
 
+const ELEMENT_COLORS := {"fire":Color("FF7938"), "poison":Color("64FA92"), "void":Color("AF75FF"), "volt":Color("46D9FF")}
+const STATUS_COLORS := {"burn":Color("FF843C"), "poison":Color("65FF8D"), "chill":CYAN, "vuln":Color("FF5784"), "confuse":IRIS}
+
+static func draw_events(c: CanvasItem, events, elapsed: float) -> void:
+	for z in events.zones:
+		element_zone(c, z.p, z.radius, z.life / z.max_life, elapsed, z.element)
+	for turret in events.turrets:
+		var p: Vector2 = turret.p + Vector2(0, -10 + sin(elapsed * 6.0) * 3.0)
+		glow(c, p, 14.0, CYAN)
+		c.draw_line(turret.p, p, Color(CYAN, 0.5), 1.5)
+		c.draw_circle(p, 8.0, Color("122C48"))
+		c.draw_arc(p, 9, elapsed * 4, elapsed * 4 + TAU * 0.8, 16, CYAN, 2.0, true)
+		c.draw_line(p + Vector2(-12,0), p + Vector2(12,0), MINT, 3.0)
+		c.draw_circle(p, 3.6 if turret.wait > 0.3 else 2.0, Color.WHITE)
+
+static func status_particles(c: CanvasItem, p: Vector2, r: float, states: Dictionary, t: float) -> void:
+	for kind in states:
+		var col: Color = STATUS_COLORS[kind]
+		for k in 5:
+			var phase := fposmod(t * 1.65 + k * 0.4, 1.0)
+			var dot := p + Vector2.from_angle(k * TAU / 5 + t) * (r + 5) - Vector2(0, phase * 12)
+			c.draw_circle(dot, 2.6 - phase, Color(col, 1.0 - phase * 0.65))
+
+static func element_zone(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float, element: String) -> void:
+	if element == "ice":
+		_ice_crystal(c, p, r, life_ratio, elapsed)
+		return
+	var col: Color = ELEMENT_COLORS[element]
+	var alpha := clampf(life_ratio * 3.0, 0.0, 1.0)
+	var time := elapsed + p.x * 0.03
+	c.draw_circle(p, r, Color(Color("361268") if element == "void" else col, alpha * 0.19))
+	c.draw_arc(p, r, 0, TAU, 32, Color(col, alpha * 0.62), 1.6, true)
+	for k in 8:
+		var phase := fposmod(time * 1.6 + k * 0.37, 1.0)
+		var axis := Vector2.from_angle(k * TAU / 8 + time * 0.6)
+		var q := p + axis * r * (0.44 + 0.31 * sin(k * 3.7 + time))
+		match element:
+			"fire":
+				c.draw_line(q, q - Vector2(3, 14) * phase, Color(col, alpha * (1.0 - phase)), 3.0)
+				c.draw_circle(q - Vector2(3, 14) * phase, 1.5, Color(GOLD, alpha))
+			"poison":
+				c.draw_arc(q, 2.0 + 5.0 * phase, 0.0, TAU, 12, Color(col, alpha * (1.0 - phase)), 1.5)
+			"void":
+				var angle := k * PI + time * 2.4 + k * 0.35
+				c.draw_arc(p, r * (k + 1) / 10.0, angle, angle + PI * 0.86, 16, Color(col, alpha * 0.68), 2.0)
+			"volt":
+				var bend := axis.orthogonal() * r * sin(time * 25 + k) * 0.22
+				c.draw_polyline(PackedVector2Array([p + axis * r * 0.2, p + axis * r * 0.55 + bend,
+					p + axis * r * 0.58 - bend, p + axis * r * 0.9]), Color(col, alpha * (0.45 + phase * 0.5)), 1.6, true)
+
+static func _ice_crystal(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float) -> void:
+	var fade := clampf(life_ratio * 3.0, 0.0, 1.0)
+	var ice := Color("80DFFF")
+	var facet := Color("DBFBFF")
+	var hex := PackedVector2Array()
+	var rays := PackedVector2Array()
+	var phase := elapsed * 2.0 + p.x * 0.07 + p.y * 0.11
+	c.draw_circle(p, r * 1.07, Color(ice, 0.06 * fade))
+	c.draw_arc(p, r * 0.92, 0.0, TAU, 24, Color(ice, 0.11 * fade), 6.0)
+	for i in 6:
+		var axis := Vector2.from_angle(i * TAU / 6.0 + PI / 6.0)
+		hex.append(p + axis * r * 0.93)
+		rays.append(p)
+		rays.append(p + axis * r * 0.66)
+		for sign_i in [-1, 1]:
+			rays.append(p + axis * r * 0.32)
+			rays.append(p + axis.rotated(sign_i * 0.31) * r * 0.48)
+		var glint := 0.5 + 0.5 * sin(phase + i * 2.4)
+		c.draw_circle(p + axis * r * (0.78 + glint * 0.18), 0.7 + glint, Color(facet, fade * glint))
+	c.draw_colored_polygon(hex, Color(ice, 0.14 * fade))
+	hex.append(hex[0])
+	c.draw_polyline(hex, Color(ice, 0.64 * fade), 1.2, true)
+	c.draw_multiline(rays, Color(facet, 0.56 * fade), 1.0)
+
 static func burn_zone(c: CanvasItem, center: Vector2, radius: float, life_ratio: float, phase: float, t: float, ember_count := 5, merge_stacks := 1, merge_flash := 0.0) -> void:
 	var fade: float = clampf(life_ratio * 3.2, 0.0, 1.0)
 	if fade <= 0.01 or radius <= 1.0:

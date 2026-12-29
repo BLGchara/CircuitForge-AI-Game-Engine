@@ -8,6 +8,7 @@ const Circuit = preload("res://scripts/circuit.gd")
 const ArenaScript = preload("res://scripts/arena.gd")
 const LabScene = preload("res://scenes/lab.tscn")
 const ForgeModal = preload("res://scripts/forge_modal.gd")
+const AudioStudio = preload("res://scripts/audio_studio.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 const SETTINGS_CARD := Rect2(130, 44, 1020, 632)
 const SETTINGS_SECTIONS := [
@@ -42,6 +43,7 @@ const SETTINGS_ITEMS := {
 }
 
 var nl_modal: CanvasLayer
+var audio_studio: CanvasLayer
 
 var font := SystemFont.new()
 var elapsed := 0.0
@@ -79,6 +81,9 @@ func _ready() -> void:
 	rng.seed = 20261223
 	title_sfx = Sfx.new()
 	add_child(title_sfx)
+	audio_studio = AudioStudio.new()
+	audio_studio.setup(self, title_sfx)
+	add_child(audio_studio)
 	_resume_title()
 	if profile_data.fullscreen:
 		Profile.apply_display_mode(true)
@@ -134,6 +139,14 @@ func bgm_badge_btn() -> Rect2:
 
 func cheat_badge_btn() -> Rect2:
 	return Rect2(526, 38, 104, 38)
+
+func audio_studio_btn() -> Rect2:
+	return Rect2(94, 38, 140, 38)
+
+func draw_audio_studio_button(mp: Vector2) -> void:
+	var r := audio_studio_btn()
+	Display.pill(self, r, Color("102636"), Display.MINT if r.has_point(mp) else Display.CYAN)
+	txt(r.position + Vector2(0, 24), "🎧 声画试听", 14, Display.TEXT, r.size.x)
 
 func library_button() -> Rect2:
 	return Rect2(534, 44, 128, 36) if mode_name == "setup" else Rect2(246, 38, 132, 38)
@@ -362,7 +375,7 @@ func _settings_click(pos: Vector2) -> void:
 		return
 
 func _unhandled_input(event: InputEvent) -> void:
-	if nl_modal.is_open:
+	if nl_modal.is_open or (is_instance_valid(audio_studio) and audio_studio.is_open):
 		return
 	if settings_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
@@ -371,8 +384,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_settings_click(event.position)
 		return
 	if mode_name in ["title", "setup"] and not (quit_prompt or cheat_open or profile_open):
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F8:
+			audio_studio.open_studio()
+			return
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and library_button().has_point(event.position):
 			nl_modal.open_modal("library")
+			return
+		if mode_name == "title" and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and audio_studio_btn().has_point(event.position):
+			audio_studio.open_studio()
 			return
 	if mode_name == "lab":
 		return
@@ -612,7 +631,8 @@ func draw_title_screen() -> void:
 		txt(Vector2(r.position.x + 22, r.position.y + 42), labels[i][1], 12, accent if i < 3 else Display.DIM)
 
 	txt(Vector2(94, 672), "Enter 快速开始   ·   Esc 退出   ·   右上角可一键切新人档 / 输作弊码 chara / 换轻柔配乐", 13, Color("667B91"))
-	# 顶部功能胶囊：一键切新人档 + 作弊码入口 + 轻柔背景音乐选择器 + 新手引导关 + 战绩与成就
+	# 顶部功能胶囊：声画试听台 + 试制仓库 + 一键切新人档 + 作弊码入口 + 轻柔背景音乐选择器 + 新手引导关 + 战绩与成就
+	draw_audio_studio_button(mp)
 	draw_newcomer_button(newcomer_badge_btn(), mp)
 	draw_library_button(mp)
 	var cb_top := cheat_badge_btn()

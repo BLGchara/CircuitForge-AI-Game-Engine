@@ -716,7 +716,10 @@ static func homing_hit(origin: Vector2, pos: Vector2) -> Dictionary:
 
 # 战役与靶场只负责选靶，弧线和牵引强度共用同一条曲线。
 static func steer_shot(b: Dictionary, hit: Dictionary, level: int, dt: float, instant := false) -> void:
-	if not hit.found:
+	# 紫弹自带无限穿透。一阶只牵引至首击，防止绕着已穿透的目标反复打转。
+	# 二阶仍持续追踪，三阶仍可在穿透后立即转锁。
+	var guided_purple: bool = level == 1 and b.get("tone") == "purple"
+	if not hit.found or (guided_purple and not b.pierce_hits.is_empty()):
 		b["homing_active"] = false
 		b["homing_strength"] = 0.0
 		return
@@ -733,6 +736,9 @@ static func steer_shot(b: Dictionary, hit: Dictionary, level: int, dt: float, in
 		else lerpf(6.0, 16.5, pow(prox, 1.25)) if level == 2
 		else lerpf(3.2, 9.5, pow(prox, 1.35)))
 	var velocity: Vector2 = b.v
+	# 首击已经在正前方的命中范围内时保留融合航向，避免细小校正被长距离反弹放大。
+	if guided_purple and velocity.dot(hit.dir) > 0.0 and absf(velocity.normalized().cross(hit.dir)) * hit.dist <= 18.0:
+		return
 	var diff: float = velocity.angle_to(hit.dir)
 	b.v = velocity.rotated(clampf(diff, -rate * dt, rate * dt))
 
@@ -883,6 +889,241 @@ static func advance_burn_zone(b: Dictionary, dt: float) -> int:
 		ticks += 1
 	return ticks
 
+# 每个场景独立持有事件状态。只消费编译后的固定参数，不保存场景引用或任意回调。
+const MAX_ZONES := 14
+const ZONE_SPACING := 42.0
+
+class Events:
+	const SOUNDS := {"ice":"frost_trail", "fire":"blast", "void":"fusion", "volt":"laser_hit", "poison":"hit"}
+	const TICKS := {"slow":[0.30, 3.75], "dot":[0.30, 9.0], "pull":[0.30, 4.0], "shock":[0.45, 12.0]}
+	var zones := []
+	var turrets := []
+	var beam_wait := 0.0
+	var device_wait := 0.0
+	var leech_wait := 0.0
+
+	func reset() -> void:
+		zones.clear()
+		turrets.clear()
+		beam_wait = 0.0
+		device_wait = 0.0
+		leech_wait = 0.0
+
+	func spawn_zone(p: Vector2, op: Dictionary) -> bool:
+		for i in zones.size():
+			var z: Dictionary = zones[i]
+			if z.element == op.element and z.effect == op.effect and p.distance_squared_to(z.p) <= 784.0:
+				z.life = maxf(z.life, op.seconds)
+				z.max_life = maxf(z.max_life, op.seconds)
+				z.power = maxf(z.power, op.power)
+				z.radius = maxf(z.radius, op.radius)
+				zones.remove_at(i)
+				zones.append(z)
+				return false
+		if zones.size() >= MAX_ZONES:
+			zones.pop_front()
+		zones.append({"p":p, "radius":op.radius, "life":op.seconds, "max_life":op.seconds,
+			"power":op.power, "effect":op.effect, "element":op.element})
+		return true
+
+	func trail(world, b: Dictionary, start: Vector2) -> void:
+		var op: Dictionary = b.zone
+		if op.get("trigger") != "trail":
+			return
+		var length := start.distance_to(b.p)
+		var offset := ZONE_SPACING - float(b.get("zone_distance", 0.0))
+		var created := false
+		while offset <= length and length > 0.0:
+			created = spawn_zone(start.lerp(b.p, offset / length), op) or created
+			offset += ZONE_SPACING
+		b.zone_distance = ZONE_SPACING + length - offset
+		if created:
+			world.play_sfx(SOUNDS[op.element], 1.0, 120)
+
+	# 同一母弹的装置只触发一次。装置发射的子弹无事件词条，不能递归生成装置。
+	func impact(world, b: Dictionary, event: String, damage: float) -> void:
+		var zone: Dictionary = b.get("zone", {})
+		if zone.get("trigger") == event and spawn_zone(b.p, zone):
+			world.play_sfx(SOUNDS[zone.element], 1.0, 120)
+		if not b.get("utility", {}).is_empty() and not b.get("deployed", false):
+			b.deployed = true
+			deploy(world, b.p, b.utility, damage)
+
+	func beam_events(world, trace, plan: Dictionary, damage: float, prop_count := 0) -> void:
+		var zone: Dictionary = plan.get("zone", {})
+		if beam_wait <= 0.000001 and not zone.is_empty():
+			var points: PackedVector2Array = trace.zone_points(zone.trigger, prop_count)
+			var created := false
+			for point in points:
+				created = spawn_zone(point, zone) or created
+			if not points.is_empty():
+				beam_wait = 0.20
+			if created:
+				world.play_sfx(SOUNDS[zone.element], 1.0, 120)
+		if device_wait > 0.000001 or plan.get("utility", {}).is_empty():
+			return
+		for hit in trace.contacts:
+			if hit.target >= prop_count:
+				deploy(world, hit.point, plan.utility, damage * hit.scale)
+				device_wait = 0.8
+				return
+		for tip in trace.tips:
+			if tip.complete:
+				deploy(world, tip.p, plan.utility, damage * tip.scale)
+				device_wait = 0.8
+				return
+
+	func _bolt(world, p: Vector2, damage: float, seconds: float) -> bool:
+		var target: Variant = world.device_target(p)
+		if target == null:
+			return false
+		var dir := p.direction_to(target)
+		if dir.is_zero_approx():
+			dir = Vector2.RIGHT
+		world.launch(p, dir * 360.0, {"shard":true, "life":seconds, "distance":360.0 * seconds}, damage)
+		return true
+
+	func deploy(world, p: Vector2, op: Dictionary, damage: float) -> void:
+		var scaled := damage * float(op.power)
+		if op.kind == "turret":
+			if turrets.size() >= 2:
+				turrets.pop_front()
+			turrets.append({"p":p, "life":op.seconds, "damage":scaled, "wait":0.0})
+			world.play_sfx("skill_cast", 1.1, 150)
+		else:
+			var origins: Array = world.take_enemy_shots(p)
+			for origin in origins:
+				_bolt(world, origin, scaled, op.seconds)
+			if world.ripples.size() < world.budget.effective_max_ripples():
+				world.ripples.append({"p":p,"life":0.32,"max_life":0.32,"radius":96.0,"color":Color("62ECFF")})
+			world.play_sfx("fusion", 1.15, 150)
+
+	func advance(world, dt: float) -> void:
+		leech_wait = maxf(0.0, leech_wait - dt)
+		beam_wait = maxf(0.0, beam_wait - dt)
+		device_wait = maxf(0.0, device_wait - dt)
+		for i in range(zones.size() - 1, -1, -1):
+			zones[i].life -= dt
+			if zones[i].life <= 0.000001:
+				zones.remove_at(i)
+		for i in range(turrets.size() - 1, -1, -1):
+			var turret: Dictionary = turrets[i]
+			turret.wait -= minf(dt, turret.life)
+			while turret.wait < 0.0:
+				turret.wait += 0.40
+				if _bolt(world, turret.p, turret.damage, 1.6):
+					world.play_sfx("shoot", 1.3, 90)
+			turret.life -= dt
+			if turret.life <= 0.000001:
+				turrets.remove_at(i)
+
+	func inflict(world, target: Dictionary, op: Dictionary) -> void:
+		if op.is_empty():
+			return
+		if op.kind == "leech":
+			if leech_wait <= 0.000001 and world.leech_health(minf(2.0, op.strength * 6.0)):
+				leech_wait = maxf(0.8, op.seconds * 0.4)
+			return
+		if op.kind == "confuse" and target.get("kind") in ["boss", "commander", "prism_node", "dummy"]:
+			return
+		if not target.has("ailments"):
+			target.ailments = {}
+		var old: Dictionary = target.ailments.get(op.kind, {})
+		target.ailments[op.kind] = {"life":maxf(op.seconds, old.get("life", 0.0)),
+			"strength":maxf(op.strength, old.get("strength", 0.0)), "wait":old.get("wait", 0.0)}
+
+	# 每个目标独立计时，连续激光刷新持续时间，不重置跳伤时钟。
+	func advance_target(target: Dictionary, p: Vector2, radius: float, dt: float) -> Dictionary:
+		var damage := 0.0
+		var shift := Vector2.ZERO
+		var slow := 0.0
+		target.chill_vuln_t = maxf(0.0, float(target.get("chill_vuln_t", 0.0)) - dt)
+		var ailments: Dictionary = target.get("ailments", {})
+		for kind in ailments.keys():
+			var state: Dictionary = ailments[kind]
+			var step := minf(state.life, dt)
+			if kind in ["burn","poison"]:
+				state.wait -= step
+				while state.wait < 0.0:
+					state.wait += 0.30
+					damage += float(state.strength) * (8.0 if kind == "burn" else 7.0)
+			elif kind == "chill":
+				slow = maxf(slow, state.strength)
+			state.life -= step
+			if state.life <= 0.000001:
+				ailments.erase(kind)
+		# 相同效果的重叠区域取最强一块，不按覆盖块数重复结算。
+		var active := {}
+		for z in zones:
+			if p.distance_to(z.p) <= z.radius + radius and (not active.has(z.effect) or active[z.effect].power < z.power):
+				active[z.effect] = z
+		var waits: Dictionary = target.get("zone_waits", {})
+		for effect in waits.keys():
+			if not active.has(effect):
+				waits[effect] -= dt
+				if waits[effect] <= 0.0:
+					waits.erase(effect)
+		for effect in active:
+			var z: Dictionary = active[effect]
+			var step := minf(dt, z.life)
+			if effect == "slow":
+				target.chill_vuln_t = 0.12
+				slow = maxf(slow, z.power)
+			elif effect == "pull":
+				shift = p.move_toward(z.p, 140.0 * z.power * step) - p
+			var wait := float(waits.get(effect, 0.0)) - step
+			while wait < 0.0:
+				wait += TICKS[effect][0]
+				damage += z.power * TICKS[effect][1]
+			waits[effect] = wait
+		target.zone_waits = waits
+		if slow > 0.0:
+			target.slow_mult = minf(float(target.get("slow_mult", 1.0)), 1.0 - slow)
+			target.slow_t = maxf(float(target.get("slow_t", 0.0)), 0.12)
+		return {"damage":damage, "shift":shift}
+
+static func incoming_mult(target: Dictionary) -> float:
+	var vuln: Dictionary = target.get("ailments", {}).get("vuln", {})
+	return (1.18 if float(target.get("chill_vuln_t", 0.0)) > 0.0 else 1.0) * (1.0 + float(vuln.get("strength", 0.0)))
+
+static func returning_shot(b: Dictionary) -> bool:
+	return b.get("motion", {}).get("style") == "boomerang"
+
+# 偏移用两帧相位之差计算，保留原有射程、分裂、反射和转向预算。
+static func move_shot(b: Dictionary, step: float) -> void:
+	var motion: Dictionary = b.motion
+	if motion.is_empty():
+		b.p += b.v * step
+		return
+	var t := float(b.flight_time)
+	var phase := TAU * float(motion.freq)
+	var amp := float(motion.amp)
+	var heading: Vector2 = b.v.normalized()
+	var next := t + step
+	var duration := maxf(0.001, b.motion_life)
+	match motion.style:
+		"boomerang":
+			var turn := duration * 0.52
+			if not b.boomerang_done and next >= turn:
+				b.boomerang_done = true
+				b.seen.clear()
+				b.hit_wait.clear()
+				b.v = -b.v
+			var delta := next / duration
+			var scale := clampf((0.52 - delta) * (4.0 + motion.freq), -1.35, 1.0)
+			if b.boomerang_done:
+				b.v = b.p.direction_to(b.motion_origin) * maxf(1.0, b.v.length())
+				b.p = b.p.move_toward(b.motion_origin, b.v.length() * absf(scale) * step)
+				if b.p.is_equal_approx(b.motion_origin):
+					b.remaining = 0.0
+			else:
+				b.p += b.v * scale * step + heading.orthogonal() * amp * 0.25 * (sin(PI * next / turn) - sin(PI * t / turn))
+		"wave":
+			b.p += b.v * step + heading.orthogonal() * amp * (sin(next * phase) - sin(t * phase))
+		"spiral":
+			var orbit := Vector2.from_angle(next * phase) * next - Vector2.from_angle(t * phase) * t
+			b.p += b.v * step + orbit.rotated(heading.angle()) * amp / duration
+
 static func beam_dps(plan: Dictionary, ratio: float) -> float:
 	var charged: bool = ratio >= 0.98 and int(plan.get("stack_counts", {}).get("延时", 0)) >= 3
 	return float(plan.dps) * (1.18 if charged else 1.0)
@@ -986,6 +1227,7 @@ func compile_plan() -> Dictionary:
 	var rule := {}
 	var cost := 1
 	var orbit := {}
+	var events := {"zone":{}, "status":{}, "motion":{}, "utility":{}}
 	var nova := {}
 	var custom_pierce := 0
 	var muzzle_speed := (240.0 if model==1 else SPEED) + (100 if gun.has("高速") else 0)
@@ -1021,6 +1263,9 @@ func compile_plan() -> Dictionary:
 						continue
 					if action.op=="pierce":
 						custom_pierce += int(action.count)
+						continue
+					if action.op in Pattern.EVENTS:
+						events[action.op] = action.duplicate()
 						continue
 					if action.op=="orbit":
 						orbit = action.duplicate()
@@ -1133,6 +1378,7 @@ func compile_plan() -> Dictionary:
 		"stack_counts":stack_counts, "masteries":masteries, "armed_level":armed_level,
 		"slow_level":slow_level, "turn_level":turn_level, "turn_boosted":turn_boosted,
 		"laser":laser, "speed":muzzle_speed, "pierce":pierce, "nova":nova,
+		"zone":events.zone, "status":events.status, "motion":events.motion, "utility":events.utility,
 		"capacity":capacity, "reload":RELOAD[core]*(0.75 if gun.has("快换") else 1.0),
 		"interval":interval,
 		"damage":eff_damage, "first":gun.has("首击"), "last":gun.has("尾弹"),

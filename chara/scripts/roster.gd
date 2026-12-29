@@ -85,7 +85,7 @@ const DIFFICULTIES := [
 		"name": "Ⅰ · 标准演习",
 		"tag": "入门 · 7波",
 		"pros": ["开局额外护甲 +20", "无自动回甲 · 靠战利品或黑市修复", "普通敌机掉落率 12%"],
-		"cons": ["总计 7 回合（第 3/6 波指挥官+黑市 / 第 7 波主脑）", "敌方维持基础血量与弹速"],
+		"cons": ["总计 7 回合（第 3/6 波指挥官+黑市 / 第 7 波主脑）", "敌方维持基础血量与弹速，盾卫第4波登场"],
 		"player_hp_bonus": 20.0,
 		"player_watts_bonus": 0,
 		"player_dmg_mult": 1.0,
@@ -106,7 +106,7 @@ const DIFFICULTIES := [
 		"name": "Ⅱ · 高压协议",
 		"tag": "进阶 · 8波",
 		"pros": ["供电上限 +2 W", "开局金币 +12 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 14%"],
-		"cons": ["关卡扩容至 8 波（第 3/6 波指挥官+黑市 / 第 8 波主脑）", "敌方耐久 +22%，弹速与射频 +12%"],
+		"cons": ["关卡扩容至 8 波（第 3/6 波指挥官+黑市 / 第 8 波主脑）", "敌方耐久 +22%，弹速与射频 +12%", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": 0.0,
 		"player_watts_bonus": 2,
 		"player_dmg_mult": 1.04,
@@ -127,7 +127,7 @@ const DIFFICULTIES := [
 		"name": "Ⅲ · 过载频段",
 		"tag": "高压 · 9波",
 		"pros": ["供电上限 +3 W，武器伤害 +10%", "开局金币 +14 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 16%"],
-		"cons": ["关卡扩容至 9 波（第 3/6 波指挥官+黑市 / 第 9 波主脑）", "敌方耐久 +45%，伤害 +20%，每波增派 1 敌"],
+		"cons": ["关卡扩容至 9 波（第 3/6 波指挥官+黑市 / 第 9 波主脑）", "敌方耐久 +45%，伤害 +20%", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": 0.0,
 		"player_watts_bonus": 3,
 		"player_dmg_mult": 1.10,
@@ -148,7 +148,7 @@ const DIFFICULTIES := [
 		"name": "Ⅳ · 裂变灾域",
 		"tag": "高危 · 10波",
 		"pros": ["供电上限 +4 W，武器伤害 +18%", "开局金币 +18 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 19%"],
-		"cons": ["10 波 · 第 5、10 波迎战两位不同的随机首领", "敌方耐久 +78%，伤害 +40%，射频 +45%"],
+		"cons": ["10 波 · 第 5、10 波迎战两位不同的随机首领", "敌方耐久 +78%，伤害 +40%，射频 +45%", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": -5.0,
 		"player_watts_bonus": 4,
 		"player_dmg_mult": 1.18,
@@ -169,7 +169,7 @@ const DIFFICULTIES := [
 		"name": "Ⅴ · 深渊过载",
 		"tag": "深渊 · 12波",
 		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +24 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 22%"],
-		"cons": ["12 波 · 第 6、12 波迎战两位不同的随机首领", "敌方耐久 +128%，伤害 +66%，首领机制随机"],
+		"cons": ["12 波 · 第 6、12 波迎战两位不同的随机首领", "敌方耐久 +128%，伤害 +66%，首领机制随机", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": -10.0,
 		"player_watts_bonus": 6,
 		"player_dmg_mult": 1.26,
@@ -528,6 +528,9 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 	return choices
 
 static var _tex_cache := {}
+const USER_CHARS_DIR := "user://custom_chars"
+static var _sprite_cache := {}
+static var _custom_chars_dir := USER_CHARS_DIR
 
 const BOSS_ARCHETYPES := {
 	"overmind": {"name":"主脑核心", "codename":"OVERMIND CORE", "accent":Color("B391FF"),
@@ -569,8 +572,34 @@ static func _load_tex(path: String) -> Texture2D:
 	_tex_cache[path] = tex
 	return tex
 
+# 机师和敌机的缓存分开。更换目录或同名覆盖时重新读取 PNG 字节。
+static func reload_custom_sprites(custom_dir := USER_CHARS_DIR) -> Dictionary:
+	_custom_chars_dir = custom_dir
+	_sprite_cache.clear()
+	var sources := {}
+	for data in CHARACTERS:
+		_tex_cache.erase(data.sprite_path)
+		get_sprite(data)
+		sources[data.id] = _sprite_cache[data.id].path
+	return sources
+
 static func get_sprite(char_data: Dictionary) -> Texture2D:
-	return _load_tex(String(char_data.get("sprite_path", "")))
+	var id := str(char_data.get("id", ""))
+	var fallback := str(char_data.get("sprite_path", ""))
+	if id.is_empty() or id != id.get_file() or not id.is_valid_identifier():
+		return _load_tex(fallback)
+	if not _sprite_cache.has(id) or _sprite_cache[id].fallback != fallback:
+		var path := ProjectSettings.globalize_path(_custom_chars_dir.path_join(id + ".png"))
+		var tex: Texture2D
+		if FileAccess.file_exists(path):
+			var img := Image.new()
+			if img.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) == OK and not img.is_empty():
+				tex = ImageTexture.create_from_image(img)
+		if not tex:
+			path = fallback
+			tex = _load_tex(fallback)
+		_sprite_cache[id] = {"tex":tex, "path":path, "fallback":fallback}
+	return _sprite_cache[id].tex
 
 static func get_enemy_sprite(kind: String) -> Texture2D:
 	var tex := _load_tex(String(ENEMY_SPRITES.get(kind, "")))

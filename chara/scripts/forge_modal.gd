@@ -35,6 +35,7 @@ var backdrop := ColorRect.new()
 var card := Panel.new()
 var input := LineEdit.new()
 var preview_lbl: Label
+var alternative_btn: Button
 var status_lbl: Label
 var forge_tab: Button
 var library_tab: Button
@@ -119,22 +120,24 @@ func _ready() -> void:
 		container.position = Vector2(24, 80)
 		container.size = Vector2(952, 478)
 		card.add_child(container)
-	status_lbl = _label(card, "", Rect2(24, 578, 512, 54), Display.MINT, 13)
+	status_lbl = _label(card, "", Rect2(24, 578, 450, 54), Display.MINT, 13)
 	_field(forge_page, name_input, "自命名(选填)", Rect2(0, 0, 148, 46), 5)
 	_field(forge_page, input, NlForge.EXAMPLES[4], Rect2(160, 0, 636, 46), 300)
 	_button(forge_page, "📖 术语手册", Rect2(808, 0, 144, 46), Display.CYAN, show_glossary)
 	for field in [name_input, input]:
 		field.text_changed.connect(func(_t): refresh_parse())
-	var captions := ["炎星爆裂", "折光绕柱", "星环雨", "紫晶融合", "五向环爆"]
+	var captions := ["炎星爆裂", "折光绕柱", "星环雨", "紫晶融合", "五向环爆", "寒冰路径"]
 	for i in captions.size():
-		_button(forge_page, "模板 · " + captions[i], Rect2(i * 150, 60, 140, 38), Display.CYAN, _use_prompt.bind(NlForge.EXAMPLES[i]))
+		_button(forge_page, "模板 · " + captions[i], Rect2(i * 125, 60, 118, 38), Display.CYAN, _use_prompt.bind(NlForge.EXAMPLES[i]))
 	_button(forge_page, "🤖 ECHO 灵感生成", Rect2(750, 60, 202, 38), Display.GOLD, _inspire)
 	preview_lbl = _report_area(forge_page, Rect2(0, 116, 952, 334))
+	alternative_btn = _button(forge_page, "✨ 采纳近似平替", Rect2(694, 452, 258, 38), Display.MINT, _adopt_alternative)
+	alternative_btn.hide()
 	auto_save.text = "购买时同步保存至局外仓库"
 	auto_save.position = Vector2(0, 458)
 	auto_save.add_theme_font_override("font", host.font)
 	forge_page.add_child(auto_save)
-	save_btn = _button(card, "保存到仓库", Rect2(542, 576, 162, 46), Display.GOLD, save_current_to_library)
+	save_btn = _button(card, "保存到仓库", Rect2(478, 576, 226, 46), Display.GOLD, save_current_to_library)
 	install_btn = _button(card, "", Rect2(716, 576, 260, 46), Display.MINT, _primary)
 
 func _field(parent: Control, edit: LineEdit, hint: String, rect: Rect2, limit: int) -> void:
@@ -366,10 +369,10 @@ func _draw_library_item(item: Dictionary, index: int) -> void:
 	_label(tile, _badge(item), Rect2(320, 10, 146, 26), Display.MINT if usable else Display.DIM, 13)
 	if usable:
 		_label(tile, "AI 定瓦  %d W      黑市估价  %d G" % [d.watts, d.price], Rect2(15, 35, 435, 22), Display.GOLD, 13)
-	var summary := _label(tile, d.chain_text if usable else item.prompt, Rect2(15, 56 if usable else 42, 436, 40), Display.TEXT if usable else Display.DIM, 13)
+	var summary := _label(tile, d.chain_text if usable else NlForge.sanitize_player_text(item.prompt), Rect2(15, 56 if usable else 42, 436, 40), Display.TEXT if usable else Display.DIM, 13)
 	summary.max_lines_visible = 2
 	summary.clip_text = true
-	summary.tooltip_text = d.chain_text + "\n" + d.effect_text if usable else item.prompt
+	summary.tooltip_text = d.chain_text + "\n" + d.effect_text if usable else summary.text
 	summary.mouse_filter = Control.MOUSE_FILTER_PASS
 	if mode == "lab":
 		_button(tile, "载入编辑", Rect2(14, 100, 106, 34), Display.CYAN, _load_item.bind(item, false))
@@ -428,7 +431,7 @@ func _delete_item(key: String) -> void:
 
 func _report(item: Dictionary) -> String:
 	if item.audit_status == "unaudited":
-		return "\n⏳ 未审核草稿　「%s」　未审核 · 仅文本\n\n未识别词　%s\n\n原始描述　%s" % [item.name, "、".join(item.unknown_terms), item.prompt]
+		return "\n⏳ 未审核草稿　「%s」　未审核 · 仅文本\n\n未识别词　%s\n\n原始描述　%s" % [item.name, NlForge.sanitize_player_text("、".join(item.unknown_terms)), NlForge.sanitize_player_text(item.prompt)]
 	var d := NlForge.describe_spec(item.spec, _wave())
 	var r: Dictionary = item.audit_report
 	var lines := PackedStringArray()
@@ -440,9 +443,9 @@ func _report(item: Dictionary) -> String:
 	lines.append(NlForge.balance_summary(d))
 	lines.append(d.balance_note)
 	if item.get("ai_note", "") != "":
-		lines.append("AI 说明　" + str(item.ai_note))
+		lines.append("AI 说明　" + NlForge.sanitize_player_text(str(item.ai_note)))
 	if item.has("prompt") and not item.has("ok"):
-		lines.append("\n原始描述　" + str(item.prompt))
+		lines.append("\n原始描述　" + NlForge.sanitize_player_text(str(item.prompt)))
 	return "\n".join(lines)
 
 func _signature() -> String:
@@ -466,27 +469,51 @@ func refresh_parse() -> void:
 		var prior: Dictionary = session_reviews[submitted]
 		review = NlForge.audit_spec(prior.spec, _wave(), prior.audit_source, prior.ai_note)
 	else:
-		review = NlForge.parse(input.text, name_input.text)
-		if review.ok and _wave() != 3:
-			review = NlForge.audit_spec(review.spec, _wave())
+		review = NlForge.parse(input.text, name_input.text, _wave())
+	_render_review()
+
+func _adopt_alternative() -> void:
+	if not _can_create() or submitted != _signature() or review.get("audit_status") != "needs_external":
+		return
+	if review.get("suggestions", []).is_empty():
+		return
+	var choice: Dictionary = review.suggestions[0]
+	var prior: Dictionary = choice.audit
+	if not NlForge.is_entry_usable(prior):
+		return
+	var checked := NlForge.audit_spec(prior.spec, _wave(), prior.audit_source, prior.ai_note)
+	if not checked.ok:
+		status_lbl.text = "这套平替暂时未通过复审，原提案已保留。"
+		return
+	name_input.text = checked.spec.name
+	input.text = choice.prompt
+	submitted = _signature()
+	review = checked
+	review.prompt_hash = NlForge.prompt_hash(checked.spec.name, input.text)
 	_render_review()
 
 func _render_review() -> void:
 	parsed_spec = {}
 	pending_replace = ""
-	status_lbl.size.x = 506
+	status_lbl.size.x = 448
 	status_lbl.add_theme_color_override("font_color", Display.GOLD)
 	auto_save.visible = false
 	save_btn.visible = false
 	install_btn.visible = false
+	alternative_btn.hide()
 	preview_lbl.get_parent().scroll_vertical = 0
 	var existing := _matching_entry()
 	if review.audit_status == "needs_external":
-		preview_lbl.text = "\n⏳ 含未识别词\n\n" + review.error + "\n\n草稿只保存文字，无法试射或购买。外接审核会发送名称和描述，可能产生费用。"
+		preview_lbl.text = "\n💡 创意提案\n\n" + review.error + "\n\n可以保留原始描述，草稿无法试射或购买。外接审核会发送名称和描述，可能产生费用。"
+		if not review.get("suggestions", []).is_empty():
+			var option: Dictionary = review.suggestions[0]
+			preview_lbl.text += "\n\n✨ %s　%s\n替代配方　%s" % [option.label, option.reason, option.prompt]
+			alternative_btn.visible = true
+			alternative_btn.disabled = busy
 		status_lbl.text = "已保存同名草稿，可修改或申请审核。" if not existing.is_empty() else "本地规则无法完整表达，请修改描述或申请审核。"
 		save_btn.visible = not _teaching()
 		save_btn.disabled = not existing.is_empty() or busy
-		save_btn.text = "📝 保存未审核草稿"
+		save_btn.text = "💡 保存创意提案草稿"
 		install_btn.visible = not _teaching()
 		install_btn.disabled = busy
 		install_btn.text = "审核中…" if busy else "🌐 申请外接审核"
@@ -650,7 +677,7 @@ func show_glossary() -> void:
 	glossary_btns.clear()
 	for i in NlForge.GLOSSARY.size():
 		var entry: Dictionary = NlForge.GLOSSARY[i]
-		glossary_btns.append(_button(subdialog, entry.category + "   /   " + entry.name, Rect2(26, 182 + i * 29, 268, 26), Display.CYAN, _show_term.bind(i)))
+		glossary_btns.append(_button(subdialog, entry.category + "   /   " + entry.name, Rect2(26, 178 + i * 23, 268, 22), Display.CYAN, _show_term.bind(i)))
 	handbook_lbl = _label(subdialog, "", Rect2(340, 218, 602, 308), Display.TEXT, 16)
 	_button(subdialog, "+ 插入到配方", Rect2(340, 539, 232, 48), Display.MINT, _insert_term)
 	_show_term(glossary_index)
@@ -665,7 +692,7 @@ func _show_term(index: int) -> void:
 		b.add_theme_color_override("font_color", Color.WHITE if act else Display.CYAN)
 		b.add_theme_stylebox_override("normal", _box(Color(Display.MINT, 0.24) if act else Color("101D2D"), Display.MINT if act else Color(Display.CYAN, 0.55), 6))
 	var term: Dictionary = NlForge.GLOSSARY[index]
-	handbook_lbl.text = "%s　/　%s　·　%s\n\n%s\n\n参数范围\n%s\n\n例句\n%s" % [term.category,term.name,term.op,term.summary,term.params,term.example]
+	handbook_lbl.text = "%s　/　%s\n\n%s\n\n参数范围\n%s\n\n例句\n%s" % [term.category,term.name,term.summary,term.params,term.example]
 
 func _insert_term() -> void:
 	var snippet: String = NlForge.GLOSSARY[glossary_index].insert_snippet
@@ -758,6 +785,20 @@ func _save_config() -> void:
 	_refresh_api_status()
 	_close_subdialog()
 
+func _show_audit_result(result: Dictionary) -> void:
+	if result.ok or result.audit_status == "overpowered":
+		review = result
+		_render_review()
+		return
+	# 维持原始提案、原始未识别词和存草稿入口。失败响应不能覆盖已有的可用建议。
+	if not result.get("suggestions", []).is_empty():
+		review.suggestions = result.suggestions
+	_render_review()
+	var feedback := NlForge.sanitize_player_text(str(result.error))
+	status_lbl.text = "可以采纳平替或保留原提案。" if alternative_btn.visible else "可以保存提案，继续修改或重新申请审核。"
+	if result.get("suggestions", []).is_empty():
+		preview_lbl.text += "\n\n外接反馈　" + feedback
+
 func _request_audit() -> void:
 	if not _can_create() or _teaching() or review.get("audit_status") != "needs_external" or submitted != _signature():
 		return
@@ -781,11 +822,5 @@ func _request_audit() -> void:
 		if original != _signature():
 			refresh_parse()
 			return
-		if result.ok or result.audit_status == "overpowered":
-			review = result
-			_render_review()
-		else:
-			_render_review()
-			status_lbl.text = str(result.error).left(66)
-			preview_lbl.text += "\n\n外接反馈　" + str(result.error)
+		_show_audit_result(result)
 	)

@@ -89,6 +89,8 @@ var blocked_click := false
 var pilot := Vector2(199,361)
 var aim := Vector2.RIGHT
 var shots: Array[Dictionary] = []
+var events := Circuit.Events.new()
+var target_effects := {}
 # 弹丸倒序遍历结束后再执行星环吞并，避免删除较小下标使在途弹重复推进。
 var pending_burns: Array = []
 var advancing_shots := false
@@ -539,6 +541,8 @@ func reset_lab() -> void:
 	hits = 0
 	destroyed = 0
 	shots.clear()
+	events.reset()
+	target_effects.clear()
 	drop_timer = 0
 	stop_beam()
 	beam.reset()
@@ -560,7 +564,11 @@ func patrol_targets() -> void:
 	for j in targets.size():
 		if hp[j]>0:
 			var radius := 14.0 if j==0 else 46.0
-			targets[j] = TARGETS[j] + Vector2(0,sin(elapsed*1.3+j*PI)*radius)
+			var state: Dictionary = target_effects.get(j, {})
+			var phase_time := elapsed - float(state.get("lag", 0.0))
+			if state.get("ailments", {}).has("confuse"):
+				phase_time += sin(elapsed * 8.0) * 0.7
+			targets[j] = TARGETS[j] + Vector2(0,sin(phase_time*1.3+j*PI)*radius) + state.get("offset",Vector2.ZERO)
 
 func _physics_process(dt: float) -> void:
 	if blocked_click and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -598,6 +606,7 @@ func _physics_process(dt: float) -> void:
 			reboot[i] -= dt
 			if reboot[i] <= 0:
 				hp[i] = MAX_HP
+				target_effects.erase(i)
 	advance_weapon(dt)
 	var mouse := get_global_mouse_position()
 	var aiming := FIELD.has_point(mouse) and pilot.distance_to(mouse)>1
@@ -779,6 +788,7 @@ func sustain_beam(dt: float) -> void:
 			continue
 		var amount: float = dps*contact.scale*beam_power*used
 		apply_damage(j, _shield_hit(j, contact.point, amount, plan, contact.get("flanked_shield", false)))
+		_inflict(j, plan)
 		any_beam_hit = true
 		if beam_ratio>=1.0 and proc_wait[j]<=0.000001:
 			proc_wait[j] = 0.45
@@ -788,6 +798,7 @@ func sustain_beam(dt: float) -> void:
 	if any_beam_hit and not simulation:
 		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.92, 1.24, beam_ratio), 95)
 	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait)
+	events.beam_events(self, beam, plan, dps * 0.45 * beam_power)
 	var op: Dictionary = plan.orbit
 	if plan.laser and not op.is_empty() and beam_orbit_wait <= 0.000001:
 		var points := beam_orbit_points(beam)
@@ -836,6 +847,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"life":spec.get("life",Circuit.LIFETIME),"remaining":spec.get("distance",Circuit.SPEED*Circuit.LIFETIME),
 		"homing_active": false, "homing_target_pos": Vector2.ZERO, "homing_strength": 0.0,
 		"trail":[],"effect":0.0,"pierce":spec.get("pierce",0),"seen":[],"tracking":sk_lv >= 2,"split_depth":0}
+	Fusion.init_traits(shot_d, spec)
 	if source != -1:
 		shot_d.seen.append(source)
 	shots.append(shot_d)
@@ -885,6 +897,7 @@ func process_chip(b: Dictionary) -> void:
 		"加速", "加速Ⅱ", "减速", "重弹":
 			b.v = b.v.normalized()*Circuit.speed_after(b.v.length(),chip)
 			if chip=="重弹":
+				b.heavy = true
 				b.damage += 3.0 * float(plan.get("ray_scale", 1.0))
 				b.remaining -= Circuit.HEAVY_PENALTY
 		"分裂","分裂Ⅱ":
@@ -931,6 +944,7 @@ func steer_toward_target(b: Dictionary, dt: float) -> void:
 func apply_damage(j: int, damage: float) -> void:
 	if hp[j]<=0:
 		return
+	damage *= Circuit.incoming_mult(target_effects.get(j, {}))
 	hp[j] = maxf(0.0,hp[j]-damage)
 	flash[j] = 0.07
 	if hp[j]<=0.00001:
@@ -993,6 +1007,7 @@ func _shield_hit(j: int, point: Vector2, amount: float, spec: Dictionary, flanke
 func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bool, blast: int, shot: Dictionary = {}) -> void:
 	damage = _shield_hit(j, point, damage, shot, bool(shot.get("flanked_shield", false)) and int(shot.get("flank_id", -1)) == j)
 	apply_damage(j,damage)
+	_inflict(j, shot)
 	hits += 1
 	if not simulation:
 		play_sfx("kill" if hp[j]==0 else "hit", randf_range(0.94, 1.12), 55)
@@ -1048,6 +1063,7 @@ func end_shot(index: int, impact := -1.0) -> void:
 	var b := shots[index]
 	shots.remove_at(index)
 	Circuit.launch_nova(launch, b.p, b, impact if impact >= 0 else float(b.damage))
+	events.impact(self, b, "end", impact if impact >= 0.0 else b.damage)
 	var op: Dictionary = b.orbit
 	if op.is_empty():
 		return
@@ -1079,6 +1095,44 @@ func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
 	if b.life<=0.000001:
 		shots.remove_at(i)
 
+func device_target(origin: Vector2) -> Variant:
+	var nearest := _homing_target({"p":origin, "seen":[]}, INF)
+	return nearest.pos if nearest.found else null
+
+func take_enemy_shots(_center: Vector2) -> Array:
+	return [] # 无敌弹时共用装置逻辑仍会发出脉冲。
+
+func leech_health(_amount: float) -> bool:
+	return false # 靶场没有实战护甲。
+
+func _target_state(j: int) -> Dictionary:
+	if not target_effects.has(j):
+		target_effects[j] = {"slow_mult":1.0, "slow_t":0.0, "lag":0.0, "offset":Vector2.ZERO}
+	return target_effects[j]
+
+func _inflict(j: int, spec: Dictionary) -> void:
+	if not spec.get("status", {}).is_empty():
+		events.inflict(self, _target_state(j), spec.status)
+
+func _advance_events(dt: float) -> void:
+	if not events.zones.is_empty() or not target_effects.is_empty():
+		for j in targets.size():
+			if hp[j] <= 0:
+				continue
+			var state := _target_state(j)
+			state.slow_t = maxf(0.0, state.slow_t - dt)
+			if state.slow_t <= 0.0:
+				state.slow_mult = 1.0
+			var result := events.advance_target(state, targets[j], 24.0, dt)
+			state.lag += dt * (1.0 - state.slow_mult)
+			targets[j] += result.shift
+			state.offset += result.shift
+			if result.shift.is_zero_approx():
+				state.offset = state.offset.move_toward(Vector2.ZERO, dt * 42.0)
+			if result.damage > 0.0:
+				apply_damage(j, result.damage)
+	events.advance(self, dt)
+
 func advance_shots(dt: float) -> void:
 	advancing_shots = true
 	for i in range(shots.size()-1,-1,-1):
@@ -1096,8 +1150,8 @@ func advance_shots(dt: float) -> void:
 				if hp[j] > 0 and Circuit.steer_flank(b, j, targets[j], sh.shield_angle, sh.radius):
 					break
 		var speed: float = b.v.length()
-		var step := minf(dt,minf(b.life,b.remaining/speed))
-		b.p += b.v * step
+		var step := minf(dt,minf(b.life,b.remaining/maxf(1.0, speed)))
+		Circuit.move_shot(b, step)
 		b.flight_time += step
 		b.life -= step
 		b.remaining -= speed*step
@@ -1115,6 +1169,8 @@ func advance_shots(dt: float) -> void:
 			b.p = b.p.clamp(FIELD.position, FIELD.end)
 			end_shot(i)
 			continue
+		if not b.zone.is_empty():
+			events.trail(self, b, b.trail[-1])
 		b.delay -= step
 		if b.delay <= 0.000001 and b.life>0.000001 and b.remaining>0.001 and b.index < b.steps.size():
 			process_chip(b)
@@ -1133,10 +1189,11 @@ func advance_shots(dt: float) -> void:
 				b.seen.append(j)
 			var impact: float = Circuit.shot_impact_damage(b)
 			strike(j, b.p, b.v.normalized(), impact, b.armed, b.blast, b)
-			if b.tone != "" or b.pierce > 0:
+			events.impact(self, b, "hit", impact)
+			if b.tone != "" or b.pierce > 0 or Circuit.returning_shot(b):
 				if not b.orbit.is_empty():
 					spawn_orbit_ring(b.p, impact * float(b.orbit.ratio), b.orbit)
-				if b.tone == "":
+				if b.tone == "" and b.pierce > 0:
 					b.pierce -= 1
 				if Circuit.shot_seek_level(b) >= 3:
 					retarget(b)
@@ -1151,6 +1208,7 @@ func advance_shots(dt: float) -> void:
 		spawn_orbit_ring(pending.p, pending.damage, pending.op)
 	pending_burns.clear()
 	Fusion.resolve(self)
+	_advance_events(dt)
 
 func _panel_needs_redraw(dt: float, hovered_panel: bool, dragging: bool) -> bool:
 	# 嵌套容器原地编辑也会改变哈希。鼠标离开面板时立即清除悬停提示。
@@ -1260,6 +1318,7 @@ func _draw() -> void:
 		budget.draw_hud(self, font, Vector2(FIELD.end.x - 310, 138))
 
 	# 实战战术瞄准引导线与动态准星
+	Display.draw_events(self, events, elapsed)
 	var mouse := get_global_mouse_position()
 	if not editing and FIELD.has_point(mouse) and pilot.distance_to(mouse)>14:
 		if show_aim_guide:
@@ -1426,6 +1485,7 @@ func draw_target(i: int) -> void:
 		draw_string(font,Vector2(p.x-22,p.y+5),"%.1f" % reboot[i],HORIZONTAL_ALIGNMENT_CENTER,44,12,DIM)
 		return
 	Display.target(self,p,24,hp[i],flash[i]>0,elapsed)
+	Display.status_particles(self, p, 24.0, target_effects.get(i, {}).get("ailments", {}), elapsed)
 
 func draw_pilot() -> void:
 	var lab_char: Dictionary = Roster.CHARACTERS[1 if board.model == 1 else 0]

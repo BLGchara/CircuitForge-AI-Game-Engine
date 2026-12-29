@@ -15,7 +15,8 @@ const EXAMPLES := [
 	"「折光」加速1.5倍，偏折-20度，索敌，爆炸",
 	"「星环雨」星形，消耗2发，5颗小星星环绕，半径58，转速110，持续1.2秒",
 	"「紫晶链」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍",
-	"飞过去后原地变成五颗子弹向外射击，索敌"
+	"飞过去后原地变成五颗子弹向外射击，索敌",
+	"「霜痕」沿途留下寒冰路径，持续2秒，减速40%"
 ]
 
 const GLOSSARY := [
@@ -28,6 +29,10 @@ const GLOSSARY := [
 	{"op":"split","name":"分裂","category":"分裂与环爆","summary":"飞行途中展开扇形弹幕，360 度可环射。","params":"2–9 发 · 1–360° · 每发 5–100%","example":"分裂3发，48度，每发45%","insert_snippet":"分裂3发，48度，每发45%"},
 	{"op":"nova","name":"原地环爆","category":"分裂与环爆","summary":"在弹丸终点向四周均匀放射，激光末端射出光碎针。","params":"2–9 颗 · 每颗 5–100% · 默认 36%","example":"子弹过去后原地变成五颗子弹向外射击","insert_snippet":"环爆5颗"},
 	{"op":"orbit","name":"星焰燃烧","category":"命中与穿透","summary":"命中和终结时留下持续灼烧区。","params":"2–9 颗 · 半径 16–100 · 转速 15–180\n持续 0.3–2 秒 · 每颗 5–100%","example":"5颗小星星环绕，半径58，转速110，持续1.2秒","insert_snippet":"5颗小星星环绕"},
+	{"op":"zone","name":"元素场域","category":"场域与状态","summary":"沿途、命中点或终点生成区域。元素决定外观，可搭配减速易伤、持续伤害、牵引或感电。","params":"半径20–88 · 0.8–3.5秒 · 10–55%","example":"终点生成引力黑洞，半径64，持续2秒","insert_snippet":"寒冰路径，持续2秒，减速40%"},
+	{"op":"status","name":"附加状态","category":"场域与状态","summary":"命中附加寒缓、燃烧、剧毒、易伤、混乱或汲取。首领免疫混乱，汲取每次最多回复2点。","params":"1–4秒 · 强度10–50%","example":"命中附加剧毒，持续3秒","insert_snippet":"混乱敌人"},
+	{"op":"motion","name":"特殊轨迹","category":"轨迹","summary":"实弹回旋、蛇行或螺旋展开，激光轻微摆动。","params":"振幅12–72 · 频率1–6","example":"蛇形弹，振幅24，频率2","insert_snippet":"回旋飞镖"},
+	{"op":"utility","name":"战术装置","category":"装置","summary":"命中或终结时召唤浮游炮，或转化附近至多6颗敌弹。全场最多2座炮。","params":"持续1.5–4.5秒 · 威力20–60%","example":"召唤浮游炮，持续3秒，威力35%","insert_snippet":"转化敌弹"},
 	{"op":"blast","name":"爆炸","category":"命中与穿透","summary":"命中时溅射附近的敌人。","params":"无参数","example":"命中敌人后爆炸","insert_snippet":"爆炸"},
 	{"op":"pierce","name":"自制穿透","category":"命中与穿透","summary":"穿过目标继续飞行，也适用于激光。","params":"1–4 次","example":"穿刺三次","insert_snippet":"穿透2个"},
 	{"op":"trail","name":"光幕","category":"红蓝融合","summary":"留下可反弹的光幕，红蓝双发计两支。","params":"红色 / 蓝色 / 紫色 / 红蓝双发","example":"蓝色光幕","insert_snippet":"红蓝双发"},
@@ -57,6 +62,10 @@ static func _struct_score(spec: Dictionary) -> float:
 			"orbit":
 				delta = 2.4 + (0.6 if step.count >= 5 or step.seconds >= 1.2 else 0.0)
 				branches *= int(step.count)
+			"zone": delta = 1.0 + float(step.radius) / 100.0 + step.seconds * step.power + (0.5 if step.trigger == "trail" else 0.0)
+			"status": delta = 1.1 + step.seconds * step.strength + (0.8 if step.kind == "leech" else 0.0)
+			"motion": delta = 1.5 if step.style == "boomerang" else 0.5 + step.amp * step.freq / 600.0
+			"utility": delta = 1.5 + step.seconds * step.power * (2.0 if step.kind == "turret" else 1.2)
 			"seek": delta = 1.6
 			"blast": delta = 1.5
 			"heavy": delta = 1.0
@@ -93,10 +102,13 @@ static func _trial(script: Script, spec: Dictionary) -> Dictionary:
 	sim.hp = [10000.0, 10000.0, 10000.0]
 	sim.fire()
 	var peak: int = sim.shots.size()
+	var min_slow_mult := 1.0
 	for frame in 36:
 		sim.advance_shots(1.0 / 60.0)
 		peak = maxi(peak, sim.shots.size())
-	var result := {"single": 10000.0 - sim.hp[0], "total": 30000.0 - sim.hp[0] - sim.hp[1] - sim.hp[2], "peak": peak}
+		for state in sim.target_effects.values():
+			min_slow_mult = minf(min_slow_mult, state.slow_mult)
+	var result := {"single": 10000.0 - sim.hp[0], "total": 30000.0 - sim.hp[0] - sim.hp[1] - sim.hp[2], "peak": peak, "min_slow_mult": min_slow_mult}
 	sim.free()
 	return result
 
@@ -117,7 +129,7 @@ static func _measure(spec: Dictionary) -> Dictionary:
 	var data := {"frames": 36, "base_total_dmg": base.total, "mod_total_dmg": mod.total,
 		"base_single_dmg": base.single, "mod_single_dmg": mod.single,
 		"aoe_ratio": mod.total / maxf(1.0, base.total), "single_ratio": mod.single / maxf(1.0, base.single),
-		"peak_shots": mod.peak, "sim_ms": (Time.get_ticks_usec() - start) / 1000.0}
+		"peak_shots": mod.peak, "min_slow_mult": mod.min_slow_mult, "sim_ms": (Time.get_ticks_usec() - start) / 1000.0}
 	if _measurements.size() >= CACHE_SIZE:
 		_measurements.erase(_measurements.keys()[0])
 	_measurements[key] = data.duplicate()
@@ -155,7 +167,8 @@ static func evaluate_balance(spec: Dictionary, wave := 3) -> Dictionary:
 static func _review(spec: Dictionary, wave: int, source: String, note: String) -> Dictionary:
 	var report := evaluate_balance(spec, wave)
 	if report.has("error"):
-		return {"ok": false, "audit_status": "rejected", "error": report.error, "reason": report.error}
+		var err := sanitize_player_text(report.error)
+		return {"ok": false, "audit_status": "rejected", "error": err, "reason": err}
 	var copy := spec.duplicate(true)
 	copy.watts = report.watts
 	var failures := PackedStringArray()
@@ -172,7 +185,7 @@ static func _review(spec: Dictionary, wave: int, source: String, note: String) -
 	var result := report.duplicate()
 	result.merge({"ok": not over, "spec": copy, "spec_hash": spec_hash(copy), "audit_report": report,
 		"audit_status": "overpowered" if over else "approved", "error": reason, "reason": reason,
-		"audit_source": "api" if source == "api" else "local", "ai_note": note})
+		"audit_source": "api" if source == "api" else "local", "ai_note": sanitize_player_text(note)})
 	if not over and report.aoe_ratio > 2.45 and copy.watts < 9:
 		Roster.register_measured_rarity(copy)
 	return result
@@ -208,7 +221,7 @@ static func auto_balance_spec(spec: Dictionary, wave := 3, source := "local", ai
 			changes.append("第%d轮 群伤 %.2f→%.2f 倍" % [i+1, old, review.aoe_ratio])
 	var note := " · ".join(changes)
 	if not changes.is_empty():
-		review.ai_note = (ai_note + "　自动调平 " + note).strip_edges()
+		review.ai_note = (sanitize_player_text(ai_note) + "　自动调平 " + note).strip_edges()
 	return {"ok": review.ok, "spec": review.get("spec", copy), "audit": review, "changes_text": note}
 
 static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
@@ -235,6 +248,27 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 				effects.append("留下可反弹光幕")
 			"orbit":
 				effects.append("命中或终结留下星焰燃烧区，持续灼伤范围内敌人")
+			"zone":
+				var rules: Dictionary = Pattern.RULES.zone
+				title = "%s·%s" % [rules.element[step.element], rules.trigger[step.trigger]]
+				var effect: String = rules.effect[step.effect]
+				if step.effect == "slow":
+					effect = "减速%d%%，易伤18%%并持续受伤" % roundi(step.power * 100)
+				else:
+					effect += "，威力%d%%" % roundi(step.power * 100)
+				effects.append("%s生成半径%s的%s场域，持续%s秒，%s" % [rules.trigger[step.trigger],step.radius,rules.element[step.element],step.seconds,effect])
+			"status":
+				title = Pattern.RULES.status.kind[step.kind]
+				effects.append("命中后%s，强度%d%%，持续%s秒" % [title, roundi(step.strength * 100), step.seconds] if step.kind != "leech" else "命中汲取，每次最多回复2点，间隔至少0.8秒")
+			"motion":
+				title = Pattern.RULES.motion.style[step.style]
+				effects.append("%s，振幅%s，频率%s，激光轻微摆动" % [title, step.amp, step.freq])
+			"utility":
+				title = Pattern.RULES.utility.kind[step.kind]
+				if step.kind == "turret":
+					effects.append("命中或终点部署浮游炮，威力%d%%，持续%s秒，最多两座" % [roundi(step.power * 100), step.seconds])
+				else:
+					effects.append("转化周围96像素内至多6颗敌弹，反击弹威力%d%%，最多飞行%s秒" % [roundi(step.power * 100), step.seconds])
 			"seek": effects.append("持续索敌追踪")
 			"blast": effects.append("爆炸溅射周围敌机")
 			"heavy": effects.append("重弹增伤降速")
@@ -277,6 +311,17 @@ static func _draft(name: String, prompt: String, terms: PackedStringArray) -> Di
 	return {"name": name, "spec": {}, "prompt": prompt, "unknown_terms": terms,
 		"audit_status": "unaudited", "audit_source": "none", "prompt_hash": prompt_hash(name, prompt)}
 
+# 只恢复带完整原文和匹配指纹的旧版配方。失效的动作不能安装或自动执行。
+static func _retired_recipe(item: Dictionary, spec: Variant, prompt: String) -> bool:
+	if item.get("audit_status") != "approved" or prompt.is_empty() or prompt.length() > 300:
+		return false
+	if not spec is Dictionary or not spec.get("steps") is Array or not item.get("name") is String:
+		return false
+	if item.name != spec.get("name") or item.get("prompt_hash") != prompt_hash(item.name, prompt):
+		return false
+	return item.get("spec_hash") == spec_hash(spec) and spec.steps.any(
+		func(s): return s is Dictionary and s.get("op") is String and not Pattern.RULES.has(s.op))
+
 static func load_library(path := LIBRARY_PATH) -> Array:
 	var out: Array = []
 	if not FileAccess.file_exists(path):
@@ -285,6 +330,8 @@ static func load_library(path := LIBRARY_PATH) -> Array:
 	if parser.parse(FileAccess.get_file_as_string(path)) != OK or not parser.data is Array:
 		return out
 	for item in parser.data:
+		if out.size() >= MAX_SAVED:
+			break
 		if not item is Dictionary or not item.get("prompt", "") is String:
 			continue
 		var prompt: String = item.get("prompt", "")
@@ -295,17 +342,19 @@ static func load_library(path := LIBRARY_PATH) -> Array:
 			out.append(_draft(clean_name(item.name), prompt, PackedStringArray(terms)))
 		else:
 			var spec: Variant = item.get("spec", item)
-			if Pattern.validate(spec) != "" or ((item.has("audit_status") or item.has("spec_hash") or item.has("prompt_hash")) and not is_entry_usable(item)):
+			if Pattern.validate(spec) != "":
+				if _retired_recipe(item, spec, prompt):
+					out.append(_draft(clean_name(item.name), prompt, PackedStringArray(["旧版动作需重新审核"])))
+				continue
+			if (item.has("audit_status") or item.has("spec_hash") or item.has("prompt_hash")) and not is_entry_usable(item):
 				continue
 			var audit := _review(spec, 3, str(item.get("audit_source", "local")), str(item.get("ai_note", "")))
 			if audit.ok:
 				out.append(_entry(audit, prompt))
 			else:
 				# 旧版超标件只保留可读文本，避免在下一次保存时丢失无提示词的旧配方。
-				var original := prompt if not prompt.is_empty() else JSON.stringify(spec.steps)
+				var original: String = prompt if not prompt.is_empty() else describe_spec(spec).effect_text.left(300)
 				out.append(_draft(spec.name, original, PackedStringArray([audit.error])))
-		if out.size() >= MAX_SAVED:
-			break
 	return out
 
 static func _write_library(items: Array, path: String) -> bool:
@@ -358,7 +407,7 @@ static func _regex_first(pattern_s: String, text: String) -> RegExMatch:
 static func _normalize_cn_digits(text: String) -> String:
 	var map := {"一": "1", "二": "2", "两": "2", "三": "3", "四": "4", "五": "5", "六": "6", "七": "7", "八": "8", "九": "9"}
 	var rx := RegEx.new()
-	rx.compile("[一二两三四五六七八九](?=[发枚颗个次倍度])")
+	rx.compile("[一二两三四五六七八九](?=[发枚颗个次倍度秒])")
 	var out := text
 	var ms := rx.search_all(text)
 	for i in range(ms.size() - 1, -1, -1):
@@ -371,7 +420,14 @@ const NAME_RX := "[「『“《]([^」』”》]+)[」』”》]"
 const WAIT_RX := "飞过去后?|过去后|飞一段|停顿后|延迟|延时|等待"
 const NOVA_RX := "原地(?:变成|炸出)|环爆|向外散射|变成(?=\\s*\\d+\\s*颗(?:子弹)?向外射击)|四面八方(?=\\s*\\d+)"
 const ACTION_RX := WAIT_RX + "|" + NOVA_RX + "|原地停住|悬停|慢速|弹射|反弹|穿透|穿刺|分裂|偏折|加速|减速|索敌|追踪|重弹|爆炸"
-const UNSUPPORTED := "黑洞|回旋|吸引|穿墙|附着|闪电|雷电|追踪玩家|召唤|传导|冰冻|冻结|秒杀|无敌|隐身|毒雾|吸血|传染|分身"
+const UNSUPPORTED := "永久|吸引|穿墙|附着|追踪玩家|召唤|传导|冰冻|冻结|秒杀|无敌|隐身|传染|分身"
+const ORBIT_RX := "环绕|星环|圆环|公转|小星星|燃烧|灼烧|火焰区"
+const ZONE_RX := "(?:沿途|沿路|飞行时|飞行中|在?命中点?|终点|末端)?(?:时|后)?(?:留下|铺设|形成|释放|生成|产生)?(?:寒冰|冰霜|冰道|结冰|火焰(?!区)|炽炎|毒雾|毒气|剧毒(?=场域|路径|轨迹|区域|池)|引力黑洞|黑洞|引力场|虚空引力|雷池|雷电|闪电)(?:路径|轨迹|减速带?|带|场域|区域|池|圈)?"
+const STATUS_RX := "(?:命中后?)?(?:附加|施加|使)?(?:寒缓|点燃|灼伤|中毒|剧毒|破甲易伤|(?<!减速)易伤|混乱|微量汲取|汲取|吸血)|(?:命中后?|附加|施加)燃烧"
+const MOTION_RX := "回旋飞镖|回旋折返|回旋弹?|蛇形波浪|蛇形弹?|波浪弹?|螺旋展开|螺旋弹?"
+const UTILITY_RX := "(?:召唤|生成|部署)?(?:迷你)?浮游炮|(?:转化|转换|反制)(?:敌方弹幕|敌弹)"
+const TIME_RX := "(?:持续(?:时间)?(?:为)?)?\\s*(\\d+(?:\\.\\d+)?)\\s*秒"
+const POWER_RX := "(?:减速|降低移速|移动速度降低|移速降低|强度|威力|功率)(?:敌机|敌人|目标)?\\s*(?:为|至)?\\s*(\\d+(?:\\.\\d+)?)\\s*[%％]"
 const FILLER := "子弹|弹丸|激光|射出|射击|过去|飞|以后|之后|然后|并且|同时|自动|原地|变成|化作|成为|向外|四周|四面八方|周围|敌人|敌机|目标|命中|到达|终点|造成|伤害|效果|每发|每颗|单颗|一次|每次|让|把|会|的|了|并|再|后|在|向|成|为"
 
 static func _strip(pattern: String, text: String) -> String:
@@ -395,8 +451,87 @@ static func resolve_name(custom: String, prompt: String, fallback := "") -> Stri
 			name = clean_name(quoted.get_string(1))
 	return fallback if name.is_empty() else name
 
+# 逐个取出事件及各自的参数，剩余文本仍交给基础动作解析和未知意图检查。
+static func _event_step(token: String, group: String) -> Dictionary:
+	match group:
+		"zone":
+			var element := "ice"
+			if _regex_first("火焰|炽炎", token): element = "fire"
+			elif "毒" in token: element = "poison"
+			elif _regex_first("引力|黑洞", token): element = "void"
+			elif _regex_first("雷|闪电", token): element = "volt"
+			var trigger := "hit"
+			if _regex_first("终点|末端", token): trigger = "end"
+			elif "命中" not in token and _regex_first("路径|轨迹|沿途|沿路|飞行|冰道|减速|带|留下", token): trigger = "trail"
+			var effect: String = {"ice":"slow","fire":"dot","poison":"dot","void":"pull","volt":"shock"}[element]
+			return {"op":group,"element":element,"effect":effect,"trigger":trigger,
+				"power":0.40,"radius":34 if trigger == "trail" else 60,"seconds":2.0}
+		"status":
+			var kind := "chill"
+			if "毒" in token: kind = "poison"
+			elif _regex_first("点燃|灼伤|燃烧", token): kind = "burn"
+			elif "易伤" in token: kind = "vuln"
+			elif "混乱" in token: kind = "confuse"
+			elif _regex_first("汲取|吸血", token): kind = "leech"
+			return {"op":group,"kind":kind,"strength":0.30,"seconds":2.0}
+		"motion":
+			var style := "boomerang" if "回旋" in token else ("spiral" if "螺旋" in token else "wave")
+			return {"op":group,"style":style,"amp":24,"freq":2.0}
+	return {"op":group,"kind":"turret" if "炮" in token else "convert_shots","seconds":3.0,"power":0.35}
+
+static func _extract_events(words: String) -> Dictionary:
+	var rx := RegEx.new()
+	rx.compile("(?<zone>"+ZONE_RX+")|(?<status>"+STATUS_RX+")|(?<motion>"+MOTION_RX+")|(?<utility>"+UTILITY_RX+")")
+	var markers := rx.search_all(words)
+	var steps := []
+	var rest := words.left(markers[0].get_start()) if not markers.is_empty() else words
+	for i in markers.size():
+		var marker: RegExMatch = markers[i]
+		var token := marker.get_string()
+		var group := ""
+		for key in Pattern.EVENTS:
+			if marker.get_string(key) != "":
+				group = key
+				break
+		var step := _event_step(token, group)
+		var stop := markers[i+1].get_start() if i+1 < markers.size() else words.length()
+		var args := words.substr(marker.get_end(), stop - marker.get_end())
+		var next := _regex_first(ORBIT_RX + "|分裂|环爆|偏折|加速|索敌|穿透|重弹|融合", args)
+		var suffix := ""
+		if next:
+			suffix = args.substr(next.get_start())
+			args = args.left(next.get_start())
+		if token.ends_with("减速") and _regex_first("^\\s*\\d+(?:\\.\\d+)?\\s*[%％]", args):
+			args = "减速" + args
+		var params := {"seconds":TIME_RX, "radius":"半径\\s*(\\d+)", "amp":"(?:振幅|幅度)\\s*(\\d+)", "freq":"频率\\s*(\\d+(?:\\.\\d+)?)", "power":POWER_RX, "strength":POWER_RX}
+		for key in params:
+			if not step.has(key):
+				continue
+			var value := _regex_first(params[key], args)
+			if not value and key == "seconds" and i == 0 and not _regex_first(ORBIT_RX, rest):
+				value = _regex_first(TIME_RX, rest)
+				if value:
+					rest = rest.erase(value.get_start(), value.get_end() - value.get_start())
+			elif value:
+				args = args.erase(value.get_start(), value.get_end() - value.get_start())
+			if value:
+				var limits: Array = Pattern.RULES[group][key]
+				var raw := float(value.get_string(1)) / (100.0 if key in ["power","strength"] else 1.0)
+				step[key] = clampf(raw, limits[0], limits[1])
+		if group == "zone":
+			for effect in Pattern.RULES.zone.effect.values():
+				if effect in args:
+					step.effect = Pattern.RULES.zone.effect.find_key(effect)
+					args = args.replace(effect, "")
+			args = _strip("减速(?=敌人|敌机|目标)|(?:敌人|敌机|目标)减速(?!\\s*\\d)", args)
+		rest += " " + args + suffix
+		steps.append(step)
+	return {"steps":steps,"rest":rest}
+
 static func detect_unknown_terms(text: String) -> PackedStringArray:
-	var words := _normalize_cn_digits(_strip(NAME_RX, text))
+	return _unknown_rest(_extract_events(_normalize_cn_digits(_strip(NAME_RX, text))).rest)
+
+static func _unknown_rest(words: String) -> PackedStringArray:
 	var terms := PackedStringArray()
 	var rx := RegEx.new()
 	rx.compile(UNSUPPORTED)
@@ -405,7 +540,7 @@ static func detect_unknown_terms(text: String) -> PackedStringArray:
 			terms.append(m.get_string())
 	words = _strip(UNSUPPORTED, words)
 	# 参数词只有在对应动作存在时才可消去，避免宽泛的 .* 吞掉额外意图。
-	if _regex_first("环绕|星环|圆环|公转|小星星|燃烧|灼烧|火焰区", words):
+	if _regex_first(ORBIT_RX, words):
 		words = _strip("小星星|环绕|星环|圆环|公转|燃烧|灼烧|火焰区|半径(?:设为|为|是)?|转速|每分钟|持续", words)
 	if _regex_first("融合|合体|红蓝合|合并成紫", words):
 		words = _strip("红蓝融合|融合|合体|红蓝合|合并成紫|弹体触尾|触尾|弹体相撞|相撞|相碰|拖尾交叉|指定弹对|世界|全局|全场|同枪|同一把枪|同模块|同一模块|射程|倍率|改成|改为|[xX×]", words)
@@ -419,16 +554,98 @@ static func detect_unknown_terms(text: String) -> PackedStringArray:
 			terms.append(m.get_string())
 	return terms
 
-static func parse(prompt: String, custom_name := "") -> Dictionary:
+# 玩家可见的说明不回显模型标识符。逐词翻译，避免 op 破坏其他单词或组合字段。
+const FIELD_NAMES := {
+	"fallback_spec":"近似配方",
+	"ice":"寒冰", "fire":"炽炎", "poison":"剧毒", "void":"虚空引力", "volt":"雷电", "hit":"命中", "end":"终点",
+	"dot":"持续灼毒", "pull":"牵引聚怪", "shock":"周期感电", "chill":"寒缓", "burn":"燃烧", "vuln":"破甲易伤",
+	"confuse":"混乱", "leech":"微量汲取", "boomerang":"回旋折返", "wave":"蛇形波浪", "spiral":"螺旋展开",
+	"turret":"迷你浮游炮", "convert_shots":"转化敌弹", "boss":"首领",
+	"name":"名称", "watts":"功耗", "steps":"动作序列", "slow_mult":"移速倍率", "op":"动作",
+	"spec":"配方", "json":"配方数据", "slow":"减速易伤",
+	"dual":"红蓝双发", "red":"红色", "blue":"蓝色", "purple":"紫色", "cross":"拖尾交叉",
+	"body":"弹体相撞", "touch":"弹体触尾", "world":"世界", "gun":"同枪", "module":"同模块",
+	"pair":"指定弹对", "rationale":"说明", "approved":"审核结果", "true":"是", "false":"否",
+	"ms":"毫秒", "http":"网络状态", "api":"外接接口", "ai":"智能助手", "error":"错误", "reason":"原因"
+}
+
+static func sanitize_player_text(text: String) -> String:
+	var rx := RegEx.new()
+	rx.compile("[a-zA-Z_][a-zA-Z_0-9]*")
+	var cleaned := ""
+	var start := 0
+	for token in rx.search_all(text):
+		var key := token.get_string().to_lower()
+		cleaned += text.substr(start, token.get_start() - start)
+		cleaned += str(Pattern.TITLES.get(key, Pattern.PARAM_NAMES.get(key, FIELD_NAMES.get(key, "特殊效果"))))
+		start = token.get_end()
+	return (cleaned + text.substr(start)).replace("`", "").strip_edges()
+
+# 只为明确的能力差异提供可复现的替代描述。每条都重走本地校验和实射。
+const ALTERNATIVES := [
+	["吸引", "引力井", "黑洞会把附近敌机拉向中心，离开作用范围后牵引结束。", "引力黑洞"],
+	["穿墙", "折返追击", "借墙面反弹后追踪目标，弹丸仍会被掩体挡住。", "反弹2次，索敌"],
+	["召唤|分身", "浮游支援", "浮游炮会短暂协助射击，无法复制机师技能。", "召唤浮游炮"],
+	["传染|附着", "毒云", "毒云可以同时伤害附近的敌机，无法向场外传播。", "命中生成毒雾"],
+	["传导", "雷池", "命中点会周期性放电，无法在远处的敌机之间跳跃。", "雷池"],
+	["秒杀", "重击", "用重弹提高单发伤害，仍要打空敌机的耐久。", "重弹，加速1.3倍"],
+	["冰冻|冻结|时间倒流", "寒冰缓行", "寒冰能大幅减慢敌机并提高它受到的伤害，无法让时间停止或倒退。", "寒冰路径，持续3秒，减速55%"],
+	["无敌|隐身|追踪玩家", "远程掩护", "让弹丸主动追踪敌机，机师仍需自行躲避攻击。", "索敌，穿透2个"]
+]
+
+static func suggest_alternatives(prompt: String, custom_name: String, unknown_terms: PackedStringArray, wave := 3) -> Array:
+	var suggestions := []
+	var terms := "、".join(unknown_terms)
+	for option in ALTERNATIVES:
+		if not _regex_first(option[0], terms):
+			continue
+		var name := resolve_name(custom_name, prompt, option[1])
+		var replacement := str(option[3])
+		var audit := _parse_local(replacement, name, wave)
+		if audit.ok:
+			suggestions.append({"label":option[1], "reason":option[2], "prompt":replacement, "audit":audit})
+		if suggestions.size() >= 2:
+			break
+	# 若只有一部分能表达，优先试射玩家自己的那一段，并说明省略了其余要求。
+	if suggestions.is_empty() and not terms.is_empty():
+		var clauses := RegEx.new()
+		clauses.compile("[，,。；;、]|并且|同时|和")
+		var parts := clauses.sub(_strip(NAME_RX, prompt), "，", true).split("，", false)
+		if parts.size() > 1:
+			for part in parts.slice(0, 6):
+				var fragment := part.strip_edges()
+				if fragment != sanitize_player_text(fragment):
+					continue
+				var audit := _parse_local(fragment, resolve_name(custom_name, prompt), wave)
+				if audit.ok:
+					suggestions.append({"label":"保留部分效果","reason":"这套配方只保留下方能独立实现的效果。原提案仍可保存或提交外接审核。",
+						"prompt":fragment,"audit":audit})
+					break
+	if suggestions.is_empty() and not terms.is_empty():
+		var replacement := "蛇形弹，混乱敌人"
+		var audit := _parse_local(replacement, resolve_name(custom_name, prompt, "迷踪"), wave)
+		if audit.ok:
+			suggestions.append({"label":"迷踪","reason":"暂时无法完整理解这个创意。可以先试试让子弹蛇行、命中后扰乱普通敌机方向，或提交外接审核。","prompt":replacement,"audit":audit})
+	return suggestions
+
+static func parse(prompt: String, custom_name := "", wave := 3) -> Dictionary:
+	var result := _parse_local(prompt, custom_name, wave)
+	if result.audit_status == "needs_external":
+		result.suggestions = suggest_alternatives(prompt, custom_name, result.unknown_terms, wave)
+	return result
+
+# 建议也走相同的解析和物理终审，但不递归生成下一层建议。
+static func _parse_local(prompt: String, custom_name: String, wave: int) -> Dictionary:
 	var raw := prompt.strip_edges()
 	if raw == "" or raw.length() > 300:
 		return {"ok": false, "audit_status":"rejected", "error": "请输入 1 至 300 字的中文模块描述。"}
-	var unknown := detect_unknown_terms(raw)
+	var events := _extract_events(_normalize_cn_digits(_strip(NAME_RX, raw)))
+	var unknown := _unknown_rest(events.rest)
 	if not unknown.is_empty():
 		return {"ok": false, "audit_status":"needs_external", "unknown_terms":unknown,
-			"error":"发现本地规则无法识别的词汇：%s。可保存为未审核草稿，或申请外接 API 审核。" % "、".join(unknown)}
-	var words := _normalize_cn_digits(_strip(NAME_RX, raw))
-	var steps: Array = []
+			"error":"本地暂时无法实现「%s」。可保存草稿或申请外接审核。" % sanitize_player_text("、".join(unknown))}
+	var steps: Array = events.steps
+	var words: String = events.rest
 
 	if _regex_first("星形|星型|五角星|星星弹|星状", words) != null:
 		steps.append({"op": "star"})
@@ -437,7 +654,7 @@ static func parse(prompt: String, custom_name := "") -> Dictionary:
 	if cost_m != null:
 		steps.append({"op": "ammo", "cost": clampi(int(cost_m.get_string(1)), 1, 8)})
 
-	if _regex_first("环绕|星环|圆环|公转|小星星|燃烧|灼烧|火焰区", words) != null:
+	if _regex_first(ORBIT_RX, words) != null:
 		var cnt_m := _regex_first("(\\d+)\\s*[枚个颗发]\\s*(?:小?星|环绕|子弹)", words)
 		var rad_m := _regex_first("半径\\s*(?:为|是|设为)?\\s*(\\d+)", words)
 		var rpm_m := _regex_first("(?:转速(?:为)?|每分钟)\\s*(\\d+)", words)
@@ -521,14 +738,20 @@ static func parse(prompt: String, custom_name := "") -> Dictionary:
 		else:
 			steps.append({"op":"wait"})
 	if steps.is_empty():
-		return {"ok": false, "audit_status":"rejected", "error":"未能识别有效动作。试试「炎星」星形，分裂3发，爆炸。"}
+		return {"ok":false, "audit_status":"needs_external", "unknown_terms":PackedStringArray([raw]),
+			"error":"暂时无法把这个创意转成可试射的动作。可补充描述、保留草稿或申请外接审核。"}
 	var fallback := "自制芯"
-	for pair in [["fusion","紫晶芯"], ["orbit","星环芯"], ["nova","环爆芯"], ["split","棱镜芯"]]:
+	for pair in [["fusion","紫晶芯"], ["orbit","星环芯"], ["zone","元素芯"], ["status","状态芯"], ["motion","轨迹芯"], ["utility","装置芯"], ["nova","环爆芯"], ["split","棱镜芯"]]:
 		if steps.any(func(s): return s.op == pair[0]):
 			fallback = pair[1]
 			break
 	var name := resolve_name(custom_name, raw, fallback)
-	var audit := audit_spec({"name":name, "watts":6, "steps":steps})
+	var spec := {"name":name, "watts":6, "steps":steps}
+	var constraint := Pattern.validate(spec)
+	if constraint != "":
+		return {"ok":false, "audit_status":"needs_external", "unknown_terms":PackedStringArray([constraint]),
+			"error":constraint + " 可保留原文或申请外接审核来重组配方。"}
+	var audit := audit_spec(spec, wave)
 	audit.prompt = raw
 	audit.prompt_hash = prompt_hash(name, raw)
 	if audit.ok:
