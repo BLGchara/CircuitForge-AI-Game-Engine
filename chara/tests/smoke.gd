@@ -6350,6 +6350,15 @@ func _test_v62_wave3() -> void:
 	a.special_timer = 0.05
 	a._advance_special_stage(0.1)
 	check(a.special_stage.id == "laser_grid" and a.grid_lasers.size() == 1 and float(a.grid_lasers[0].warn_t) > 1.0, "v6.2 趣味关「过载光栅阵」生成带预警的扫描光栅")
+	a.start_special_wave(2, "overclock_arena")
+	var orbs: Array = a.props.filter(func(p): return String(p.get("kind", "")) == "energy_orb")
+	check(a.special_stage.id == "overclock_arena" and orbs.size() == 3, "v6.6 第5种趣味关「超导过载场」开局部署 3 枚金色超导球")
+	a.ammo = 2
+	a.damage_prop(0, 30.0, Vector2(a.props[0].p))
+	var full_ammo := int(a.ammo)
+	a.cooldown = 0.0
+	a.fire()
+	check(a.surge_free_ammo_t >= 3.0 and a.ammo == full_ammo, "v6.6 击破超导球满弹并触发 3.5s 无限弹药超导狂潮")
 
 	# 5) 科技树弹窗打开/解锁/Esc 关闭
 	var g: Node2D = load("res://scenes/main.tscn").instantiate()

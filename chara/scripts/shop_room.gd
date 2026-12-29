@@ -421,15 +421,16 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			Display.rounded_box(c, sb, Color("131A29", 0.94), Color(Display.GOLD, 0.72), 9, 1.2, true)
 			c.draw_string(font, Vector2(sb.position.x, sb.position.y + 19), speech, HORIZONTAL_ALIGNMENT_CENTER, sb.size.x, 12, Display.TEXT)
 	else:
-		var hdr := Rect2(396, 102, 514, 72)
-		Display.rounded_box(c, hdr, Color("0D1A29", 0.94), Color(Display.MINT, 0.55), 10, 1.4, true)
-		c.draw_string(font, Vector2(hdr.position.x, hdr.position.y + 28), "局间整备安全屋  ·  第 %d 波已清空" % int(arena.wave), HORIZONTAL_ALIGNMENT_CENTER, hdr.size.x, 18, Display.MINT)
-		var sub_hub := "走近中央 3 座战利品底座挑 1 件补给 · 左侧改装台改枪 · 右侧传送门出发" if not reward_claimed else "战利品已入库 · 可走近左侧改装台调试武器，或走近右侧传送门进入第 %d 波" % (int(arena.wave) + 1)
-		c.draw_string(font, Vector2(hdr.position.x, hdr.position.y + 54), sub_hub, HORIZONTAL_ALIGNMENT_CENTER, hdr.size.x, 12, Display.TEXT)
+		var hdr := Rect2(396, 102, 514, 70)
+		Display.chamfer_box(c, hdr, Color("0A1422", 0.94), Color(Display.MINT, 0.58), 10.0, 1.4, Display.MINT)
+		Display.diagonal_bg(c, hdr.grow(-3), 24.0, Color(Display.MINT, 0.03))
+		c.draw_string(font, Vector2(hdr.position.x, hdr.position.y + 28), "局间整备安全屋  //  第 %d 波已清空" % int(arena.wave), HORIZONTAL_ALIGNMENT_CENTER, hdr.size.x, 17, Display.MINT)
+		var sub_hub := "走近中央 3 座战利品底座挑 1 件 · 左侧改装台改枪 · 右侧传送门出发" if not reward_claimed else "战利品已入库 · 可去左侧改装台调枪，或走近右侧传送门进入第 %d 波" % (int(arena.wave) + 1)
+		c.draw_string(font, Vector2(hdr.position.x, hdr.position.y + 53), sub_hub, HORIZONTAL_ALIGNMENT_CENTER, hdr.size.x, 12, Display.TEXT)
 
 	# 2.5 左上角「全息试枪沙袋」（安全屋与黑市通用，左键验货看实时 DPS）
 	var dbox := Rect2(74, 96, 214, 126)
-	Display.rounded_box(c, dbox, Color("0E1824", 0.88), Color(Display.GOLD, 0.50), 10, 1.3)
+	Display.chamfer_box(c, dbox, Color("0A1422", 0.90), Color(Display.GOLD, 0.55), 10.0, 1.3, Display.GOLD)
 	c.draw_string(font, Vector2(dbox.position.x, dbox.position.y + 20), "🎯 试枪全息沙袋 (左键验货)", HORIZONTAL_ALIGNMENT_CENTER, dbox.size.x, 11, Display.GOLD)
 	var dflash: float = float(arena.shop_dummy_flash)
 	var dcol := Display.TEXT if dflash > 0.0 else Display.GOLD
@@ -450,20 +451,34 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	# 3. 左侧实体「武器改装台」（2D 赛博全息工作台专属立绘，必须走近才可按 F 或点击交互）
 	var wb_in_range := is_near_workbench(pilot)
 	var wb_hov := WORKBENCH_RECT.has_point(mp)
-	Display.rounded_box(c, WORKBENCH_RECT, Color("0A1724", 0.90), Display.MINT if wb_in_range else (Color(Display.GOLD, 0.70) if wb_hov else Color(Display.CYAN, 0.45)), 12, 2.2 if wb_in_range else 1.3, wb_in_range)
-	Display.brackets(c, WORKBENCH_RECT, Display.MINT if wb_in_range else Display.CYAN, 12.0, 1.8)
+	Display.chamfer_box(c, WORKBENCH_RECT, Color("0A1624", 0.92), Display.MINT if wb_in_range else (Color(Display.GOLD, 0.72) if wb_hov else Color(Display.CYAN, 0.45)), 12.0, 2.0 if wb_in_range else 1.2, Display.MINT if wb_in_range else Display.CYAN)
 	var wbc := WORKBENCH_RECT.get_center()
-	Display.pill(c, Rect2(WORKBENCH_RECT.position.x + 36, WORKBENCH_RECT.position.y + 10, WORKBENCH_RECT.size.x - 72, 24), Color("0B202C", 0.96), Display.MINT if wb_in_range else Color(Display.CYAN, 0.65))
+	Display.chamfer_box(c, Rect2(WORKBENCH_RECT.position.x + 36, WORKBENCH_RECT.position.y + 10, WORKBENCH_RECT.size.x - 72, 24), Color("0B202C", 0.96), Display.MINT if wb_in_range else Color(Display.CYAN, 0.65), 6.0, 1.1)
 	c.draw_string(font, Vector2(WORKBENCH_RECT.position.x, WORKBENCH_RECT.position.y + 27), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, WORKBENCH_RECT.size.x, 13, Display.MINT)
 	Roster.draw_workbench(c, wbc + Vector2(0.0, -6.0), 172.0, elapsed, wb_in_range or wb_hov)
 	var wb_cta := Rect2(WORKBENCH_RECT.position.x + 20, WORKBENCH_RECT.end.y - 44, WORKBENCH_RECT.size.x - 40, 32)
-	Display.rounded_box(c, wb_cta, Display.MINT if wb_in_range else Color("162432"), Display.MINT if wb_in_range else Display.BORDER, 7, 1.3)
+	Display.chamfer_box(c, wb_cta, Display.MINT if wb_in_range else Color("121E2C"), Display.MINT if wb_in_range else Display.BORDER, 7.0, 1.3)
 	c.draw_string(font, Vector2(wb_cta.position.x, wb_cta.position.y + 21), "[F / 点击] 打开改装" if wb_in_range else "走近此处改装", HORIZONTAL_ALIGNMENT_CENTER, wb_cta.size.x, 12, Display.BASE if wb_in_range else Display.DIM)
 
-	# 4. 右侧实体「下一回合跃迁传送门」（同样严格靠近交互）
+	# 4. 右侧实体「下一回合跃迁传送门」+ 顶部下波情报预告卡（帮助玩家在进门前针对性改装！）
+	var next_w := int(arena.wave) + 1
+	var intel_txt := "▸ 下波 · 常规战区"
+	var intel_col := Display.CYAN
+	if arena.is_boss_wave(next_w):
+		var bid := String(arena.boss_id_for_wave(next_w))
+		var bname := String(Roster.BOSS_ARCHETYPES.get(bid, {}).get("name", "首领"))
+		intel_txt = "⚠ 首领 · " + bname
+		intel_col = Display.RED
+	elif arena.is_midboss_wave(next_w):
+		intel_txt = "⚔ 指挥官遭遇战"
+		intel_col = Display.GOLD
+	var intel_r := Rect2(PORTAL_RECT.position.x - 8, PORTAL_RECT.position.y - 34, PORTAL_RECT.size.x + 16, 26)
+	Display.chamfer_box(c, intel_r, Color("0A1220", 0.94), Color(intel_col, 0.78), 6.0, 1.2, intel_col)
+	c.draw_string(font, Vector2(intel_r.position.x, intel_r.position.y + 17), intel_txt, HORIZONTAL_ALIGNMENT_CENTER, intel_r.size.x, 11, intel_col)
+
 	var pt_in_range := is_near_portal(pilot)
 	var pt_hov := PORTAL_RECT.has_point(mp)
-	Display.rounded_box(c, PORTAL_RECT, Color("0E2024", 0.90), Display.MINT if pt_in_range else (Color(Display.GOLD, 0.70) if pt_hov else Color(Display.MINT, 0.42)), 12, 2.2 if pt_in_range else 1.2, pt_in_range)
+	Display.chamfer_box(c, PORTAL_RECT, Color("0B1C22", 0.92), Display.MINT if pt_in_range else (Color(Display.GOLD, 0.72) if pt_hov else Color(Display.MINT, 0.45)), 12.0, 2.0 if pt_in_range else 1.2, Display.MINT if pt_in_range else Color.TRANSPARENT)
 	var pc := PORTAL_RECT.get_center() + Vector2(0, -10)
 	c.draw_circle(pc, 46.0, Color(Display.MINT, 0.16 if pt_in_range else 0.08))
 	c.draw_arc(pc, 46.0, elapsed * 2.2, elapsed * 2.2 + TAU * 0.78, 32, Display.MINT, 2.8, true)
@@ -471,15 +486,15 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	c.draw_circle(pc, 12.0 + sin(elapsed * 5.0) * 2.0, Color("D4FFF6", 0.85))
 	c.draw_string(font, Vector2(PORTAL_RECT.position.x, PORTAL_RECT.position.y + 28), "下一回合跃迁门", HORIZONTAL_ALIGNMENT_CENTER, PORTAL_RECT.size.x, 14, Display.MINT)
 	var pt_cta := Rect2(PORTAL_RECT.position.x + 12, PORTAL_RECT.end.y - 46, PORTAL_RECT.size.x - 24, 30)
-	Display.rounded_box(c, pt_cta, Display.MINT if pt_in_range else Color("162432"), Display.MINT if pt_in_range else Display.BORDER, 7, 1.2)
-	var pt_lbl := "[F / 点击] 第%d波 →" % (int(arena.wave) + 1) if pt_in_range else "走近出发 (第%d波)" % (int(arena.wave) + 1)
+	Display.chamfer_box(c, pt_cta, Display.MINT if pt_in_range else Color("121E2C"), Display.MINT if pt_in_range else Display.BORDER, 7.0, 1.2)
+	var pt_lbl := "[F / 点击] 第%d波 →" % next_w if pt_in_range else "走近出发 (第%d波)" % next_w
 	c.draw_string(font, Vector2(pt_cta.position.x, pt_cta.position.y + 20), pt_lbl, HORIZONTAL_ALIGNMENT_CENTER, pt_cta.size.x, 11, Display.BASE if pt_in_range else Display.DIM)
 
 	# 5. 场景内实体「3 选 1 掉落战利品底座」+ 黑市商品（严格以单一最近目标 active_near 为准，杜绝高亮与 F/底栏不一致！）
 	var stock: Array = arena.shop_stock if is_shop else []
 	var rcost: int = int(arena.shop_refresh_cost)
 	if is_shop:
-		Display.rounded_box(c, FORGE_BUTTON, Color("25153C"), Display.GOLD if FORGE_BUTTON.has_point(mp) else Display.IRIS, 8, 1.6)
+		Display.chamfer_box(c, FORGE_BUTTON, Color("221338"), Display.GOLD if FORGE_BUTTON.has_point(mp) else Display.IRIS, 8.0, 1.5, Display.IRIS)
 		c.draw_string(font, FORGE_BUTTON.position + Vector2(0, 24), "✨ 商店制作台  [N] · 购买入库", HORIZONTAL_ALIGNMENT_CENTER, FORGE_BUTTON.size.x, 13, Display.TEXT)
 	var active_near: Dictionary = nearest_interactable(pilot, stock, rcost, is_shop, rewards, reward_claimed)
 	var near_kind: String = String(active_near.get("kind", ""))
@@ -640,13 +655,13 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 		c.draw_dashed_line(pilot, pp, Color(Display.GOLD, pt_t * 0.78), 2.0, 8.0)
 		c.draw_arc(pp, 26.0 + (1.0 - pt_t) * 28.0, 0.0, TAU, 28, Color(Display.GOLD, pt_t * 0.92), 2.4, true)
 
-	# 8. 底部信息与靠近交互浮窗卡（自动两行折行，绝不截断描述文案）
+	# 8. 底部信息与靠近交互浮窗卡（统一斜切赛博风格，自动两行折行）
 	if not focus_card.is_empty():
 		var card := Rect2(356, 604, 594, 78)
 		var fcol: Color = focus_card.color
 		var in_r: bool = bool(focus_card.get("in_range", false))
 		var can_act: bool = in_r and bool(focus_card.get("can_buy", true))
-		Display.rounded_box(c, card, Color("0A1220", 0.96), fcol if in_r else Color(fcol, 0.55), 10, 1.5, in_r)
+		Display.chamfer_box(c, card, Color("09111E", 0.96), fcol if in_r else Color(fcol, 0.55), 10.0, 1.5, fcol if in_r else Color.TRANSPARENT)
 		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 21), String(focus_card.head), HORIZONTAL_ALIGNMENT_LEFT, 424, 13, fcol)
 		var body_s := String(focus_card.body)
 		var cap_info: Dictionary = focus_card.get("notice", {})
@@ -667,12 +682,12 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 		if l2 != "":
 			c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 62), l2, HORIZONTAL_ALIGNMENT_LEFT, 424, 11, Display.DIM)
 		var bpill := Rect2(card.end.x - 138, card.position.y + (31 if has_cap_badge else 22), 122, 34)
-		var btn_fill := (Display.MINT if String(focus_card.kind) == "loot" else Display.GOLD) if can_act else (Color("1D2836") if not in_r else Color("2A161D"))
+		var btn_fill := (Display.MINT if String(focus_card.kind) == "loot" else Display.GOLD) if can_act else (Color("172230") if not in_r else Color("2A161D"))
 		var btn_bd := (Display.MINT if String(focus_card.kind) == "loot" else Display.GOLD) if can_act else (Display.GOLD if not in_r else Display.RED)
-		Display.rounded_box(c, bpill, btn_fill, btn_bd, 7, 1.2)
+		Display.chamfer_box(c, bpill, btn_fill, btn_bd, 7.0, 1.2)
 		c.draw_string(font, Vector2(bpill.position.x, bpill.position.y + 22), String(focus_card.cta), HORIZONTAL_ALIGNMENT_CENTER, bpill.size.x, 12, Display.BASE if can_act else (Display.GOLD if not in_r else Display.RED))
 	else:
 		var hint := Rect2(356, 622, 594, 44)
-		Display.rounded_box(c, hint, Color("0B121F", 0.88), Color(accent_room, 0.42), 9, 1.1)
-		var htxt := "黑市安全屋：WASD 走近目标按 F/点击交互 · 左侧改枪 · 左上对着沙袋试射 · 右侧出发" if is_shop else "整备安全屋：WASD 走近掉落物/改装台/传送门按 F 或左键交互 · 左上沙袋可左键试枪"
+		Display.chamfer_box(c, hint, Color("09111E", 0.90), Color(accent_room, 0.45), 9.0, 1.1)
+		var htxt := "黑市安全屋：WASD 走近目标按 F/左键交互 · 左侧改枪 · 左上沙袋试射 · 右侧出发" if is_shop else "整备安全屋：WASD 走近战利品/改装台/传送门按 F 或左键交互 · 左上沙袋试射"
 		c.draw_string(font, Vector2(hint.position.x, hint.position.y + 27), htxt, HORIZONTAL_ALIGNMENT_CENTER, hint.size.x, 12, Display.TEXT)

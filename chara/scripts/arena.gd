@@ -25,7 +25,8 @@ const SPECIAL_STAGES := {
 	"mirror_labyrinth": {"id": "mirror_labyrinth", "name": "棱镜迷宫", "desc": "6面折射镜阵列 · 折射伤害 +40%", "color": Display.CYAN},
 	"powder_keg": {"id": "powder_keg", "name": "爆破工坊", "desc": "连锁炸药桶/液氮桶 · 敌我通伤慎防点爆", "color": Display.HOT},
 	"bounty_blitz": {"id": "bounty_blitz", "name": "赏金追猎", "desc": "击破逃窜黄金运输机夺取巨额金币与芯片", "color": Display.GOLD},
-	"laser_grid": {"id": "laser_grid", "name": "过载光栅阵", "desc": "躲避扫描光栅（伤敌亦伤己）· 技能充能 ×2", "color": Display.IRIS}
+	"laser_grid": {"id": "laser_grid", "name": "过载光栅阵", "desc": "躲避扫描光栅（伤敌亦伤己）· 技能充能 ×2", "color": Display.IRIS},
+	"overclock_arena": {"id": "overclock_arena", "name": "超导过载场", "desc": "击破/触碰金色超导球触发 3.5s 无限弹药狂潮", "color": Display.MINT}
 }
 const PanelScript = preload("res://scripts/panel.gd")
 
@@ -204,6 +205,7 @@ var special_stage := {}
 var special_clears := 0
 var last_special_id := ""
 var special_timer := 0.0
+var surge_free_ammo_t := 0.0
 var grid_lasers: Array = []
 var exit_gate := {}
 const EXIT_GATE_RADIUS := 42.0
@@ -477,6 +479,7 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	special_clears = 0
 	last_special_id = ""
 	special_timer = 0.0
+	surge_free_ammo_t = 0.0
 	grid_lasers.clear()
 	exit_gate.clear()
 	stored.clear()
@@ -1279,6 +1282,7 @@ func start_wave(w: int) -> void:
 	if not special_stage.is_empty():
 		last_special_id = String(special_stage.id)
 	special_timer = 4.5
+	surge_free_ammo_t = 0.0
 	grid_lasers.clear()
 	exit_gate.clear()
 	build_obstacles(wave)
@@ -1354,7 +1358,7 @@ func spawn_mirrors(w: int) -> void:
 			mirrors.append({"a": a_p, "b": b_p, "n": dir_m.orthogonal().normalized()})
 
 func _make_prop(kind: String, pos: Vector2, idx_seed: int) -> Dictionary:
-	var max_hp := 24.0 if kind == "barrel_tnt" else (22.0 if kind == "barrel_cryo" else (30.0 if kind == "decoy_beacon" else (38.0 if kind == "crystal" else 34.0)))
+	var max_hp := 24.0 if kind == "barrel_tnt" else (22.0 if kind == "barrel_cryo" else (14.0 if kind == "energy_orb" else (30.0 if kind == "decoy_beacon" else (38.0 if kind == "crystal" else 34.0))))
 	return {
 		"id": -(wave * 100 + idx_seed + 1),
 		"kind": kind,
@@ -1372,6 +1376,8 @@ func spawn_tactical_props(w: int) -> void:
 	var kinds: Array = []
 	if String(special_stage.get("id", "")) == "powder_keg":
 		kinds = ["barrel_tnt", "barrel_tnt", "barrel_tnt", "barrel_cryo", "barrel_tnt", "barrel_cryo", "barrel_tnt"]
+	elif String(special_stage.get("id", "")) == "overclock_arena":
+		kinds = ["energy_orb", "energy_orb", "energy_orb", "barrel_cryo"]
 	elif w == 1:
 		kinds = ["barrel_tnt", "barrel_tnt"]
 	elif w == 2:
@@ -3054,6 +3060,7 @@ func _physics_process(dt: float) -> void:
 	var skill_rate_mult := 2.0 if String(special_stage.get("id", "")) == "laser_grid" else 1.0
 	add_skill_energy((SKILL_ENERGY_MAX / skill_cooldown_max()) * dt * skill_rate_mult, true)
 	overdrive_t = maxf(0.0, overdrive_t - dt)
+	surge_free_ammo_t = maxf(0.0, surge_free_ammo_t - dt)
 	if combo_timer > 0.0:
 		combo_timer = maxf(0.0, combo_timer - dt)
 		if combo_timer <= 0.0:
@@ -3438,10 +3445,11 @@ func fire() -> void:
 		damage *= 1.25
 	if plan.last and ammo < 2 * plan.cost:
 		damage *= 1.30
-	ammo -= plan.cost
-	fuel_used = 0.0
-	if ammo < plan.cost:
-		start_reload()
+	if surge_free_ammo_t <= 0.0:
+		ammo -= plan.cost
+		fuel_used = 0.0
+		if ammo < plan.cost:
+			start_reload()
 	cooldown = float(plan.interval) / maxf(0.5, fire_rate_bonus * zone_mult)
 	shot_clock = 0.0
 	var cur_f := active_field()
@@ -3575,12 +3583,13 @@ func sustain_beam(dt: float) -> void:
 			beam_orbit_wait = maxf(float(op.seconds) * 1.4, 1.2)
 			for point in points:
 				spawn_orbit_ring(point.p, dps * 0.72 * point.scale * beam_power * op.ratio, op)
-	fuel_used += used * rate
-	while fuel_used >= Circuit.SECONDS_PER_ROUND - 0.000001 and ammo > 0:
-		fuel_used = maxf(0.0, fuel_used - Circuit.SECONDS_PER_ROUND)
-		ammo -= 1
-	if ammo == 0:
-		start_reload()
+	if surge_free_ammo_t <= 0.0:
+		fuel_used += used * rate
+		while fuel_used >= Circuit.SECONDS_PER_ROUND - 0.000001 and ammo > 0:
+			fuel_used = maxf(0.0, fuel_used - Circuit.SECONDS_PER_ROUND)
+			ammo -= 1
+		if ammo == 0:
+			start_reload()
 
 func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0, source := -1) -> void:
 	if shots.size() >= budget.effective_max_shots():
@@ -3852,6 +3861,11 @@ func advance_props(dt: float) -> void:
 				var pp: Vector2 = pr.p
 				props.remove_at(pi)
 				_detonate_barrel_tnt(pp)
+		elif kind == "energy_orb":
+			if Vector2(pr.p).distance_to(pilot) <= float(pr.radius) + 22.0:
+				var op_p: Vector2 = pr.p
+				props.remove_at(pi)
+				_trigger_energy_orb(op_p)
 		elif kind == "decoy_beacon" and float(pr.get("active_t", 0.0)) > 0.0:
 			pr.active_t = float(pr.active_t) - dt
 			# 电磁诱饵微幅偏折 180px 内敌弹
@@ -3880,6 +3894,19 @@ func _advance_special_stage(dt: float) -> void:
 					props.append(_make_prop(kind, pos, props.size() + 30))
 					if ripples.size() < budget.effective_max_ripples():
 						ripples.append({"p": pos, "life": 0.30, "max_life": 0.30, "radius": 38.0, "color": Display.HOT if k == 0 else Color("80F2FF")})
+	elif sid == "overclock_arena":
+		special_timer -= dt
+		if special_timer <= 0.0:
+			special_timer = 6.5
+			var orb_n := 0
+			for pr in props:
+				if String(pr.get("kind", "")) == "energy_orb":
+					orb_n += 1
+			if orb_n < 4:
+				var opos := free_spawn_pos(FIELD.position.x + 220.0, FIELD.end.x - 180.0, 38.0)
+				props.append(_make_prop("energy_orb", opos, props.size() + 60))
+				if ripples.size() < budget.effective_max_ripples():
+					ripples.append({"p": opos, "life": 0.35, "max_life": 0.35, "radius": 44.0, "color": Display.MINT})
 	elif sid == "laser_grid":
 		special_timer -= dt
 		if special_timer <= 0.0:
@@ -3909,6 +3936,18 @@ func _advance_special_stage(dt: float) -> void:
 							damage_enemy(ei, 26.0, ep, "skill")
 				if float(gl.fire_t) <= 0.0:
 					grid_lasers.remove_at(gi)
+
+func _trigger_energy_orb(pp: Vector2) -> void:
+	surge_free_ammo_t = maxf(surge_free_ammo_t, 3.5)
+	overdrive_t = maxf(overdrive_t, 3.5)
+	ammo = plan.capacity
+	fuel_used = 0.0
+	reload_left = 0.0
+	if ripples.size() < budget.effective_max_ripples():
+		ripples.append({"p": pp, "life": 0.42, "max_life": 0.42, "radius": 110.0, "color": Display.MINT})
+	spawn_impact_slash(pp, Display.GOLD, 32.0)
+	play_sfx("fusion", 1.28, 60)
+	spawn_popup(pp, "⚡ 超导狂潮 3.5s · 无限弹药!", Display.MINT, 14)
 
 func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false) -> void:
 	if index < 0 or index >= props.size():
@@ -3943,6 +3982,9 @@ func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false) 
 	props.remove_at(index)
 	if pkind == "barrel_cryo":
 		_detonate_barrel_cryo(pp)
+		return
+	if pkind == "energy_orb":
+		_trigger_energy_orb(pp)
 		return
 	if pkind == "crystal":
 		var blast_r := 168.0
@@ -5749,6 +5791,11 @@ func draw_combat_hud() -> void:
 			Display.chamfer_box(self, tp_r, Color("1E1230", 0.90), Color(Display.IRIS, 0.82), 5.0, 1.1)
 			label(Vector2(tp_r.position.x, tp_r.position.y + 14.0), tp_txt, 10, Display.IRIS, tp_r.size.x)
 			bx += tp_r.size.x + 6.0
+		if surge_free_ammo_t > 0.0:
+			var sf_r := Rect2(bx, FIELD.position.y + 8.0, 108.0, 20.0)
+			Display.chamfer_box(self, sf_r, Color("0A2822", 0.94), Color(Display.MINT, 0.90), 5.0, 1.2)
+			label(Vector2(sf_r.position.x, sf_r.position.y + 14.0), "⚡ 无限弹 %.1fs" % surge_free_ammo_t, 10, Display.GOLD, sf_r.size.x)
+			bx += sf_r.size.x + 6.0
 		if not special_stage.is_empty():
 			var ss_txt := "★ %s · %s" % [special_stage.name, special_stage.desc]
 			var ss_col: Color = special_stage.color
@@ -5898,7 +5945,7 @@ func draw_combat_hud() -> void:
 	if banner_timer > 0.0 and banner_text != "":
 		var in_room := phase in ["hub", "shop"]
 		var bw := clampf(font.get_string_size(banner_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14 if in_room else 15).x + 48.0, 280.0, 760.0)
-		var by := 66.0 if in_room else (128.0 if (is_boss_wave(wave) or is_midboss_wave(wave)) else 82.0)
+		var by := 66.0 if in_room else (128.0 if (is_boss_wave(wave) or is_midboss_wave(wave)) else 98.0)
 		var rect := Rect2(640.0 - bw * 0.5, by, bw, 32.0 if in_room else 36.0)
 		var b_acc := Display.GOLD if in_room else Display.MINT
 		Display.chamfer_box(self, rect, Color("08121E", 0.95), Color(b_acc, 0.80), 8.0, 1.3, b_acc)
@@ -6676,8 +6723,10 @@ func _draw() -> void:
 			var primed := float(pr.get("fuse_t", 0.0)) > 0.0
 			var bcol := Display.GOLD if (primed and int(elapsed * 24.0) % 2 == 0) else Display.RED
 			if primed:
-				draw_circle(pp, 148.0, Color(Display.RED, 0.08))
+				var f_ratio := clampf(float(pr.get("fuse_t", 0.0)) / 0.38, 0.0, 1.0)
+				draw_circle(pp, 148.0, Color(Display.RED, 0.08 + (1.0 - f_ratio) * 0.08))
 				draw_arc(pp, 148.0, 0, TAU, 44, Color(Display.HOT, 0.78), 2.0, true)
+				draw_arc(pp, maxf(18.0, 148.0 * f_ratio), 0, TAU, 36, Color(Display.GOLD, 0.92), 2.4, true)
 			Display.glow(self, pp, pr_r * 1.25, bcol)
 			Display.chamfer_box(self, Rect2(pp - Vector2(15, 19), Vector2(30, 38)), Color("5C1420") if not pflash else Color.WHITE, bcol, 5.0, 2.0)
 			label(Vector2(pp.x - 16, pp.y + 5), "TNT", 11, Display.GOLD, 32)
@@ -6688,6 +6737,14 @@ func _draw() -> void:
 			Display.chamfer_box(self, Rect2(pp - Vector2(15, 19), Vector2(30, 38)), Color("0E3246") if not pflash else Color.WHITE, ccol, 5.0, 2.0)
 			label(Vector2(pp.x - 16, pp.y + 5), "❄", 13, Color.WHITE, 32)
 			label(Vector2(pp.x - 32.0, pp.y + pr_r + 14.0), "❄液氮桶", 10, ccol, 64)
+		elif pkind == "energy_orb":
+			var o_pulse := 1.0 + 0.14 * sin(elapsed * 9.0 + pp.x * 0.05)
+			Display.glow(self, pp, pr_r * 1.45, Display.MINT)
+			draw_circle(pp, pr_r * 0.85 * o_pulse, Color("0A2822", 0.92))
+			draw_arc(pp, pr_r * 0.92 * o_pulse, elapsed * 3.5, elapsed * 3.5 + TAU * 0.78, 24, Display.MINT, 2.4, true)
+			draw_arc(pp, pr_r * 0.56, -elapsed * 4.5, -elapsed * 4.5 + TAU * 0.7, 18, Display.GOLD, 1.8, true)
+			draw_circle(pp, 5.2, Color.WHITE)
+			label(Vector2(pp.x - 32.0, pp.y + pr_r + 14.0), "⚡超导球", 10, Display.MINT, 64)
 		elif pkind == "decoy_beacon":
 			var active_d := float(pr.get("active_t", 0.0)) > 0.0
 			var dcol_b := Display.IRIS if active_d else Color("8B75C4")
