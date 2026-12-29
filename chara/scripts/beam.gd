@@ -987,15 +987,29 @@ static func seg_contact(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2, mode
 	var cross = Geometry2D.segment_intersects_segment(a0, a1, b0, b1)
 	if cross != null:
 		return cross
-	if mode == "body" or mode == "touch" or bounced_grace:
-		var threshold := 144.0 if mode == "body" else (81.0 if mode == "touch" else 56.25)
-		var near := Geometry2D.get_closest_point_to_segment(a1, b0, b1)
-		if near.distance_squared_to(a1) <= threshold:
-			return (a1 + near) * 0.5
-		near = Geometry2D.get_closest_point_to_segment(b1, a0, a1)
-		if near.distance_squared_to(b1) <= threshold:
-			return (b1 + near) * 0.5
-	return null
+	# 两条红蓝光束近距重合/共线重叠（视觉束宽 ~10px，中心距 <= 6.5px，远小于平行出膛间距 40px）也视为重合融合。
+	var overlap_sq := 42.25
+	if mode == "body":
+		overlap_sq = 144.0
+	elif mode == "touch":
+		overlap_sq = 81.0
+	elif bounced_grace:
+		overlap_sq = 56.25
+	var best_sq := overlap_sq + 1.0
+	var best_pt := Vector2.ZERO
+	for pt in [a0, a1]:
+		var near := Geometry2D.get_closest_point_to_segment(pt, b0, b1)
+		var dsq := near.distance_squared_to(pt)
+		if dsq <= overlap_sq and dsq < best_sq:
+			best_sq = dsq
+			best_pt = (pt + near) * 0.5
+	for pt in [b0, b1]:
+		var near := Geometry2D.get_closest_point_to_segment(pt, a0, a1)
+		var dsq := near.distance_squared_to(pt)
+		if dsq <= overlap_sq and dsq < best_sq:
+			best_sq = dsq
+			best_pt = (pt + near) * 0.5
+	return best_pt if best_sq <= overlap_sq else null
 
 static func interp_time(p0: Vector2, p1: Vector2, t0: float, t1: float, hit: Vector2) -> float:
 	var total := p0.distance_to(p1)
@@ -1089,11 +1103,13 @@ func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> voi
 		var ra_box: Rect2 = ra.bbox.grow(14.0)
 		for j in blue_idx:
 			var rb: Dictionary = raw_paths[j]
-			if not is_focused_plan and not ra.has_bounced and not rb.has_bounced:
-				continue
 			if rb.dropped:
 				continue
-			if not Fusion.compatible(ra, rb, rule.scope):
+			# 收束模式保持逐对出膛汇聚（扇射+收束稳出 3 束）；非收束下同武器任意红蓝光束（如扇射/分裂/反弹交叉重合）均可融合！
+			var eff_scope: String = String(rule.scope)
+			if not is_focused_plan and eff_scope == "pair":
+				eff_scope = "gun"
+			if not Fusion.compatible(ra, rb, eff_scope):
 				continue
 			if not ra_box.intersects(rb.bbox):
 				continue
@@ -1110,9 +1126,6 @@ func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> voi
 				for sb in range(rb.points.size() - 1):
 					var rb_bounced: bool = (sb < rb.seg_bounced.size() and int(rb.seg_bounced[sb]) > 0)
 					var bounced_fuse: bool = ra_bounced or rb_bounced
-					# 合成门槛：未装「收束」时仅反弹（墙/掩体/折射镜）后的红蓝交叉才能合成超强紫光；装了「收束」可直接出膛合成！
-					if not is_focused_plan and not bounced_fuse:
-						continue
 					var b0: Vector2 = rb.points[sb]
 					var b1: Vector2 = rb.points[sb + 1]
 					if maxf(b0.x, b1.x) < ax0 or minf(b0.x, b1.x) > ax1 or maxf(b0.y, b1.y) < ay0 or minf(b0.y, b1.y) > ay1:

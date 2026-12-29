@@ -299,15 +299,15 @@ func _txt(pos: Vector2, text: String, size: int, color: Color, width := -1.0, al
 func _draw_studio() -> void:
 	var mp := canvas.get_global_mouse_position()
 	canvas.draw_rect(Rect2(0, 0, 1280, 720), Color("030711", 0.90))
-	Display.rounded_box(canvas, PANEL_RECT, Display.PANEL, Color(Display.CYAN, 0.62), 14, 1.8, true)
+	Display.chamfer_box(canvas, PANEL_RECT, Display.PANEL, Color(Display.CYAN, 0.62), 14.0, 1.8, Display.CYAN)
 	Display.brackets(canvas, PANEL_RECT, Display.CYAN, 16.0, 2.0)
 
-	# 顶部标题与说明
-	_txt(Vector2(56, 68), "🎧  声画联动音效 & 角色素材试听台", 22, Display.TEXT)
-	_txt(Vector2(448, 67), "AUDIO & ASSET STUDIO  ·  放入 .ogg / .wav 即热重载覆盖", 13, Display.CYAN)
+	# 顶部标题
+	_txt(Vector2(56, 68), "声画试听台", 22, Display.TEXT)
+	_txt(Vector2(196, 67), "放入 .ogg / .wav 自动热重载", 12, Display.DIM)
 	var cr := _close_btn()
-	Display.rounded_box(canvas, cr, Color(Display.RED, 0.24 if cr.has_point(mp) else 0.10), Color(Display.RED, 0.72), 8, 1.2)
-	_txt(Vector2(cr.position.x, cr.position.y + 24), "关闭 Esc", 13, Display.TEXT, cr.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	Display.chamfer_box(canvas, cr, Color(Display.RED, 0.24 if cr.has_point(mp) else 0.10), Color(Display.RED, 0.72), 7.0, 1.2)
+	_txt(Vector2(cr.position.x, cr.position.y + 24), "关闭", 13, Display.TEXT, cr.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 	# 左侧分类标签
 	for i in CATEGORIES.size():

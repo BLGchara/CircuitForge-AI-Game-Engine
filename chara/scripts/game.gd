@@ -88,7 +88,7 @@ var stars: Array = []
 
 func _ready() -> void:
 	if DisplayServer.get_name() != "headless":
-		DisplayServer.window_set_title("过载回路 · OVERLOAD CIRCUIT")
+		DisplayServer.window_set_title("过载回路")
 	font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "SimHei"])
 	nl_modal = ForgeModal.new(self)
 	add_child(nl_modal)
@@ -166,7 +166,7 @@ func bgm_badge_btn() -> Rect2:
 	return Rect2(796, 28, 168, 34)
 
 func library_button() -> Rect2:
-	return Rect2(534, 44, 128, 36) if mode_name == "setup" else Rect2(976, 28, 114, 34)
+	return Rect2(934, 42, 128, 38) if mode_name == "setup" else Rect2(976, 28, 114, 34)
 
 func profile_badge_btn() -> Rect2:
 	return Rect2(1102, 28, 134, 34)
@@ -565,9 +565,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				show_title()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var mp := get_global_mouse_position()
-		if setup_newcomer_btn().has_point(mp):
-			toggle_newcomer_mode()
-			return
 		if back_title_btn().has_point(mp):
 			show_title()
 			return
@@ -651,7 +648,7 @@ func draw_title_screen() -> void:
 	# 左侧极简留白标题区
 	draw_rect(Rect2(92, 152, 36, 3), Display.MINT)
 	draw_rect(Rect2(134, 152, 14, 3), Display.IRIS)
-	txt(Vector2(158, 157), "v6.7", 12, Color("6B8299"))
+	txt(Vector2(158, 157), "v6.8", 12, Color("6B8299"))
 	txt(Vector2(96, 232), "过载回路", 64, Color(Display.CYAN, 0.22))
 	txt(Vector2(92, 228), "过载回路", 64, Display.TEXT)
 	txt(Vector2(95, 264), "O V E R L O A D    C I R C U I T", 14, Color(Display.IRIS, 0.86))
@@ -785,11 +782,10 @@ func _draw_profile_dialog(mp: Vector2) -> void:
 
 func _draw_quit_dialog(mp: Vector2) -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("04070F", 0.82))
-	var dlg := Rect2(400, 240, 480, 256)
+	var dlg := Rect2(400, 260, 480, 224)
 	Display.chamfer_box(self, dlg, Display.PANEL, Color(Display.RED, 0.78), 14.0, 1.8, Display.RED)
-	txt(Vector2(dlg.position.x, 304), "确认退出游戏？", 26, Display.TEXT, dlg.size.x)
-	txt(Vector2(dlg.position.x, 348), "点击「确认退出」或按 Enter 关闭程序，按 Esc 取消。", 14, Display.DIM, dlg.size.x)
-	var q_labels := [["取消  (Esc)", Display.MINT, false], ["确认退出", Display.RED, true]]
+	txt(Vector2(dlg.position.x, 336), "确认退出游戏？", 26, Display.TEXT, dlg.size.x)
+	var q_labels := [["取消", Display.MINT, false], ["确认退出", Display.RED, true]]
 	for i in 2:
 		var r := quit_dialog_btn(i)
 		var hov := r.has_point(mp)
@@ -860,8 +856,7 @@ func _draw_settings(mp: Vector2) -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("030711", 0.91))
 	Display.chamfer_box(self, SETTINGS_CARD, Color("08101D", 0.98), Color(Display.CYAN, 0.62), 16.0, 1.8, Display.CYAN)
 	Display.diagonal_bg(self, Rect2(SETTINGS_CARD.position, Vector2(SETTINGS_CARD.size.x, 56)), 24.0, Color(Display.CYAN, 0.03))
-	txt(Vector2(154, 98), "⚙  系统与游戏设置", 23, Display.TEXT)
-	txt(Vector2(382, 97), "SYSTEM CONSOLE   //   12 项跨模式自动存盘", 12, Display.CYAN)
+	txt(Vector2(154, 98), "⚙  系统设置", 23, Display.TEXT)
 	_settings_btn("close", "✕", Display.DIM, mp)
 
 	# 左侧竖向导航栏
@@ -928,12 +923,9 @@ func _draw_settings(mp: Vector2) -> void:
 		_settings_card("cheat", "开发口令 / 作弊码", "输入 chara 一键解锁全部 24 模块、传说蓝图、成就与智能预测", "✓ 已全解锁" if p.cheat_unlocked else "输入口令", Display.IRIS, mp)
 		_settings_card("reset", "恢复默认设置", "仅重置以上 12 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 12 项", Display.GOLD, mp)
 
-	# 底部状态条与完成返回按钮
 	if toast_timer > 0.0:
 		txt(Vector2(154, 632), toast_text, 13, Display.GOLD, 740)
-	else:
-		txt(Vector2(154, 632), "✓ 所有设置即时生效并自动写入本机档案   ·   Esc 返回主标题", 13, Display.MINT)
-	_settings_btn("done", "✓  完成返回 (Esc)", Display.MINT, mp, true)
+	_settings_btn("done", "✓  完成返回", Display.MINT, mp, true)
 
 func draw_setup_screen() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
@@ -942,20 +934,14 @@ func draw_setup_screen() -> void:
 	draw_circle(Vector2(360, 340), 340.0, Color(cdata.accent, 0.07))
 	draw_circle(Vector2(980, 380), 300.0, Color(ddata.color, 0.07))
 	Display.diagonal_bg(self, Rect2(0, 0, 1280, 720), 48.0, Color(cdata.accent, 0.02))
-	# 顶部标题区
-	draw_rect(Rect2(0, 0, 1280, 122), Color("09101C", 0.95))
-	draw_line(Vector2(0, 122), Vector2(1280, 122), Color(cdata.accent, 0.42), 1.5)
+	# 极简顶部标题区
+	draw_rect(Rect2(0, 0, 1280, 114), Color("09101C", 0.95))
+	draw_line(Vector2(0, 114), Vector2(1280, 114), Color(cdata.accent, 0.42), 1.5)
 	for i in 3:
 		var x := 56 + i * 14
-		draw_line(Vector2(x, 82), Vector2(x + 12, 34), Display.MINT if i < 2 else Display.CYAN, 7.0, true)
-	txt(Vector2(114, 66), "出击整备  //  MISSION SETUP", 24, Display.TEXT)
-	txt(Vector2(116, 98), "红血靠模块补给 · 青色护甲脱战 3.5 秒自动回充", 13, Display.DIM)
-	var unl_cnt: int = profile_data.get("unlocked_modules", Circuit.STARTER_UNLOCKED).size()
-	var mpill := Rect2(812, 44, 248, 36)
-	Display.chamfer_box(self, mpill, Color("0F1D2C"), Color(Display.GOLD if unl_cnt >= 24 else Display.CYAN, 0.65), 7.0, 1.2)
-	txt(Vector2(mpill.position.x, mpill.position.y + 23), "模块图鉴 %d / %d%s" % [unl_cnt, Circuit.all_modules().size(), " · 智能预测已开" if Profile.is_predict_unlocked(profile_data) else " · 14解锁预测"], 12, Display.GOLD if unl_cnt >= 24 else Display.CYAN, mpill.size.x)
+		draw_line(Vector2(x, 78), Vector2(x + 12, 34), Display.MINT if i < 2 else Display.CYAN, 7.0, true)
+	txt(Vector2(114, 68), "出击整备", 26, Display.TEXT)
 	var mp := get_global_mouse_position()
-	draw_newcomer_button(setup_newcomer_btn(), mp)
 	draw_library_button(mp)
 	var bt := back_title_btn()
 	var bh := bt.has_point(mp)
@@ -989,16 +975,15 @@ func draw_setup_screen() -> void:
 			Display.chamfer_box(self, Rect2(r.end.x - 68, r.end.y - 28, 56, 20), Color(col, 0.24), col, 5.0, 1.1)
 			txt(Vector2(r.end.x - 68, r.end.y - 14), "已选定", 11, col, 56)
 
-	var bio := Rect2(56, 512, 674, 122)
+	var bio := Rect2(56, 514, 674, 102)
 	Display.chamfer_box(self, bio, Color("0B1422", 0.96), Color(cdata.accent, 0.42), 12.0, 1.3, cdata.accent)
-	txt(Vector2(76, 542), "%s   /   %s" % [cdata.name, cdata.codename], 18, cdata.accent)
-	txt(Vector2(76, 568), cdata.desc, 13, Display.TEXT)
-	draw_string(font, Vector2(76, 594), "[E / 右键] 4段充能「%s」（自然满充 %.1fs · 击破+1格）：%s" % [String(cdata.skill_name), float(cdata.skill_cd), String(cdata.skill_desc)], HORIZONTAL_ALIGNMENT_LEFT, bio.size.x - 36.0, 12, Display.CYAN)
-	txt(Vector2(76, 618), "规则：当前难度共 %d 回合，每 3 波后进黑市安全屋，游戏中按 I 或点击左上角随时查属性。" % int(ddata.max_waves), 12, Display.DIM)
+	txt(Vector2(76, 544), cdata.name, 18, cdata.accent)
+	txt(Vector2(76, 572), cdata.desc, 13, Display.TEXT)
+	draw_string(font, Vector2(76, 598), "[E] 主动技「%s」：%s" % [String(cdata.skill_name), String(cdata.skill_desc)], HORIZONTAL_ALIGNMENT_LEFT, bio.size.x - 36.0, 12, Display.CYAN)
 
 	# 右侧：难度选择 1–5
 	draw_rect(Rect2(772, 166, 4, 22), ddata.color)
-	txt(Vector2(786, 184), "选择挑战难度（1 — 5）", 20, Display.TEXT)
+	txt(Vector2(786, 184), "选择挑战难度", 20, Display.TEXT)
 	for lv in range(1, 6):
 		var df: Dictionary = Roster.DIFFICULTIES[lv - 1]
 		var r := diff_rect(lv)
@@ -1007,20 +992,20 @@ func draw_setup_screen() -> void:
 		var col: Color = df.color
 		Display.chamfer_box(self, r, Color(col, 0.24) if sel else (Color("152333") if hov else Color("0A1220")), col if sel else Display.BORDER, 8.0, 1.8 if sel else 1.0, col if sel else Color.TRANSPARENT)
 		txt(Vector2(r.position.x, r.position.y + 25), "难度 %d" % lv, 15, col if sel else Display.TEXT, r.size.x)
-		txt(Vector2(r.position.x, r.position.y + 44), df.tag, 11, Display.TEXT if sel else Display.DIM, r.size.x)
+		txt(Vector2(r.position.x, r.position.y + 44), "%d 波" % int(df.max_waves), 11, Display.TEXT if sel else Display.DIM, r.size.x)
 
 	var dcard := Rect2(772, 286, 452, 272)
 	Display.chamfer_box(self, dcard, Color("0B1422", 0.96), Color(ddata.color, 0.58), 12.0, 1.4, ddata.color)
 	txt(Vector2(794, 322), ddata.name, 21, ddata.color)
-	Display.chamfer_box(self, Rect2(1118, 299, 86, 26), Color(ddata.color, 0.18), ddata.color, 6.0, 1.1)
-	txt(Vector2(1118, 317), ddata.tag, 12, ddata.color, 86)
+	Display.chamfer_box(self, Rect2(1134, 299, 70, 26), Color(ddata.color, 0.18), ddata.color, 6.0, 1.1)
+	txt(Vector2(1134, 317), "%d 波" % int(ddata.max_waves), 12, ddata.color, 70)
 	draw_line(Vector2(794, 340), Vector2(1204, 340), Display.GRID, 1.0)
-	txt(Vector2(794, 368), "▲  正向提升（我方增益与补给）", 14, Display.MINT)
+	txt(Vector2(794, 368), "▲  我方增益", 14, Display.MINT)
 	var py := 394
 	for p_item in ddata.pros:
 		txt(Vector2(806, py), "+  " + p_item, 14, Display.TEXT)
 		py += 24
-	txt(Vector2(794, 474), "▼  负面提升（敌方强化与压力）", 14, Display.RED)
+	txt(Vector2(794, 474), "▼  敌方强化", 14, Display.RED)
 	var cy := 500
 	for c_item in ddata.cons:
 		txt(Vector2(806, cy), "−  " + c_item, 14, Color("FFB3BE"))
@@ -1033,8 +1018,7 @@ func draw_setup_screen() -> void:
 	var lb := lab_btn()
 	var lh := lb.has_point(mp)
 	Display.chamfer_box(self, lb, Color("1A2D40") if lh else Color("0B1422"), Display.BLUE if lh else Display.BORDER, 10.0, 1.2)
-	txt(Vector2(lb.position.x, lb.position.y + 35), "自由训练靶场", 15, Display.BLUE if lh else Display.TEXT, lb.size.x)
-	txt(Vector2(56, 684), "A / D 切机师   ·   1–5 切难度   ·   Enter 出击   ·   Esc 返回", 12, Color("5A6E82"))
+	txt(Vector2(lb.position.x, lb.position.y + 35), "自由靶场", 15, Display.BLUE if lh else Display.TEXT, lb.size.x)
 	if toast_timer > 0.0:
 		var tw := clampf(font.get_string_size(toast_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 44.0, 300.0, 780.0)
 		var tr := Rect2(640.0 - tw * 0.5, 128.0, tw, 34.0)

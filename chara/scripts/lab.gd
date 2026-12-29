@@ -1271,14 +1271,8 @@ func _draw_static_chrome() -> void:
 		var base_pos: Vector2 = TARGETS[j]
 		var span := 14.0 if j==0 else 46.0
 		c.draw_dashed_line(base_pos-Vector2(0,span),base_pos+Vector2(0,span),Color("294156",0.65),1.2,4.0)
-	Display.chamfer_box(c,Rect2(64,138,184,26),Color("0B1623",0.90),Color(MINT,0.34),6.0,1.0)
-	c.draw_circle(Vector2(78,151),3.2,MINT)
-	c.draw_string(font,Vector2(88,156),"LAB 01  /  巡逻靶机",HORIZONTAL_ALIGNMENT_LEFT,-1,12,DIM)
 	for k in 5:
 		c.draw_line(Vector2(366,225+k*65),Vector2(366,251+k*65),Color("2C4558",0.85),2.0)
-	# 极简底部单行快捷键栏（告别两排 12 键帽堆叠）
-	c.draw_line(Vector2(38,632),Vector2(780,632),Color(Display.GRID,0.75),1.0)
-	c.draw_string(font,Vector2(42,664),"WASD 移动   ·   左键 试射   ·   R 换弹   ·   Tab 暂停   ·   Q 整枪   ·   N 工坊   ·   H 羁绊   ·   T 重置   ·   P 无限电力",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("688099"))
 
 func _draw() -> void:
 	if _static_bg == null:
@@ -1450,11 +1444,10 @@ func _draw() -> void:
 	if editing:
 		draw_rect(FIELD,Color(INK,0.68))
 		if not inside:
-			var pause_box := Rect2(236,320,350,78)
-			Display.rounded_box(self,pause_box,Color("0D1927",0.96),Color(MINT,0.72),10,1.6,true)
-			Display.brackets(self,pause_box,MINT,11.0,2.0)
-			draw_string(font,Vector2(pause_box.position.x,357),"改装模式   /   模拟已暂停",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,20,MINT)
-			draw_string(font,Vector2(pause_box.position.x,383),"按 Tab 继续试射，或按 Q 进入整枪改装",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,14,DIM)
+			var pause_box := Rect2(266,326,290,66)
+			Display.chamfer_box(self,pause_box,Color("0D1927",0.96),Color(MINT,0.72),10.0,1.6,MINT)
+			draw_string(font,Vector2(pause_box.position.x,357),"已暂停",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,20,MINT)
+			draw_string(font,Vector2(pause_box.position.x,380),"Tab 继续",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,13,DIM)
 
 	# 星弧试射模式与当前配置概要（统一斜切赛博风格）
 	for index in 2:

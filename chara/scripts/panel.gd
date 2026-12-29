@@ -310,7 +310,6 @@ func _draw_warehouse(hover: String) -> void:
 	var pages := blueprint_pages()
 	blueprint_page = clampi(blueprint_page, 0, pages - 1)
 	label(Vector2(833, 487), "✨ 实验制品仓库", 13, Display.IRIS)
-	label(Vector2(955, 487), "点击装入 · 拖至指定槽位", 11, DIM)
 	if lab.blueprints.is_empty():
 		chip_rect(Rect2(831, 496, 429, 36), DIM, false)
 		label(Vector2(831, 519), "暂无实验制品 · 黑市商店制作台可购买自制或紫色试制", 12, DIM, 429)
@@ -395,7 +394,7 @@ func _inspect_feedback(hover: String) -> String:
 	if not lab.plan.resonances.is_empty():
 		var r: Dictionary = lab.plan.resonances[0]
 		return "✦ 已激活共振【%s】 · %s" % [r.name, r.short]
-	return "点击一键装卸 · 拖动调整同部位顺序或拖出拆下" if lab.inside else "点击自动串联 · 拖动装卸或换位 · 右键旋转箭头"
+	return ""
 
 # 只从命中对象和当前电路读取模块数据。操作结果始终走独立的反馈栏。
 func inspect_card_info(hover: String) -> Dictionary:
@@ -945,8 +944,6 @@ func draw_specs() -> void:
 	var acol: Color = arch[1]
 	Display.pill(self, Rect2(336, 151, 146, 28), Color(acol, 0.16), Color(acol, 0.78))
 	label(Vector2(336, 170), String(arch[0]), 12, acol, 146)
-	Display.pill(self,Rect2(492,151,202,28),Color("122132"),Display.BORDER)
-	label(Vector2(492,170),"实时构型预览 · 整枪改装" if _single_weapon_mode() else "实时构型预览 · 1/2 切换模式",12,DIM,202)
 	draw_sketch(spec)
 	var base_cap: int = 12 if lab.board.model == 1 else 8
 	var base_int: float = 0.35 if lab.board.model == 1 else 0.43
@@ -967,11 +964,11 @@ func draw_specs() -> void:
 	var ray_n: int = spec.rays.size() * (2 if spec.tone == "dual" else 1)
 	var extra_laser := ""
 	if spec.laser and spec.tone == "dual":
-		extra_laser = "收束直融紫光（反弹更强+35%）" if spec.get("focused", false) else "平行红蓝光（反弹合超强紫光 / 装收束直融）"
+		extra_laser = "收束直融紫光（反弹+35%）" if spec.get("focused", false) else "红蓝重合即融紫光（反弹+35%）"
 	else:
 		extra_laser = "持续穿透" if spec.tone != "" else "穿透 %d 次" % spec.pierce
 	label(Vector2(126,424),"%s · 齐射 ×%d · %s" % [ammo_type, ray_n, extra_laser],12 if spec.laser and spec.tone == "dual" else 13,MINT)
-	label(Vector2(126,447),"电源核心   /   点击或按 C 切换（决定供电上限与基础换弹）",13,GOLD)
+	label(Vector2(126,447),"电源核心 (C)",13,GOLD)
 	for i in 3:
 		var box := core_box(i)
 		var active: bool = lab.board.core==i
@@ -1038,10 +1035,10 @@ func _draw() -> void:
 		draw_gun()
 	else:
 		draw_grid()
-	var title := "点击串联或鼠标拖动上板（同款限 %d 枚 · 板上可拖换/拖出拆）" % lab.board.MAX_SAME_MODULE
+	var title := "弹道模块（限 %d 枚 · 点击或拖拽）" % lab.board.MAX_SAME_MODULE
 	if lab.inside:
-		title = "全 12 件枪械配件 · 点击装卸或拖动至对应部位排序"
-	label(Vector2(835,361),title,12 if not lab.inside else 13,DIM)
+		title = "枪械配件（点击或拖拽）"
+	label(Vector2(835,361),title,12,DIM)
 	_refresh_res_hints()
 	var in_tut_bench: bool = (lab.get("return_to_tutorial") == true) and not lab.inside
 	var tut_pick := ""
@@ -1176,8 +1173,6 @@ func _draw() -> void:
 				Display.pill(self, Rect2(rx, 572, rw, 19), Color(rcol, 0.16), Color(rcol, 0.74))
 				label(Vector2(rx, 585), rtxt, 11, rcol, rw)
 				rx += rw + 6.0
-		else:
-			label(Vector2(835, 586), "提示：同芯叠满 3 枚触发满叠质变 · 分裂+索敌/反弹+索敌 触发共振", 11, Color("6B8096"))
 		draw_line(Vector2(827,593),Vector2(1262,593),Display.GRID,1.0)
 		draw_circle(Vector2(839,612),4.0,GOLD if lab.board.can_fire() else Display.RED)
 		label(Vector2(850,618),"芯片说明",15,GOLD)
@@ -1250,16 +1245,15 @@ const RES_CODEX_CLOSE := Rect2(546, 602, 188, 38)
 static func draw_resonance_codex(c: CanvasItem, font: Font, board, mp: Vector2) -> void:
 	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.84))
 	var card := RES_CODEX_CARD
-	Display.rounded_box(c, card, Display.PANEL, Display.CYAN, 14, 1.8, true)
+	Display.chamfer_box(c, card, Display.PANEL, Display.CYAN, 14.0, 1.8, Display.CYAN)
 	Display.brackets(c, card, Display.CYAN, 14.0, 2.2)
 	var list: Array = board.resonance_progress()
 	var act_n := 0
 	for it in list:
 		if bool(it.active):
 			act_n += 1
-	c.draw_string(font, Vector2(card.position.x, 108), "✦ 回路羁绊配方图鉴  （当前已激活 %d / %d）" % [act_n, list.size()], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 21, Display.CYAN)
-	c.draw_string(font, Vector2(card.position.x, 134), "把对应模块同时装入当前武器即可激活强力羁绊！标有「⚡差1枚」的羁绊只差最后一块芯片。", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 12, Display.DIM)
-	c.draw_line(Vector2(224, 148), Vector2(1056, 148), Display.GRID, 1.0)
+	c.draw_string(font, Vector2(card.position.x, 112), "✦ 回路羁绊图鉴（%d / %d）" % [act_n, list.size()], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 21, Display.CYAN)
+	c.draw_line(Vector2(224, 136), Vector2(1056, 136), Display.GRID, 1.0)
 	for i in list.size():
 		var item: Dictionary = list[i]
 		var col: Color = item.color

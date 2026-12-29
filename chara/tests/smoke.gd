@@ -6432,6 +6432,19 @@ func _test_v63_polish() -> void:
 	var tight_ob := [Rect2(240, 300, 20, 44)]
 	b.trace(plan_foc, Vector2(236, 360), Vector2.RIGHT, 2.0, [], [], area, true, 1.0 / 60.0, tight_ob)
 	check(not b.fused_events.is_empty() and b.paths.any(func(p): return p.tone == "purple"), "v6.3 贴近掩体边缘开启收束仍稳定合成紫光")
+	# 2e) v6.8 扇射 + 紫晶裂变（未装收束）：相邻扇射光束的红光与蓝光在空中重合/交叉时，立刻在重合点融合成紫光！
+	var fan_board := Circuit.new(1)
+	fan_board.clear_layer(false)
+	fan_board.clear_layer(true)
+	fan_board.unlimited = true
+	fan_board.owned["扇射"] = 1
+	fan_board.equip(true, 0, "扇射")
+	check(fan_board.install(1, starters[3].spec) == "", "v6.8 扇射+紫晶裂变装入")
+	var plan_fan: Dictionary = fan_board.compile_plan()
+	b.reset()
+	b.trace(plan_fan, Vector2(180, 360), Vector2.from_angle(deg_to_rad(-14.0)), 2.5, [], [], area, true)
+	var fan_purples := b.paths.filter(func(p): return p.tone == "purple")
+	check(not b.fused_events.is_empty() and not fan_purples.is_empty(), "v6.8 扇射下未装收束的红蓝激光在空中交叉重合时即刻融合成紫光")
 
 	# 3) 回合清空不瞬切，场地中央生成可交互「跃迁黑洞」：远处点/F拦截，靠近 F / 左键进入对应场景（安全屋/黑市/凯旋）
 	var a := Node2D.new()

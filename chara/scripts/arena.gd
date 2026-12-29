@@ -2381,7 +2381,7 @@ func enter_intermission() -> void:
 	if is_instance_valid(panel_node):
 		panel_node.cancel_drag()
 		panel_node.visible = true
-	tip = "改装调试模式：右侧改芯片/整枪，左上试射舱按住左键当场开火验证手感！"
+	tip = ""
 	plan = board.compile_plan()
 	setup_intermission_test_bay()
 	refresh_advisor()
@@ -5822,7 +5822,6 @@ func draw_combat_hud() -> void:
 	Display.pill(self, Rect2(920, 12, 140, 32), Color("0E1824"), Color(diff_data.color, 0.45))
 	label(Vector2(920, 33), diff_data.name, 12, diff_data.color, 140)
 	_draw_stats_button(hud_stats_pill_btn())
-	label(Vector2(1170, 33), "E技·R换·Esc", 12, Display.DIM, 102)
 	# 左下角四段式专属主动技充能仪表盘（2段可放基础技 · 4段满能超载 · 时间+击破双充能）
 	if phase == "combat":
 		var sk_r := Rect2(36, FIELD.end.y - 68, 342, 58)
@@ -6012,8 +6011,8 @@ func draw_intermission_left() -> void:
 	Display.grid(self, TEST_BAY.grow(-2), 32)
 	Display.brackets(self, TEST_BAY, Color(Display.MINT, 0.72), 12.0, 1.8)
 	# 试射舱顶部状态胶囊
-	Display.chamfer_box(self, Rect2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 10, 250, 24), Color("0B1B2B", 0.94), Color(Display.CYAN, 0.65), 6.0, 1.2, Display.CYAN)
-	label(Vector2(TEST_BAY.position.x + 22, TEST_BAY.position.y + 26), "🎯 即时试射舱 · 按住左键验枪", 11, Display.CYAN)
+	Display.chamfer_box(self, Rect2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 10, 148, 24), Color("0B1B2B", 0.94), Color(Display.CYAN, 0.65), 6.0, 1.2, Display.CYAN)
+	label(Vector2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 26), "试射舱 · 左键验枪", 11, Display.CYAN, 148)
 	var dps_col := Display.GOLD if bench_dps > 1.0 else Display.DIM
 	Display.chamfer_box(self, Rect2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 10, 154, 24), Color("14131E", 0.94), Color(dps_col, 0.70), 6.0, 1.2, dps_col)
 	label(Vector2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 26), "实时 DPS  %.1f" % bench_dps, 12, dps_col, 154)
@@ -6076,8 +6075,6 @@ func draw_intermission_left() -> void:
 		var tip_r := Rect2(TEST_BAY.position.x + 14, TEST_BAY.end.y - 30, TEST_BAY.size.x - 28, 22)
 		Display.chamfer_box(self, tip_r, Color("20180C", 0.94), Color(Display.GOLD, 0.80), 6.0, 1.2, Display.GOLD)
 		label(Vector2(tip_r.position.x, tip_r.position.y + 15), "① 点右侧闪金芯片装入电路 → ② 按住左键在这里当场试射！ → ③ 点底部绿色按钮返回清场！", 11, Display.GOLD, tip_r.size.x)
-	else:
-		label(Vector2(TEST_BAY.position.x + 14, TEST_BAY.end.y - 10), "%s · %s · 按 Q 切换整枪改装" % [char_data.name, ("专属光束" if plan.laser else "突击实弹")], 11, Display.DIM)
 
 	# 核心区 2：极简 4 目标智能预测 + 当前共振 + 撤销（斜切卡片统一风格）
 	if advisor_brief.is_empty():
@@ -6135,15 +6132,16 @@ func draw_intermission_left() -> void:
 	var rec_name: String = String(Circuit.PREDICT_GOALS[rec_gi].label)
 	label(Vector2(60, 464), "下波预告（%s）：%s · 推荐「%s」" % [next_w_lbl, String(advisor_brief.get("threat", "常规敌群")), rec_name], 12, Display.GOLD)
 
-	# 实验制品集中在右栏，左栏只保留试射操作与制作台状态。
-	var tip_card := Rect2(46, 514, 716, 48)
-	Display.chamfer_box(self, tip_card, Color("0A1422", 0.94), Color(Display.MINT, 0.36), 8.0, 1.1)
-	var guide := "右侧点按或拖拽装入 · 左上按住左键试射 · 试射不消耗单次紫晶"
+	# 仅在触发状态提示或悬停锁定制作台时显示反馈卡，平时彻底留白
+	var guide := ""
 	if not can_use_forge() and (intermission_forge_btn().has_point(mp) or tip.begins_with("实验制品制作台")):
-		guide = "实验制品制作台仅在黑市商店（每3波）出现时开放购买使用"
-	elif banner_timer > 0.0 and banner_text == tip:
+		guide = "制作台仅在每 3 波黑市安全屋开放"
+	elif banner_timer > 0.0 and banner_text == tip and tip != "":
 		guide = tip
-	label(tip_card.position + Vector2(0, 29), guide, 12, Display.IRIS, tip_card.size.x)
+	if guide != "":
+		var tip_card := Rect2(46, 514, 716, 44)
+		Display.chamfer_box(self, tip_card, Color("0A1422", 0.94), Color(Display.MINT, 0.36), 8.0, 1.1)
+		label(tip_card.position + Vector2(0, 27), guide, 12, Display.IRIS, tip_card.size.x)
 	# 底部主出击按钮
 	var nb := next_wave_button()
 	var can_go: bool = board.can_fire()
@@ -6165,7 +6163,7 @@ func draw_end_overlay() -> void:
 	Display.chamfer_box(self, card, Color("08101C", 0.98), accent, 16.0, 2.0, accent)
 	Display.diagonal_bg(self, Rect2(card.position.x + 8, card.position.y + 8, card.size.x - 16, 98), 24.0, Color(accent, 0.04))
 	# 顶部标题 + 旋转六角战绩评级徽章
-	label(Vector2(card.position.x + 34, 126), "行动完成  //  %s已摧毁" % Roster.BOSS_ARCHETYPES[campaign_boss_id].name if win else "机体过载  //  行动中止", 26, accent)
+	label(Vector2(card.position.x + 34, 126), "行动完成 · %s已摧毁" % Roster.BOSS_ARCHETYPES[campaign_boss_id].name if win else "机体过载", 26, accent)
 	label(Vector2(card.position.x + 34, 156), "%s   ·   %s   ·   用时 %.1fs" % [char_data.name, diff_data.name, run_time], 13, Display.DIM)
 	var grade: String = String(debrief_report.get("grade", "A"))
 	var gcol := Display.GOLD if grade in ["S+", "S"] else (Display.CYAN if grade == "A" else Display.TEXT)
@@ -6548,7 +6546,7 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 	Display.chamfer_box(c, card, Color("09121F", 0.98), Display.MINT, 14.0, 1.8, Display.MINT)
 	Display.diagonal_bg(c, Rect2(card.position.x + 8, card.position.y + 8, card.size.x - 16, 48), 22.0, Color(Display.MINT, 0.05))
 	Display.brackets(c, card, Display.MINT, 12.0, 1.8)
-	c.draw_string(font, Vector2(card.position.x, 140), "系统暂停  //  游戏设置", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 20, Display.MINT)
+	c.draw_string(font, Vector2(card.position.x, 140), "游戏设置", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 20, Display.MINT)
 	c.draw_line(Vector2(446, 158), Vector2(834, 158), Color(Display.MINT, 0.25), 1.0)
 	var cur_t: Dictionary = budget.current_tier()
 	var items := [

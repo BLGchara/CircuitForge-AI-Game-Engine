@@ -156,8 +156,7 @@ func _draw_tree() -> void:
 	Display.diagonal_bg(canvas, Rect2(PANEL_RECT.position, Vector2(PANEL_RECT.size.x, 62)), 24.0, Color(Display.IRIS, 0.032))
 
 	# 顶部标题与核心晶体余额
-	_txt(Vector2(92, 78), "🔬  局外研发科技树", 23, Display.TEXT)
-	_txt(Vector2(308, 77), "R&D STAR-MAP  //  永久强化武装、护甲与机师主动技分支", 12, Display.IRIS)
+	_txt(Vector2(92, 78), "研发科技树", 23, Display.TEXT)
 	var shards := int(profile_data.get("core_shards", 0))
 	var unlocked_n: int = profile_data.get("tech_nodes", []).size()
 	var sp_r := Rect2(842, 52, 260, 36)
@@ -262,5 +261,3 @@ func _draw_tree() -> void:
 
 	if toast_timer > 0.0:
 		_txt(Vector2(86, 668), toast_text, 13, Display.GOLD, 738)
-	else:
-		_txt(Vector2(86, 668), "每局战斗结算与趣味特殊波次均产出「✦ 核心晶体」，也可在主界面输入 chara 获赠 999 晶体体验全科技树。", 12, Display.DIM)
