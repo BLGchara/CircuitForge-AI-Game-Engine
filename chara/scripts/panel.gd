@@ -600,19 +600,19 @@ func _draw_inspect_card(hover: String) -> void:
 	var layout := inspect_layout(info)
 	var compact := rect.size.y < 80.0
 	var col: Color = info.color
-	# B 润瓷白芯片检视卡：深墨蓝正文 + 香槟金满叠/强化行，改装时阅读极度清晰
+	# B 润暗房护眼雾钛芯片检视卡：柔象牙正文 + 香槟金满叠/强化行，改装久看不刺眼
 	Display.porcelain_card(self, rect, col)
 	var head_y := rect.position.y + (10.0 if compact else 16.0)
-	Display.module_icon(self, info.part if info.part != "" else "枪口", Vector2(849, head_y), 5.5 if compact else 7.0, Display.INK_SLATE)
+	Display.module_icon(self, info.part if info.part != "" else "枪口", Vector2(849, head_y), 5.5 if compact else 7.0, col)
 	_inspect_label(info.header, Vector2(865, head_y + 5), 264, 12 if compact else 14, Display.INK_SLATE)
 	var badge_h := 16.0 if compact else 21.0
 	var badge := Rect2(1139, head_y - badge_h * 0.5, 111, badge_h)
-	draw_rect(badge, Display.PORCELAIN_SOFT)
-	draw_rect(badge, Display.PORCELAIN_BORDER, false, 1.0)
-	label(Vector2(badge.position.x, head_y + 4), info.status, 10 if compact else 11, Display.INK_SLATE, badge.size.x)
+	draw_rect(badge, Display.SURFACE_SUB)
+	draw_rect(badge, Color(col, 0.55), false, 1.0)
+	label(Vector2(badge.position.x, head_y + 4), info.status, 10 if compact else 11, col, badge.size.x)
 	var y: float = rect.position.y + layout.top + layout.size_px
 	for line in layout.effect:
-		label(Vector2(841, y), line, layout.size_px, Color("2B394F"))
+		label(Vector2(841, y), line, layout.size_px, Display.READ_BODY)
 		y += layout.step
 	var bonus_y: float = rect.position.y + layout.bottom - layout.bonus.size() * layout.step + layout.size_px
 	for line in layout.bonus:
@@ -620,7 +620,7 @@ func _draw_inspect_card(hover: String) -> void:
 		bonus_y += layout.step
 	var sep: float = rect.position.y + layout.bottom + (1 if compact else 3)
 	draw_line(Vector2(841, sep), Vector2(1248, sep), Display.PORCELAIN_BORDER, 1.0)
-	_inspect_label(info.footer, Vector2(841, rect.end.y - (5 if compact else 9)), 407, 10 if compact else 11, Color("B82538") if info.warning else Display.INK_MUTED)
+	_inspect_label(info.footer, Vector2(841, rect.end.y - (5 if compact else 9)), 407, 10 if compact else 11, Display.RED if info.warning else Display.INK_MUTED)
 
 func power_box() -> Rect2:
 	return Rect2(1095, 10, 155, 46)
@@ -733,10 +733,10 @@ func draw_layer_tabs() -> void:
 		var r := layer_tab(inner)
 		var active: bool = (lab.inside == inner)
 		var hov: bool = (hover == ("tab:inner" if inner else "tab:outer"))
-		var col := Display.SOLAR if inner else Display.PORCELAIN
-		draw_rect(r, col if active else (Display.CARD if hov else Color("161A21")))
-		draw_rect(r, col if (active or hov) else Display.BORDER, false, 1.4 if active else 1.0)
-		label(r.position + Vector2(0, 23), "② 整枪改装 Q" if inner else "① 弹道电路", 13, Display.INK_DARK if active else (Display.PORCELAIN if hov else DIM), r.size.x)
+		var col := Display.SOLAR if inner else Display.CERULEAN
+		draw_rect(r, Display.SOLAR if active else (Display.SURFACE_HEAD if hov else Color("161A21")))
+		draw_rect(r, Display.SOLAR if active else (col if hov else Display.BORDER), false, 1.4 if active else 1.0)
+		label(r.position + Vector2(0, 23), "② 整枪改装 Q" if inner else "① 弹道电路", 13, Display.INK_DARK if active else (Display.INK_SLATE if hov else DIM), r.size.x)
 
 func draw_grid() -> void:
 	draw_layer_tabs()

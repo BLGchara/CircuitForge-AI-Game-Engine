@@ -161,11 +161,11 @@ func _report_area(parent: Control, rect: Rect2) -> Label:
 	var scroll := ScrollContainer.new()
 	scroll.position = rect.position
 	scroll.size = rect.size
-	# B 润瓷白阅读视口，方便清晰阅读审核细则、功耗构成与自然语言配方
-	scroll.add_theme_stylebox_override("panel", _box(Display.PORCELAIN, Display.PORCELAIN_BORDER, 2))
+	# B 润暗房护眼雾钛阅读视口，长时间看审核细则与配方零眩光
+	scroll.add_theme_stylebox_override("panel", _box(Display.SURFACE_ELEV, Display.PORCELAIN_BORDER, 2))
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	parent.add_child(scroll)
-	var label := _label(scroll, "", Rect2(), Display.INK_SLATE, 14)
+	var label := _label(scroll, "", Rect2(), Display.READ_BODY, 14)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.add_theme_constant_override("line_spacing", 5)
 	return label

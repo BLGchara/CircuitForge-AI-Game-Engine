@@ -336,17 +336,17 @@ func _draw_studio() -> void:
 		var info: Dictionary = Sfx.bgm_info(String(it.id)) if bool(it.is_bgm) else Sfx.sample_info(String(it.id))
 		var is_custom := String(info.get("source", "builtin")) == "custom"
 		var accent := Display.MINT if is_custom else (Display.CHAMPAGNE if bool(it.is_bgm) else Display.CERULEAN)
-		canvas.draw_rect(r, Display.PORCELAIN if sel else (Color("242934") if hov else Display.CARD))
-		canvas.draw_rect(r, Display.SOLAR if sel else (Display.BORDER if not hov else Display.PORCELAIN), false, 1.4 if sel else 1.0)
+		canvas.draw_rect(r, Color("2B3345") if sel else (Color("242934") if hov else Display.CARD))
+		canvas.draw_rect(r, Display.SOLAR if sel else (Display.BORDER if not hov else Display.CERULEAN), false, 1.4 if sel else 1.0)
 		canvas.draw_rect(Rect2(r.position.x, r.position.y, 3.5, r.size.y), Display.SOLAR if sel else accent)
 		_txt(Vector2(r.position.x + 14, r.position.y + 24), String(it.name), 14, Display.INK_SLATE if sel else Display.TEXT)
 		_txt(Vector2(r.position.x + 118, r.position.y + 23), "%s.ogg/.wav" % it.id, 11, Display.INK_MUTED if sel else Display.DIM)
 		var dur := float(info.get("duration_sec", 0.0))
 		_txt(Vector2(r.end.x - 146, r.position.y + 23), "%.2fs" % dur, 11, Display.INK_MUTED if sel else Display.DIM, 52, HORIZONTAL_ALIGNMENT_RIGHT)
 		var tag_r := Rect2(r.end.x - 84, r.position.y + 8, 74, 22)
-		canvas.draw_rect(tag_r, Display.CHAMPAGNE_SOFT if is_custom else (Display.PORCELAIN_SOFT if sel else Color("171A22")))
-		canvas.draw_rect(tag_r, Display.CHAMPAGNE if is_custom else (Display.PORCELAIN_BORDER if sel else Display.GRID), false, 1.0)
-		_txt(Vector2(tag_r.position.x, tag_r.position.y + 15), "◆ 自定义" if is_custom else "内置合成", 11, Display.CHAMPAGNE_INK if is_custom else (Display.INK_MUTED if sel else Display.DIM), tag_r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		canvas.draw_rect(tag_r, Display.CHAMPAGNE_SOFT if is_custom else Display.SURFACE_SUB)
+		canvas.draw_rect(tag_r, Display.CHAMPAGNE if is_custom else Display.GRID, false, 1.0)
+		_txt(Vector2(tag_r.position.x, tag_r.position.y + 15), "◆ 自定义" if is_custom else "内置合成", 11, Display.CHAMPAGNE_INK if is_custom else Display.INK_MUTED, tag_r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 	# 分页控制
 	var p_prev := _page_btn(false)
@@ -367,7 +367,7 @@ func _draw_studio() -> void:
 		var info: Dictionary = Sfx.bgm_info(String(cur.id)) if bool(cur.is_bgm) else Sfx.sample_info(String(cur.id))
 		var folder_hint := "bgm/%s.ogg (或 .wav)" % cur.id if bool(cur.is_bgm) else "sfx/%s.ogg (或 .wav)" % cur.id
 		_txt(Vector2(528, 120), "%s   [%s]" % [cur.name, folder_hint], 16, Display.INK_SLATE)
-		_txt(Vector2(528, 144), "触发时机：%s   ｜   播放方式：%s   ｜   建议时长：%.2fs" % [cur.trigger, cur.play_mode, float(cur.rec_dur)], 13, Color("384862"))
+		_txt(Vector2(528, 144), "触发时机：%s   ｜   播放方式：%s   ｜   建议时长：%.2fs" % [cur.trigger, cur.play_mode, float(cur.rec_dur)], 13, Display.READ_BODY)
 		var pr: Array = cur.pitch_range
 		var src_str := ("当前使用自定义文件：%s" % String(info.path).get_file()) if String(info.get("source", "")) == "custom" else "当前使用内置合成音（放入同名 .ogg 或 .wav 后点「热重载」立即替换）"
 		_txt(Vector2(528, 168), "防爆音冷却：%d ms  ·  音高浮动：%.2f–%.2f×  ｜  %s" % [int(cur.min_gap_ms), float(pr[0]), float(pr[1]), src_str], 12, Display.CHAMPAGNE_INK if String(info.get("source", "")) == "custom" else Display.INK_MUTED)

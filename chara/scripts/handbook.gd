@@ -455,38 +455,38 @@ static func draw_stage(c: CanvasItem, font: Font, stage: Rect2, cat_idx: int, to
 		c.draw_string(font, Vector2(r.position.x + 12.0, r.position.y + r.size.y * 0.40), String(item.code), HORIZONTAL_ALIGNMENT_LEFT, 32.0, 10, code_col)
 		c.draw_string(font, Vector2(r.position.x + 12.0, r.position.y + r.size.y * 0.78), String(item.name), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 18.0, 13, name_col)
 
-	# 2. 中间：二级目录（A→B 过渡浅银瓷灰栏 · 选中态纯白卡 + 冰晶蓝左标）
-	c.draw_rect(l2, Display.PORCELAIN_SOFT)
-	c.draw_rect(l2, Display.PORCELAIN_BORDER, false, 1.2)
-	c.draw_rect(Rect2(l2.position.x, l2.position.y, l2.size.x, 2.5), Display.CHAMPAGNE)
-	c.draw_string(font, Vector2(l2.position.x + 12.0, l2.position.y + 25.0), "%s · %d 项" % [String(cat.name), topics.size()], HORIZONTAL_ALIGNMENT_LEFT, l2.size.x - 24.0, 12, Display.INK_SLATE)
-	c.draw_line(Vector2(l2.position.x + 10.0, l2.position.y + 34.0), Vector2(l2.end.x - 10.0, l2.position.y + 34.0), Display.PORCELAIN_BORDER, 1.0)
+	# 2. 中间：二级目录（B 润柔和雾钛分栏 · 选中态柔亮冷灰 + 冰晶蓝左标）
+	c.draw_rect(l2, Display.SURFACE_SUB)
+	c.draw_rect(l2, Display.PORCELAIN_BORDER, false, 1.1)
+	c.draw_rect(Rect2(l2.position.x, l2.position.y, l2.size.x, 2.2), Display.CHAMPAGNE)
+	c.draw_string(font, Vector2(l2.position.x + 12.0, l2.position.y + 25.0), "%s · %d 项" % [String(cat.name), topics.size()], HORIZONTAL_ALIGNMENT_LEFT, l2.size.x - 24.0, 12, Display.CHAMPAGNE_INK)
+	c.draw_line(Vector2(l2.position.x + 10.0, l2.position.y + 34.0), Vector2(l2.end.x - 10.0, l2.position.y + 34.0), Display.GRID, 1.0)
 	for i in topics.size():
 		var tp: Dictionary = topics[i]
 		var r := topic_rect(stage, ci, i)
 		var sel := i == ti
 		var hov := r.has_point(mp)
 		if sel:
-			c.draw_rect(r, Color.WHITE)
-			c.draw_rect(r, Display.CERULEAN, false, 1.3)
+			c.draw_rect(r, Color("2B3344"))
+			c.draw_rect(r, Display.CERULEAN, false, 1.2)
 			c.draw_rect(Rect2(r.position.x, r.position.y, 3.5, r.size.y), Display.CERULEAN)
 		elif hov:
-			c.draw_rect(r, Color("F8FAFD"))
+			c.draw_rect(r, Color("252B38"))
 			c.draw_rect(r, Display.PORCELAIN_BORDER, false, 1.0)
 		else:
-			c.draw_rect(r, Color("EDF2F8"))
-			c.draw_rect(r, Color(Display.PORCELAIN_BORDER, 0.72), false, 1.0)
+			c.draw_rect(r, Color("1F242F"))
+			c.draw_rect(r, Color(Display.GRID, 0.90), false, 1.0)
 		var ty := r.position.y + r.size.y * 0.5 + 4.5
 		if sel:
 			Display.diamond(c, Vector2(r.position.x + 12.0, r.get_center().y), 3.0, Display.CERULEAN, true)
 		var tx := r.position.x + (21.0 if sel else 12.0)
 		var tw := r.size.x - (34.0 if sel else 20.0)
-		c.draw_string(font, Vector2(tx, ty), String(tp.title), HORIZONTAL_ALIGNMENT_LEFT, tw, 12, Display.INK_SLATE if sel else (Display.CERULEAN if hov else Color("3B4B64")))
+		c.draw_string(font, Vector2(tx, ty), String(tp.title), HORIZONTAL_ALIGNMENT_LEFT, tw, 12, Display.INK_SLATE if sel else (Display.CERULEAN if hov else Display.READ_BODY))
 		if sel:
 			c.draw_string(font, Vector2(r.end.x - 16.0, ty), "›", HORIZONTAL_ALIGNMENT_CENTER, 12.0, 14, Display.CERULEAN)
 
-	# 3. 右侧大块：B 润「星穹瓷白」高对比阅读白皮书（墨蓝正字 + 香槟星轨分隔 + 暖金建议卡）
-	Display.porcelain_card(c, det, Display.CERULEAN, 0.0, Display.PORCELAIN)
+	# 3. 右侧大块：B 润「暗房护眼雾钛星穹」阅读白皮书（零白屏眩光 · 柔象牙正字 + 香槟星轨分隔）
+	Display.porcelain_card(c, det, Display.CERULEAN, 0.0, Display.SURFACE_ELEV)
 	var pad_d := 20.0
 	var dx := det.position.x + pad_d
 	var dw := det.size.x - pad_d * 2.0
@@ -495,27 +495,24 @@ static func draw_stage(c: CanvasItem, font: Font, stage: Rect2, cat_idx: int, to
 	c.draw_string(font, Vector2(dx, det.position.y + 34.0), String(topic.title), HORIZONTAL_ALIGNMENT_LEFT, dw - tag_w - 10.0, 18, Display.INK_SLATE)
 	var tag_r := Rect2(det.end.x - pad_d - tag_w, det.position.y + 15.0, tag_w, 24.0)
 	c.draw_rect(tag_r, Display.CERULEAN_SOFT)
-	c.draw_rect(tag_r, Color(Display.CERULEAN, 0.45), false, 1.0)
+	c.draw_rect(tag_r, Color(Display.CERULEAN, 0.48), false, 1.0)
 	c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 16.5), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 11, Display.CERULEAN)
 	var y_cur := _draw_wrapped(c, font, Vector2(dx, det.position.y + 58.0), dw, String(topic.summary), 12, Display.INK_MUTED, 18.0)
-	# B 润香槟星轨细线 + 菱形中点
 	var rule_y := y_cur - 3.0
 	c.draw_line(Vector2(dx, rule_y), Vector2(det.end.x - pad_d, rule_y), Display.PORCELAIN_BORDER, 1.0)
 	Display.diamond(c, Vector2(dx + 4.0, rule_y), 3.2, Display.CHAMPAGNE, true)
 	y_cur += 16.0
 
-	# 核心规则要点列表（自动换行，深墨蓝高对比零眼累）
 	var points: Array = topic.points
 	for pt in points:
 		var head := String(pt[0])
 		var body := String(pt[1])
-		Display.diamond(c, Vector2(dx + 4.5, y_cur - 4.5), 3.2, Display.CERULEAN, true)
+		Display.diamond(c, Vector2(dx + 4.5, y_cur - 4.5), 3.0, Display.CERULEAN, true)
 		c.draw_string(font, Vector2(dx + 15.0, y_cur), head, HORIZONTAL_ALIGNMENT_LEFT, dw - 15.0, 13, Display.INK_SLATE)
 		y_cur += 19.5
-		y_cur = _draw_wrapped(c, font, Vector2(dx + 15.0, y_cur), dw - 15.0, body, 12, Color("384862"), 17.8)
+		y_cur = _draw_wrapped(c, font, Vector2(dx + 15.0, y_cur), dw - 15.0, body, 12, Display.READ_BODY, 17.8)
 		y_cur += 10.0
 
-	# 底部实战建议卡（B 润香槟暖白底 + 金左标）
 	var tip_txt := String(topic.get("tip", ""))
 	if tip_txt != "":
 		var tip_full := "◇ 实战建议：" + tip_txt
@@ -523,6 +520,6 @@ static func draw_stage(c: CanvasItem, font: Font, stage: Rect2, cat_idx: int, to
 		var tip_h := 16.0 + float(tip_lines.size()) * 17.8
 		var tip_r := Rect2(dx, det.end.y - pad_d - tip_h, dw, tip_h)
 		c.draw_rect(tip_r, Display.CHAMPAGNE_SOFT)
-		c.draw_rect(tip_r, Color(Display.CHAMPAGNE, 0.55), false, 1.0)
+		c.draw_rect(tip_r, Color(Display.CHAMPAGNE, 0.45), false, 1.0)
 		c.draw_rect(Rect2(tip_r.position.x, tip_r.position.y, 3.5, tip_r.size.y), Display.CHAMPAGNE)
 		_draw_wrapped(c, font, Vector2(tip_r.position.x + 13.0, tip_r.position.y + 20.0), dw - 26.0, tip_full, 12, Display.CHAMPAGNE_INK, 17.8)

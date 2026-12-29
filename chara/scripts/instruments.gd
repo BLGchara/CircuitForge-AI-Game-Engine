@@ -1,38 +1,43 @@
 extends RefCounted
 
-# 「A 为骨（工业机能白灰）+ B 为润（星穹瓷白光洁）」统一视觉 Token 与程序化绘制规范。仅影响呈现，不修改判定。
-# ── 功能与战斗高可读语义色（去廉价霓虹刺眼感，保战场辨识） ──
-const MINT := Color("38D8B2")
-const CYAN := Color("4AD3F2")
-const BLUE := Color("4E9EFF")
-const IRIS := Color("9E7BFF")
-const HOT := Color("FFE2A3")
-const GOLD := Color("F6C90E")
-const RED := Color("F2525E")
+# 「A 为骨（工业机能钛灰）+ B 为润（暗房护眼雾钛星穹）」统一视觉 Token 与程序化绘制规范。仅影响呈现，不修改判定。
+# ── 功能与战斗高可读语义色（柔和去刺眼感，保战场清晰度） ──
+const MINT := Color("46D4B2")
+const CYAN := Color("5ACCE8")
+const BLUE := Color("62A8F5")
+const IRIS := Color("A385F5")
+const HOT := Color("F5DBA0")
+const GOLD := Color("E5BC38")
+const RED := Color("EC626E")
 
-# ── A 骨：哑光冷钛工业骨架（彻底告别暗蓝底+荧光青边） ──
-const TEXT := Color("F1F4F8")
+# ── A 骨：哑光冷钛工业骨架（零暗蓝荧光，耐看护眼） ──
+const TEXT := Color("E8ECF2")
 const DIM := Color("8C96A6")
-const BASE := Color("121418")
-const PANEL := Color("181B21")
-const CARD := Color("20242C")
-const GRID := Color("282D37")
-const BORDER := Color("3A414E")
-const FIELD := Color("0E1116")
-const SOLAR := Color("F6C90E")
-const INK_DARK := Color("141619")
+const BASE := Color("121419")
+const PANEL := Color("181C23")
+const CARD := Color("1F242D")
+const GRID := Color("272D38")
+const BORDER := Color("394150")
+const FIELD := Color("0F1217")
+const SOLAR := Color("E5BC38")
+const INK_DARK := Color("14161A")
 
-# ── B 润：星穹瓷白光洁阅读面 + 香槟星轨金 + 冰晶天蓝 ──
-const PORCELAIN := Color("F3F6FA")
-const PORCELAIN_SOFT := Color("E7EDF5")
-const PORCELAIN_BORDER := Color("CAD4E3")
-const INK_SLATE := Color("1A2436")
-const INK_MUTED := Color("56657E")
-const CHAMPAGNE := Color("C8A252")
-const CHAMPAGNE_SOFT := Color("FBF4E2")
-const CHAMPAGNE_INK := Color("6E5017")
-const CERULEAN := Color("2B8CFF")
-const CERULEAN_SOFT := Color("E8F2FF")
+# ── B 润：暗房护眼「雾钛星穹」柔光层次 + 香槟星轨金 + 柔冰蓝（彻底消除大面积白屏眩光） ──
+const PORCELAIN := Color("D6DCE6")
+const PORCELAIN_SOFT := Color("222733")
+const PORCELAIN_BORDER := Color("3E4759")
+const INK_SLATE := Color("EDF1F7")
+const INK_MUTED := Color("94A0B4")
+const READ_BODY := Color("C5CEDD")
+const SURFACE_ELEV := Color("212632")
+const SURFACE_HEAD := Color("292F3E")
+const SURFACE_SUB := Color("1A1E28")
+const SURFACE_WARM := Color("27231B")
+const CHAMPAGNE := Color("D4B36A")
+const CHAMPAGNE_SOFT := Color("28241B")
+const CHAMPAGNE_INK := Color("E8C97E")
+const CERULEAN := Color("6CB4FF")
+const CERULEAN_SOFT := Color("1D2B3E")
 
 static var _box_sb: StyleBoxFlat = null
 static var _glow_tex: ImageTexture = null
@@ -107,19 +112,19 @@ static func chamfer_box(c:CanvasItem, r:Rect2, fill:Color, border:=Color.TRANSPA
 		c.draw_line(Vector2(x1 - 7.0, y1 - 3.0), Vector2(x1 - 3.0, y1 - 3.0), Color(border, 0.72), 1.2)
 		c.draw_line(Vector2(x1 - 3.0, y1 - 7.0), Vector2(x1 - 3.0, y1 - 3.0), Color(border, 0.72), 1.2)
 
-# 「B 为润」星穹瓷白光洁阅读卡（高对比深墨蓝正字基底 + 顶边细星轨色带 + 香槟菱形微标）
-static func porcelain_card(c:CanvasItem, r:Rect2, accent:=CHAMPAGNE, header_h:=0.0, bg:=PORCELAIN) -> void:
-	# 极轻硬边底影增强层次（零模糊）
-	c.draw_rect(Rect2(r.position.x + 2.0, r.position.y + 2.0, r.size.x, r.size.y), Color(0.03, 0.04, 0.07, 0.24))
+# 「B 为润」暗房护眼雾钛星穹阅读卡（低眩光柔雾冷灰基底 + 极细顶高光 + 香槟菱形微标，久看不伤眼）
+static func porcelain_card(c:CanvasItem, r:Rect2, accent:=CHAMPAGNE, header_h:=0.0, bg:=SURFACE_ELEV) -> void:
+	c.draw_rect(Rect2(r.position.x + 2.0, r.position.y + 2.0, r.size.x, r.size.y), Color(0.02, 0.03, 0.05, 0.34))
 	c.draw_rect(r, bg)
 	if header_h > 0.0 and header_h < r.size.y:
-		c.draw_rect(Rect2(r.position.x, r.position.y, r.size.x, header_h), PORCELAIN_SOFT)
+		c.draw_rect(Rect2(r.position.x, r.position.y, r.size.x, header_h), SURFACE_HEAD)
 		c.draw_line(Vector2(r.position.x, r.position.y + header_h), Vector2(r.end.x, r.position.y + header_h), PORCELAIN_BORDER, 1.0)
-	c.draw_rect(r, PORCELAIN_BORDER, false, 1.2)
+	c.draw_rect(r, PORCELAIN_BORDER, false, 1.1)
+	c.draw_line(Vector2(r.position.x + 1.0, r.position.y + 3.0), Vector2(r.end.x - 1.0, r.position.y + 3.0), Color(1.0, 1.0, 1.0, 0.05), 1.0)
 	if accent.a > 0.001:
-		c.draw_rect(Rect2(r.position.x, r.position.y, r.size.x, 2.5), accent)
+		c.draw_rect(Rect2(r.position.x, r.position.y, r.size.x, 2.2), accent)
 	if r.size.x >= 160.0 and r.size.y >= 64.0:
-		diamond(c, Vector2(r.end.x - 12.0, r.end.y - 12.0), 3.2, Color(CHAMPAGNE, 0.65), false)
+		diamond(c, Vector2(r.end.x - 11.0, r.end.y - 11.0), 2.8, Color(CHAMPAGNE, 0.55), false)
 
 # B 润星轨菱形几何标徽（◇ / ◆）
 static func diamond(c:CanvasItem, center:Vector2, r:float, col:Color, filled:=true) -> void:

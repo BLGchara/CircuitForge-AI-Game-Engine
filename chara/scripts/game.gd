@@ -699,21 +699,21 @@ func draw_title_screen() -> void:
 		var tip := center + Vector2.from_angle(ang) * float(rd[2])
 		draw_line(center, tip, Color(rd[1], 0.14), 10.0, true)
 		draw_line(center, tip, rd[1], 2.8, true)
-	# B 润实心瓷白几何三棱镜 + 香槟金外框 + 冰蓝内棱
+	# B 润通透雾银棱镜 + 香槟金外框 + 冰蓝内棱（低眩光通透水晶质感）
 	var tri := PackedVector2Array()
 	var tri_in := PackedVector2Array()
 	for k in 3:
 		var a_tri := -PI * 0.5 + k * TAU / 3.0 + sin(elapsed * 0.42) * 0.05
 		tri.append(center + Vector2.from_angle(a_tri) * 58.0)
 		tri_in.append(center + Vector2.from_angle(a_tri) * 34.0)
-	draw_colored_polygon(tri, Color(Display.PORCELAIN, 0.94))
-	draw_colored_polygon(tri_in, Color(Display.CERULEAN, 0.18))
+	draw_colored_polygon(tri, Color("252D3D", 0.92))
+	draw_colored_polygon(tri_in, Color(Display.CERULEAN, 0.20))
 	var tri_line := tri.duplicate(); tri_line.append(tri[0])
 	draw_polyline(tri_line, Display.CHAMPAGNE, 2.2, true)
 	var tri_in_l := tri_in.duplicate(); tri_in_l.append(tri_in[0])
-	draw_polyline(tri_in_l, Display.CERULEAN, 1.2, true)
-	draw_circle(center, 6.5, Display.INK_SLATE)
-	draw_circle(center, 3.0, Display.SOLAR)
+	draw_polyline(tri_in_l, Display.CERULEAN, 1.3, true)
+	draw_circle(center, 6.5, Display.SOLAR)
+	draw_circle(center, 2.8, Display.INK_DARK)
 	# 环绕星轨菱形星标
 	for k in 4:
 		var a := elapsed * 0.65 + k * TAU / 4.0
@@ -721,8 +721,9 @@ func draw_title_screen() -> void:
 		Display.diamond(self, sp, 4.5 if k % 2 == 0 else 3.5, Display.CHAMPAGNE if k % 2 == 0 else Display.PORCELAIN, true)
 	# 右上工程标牌与底部光学注释
 	var tag_opt := Rect2(center.x + 114.0, center.y - 196.0, 108.0, 22.0)
-	draw_rect(tag_opt, Display.PORCELAIN)
-	txt(Vector2(tag_opt.position.x, tag_opt.position.y + 15.0), "OPTIC // 04", 10, Display.INK_DARK, tag_opt.size.x)
+	draw_rect(tag_opt, Display.SURFACE_HEAD)
+	draw_rect(tag_opt, Display.CHAMPAGNE, false, 1.0)
+	txt(Vector2(tag_opt.position.x, tag_opt.position.y + 15.0), "OPTIC // 04", 10, Display.CHAMPAGNE_INK, tag_opt.size.x)
 	txt(Vector2(center.x - 130.0, center.y + 258.0), "REF-INDEX 1.62   ◇   18W PRISM CORE", 10, Display.DIM, 260.0)
 
 	# 左侧建筑感标题区
@@ -774,12 +775,14 @@ func draw_title_screen() -> void:
 	draw_rect(b3, Display.RED if h3 else Display.BORDER, false, 1.1)
 	txt(Vector2(b3.position.x, b3.position.y + 23), "退出游戏", 12, Color.WHITE if h3 else Display.DIM, b3.size.x)
 
-	# 顶部右上 5 枚硬朗工具键（「机制介绍」默认瓷白高对比凸显，一键直达三栏白皮书！）
+	# 顶部右上 5 枚硬朗工具键（「机制介绍」采用柔亮冰蓝标高亮，护眼醒目不刺眼）
 	var hb := handbook_btn()
 	var hbhov := hb.has_point(mp)
-	draw_rect(hb, Display.SOLAR if hbhov else Display.PORCELAIN)
-	draw_rect(hb, Display.SOLAR if hbhov else Display.PORCELAIN, false, 1.2)
-	txt(Vector2(hb.position.x, hb.position.y + 22), "机制介绍", 12, Display.INK_DARK, hb.size.x)
+	draw_rect(hb, Display.SOLAR if hbhov else Display.SURFACE_HEAD)
+	draw_rect(hb, Display.SOLAR if hbhov else Display.CERULEAN, false, 1.2)
+	if not hbhov:
+		draw_rect(Rect2(hb.position.x, hb.position.y, 3.0, hb.size.y), Display.CERULEAN)
+	txt(Vector2(hb.position.x, hb.position.y + 22), "机制介绍", 12, Display.INK_DARK if hbhov else Display.INK_SLATE, hb.size.x)
 
 	var tb := tutorial_badge_btn()
 	var thov := tb.has_point(mp)
@@ -831,8 +834,8 @@ func _draw_cheat_dialog(mp: Vector2) -> void:
 	txt(Vector2(cdlg.position.x, 272), "开发口令  /  作弊码", 21, Display.PORCELAIN, cdlg.size.x)
 	txt(Vector2(cdlg.position.x, 302), "输入 chara 并回车，解锁全部 28 模块、蓝图与智能预测", 12, Display.DIM, cdlg.size.x)
 	var ibox := Rect2(462, 330, 356, 46)
-	draw_rect(ibox, Display.PORCELAIN)
-	draw_rect(ibox, Display.SOLAR, false, 1.6)
+	draw_rect(ibox, Display.SURFACE_ELEV)
+	draw_rect(ibox, Display.SOLAR, false, 1.5)
 	var caret := "_" if int(elapsed * 2.5) % 2 == 0 else ""
 	txt(Vector2(ibox.position.x + 16, ibox.position.y + 30), (cheat_input + caret) if cheat_input != "" else ("请直接键盘输入 chara" + caret), 16, Display.INK_SLATE if cheat_input != "" else Display.INK_MUTED)
 	var c_lbls := [["取消  (Esc)", false], ["确认激活  (Enter)", true]]
@@ -875,7 +878,7 @@ func _draw_profile_dialog(mp: Vector2) -> void:
 			draw_rect(ar, Display.CHAMPAGNE, false, 1.2)
 			draw_rect(Rect2(ar.position.x, ar.position.y, 3.5, ar.size.y), Display.CHAMPAGNE)
 			txt(Vector2(ar.position.x + 14, ar.position.y + 21), "◆ " + String(ach.name), 13, Display.CHAMPAGNE_INK)
-			txt(Vector2(ar.position.x + 14, ar.position.y + 40), String(ach.desc), 11, Color("5A4A28"))
+			txt(Vector2(ar.position.x + 14, ar.position.y + 40), String(ach.desc), 11, Display.READ_BODY)
 		else:
 			draw_rect(ar, Display.CARD)
 			draw_rect(ar, Display.GRID, false, 1.0)
@@ -920,9 +923,9 @@ func _settings_btn(id: String, caption: String, accent: Color, mp: Vector2, prim
 		Display.solid_cta(self, r, hover, Display.SOLAR)
 		txt(Vector2(r.position.x, r.get_center().y + 6), caption, 15, Display.INK_DARK, r.size.x)
 	elif id in ["track_prev", "track_next", "bgm_minus", "bgm_plus", "sfx_minus", "sfx_plus"]:
-		draw_rect(r, Display.CERULEAN if hover else Display.PORCELAIN_SOFT)
+		draw_rect(r, Display.CERULEAN if hover else Display.SURFACE_HEAD)
 		draw_rect(r, Display.CERULEAN if hover else Display.PORCELAIN_BORDER, false, 1.1)
-		txt(Vector2(r.position.x, r.get_center().y + 6), caption, 15, Color.WHITE if hover else Display.INK_SLATE, r.size.x)
+		txt(Vector2(r.position.x, r.get_center().y + 6), caption, 15, Display.INK_DARK if hover else Display.INK_SLATE, r.size.x)
 	else:
 		draw_rect(r, Display.PORCELAIN if hover else Display.CARD)
 		draw_rect(r, Display.PORCELAIN if hover else Display.BORDER, false, 1.1)
@@ -934,31 +937,31 @@ func _settings_card(id: String, title: String, desc: String, value: String, acce
 	var r := settings_item_rect(id)
 	var hover := r.has_point(mp)
 	var subdued: bool = id == "blast_shake_enabled" and not profile_data.shake_enabled
-	# B 润洁净纯白表单卡（悬停冰晶天蓝细框 + 左标）
-	draw_rect(r, Color.WHITE if hover else Display.PORCELAIN)
+	# B 润暗房护眼雾钛表单卡（柔灰抬升 + 悬停冰晶蓝细标）
+	draw_rect(r, Color("272E3D") if hover else Display.SURFACE_ELEV)
 	draw_rect(r, Display.CERULEAN if hover else Display.PORCELAIN_BORDER, false, 1.3 if hover else 1.0)
 	if hover:
 		draw_rect(Rect2(r.position.x, r.position.y, 3.5, r.size.y), Display.CERULEAN)
 	var cy := r.get_center().y
 	if desc != "":
 		txt(Vector2(r.position.x + 20, cy - 4), title, 15, Display.INK_MUTED if subdued else Display.INK_SLATE)
-		txt(Vector2(r.position.x + 20, cy + 18), desc, 12, Color("8492A8") if subdued else Display.INK_MUTED)
+		txt(Vector2(r.position.x + 20, cy + 18), desc, 12, Color("667084") if subdued else Display.INK_MUTED)
 	else:
 		txt(Vector2(r.position.x + 20, cy + 6), title, 15, Display.INK_MUTED if subdued else Display.INK_SLATE)
 	var right := r.end.x - 20
 	if switch_state >= 0:
 		var on := switch_state == 1
 		var pill_r := Rect2(right - 46, cy - 11, 46, 22)
-		draw_rect(pill_r, Display.CERULEAN if on else Color("CBD4E1"))
-		draw_rect(Rect2(right - 20 if on else right - 43, cy - 8, 17, 16), Color.WHITE)
+		draw_rect(pill_r, Display.CERULEAN if on else Color("343C4C"))
+		draw_rect(Rect2(right - 20 if on else right - 43, cy - 8, 17, 16), Display.INK_SLATE if on else Color("8C96A8"))
 		right -= 58
 		draw_string(font, Vector2(right - 180, cy + 5), value, HORIZONTAL_ALIGNMENT_RIGHT, 180, 12, Display.CERULEAN if on else Display.INK_MUTED)
 	else:
 		var tag_w := clampf(font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 28.0, 92.0, 226.0)
 		var tag_r := Rect2(right - tag_w, cy - 14, tag_w, 28)
-		draw_rect(tag_r, Display.CERULEAN if hover else Display.PORCELAIN_SOFT)
+		draw_rect(tag_r, Display.CERULEAN if hover else Display.SURFACE_HEAD)
 		draw_rect(tag_r, Display.CERULEAN if hover else Display.PORCELAIN_BORDER, false, 1.1)
-		txt(Vector2(tag_r.position.x, cy + 5), value, 12, Color.WHITE if hover else Display.INK_SLATE, tag_r.size.x)
+		txt(Vector2(tag_r.position.x, cy + 5), value, 12, Display.INK_DARK if hover else Display.INK_SLATE, tag_r.size.x)
 
 func _settings_wave_volume(bus: String, label: String, mp: Vector2) -> void:
 	var minus := bus + "_minus"
@@ -969,7 +972,7 @@ func _settings_wave_volume(bus: String, label: String, mp: Vector2) -> void:
 	var muted_bus := bool(profile_data[bus + "_muted"])
 	var col := Display.INK_MUTED if muted_bus else Display.CERULEAN
 	var row_r := Rect2(424, rm.position.y - 6, 684, 50)
-	draw_rect(row_r, Display.PORCELAIN)
+	draw_rect(row_r, Display.SURFACE_ELEV)
 	draw_rect(row_r, Display.PORCELAIN_BORDER, false, 1.0)
 	txt(Vector2(444, cy + 5), label, 14, Display.INK_SLATE)
 	txt(Vector2(548, cy + 5), "已静音" if muted_bus else "%d%%" % (steps * 20), 14, col)
@@ -980,7 +983,7 @@ func _settings_wave_volume(bus: String, label: String, mp: Vector2) -> void:
 		var cell := Rect2(792 + 40 * i, cy + 12.0 - bh, 32, bh)
 		var active := i < steps
 		var hov := Rect2(792 + 40 * i, cy - 15, 32, 30).has_point(mp)
-		draw_rect(cell, col if active else (Color(Display.CERULEAN, 0.35) if hov else Color("D4DCE8")))
+		draw_rect(cell, col if active else (Color(Display.CERULEAN, 0.35) if hov else Color("303848")))
 
 func _draw_settings(mp: Vector2) -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("0A0C10", 0.90))
@@ -1012,15 +1015,15 @@ func _draw_settings(mp: Vector2) -> void:
 		txt(Vector2(tr.position.x + 14, tr.position.y + 44), String(tab.sub), 11, Color("3A3E48") if (sel or hov) else Display.DIM)
 	_settings_btn("studio", "声画联动试听台", Display.CHAMPAGNE, mp, false)
 
-	# 右侧配置舞台（Tab 0–3 为 B 润瓷白实验室表单面；Tab 4 为 A+B 三栏机制手册）
+	# 右侧配置舞台（Tab 0–3 为 B 润护眼雾钛精密表单面；Tab 4 为 A+B 三栏机制手册）
 	if settings_tab == 4:
 		draw_rect(SETTINGS_STAGE_RECT, Color("14171D"))
 		draw_rect(SETTINGS_STAGE_RECT, Display.BORDER, false, 1.0)
 		Handbook.draw_stage(self, font, SETTINGS_STAGE_RECT, handbook_cat, handbook_topic, mp)
 	else:
-		draw_rect(SETTINGS_STAGE_RECT, Display.PORCELAIN_SOFT)
-		draw_rect(SETTINGS_STAGE_RECT, Display.PORCELAIN_BORDER, false, 1.2)
-		draw_rect(Rect2(SETTINGS_STAGE_RECT.position.x, SETTINGS_STAGE_RECT.position.y, SETTINGS_STAGE_RECT.size.x, 3.0), Display.CERULEAN)
+		draw_rect(SETTINGS_STAGE_RECT, Display.SURFACE_SUB)
+		draw_rect(SETTINGS_STAGE_RECT, Display.PORCELAIN_BORDER, false, 1.1)
+		draw_rect(Rect2(SETTINGS_STAGE_RECT.position.x, SETTINGS_STAGE_RECT.position.y, SETTINGS_STAGE_RECT.size.x, 2.5), Display.CHAMPAGNE)
 	var p := profile_data
 
 	if settings_tab == 0:
@@ -1030,7 +1033,7 @@ func _draw_settings(mp: Vector2) -> void:
 		var pr := settings_item_rect("perf_tier")
 		for k in 3:
 			var seg := Rect2(pr.position.x + 20 + k * 96, pr.end.y - 16, 86, 6)
-			draw_rect(seg, Display.CERULEAN if k <= int(p.perf_tier) else Color("CFD9E6"))
+			draw_rect(seg, Display.CERULEAN if k <= int(p.perf_tier) else Color("303848"))
 		_settings_card("show_telemetry", "沙盒性能遥测 HUD (F3)", "战斗与靶场右上角显示帧耗时、弹丸/分支负载与熔断状态", "开启" if p.show_telemetry else "关闭", Display.CERULEAN, mp, int(p.show_telemetry))
 
 	elif settings_tab == 1:
@@ -1092,31 +1095,34 @@ func draw_setup_screen() -> void:
 	draw_rect(bt, Display.PORCELAIN if bh else Display.BORDER, false, 1.2)
 	txt(Vector2(bt.position.x, bt.position.y + 24), "←  返回标题", 13, Display.INK_DARK if bh else Display.TEXT, bt.size.x)
 
-	# 左侧：角色选择（深空立绘舱让 Q 版角色出彩 + 下方 B 润瓷白数据块）
+	# 左侧：角色选择（深邃立绘舱 + 下方 B 润护眼雾钛星穹数据块，零刺眼白屏）
 	draw_rect(Rect2(56, 168, 4, 20), Display.SOLAR)
-	txt(Vector2(70, 184), "选择出战机师", 18, Display.PORCELAIN)
+	txt(Vector2(70, 184), "选择出战机师", 18, Display.INK_SLATE)
 	for i in Roster.CHARACTERS.size():
 		var ch: Dictionary = Roster.CHARACTERS[i]
 		var r := char_rect(i)
 		var sel := (i == selected_char)
 		var hov := r.has_point(mp)
 		var col: Color = ch.accent
-		draw_rect(r, Display.PORCELAIN if sel else Color("ECEFF5"))
-		draw_rect(r, Display.SOLAR if sel else (Display.CERULEAN if hov else Display.PORCELAIN_BORDER), false, 2.2 if sel else 1.2)
+		draw_rect(r, Color("252B39") if sel else (Color("212632") if hov else Display.PANEL))
+		draw_rect(r, Display.SOLAR if sel else (Display.CERULEAN if hov else Display.PORCELAIN_BORDER), false, 2.0 if sel else 1.1)
+		if not sel:
+			draw_rect(Rect2(r.position.x, r.position.y, r.size.x, 2.2), col)
 		# 上半部深邃星穹展示舱（衬托二次元立绘 + 香槟金星轨圆环）
 		var stage := Rect2(r.position.x + 10, r.position.y + 10, r.size.x - 20, 124)
-		draw_rect(stage, Color("101521"))
-		draw_arc(stage.get_center() + Vector2(0, 4), 48.0, 0, TAU, 36, Color(Display.CHAMPAGNE, 0.35 if sel else 0.16), 1.2, true)
+		draw_rect(stage, Color("11151E"))
+		draw_rect(stage, Color(Display.CHAMPAGNE, 0.35 if sel else 0.14), false, 1.0)
+		draw_arc(stage.get_center() + Vector2(0, 4), 48.0, 0, TAU, 36, Color(Display.CHAMPAGNE, 0.42 if sel else 0.18), 1.2, true)
 		Roster.draw_character(self, ch, stage.get_center() + Vector2(6, 6), 0.0, int(ch.default_gun) == 1, elapsed + i * 0.7, 1.56, 0.0, false, Color.WHITE, false)
-		draw_rect(Rect2(stage.position.x + 8, stage.position.y + 8, 72, 20), Display.SOLAR if sel else Color("1F2636"))
-		txt(Vector2(stage.position.x + 8, stage.position.y + 22), ch.role, 10, Display.INK_DARK if sel else Display.PORCELAIN, 72)
-		# 下半部 B 润瓷白数据区（高对比深墨蓝正字）
+		draw_rect(Rect2(stage.position.x + 8, stage.position.y + 8, 72, 20), Display.SOLAR if sel else Color("242A36"))
+		txt(Vector2(stage.position.x + 8, stage.position.y + 22), ch.role, 10, Display.INK_DARK if sel else Display.READ_BODY, 72)
+		# 下半部 B 润柔雾护眼数据区
 		txt(Vector2(r.position.x + 14, r.position.y + 158), ch.name, 17, Display.INK_SLATE)
-		txt(Vector2(r.position.x + 14, r.position.y + 180), "生命 %d" % roundi(ch.max_hp), 11, Color("C93545"))
-		Display.segmented_bar(self, Rect2(r.position.x + 66, r.position.y + 172, 132, 7), float(ch.max_hp) / 65.0, Display.RED, Color("DCE2EC"), 5)
-		txt(Vector2(r.position.x + 14, r.position.y + 200), "护甲 %d" % roundi(ch.max_armor), 11, Color("197A9E"))
-		Display.segmented_bar(self, Rect2(r.position.x + 66, r.position.y + 192, 132, 7), float(ch.max_armor) / 70.0, Display.CERULEAN, Color("DCE2EC"), 5)
-		txt(Vector2(r.position.x + 14, r.position.y + 224), "移速 %d · +%dW · %s" % [roundi(ch.move_speed), int(ch.bonus_watts), "专属激光" if bool(ch.get("laser_exclusive", false)) else "星弧实弹"], 11, Display.CERULEAN if bool(ch.get("laser_exclusive", false)) else Display.INK_MUTED)
+		txt(Vector2(r.position.x + 14, r.position.y + 180), "生命 %d" % roundi(ch.max_hp), 11, Color("F0808C"))
+		Display.segmented_bar(self, Rect2(r.position.x + 66, r.position.y + 172, 132, 7), float(ch.max_hp) / 65.0, Display.RED, Color("161A22"), 5)
+		txt(Vector2(r.position.x + 14, r.position.y + 200), "护甲 %d" % roundi(ch.max_armor), 11, Display.CYAN)
+		Display.segmented_bar(self, Rect2(r.position.x + 66, r.position.y + 192, 132, 7), float(ch.max_armor) / 70.0, Display.CERULEAN, Color("161A22"), 5)
+		txt(Vector2(r.position.x + 14, r.position.y + 224), "移速 %d · +%dW · %s" % [roundi(ch.move_speed), int(ch.bonus_watts), "专属激光" if bool(ch.get("laser_exclusive", false)) else "星弧实弹"], 11, Display.CERULEAN if bool(ch.get("laser_exclusive", false)) else Display.READ_BODY)
 		txt(Vector2(r.position.x + 14, r.position.y + 246), "自带：" + "/".join(ch.get("starter_gun_parts", [])) + " · 技:" + String(ch.skill_name), 10, Display.CHAMPAGNE_INK)
 		if sel:
 			draw_rect(Rect2(r.end.x - 66, r.end.y - 26, 56, 20), Display.SOLAR)
@@ -1125,39 +1131,40 @@ func draw_setup_screen() -> void:
 	var bio := Rect2(56, 514, 674, 102)
 	Display.porcelain_card(self, bio, cdata.accent)
 	txt(Vector2(76, 542), cdata.name, 17, Display.INK_SLATE)
-	txt(Vector2(76, 569), cdata.desc, 13, Color("3A4960"))
+	txt(Vector2(76, 569), cdata.desc, 13, Display.READ_BODY)
 	draw_string(font, Vector2(76, 596), "[E] 主动技「%s」：%s" % [String(cdata.skill_name), String(cdata.skill_desc)], HORIZONTAL_ALIGNMENT_LEFT, bio.size.x - 36.0, 12, Display.CERULEAN)
 
-	# 右侧：难度选择 1–5（A 骨硬朗方格 + B 润瓷白战术简报卡）
+	# 右侧：难度选择 1–5（A 骨硬朗方格 + B 润护眼雾钛战术简报卡）
 	draw_rect(Rect2(772, 168, 4, 20), Display.SOLAR)
-	txt(Vector2(786, 184), "选择挑战难度", 18, Display.PORCELAIN)
+	txt(Vector2(786, 184), "选择挑战难度", 18, Display.INK_SLATE)
 	for lv in range(1, 6):
 		var df: Dictionary = Roster.DIFFICULTIES[lv - 1]
 		var r := diff_rect(lv)
 		var sel := (lv == selected_diff)
 		var hov := r.has_point(mp)
 		var col: Color = df.color
-		draw_rect(r, Display.SOLAR if sel else (Display.PORCELAIN if hov else Display.PANEL))
-		draw_rect(r, Display.SOLAR if sel else (Display.PORCELAIN if hov else Display.BORDER), false, 1.6 if sel else 1.1)
+		draw_rect(r, Display.SOLAR if sel else (Display.SURFACE_HEAD if hov else Display.PANEL))
+		draw_rect(r, Display.SOLAR if sel else (Display.CERULEAN if hov else Display.BORDER), false, 1.6 if sel else 1.1)
 		if not sel and not hov:
 			draw_rect(Rect2(r.position.x, r.position.y, r.size.x, 3.0), col)
-		txt(Vector2(r.position.x, r.position.y + 26), "难度 %d" % lv, 14, Display.INK_DARK if (sel or hov) else Display.TEXT, r.size.x)
-		txt(Vector2(r.position.x, r.position.y + 45), "%d 波" % int(df.max_waves), 11, Color("3A3E48") if (sel or hov) else Display.DIM, r.size.x)
+		txt(Vector2(r.position.x, r.position.y + 26), "难度 %d" % lv, 14, Display.INK_DARK if sel else Display.INK_SLATE, r.size.x)
+		txt(Vector2(r.position.x, r.position.y + 45), "%d 波" % int(df.max_waves), 11, Color("3A3E48") if sel else Display.DIM, r.size.x)
 
 	var dcard := Rect2(772, 286, 452, 272)
 	Display.porcelain_card(self, dcard, ddata.color, 52.0)
 	txt(Vector2(794, 320), ddata.name, 19, Display.INK_SLATE)
-	draw_rect(Rect2(1134, 300, 70, 24), Display.INK_SLATE)
-	txt(Vector2(1134, 317), "%d 波" % int(ddata.max_waves), 12, Display.SOLAR, 70)
-	txt(Vector2(794, 368), "▲  我方增益", 13, Color("0F8466"))
+	draw_rect(Rect2(1134, 300, 70, 24), Display.SURFACE_SUB)
+	draw_rect(Rect2(1134, 300, 70, 24), Display.CHAMPAGNE, false, 1.0)
+	txt(Vector2(1134, 317), "%d 波" % int(ddata.max_waves), 12, Display.CHAMPAGNE_INK, 70)
+	txt(Vector2(794, 368), "▲  我方增益", 13, Color("5CD9B8"))
 	var py := 394
 	for p_item in ddata.pros:
-		txt(Vector2(806, py), "+  " + p_item, 13, Display.INK_SLATE)
+		txt(Vector2(806, py), "+  " + p_item, 13, Display.READ_BODY)
 		py += 24
-	txt(Vector2(794, 474), "▼  敌方强化", 13, Color("C93545"))
+	txt(Vector2(794, 474), "▼  敌方强化", 13, Color("F07A86"))
 	var cy := 500
 	for c_item in ddata.cons:
-		txt(Vector2(806, cy), "−  " + c_item, 13, Color("6B2632"))
+		txt(Vector2(806, cy), "−  " + c_item, 13, Color("E8B8C0"))
 		cy += 24
 
 	var sb := start_btn()

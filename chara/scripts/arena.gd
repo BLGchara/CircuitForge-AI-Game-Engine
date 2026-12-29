@@ -6512,7 +6512,7 @@ func _draw_skill_hover_tooltip(sk_r: Rect2, sk_col: Color) -> void:
 	Display.porcelain_card(self, tip_r, sk_col)
 	var lines := _skill_hover_lines()
 	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 20), "E · %s（吃武器倍率 · 右键/E 释放）" % String(char_data.get("skill_name", "主动技")), 11, Display.INK_SLATE)
-	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 42), String(lines.basic), 11, Color("3A4960"))
+	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 42), String(lines.basic), 11, Display.READ_BODY)
 	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 62), String(lines.oc), 11, Display.CHAMPAGNE_INK)
 
 func draw_combat_hud() -> void:
@@ -7117,30 +7117,30 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 		["生命 / 护甲", "HP %d/%d  ·  甲 %d/%d" % [_display_hp(), roundi(st.max_hp), ceili(st.armor), roundi(st.max_armor)], Display.INK_SLATE],
 		["回甲等待", "%.2fs  ·  %s" % [st.armor_regen_delay, regen_status], Display.CERULEAN],
 		["移动速度", "%d px/s" % roundi(float(st.move_speed)), Display.INK_SLATE],
-		["满甲稳态", "激活 (+8%伤/+5%移速)" if st.steady_state_active else "需护甲≥80% 且生命≥50%", Color("0E8565") if st.steady_state_active else Display.INK_MUTED],
-		["耐久转伤（泰坦血怒）", "+%s%% 伤害 (每10耐久+%s%%)" % [_buff_number(st.hp_dmg_bonus_pct), _buff_number(st.hp_dmg_per_10 * 100.0)] if st.hp_dmg_per_10 > 0 else "未获取", Color("6B3FD9") if st.hp_dmg_per_10 > 0 else Display.INK_MUTED],
+		["满甲稳态", "激活 (+8%伤/+5%移速)" if st.steady_state_active else "需护甲≥80% 且生命≥50%", Display.MINT if st.steady_state_active else Display.INK_MUTED],
+		["耐久转伤（泰坦血怒）", "+%s%% 伤害 (每10耐久+%s%%)" % [_buff_number(st.hp_dmg_bonus_pct), _buff_number(st.hp_dmg_per_10 * 100.0)] if st.hp_dmg_per_10 > 0 else "未获取", Display.IRIS if st.hp_dmg_per_10 > 0 else Display.INK_MUTED],
 		["有效伤害倍率", "%d%%" % int(st.damage_mult_pct), Display.CHAMPAGNE_INK],
 		["射速 / 蓄能倍率", "%d%%" % int(st.fire_rate_pct), Display.CERULEAN],
 		["实际换弹用时", "%.2f s" % float(st.reload_s), Display.INK_SLATE],
 		["相位冲刺冷却", "%.2f s" % float(st.dash_cd_s), Display.CERULEAN],
-		["主动技双格充能", "%.1f/2格 · 满充%.1fs" % [float(st.get("skill_energy", 4.0)) * 0.5, float(st.skill_cd_s)], Display.CHAMPAGNE_INK if float(st.get("skill_energy", 0.0)) >= 3.99 else Color("6B3FD9")],
-		["击破回血（纳米汲取）", "+%.0f HP / 击破" % float(st.lifesteal) if float(st.lifesteal) > 0.0 else "未获取", Color("0E8565") if float(st.lifesteal) > 0.0 else Display.INK_MUTED],
+		["主动技双格充能", "%.1f/2格 · 满充%.1fs" % [float(st.get("skill_energy", 4.0)) * 0.5, float(st.skill_cd_s)], Display.CHAMPAGNE_INK if float(st.get("skill_energy", 0.0)) >= 3.99 else Display.IRIS],
+		["击破回血（纳米汲取）", "+%.0f HP / 击破" % float(st.lifesteal) if float(st.lifesteal) > 0.0 else "未获取", Display.MINT if float(st.lifesteal) > 0.0 else Display.INK_MUTED],
 		["额外核心供电", "+%d W（上限 %d W）" % [int(st.bonus_watts), int(st.limit)], Display.CHAMPAGNE_INK]
 	]
 	for ri in left_rows.size():
 		var ry := lbox.position.y + 54 + ri * 17
 		c.draw_string(font, Vector2(lbox.position.x + 16, ry), left_rows[ri][0], HORIZONTAL_ALIGNMENT_LEFT, 146, 12, Display.INK_MUTED)
 		c.draw_string(font, Vector2(lbox.position.x + 158, ry), left_rows[ri][1], HORIZONTAL_ALIGNMENT_RIGHT, 204, 12, left_rows[ri][2])
-	# 右栏：B 润瓷白武器参数表
+	# 右栏：B 润护眼雾钛武器参数表
 	var rbox := Rect2(650, 154, 386, 250)
 	Display.porcelain_card(c, rbox, Display.CHAMPAGNE, 36.0)
 	c.draw_string(font, Vector2(rbox.position.x + 16, rbox.position.y + 24), "02  当前武装：%s" % String(st.weapon_name), HORIZONTAL_ALIGNMENT_LEFT, 350, 13, Display.INK_SLATE)
 	var right_rows := [
 		["理论综合 DPS", "%.1f / s" % float(st.eff_dps), Display.CHAMPAGNE_INK],
-		["单发伤 / 齐射数", ("持续光束" if plan.laser else "%.1f 伤 × %d 发" % [float(st.shot_dmg), int(st.rays)]), Color("0E8565")],
+		["单发伤 / 齐射数", ("持续光束" if plan.laser else "%.1f 伤 × %d 发" % [float(st.shot_dmg), int(st.rays)]), Display.MINT],
 		["射击间隔 / 弹匣", "%.2f s  ·  %d 发" % [float(st.interval_s), int(st.capacity)], Display.INK_SLATE],
 		["有效射程", "%d px" % int(st.reach_px), Display.CERULEAN],
-		["核心供电", "%d / %d W（%s核心）" % [int(st.power), int(st.limit), String(st.core_name)], Color("0E8565") if int(st.power) <= int(st.limit) else Color("C93545")],
+		["核心供电", "%d / %d W（%s核心）" % [int(st.power), int(st.limit), String(st.core_name)], Display.MINT if int(st.power) <= int(st.limit) else Display.RED],
 		["暴击率 / 穿透", "%d%% 暴击  ·  穿透 %d 次" % [int(st.crit_pct), int(st.pierce)], Display.CHAMPAGNE_INK if int(st.crit_pct) > 0 else Display.INK_MUTED],
 		["战术特效", "偏折%d · 穿甲%d · 反弹%d · 链雷%d" % [int(plan.get("turn_level", 0)), int(st.armor_pierce), int(st.ricochet), int(st.chain_lightning)], Display.CERULEAN],
 		["已获取枪械配件", "%d / %d 件（其余靠掉落/黑市）" % [int(st.owned_gun_parts), int(st.total_gun_parts)], Display.INK_SLATE]
@@ -7153,38 +7153,38 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 	var rnames: Array[String] = []
 	for r in res_arr:
 		rnames.append("◇" + String(r.name))
-	_stats_line(c, rbox.position.x + 16, rbox.end.y - 14, 354, "激活共振：" + (" ".join(rnames) if not rnames.is_empty() else "无（改装串联共振可大幅增伤）"), Color("0E8565") if not rnames.is_empty() else Display.INK_MUTED, 11)
-	# 下栏：B 润香槟暖白主动技实时解析卡
+	_stats_line(c, rbox.position.x + 16, rbox.end.y - 14, 354, "激活共振：" + (" ".join(rnames) if not rnames.is_empty() else "无（改装串联共振可大幅增伤）"), Display.MINT if not rnames.is_empty() else Display.INK_MUTED, 11)
+	# 下栏：B 润暖香槟护眼主动技实时解析卡
 	var detail := Rect2(244, 416, 792, 182)
 	if is_tut_s3:
 		Display.brackets(c, detail.grow(5.0), Display.SOLAR, 14.0, 2.4)
-	Display.porcelain_card(c, detail, Display.CHAMPAGNE, 44.0, Display.CHAMPAGNE_SOFT)
+	Display.porcelain_card(c, detail, Display.CHAMPAGNE, 44.0, Display.SURFACE_WARM)
 	var ic_c := Vector2(detail.position.x + 28, detail.position.y + 22)
-	c.draw_circle(ic_c, 13.0, Color(Display.CHAMPAGNE, 0.24))
+	c.draw_circle(ic_c, 13.0, Color(Display.CHAMPAGNE, 0.22))
 	Display.skill_icon(c, String(char_data.get("id", "vanguard")), ic_c, 9.0, Display.CHAMPAGNE_INK, elapsed)
 	_stats_line(c, detail.position.x + 50, detail.position.y + 28, 310, "主动技实时解析  ◇  %s" % String(st.skill_name), Display.INK_SLATE, 15)
 	var pills := [
 		["伤害 ×%.2f" % float(st.skill_dmg_scale), Display.CHAMPAGNE_INK, float(st.skill_dmg_scale) > 1.01],
 		["射程 ×%.2f" % float(st.skill_range_scale), Display.CERULEAN, float(st.skill_range_scale) > 1.01],
-		["频率 ×%.2f" % float(st.skill_rate_scale), Color("0E8565"), float(st.skill_rate_scale) > 1.01]
+		["频率 ×%.2f" % float(st.skill_rate_scale), Display.MINT, float(st.skill_rate_scale) > 1.01]
 	]
 	for pi in 3:
 		var pr := Rect2(detail.end.x - 366.0 + float(pi) * 118.0, detail.position.y + 10.0, 108.0, 24.0)
 		var active_p: bool = bool(pills[pi][2])
-		c.draw_rect(pr, Color.WHITE if active_p else Display.PORCELAIN_SOFT)
+		c.draw_rect(pr, Display.SURFACE_ELEV if active_p else Display.SURFACE_SUB)
 		c.draw_rect(pr, pills[pi][1] if active_p else Display.PORCELAIN_BORDER, false, 1.1)
 		c.draw_string(font, Vector2(pr.position.x, pr.position.y + 16.5), String(pills[pi][0]), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 11, pills[pi][1] if active_p else Display.INK_MUTED)
 	var bcard := Rect2(detail.position.x + 16, detail.position.y + 52, 372, 36)
 	var ocard := Rect2(detail.position.x + 404, detail.position.y + 52, 372, 36)
-	c.draw_rect(bcard, Color.WHITE)
+	c.draw_rect(bcard, Display.SURFACE_SUB)
 	c.draw_rect(bcard, Display.PORCELAIN_BORDER, false, 1.0)
 	c.draw_rect(Rect2(bcard.position.x, bcard.position.y, 3.5, bcard.size.y), Display.CERULEAN)
-	c.draw_rect(ocard, Color.WHITE)
-	c.draw_rect(ocard, Display.CHAMPAGNE, false, 1.2)
+	c.draw_rect(ocard, Color("2E291E"))
+	c.draw_rect(ocard, Color(Display.CHAMPAGNE, 0.72), false, 1.1)
 	c.draw_rect(Rect2(ocard.position.x, ocard.position.y, 3.5, ocard.size.y), Display.CHAMPAGNE)
 	_stats_line(c, bcard.position.x + 12, bcard.position.y + 23, bcard.size.x - 24, "前格基础：" + String(st.skill_basic_text), Display.INK_SLATE, 12)
 	_stats_line(c, ocard.position.x + 12, ocard.position.y + 23, ocard.size.x - 24, "双格超载：" + String(st.skill_overcharge_text), Display.CHAMPAGNE_INK, 12)
-	_stats_line(c, detail.position.x + 18, detail.position.y + 110, 420, "继承词条：" + String(st.skill_traits_label), Color("5C39B8"), 12)
+	_stats_line(c, detail.position.x + 18, detail.position.y + 110, 420, "继承词条：" + String(st.skill_traits_label), Display.IRIS, 12)
 	_stats_line(c, detail.position.x + 450, detail.position.y + 110, 328, CHARGE_RULE, Display.CHAMPAGNE_INK, 11)
 	var src_rows: Array[String] = ["", ""]
 	for source in st.skill_sources:
@@ -7195,9 +7195,9 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 		src_rows[ridx] += ("   ｜   " if src_rows[ridx] != "" else prefix) + String(source)
 	if src_rows[0] == "":
 		src_rows[0] = "芯片加成：尚未激活强化（装入加速/重弹/分裂/暴击/穿甲/速射/高速等均可实时强化技能，不触发芯片特效）"
-	_stats_line(c, detail.position.x + 18, detail.position.y + 136, 756, src_rows[0], Display.INK_SLATE, 12)
+	_stats_line(c, detail.position.x + 18, detail.position.y + 136, 756, src_rows[0], Display.READ_BODY, 12)
 	if src_rows[1] != "":
-		_stats_line(c, detail.position.x + 18, detail.position.y + 160, 756, src_rows[1], Color("0E8565"), 12)
+		_stats_line(c, detail.position.x + 18, detail.position.y + 160, 756, src_rows[1], Display.MINT, 12)
 
 func _draw_buff_page(c: CanvasItem, st: Dictionary) -> void:
 	var entries: Array = st.buff_entries
@@ -7383,9 +7383,11 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 				c.draw_string(font, Vector2(r.position.x, r.position.y + 27), menu_items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, (Color.WHITE if danger else Display.INK_DARK) if hov else (Color("687282") if (i == 3 and tutorial_mode) else Display.TEXT))
 		var hbr := settings_handbook_btn()
 		var hbh := hbr.has_point(mp)
-		c.draw_rect(hbr, Display.SOLAR if hbh else Display.PORCELAIN)
-		c.draw_rect(hbr, Display.SOLAR if hbh else Display.PORCELAIN, false, 1.2)
-		c.draw_string(font, Vector2(hbr.position.x, hbr.position.y + 27), "机制手册 →", HORIZONTAL_ALIGNMENT_CENTER, hbr.size.x, 13, Display.INK_DARK)
+		c.draw_rect(hbr, Display.SOLAR if hbh else Display.SURFACE_HEAD)
+		c.draw_rect(hbr, Display.SOLAR if hbh else Display.CERULEAN, false, 1.2)
+		if not hbh:
+			c.draw_rect(Rect2(hbr.position.x, hbr.position.y, 3.0, hbr.size.y), Display.CERULEAN)
+		c.draw_string(font, Vector2(hbr.position.x, hbr.position.y + 27), "机制手册 →", HORIZONTAL_ALIGNMENT_CENTER, hbr.size.x, 13, Display.INK_DARK if hbh else Display.INK_SLATE)
 		return
 	if settings_page == 2:
 		var card_h := Rect2(160, 68, 960, 584)
@@ -7423,9 +7425,9 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 	for pb in pref_btns:
 		var r: Rect2 = pb[0]
 		var hov := r.has_point(mp)
-		c.draw_rect(r, Display.CERULEAN if hov else Color.WHITE)
+		c.draw_rect(r, Display.CERULEAN if hov else Display.SURFACE_SUB)
 		c.draw_rect(r, Display.CERULEAN if hov else Display.PORCELAIN_BORDER, false, 1.2)
-		c.draw_string(font, Vector2(r.position.x, r.position.y + 23), pb[1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, Color.WHITE if hov else Display.INK_SLATE)
+		c.draw_string(font, Vector2(r.position.x, r.position.y + 23), pb[1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, Display.INK_DARK if hov else Display.INK_SLATE)
 	var back_r := settings_pref_back_btn()
 	var back_h := back_r.has_point(mp)
 	Display.solid_cta(c, back_r, back_h, Display.SOLAR)

@@ -738,12 +738,12 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 				l1 += ch_c
 			else:
 				l2 += ch_c
-		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 44), l1, HORIZONTAL_ALIGNMENT_LEFT, 424, 11, Color("3A4960"))
+		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 44), l1, HORIZONTAL_ALIGNMENT_LEFT, 424, 11, Display.READ_BODY)
 		if l2 != "":
 			c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 62), l2, HORIZONTAL_ALIGNMENT_LEFT, 424, 11, Display.INK_MUTED)
 		var bpill := Rect2(card.end.x - 138, card.position.y + (31 if has_cap_badge else 22), 122, 34)
-		var btn_fill := Display.SOLAR if can_act else (Display.PORCELAIN_SOFT if not in_r else Color("FDECEF"))
+		var btn_fill := Display.SOLAR if can_act else (Display.SURFACE_SUB if not in_r else Color("2D1A1F"))
 		var btn_bd := Display.SOLAR if can_act else (Display.PORCELAIN_BORDER if not in_r else Display.RED)
 		c.draw_rect(bpill, btn_fill)
 		c.draw_rect(bpill, btn_bd, false, 1.2)
-		c.draw_string(font, Vector2(bpill.position.x, bpill.position.y + 22), String(focus_card.cta), HORIZONTAL_ALIGNMENT_CENTER, bpill.size.x, 12, Display.INK_DARK if can_act else (Display.INK_MUTED if not in_r else Color("B82538")))
+		c.draw_string(font, Vector2(bpill.position.x, bpill.position.y + 22), String(focus_card.cta), HORIZONTAL_ALIGNMENT_CENTER, bpill.size.x, 12, Display.INK_DARK if can_act else (Display.INK_MUTED if not in_r else Display.RED))
