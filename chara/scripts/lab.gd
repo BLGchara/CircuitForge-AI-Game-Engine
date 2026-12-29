@@ -193,7 +193,7 @@ func trigger_skill() -> bool:
 		overdrive_t = 3.2 if is_oc else 2.2
 		var n_cnt := 8 if is_oc else 5
 		var nd_dmg := (13.0 if is_oc else 10.0) * scale
-		var spec := {"shard": true, "seek": 2, "blast": mini(2, int(plan.blast)), "chain_lightning": mini(2, int(plan.get("chain_lightning", 0))), "life": 0.9, "distance": 440.0}
+		var spec := {"damage_src": "skill", "shard": true, "seek": 1, "life": 0.9, "distance": 440.0}
 		for k in n_cnt:
 			var nd := dir.rotated((float(k) - float(n_cnt - 1) * 0.5) * 0.18)
 			launch(pilot + nd * 20.0, nd * 465.0, spec, nd_dmg)
@@ -223,10 +223,10 @@ func trigger_skill() -> bool:
 			if hp[j] > 0.0:
 				var cl := Geometry2D.get_closest_point_to_segment(targets[j], start_p, pilot)
 				if Vector2(targets[j]).distance_to(cl) <= 24.0 + corr:
-					strike(j, targets[j], dir, sl_dmg, false, mini(2, int(plan.blast)))
+					strike(j, targets[j], dir, sl_dmg, false, 0, {"damage_src": "skill"})
 		var sp_cnt := 7 if is_oc else 4
 		var sp_dmg := (10.0 if is_oc else 8.0) * scale
-		var sp_spec := {"shard": true, "blast": maxi(1, mini(2, int(plan.blast))), "life": 0.65, "distance": 190.0}
+		var sp_spec := {"damage_src": "skill", "shard": true, "life": 0.65, "distance": 190.0}
 		for k in sp_cnt:
 			var ang := dir.angle() + TAU * float(k) / float(sp_cnt)
 			launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.4), sp_spec, sp_dmg)
@@ -1154,7 +1154,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"star":spec.get("star",false),"orbit":spec.get("orbit",{}),"shard":spec.get("shard",false),
 		"nova":spec.get("nova",{}), "nova_child":spec.get("nova_child",false),
 		"ricochet":int(spec.get("ricochet",0)), "armor_pierce":int(spec.get("armor_pierce",0)),
-		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"armed":spec.get("armed",false),"blast":spec.get("blast",0),"seek":sk_lv,
+		"delay":Circuit.INTERVAL,"damage":damage,"source":source,"damage_src":spec.get("damage_src", "proj"),"armed":spec.get("armed",false),"blast":spec.get("blast",0),"seek":sk_lv,
 		"armed_level": int(spec.get("armed_level", 1 if bool(spec.get("armed", false)) else 0)),
 		"slow_level": int(spec.get("slow_level", 0)), "turn_level": int(spec.get("turn_level", 0)),
 		"turn_boosted": int(spec.get("turn_boosted", 0)), "flanked_shield": false,
@@ -1288,7 +1288,19 @@ func _apply_elemental_modules(j: int, hit_pt: Vector2, spec: Dictionary, base_hi
 		return
 	var st := _target_state(j)
 	if has_elements:
-		events.apply_elements(self, st, hit_pt, spec)
+		var g_anchor: Vector2 = targets[j]
+		if int(spec.get("gravity_level", 0)) > 0:
+			var sum_p := g_anchor * 2.0
+			var w_sum := 2.0
+			for oi in targets.size():
+				if oi != j and hp[oi] > 0.0:
+					var d_o := g_anchor.distance_to(targets[oi])
+					if d_o <= 115.0:
+						var w := 1.0 - d_o / 135.0
+						sum_p += targets[oi] * w
+						w_sum += w
+			g_anchor = sum_p / w_sum
+		events.apply_elements(self, st, hit_pt, spec, g_anchor)
 	var burst := events.thermal_shock(self, st, targets[j], base_hit, rmod, st, "shock_wait") if rmod.thermal_shock else 0.0
 	if burst > 0.0:
 		apply_damage(j, burst, true)
@@ -1372,11 +1384,14 @@ func _shield_hit(j: int, point: Vector2, amount: float, spec: Dictionary, flanke
 	return amount
 
 func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bool, blast: int, shot: Dictionary = {}) -> void:
+	var is_skill_shot := String(shot.get("damage_src", "proj")) == "skill"
 	var shielded := float(target_shields.get(j, {}).get("shield_hp", 0.0)) > 0.0
-	damage = _shield_hit(j, point, damage, shot, bool(shot.get("flanked_shield", false)) and int(shot.get("flank_id", -1)) == j)
+	if not is_skill_shot:
+		damage = _shield_hit(j, point, damage, shot, bool(shot.get("flanked_shield", false)) and int(shot.get("flank_id", -1)) == j)
 	apply_damage(j,damage)
-	_inflict(j, shot)
-	_apply_elemental_modules(j, point, shot, damage, shielded)
+	if not is_skill_shot:
+		_inflict(j, shot)
+		_apply_elemental_modules(j, point, shot, damage, shielded)
 	hits += 1
 	if not simulation:
 		play_sfx("kill" if hp[j]==0 else "hit", randf_range(0.94, 1.12), 55)
@@ -1388,9 +1403,10 @@ func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bo
 			ripples.append({"p":point,"life":0.22,"max_life":0.22,"radius":38.0 if hp[j]==0 else 22.0,"color":GOLD if hp[j]==0 else MINT})
 		if popups.size() < MAX_POPUPS:
 			popups.append({"p":point+Vector2(randf_range(-10,10),-18),"text":"−%.1f" % damage,"life":0.55,"max_life":0.55,"color":GOLD if damage>=16.0 else Display.TEXT})
-	on_hit(j, direction, damage, armed, blast, false, int(shot.get("armed_level", 0)),
-		Circuit.shot_seek_level(shot), int(shot.get("chain_lightning", 0)), shot.get("stack_counts", {}))
-	status = "命散触发" if armed else "命中  /  伤害 %.1f" % damage
+	if not is_skill_shot:
+		on_hit(j, direction, damage, armed, blast, false, int(shot.get("armed_level", 0)),
+			Circuit.shot_seek_level(shot), int(shot.get("chain_lightning", 0)), shot.get("stack_counts", {}))
+	status = "技能命中  /  伤害 %.1f" % damage if is_skill_shot else ("命散触发" if armed else "命中  /  伤害 %.1f" % damage)
 
 func defeat(index: int) -> void:
 	destroyed += 1
@@ -1434,6 +1450,8 @@ func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary, ori
 func end_shot(index: int, impact := -1.0, source_idx := -1) -> void:
 	var b := shots[index]
 	shots.remove_at(index)
+	if String(b.get("damage_src", "proj")) == "skill":
+		return
 	var eff_impact: float = impact if impact >= 0.0 else Circuit.shot_impact_damage(b)
 	if not b.get("nova", {}).is_empty() and not b.get("nova_child", false) and not simulation and ripples.size() < budget.effective_max_ripples():
 		ripples.append({"p": b.p, "life": 0.24, "max_life": 0.24, "radius": 44.0, "color": GOLD})

@@ -3207,13 +3207,13 @@ func test_campaign() -> void:
 	var snap_mod: Dictionary = dash_arena.get_player_stats_snapshot()
 	dash_arena.start_wave(1)
 	dash_arena.obstacles.clear()
-	dash_arena.enemies = [dash_arena.make_enemy("boss", dash_arena.pilot + Vector2(120, 0)), dash_arena.make_enemy("scout", dash_arena.pilot + Vector2(170, 40))]
+	dash_arena.enemies = [dash_arena.make_enemy("boss", dash_arena.pilot + Vector2(120, 0)), dash_arena.make_enemy("scout", dash_arena.pilot + Vector2(170, 90))]
 	var hp_mod0: float = float(dash_arena.enemies[0].hp)
 	var sc_chain0: float = float(dash_arena.enemies[1].hp)
-	dash_arena.skill_cd = 0.0
+	dash_arena.skill_energy = 2.0
 	dash_arena.trigger_skill()
 	var dealt_mod: float = hp_mod0 - float(dash_arena.enemies[0].hp)
-	check(float(sp_bare.dmg_scale) <= 1.02 and float(sp_mod.dmg_scale) > 1.0 and sp_mod.dmg_scale <= 1.85 and float(snap_mod.skill_dmg_scale) == float(sp_mod.dmg_scale) and dealt_mod > dealt_bare and float(dash_arena.enemies[1].hp) < sc_chain0, "改装武器适度强化主动技倍率并使技能继承链雷/穿甲/暴击词条")
+	check(float(sp_bare.dmg_scale) <= 1.02 and float(sp_mod.dmg_scale) > 1.0 and sp_mod.dmg_scale <= 1.85 and float(snap_mod.skill_dmg_scale) == float(sp_mod.dmg_scale) and dealt_mod > dealt_bare and float(dash_arena.enemies[1].hp) == sc_chain0, "改装武器强化主动技数值倍率与暴击/穿甲，技能攻击绝不触发链雷特效")
 	# 星织·棱镜激光改装同样同步强化「全息折光塔」的伤害、攻速与链雷词条
 	dash_arena.setup_run(1, 1, 2043)
 	for fp in Circuit.FLIGHT_PARTS:
@@ -3235,10 +3235,10 @@ func test_campaign() -> void:
 	dash_arena.enemies = [dash_arena.make_enemy("boss", dash_arena.pilot + Vector2(180, 0)), dash_arena.make_enemy("scout", dash_arena.pilot + Vector2(230, 35))]
 	var p_hp0: float = float(dash_arena.enemies[0].hp)
 	var p_sc0: float = float(dash_arena.enemies[1].hp)
-	dash_arena.skill_cd = 0.0
+	dash_arena.skill_energy = 2.0
 	dash_arena.trigger_skill()
 	dash_arena.advance_pylons(0.20)
-	check(float(sp_prism.dmg_scale) > 1.0 and sp_prism.dmg_scale <= 1.85 and float(sp_prism.rate_scale) >= 1.20 and (p_hp0 - float(dash_arena.enemies[0].hp)) > 12.5 and float(dash_arena.enemies[1].hp) < p_sc0, "星织·棱镜专属激光改装同步强化全息折光塔伤害、射击频率与链雷传导")
+	check(float(sp_prism.dmg_scale) > 1.0 and sp_prism.dmg_scale <= 1.85 and float(sp_prism.rate_scale) >= 1.20 and (p_hp0 - float(dash_arena.enemies[0].hp)) > 11.0 and float(dash_arena.enemies[1].hp) == p_sc0, "星织·棱镜专属激光改装强化全息折光塔数值伤害与射速，且不触发链雷特效")
 	# 第 28 波验证（v4.1.1）：实弹索敌、激光索敌（含穿透链锁）与折光塔均优先锁定场上道具（充能球/过载晶簇）
 	dash_arena.setup_run(1, 1, 2044) # 星织·棱镜
 	dash_arena.board.clear_layer(false)
@@ -3993,7 +3993,7 @@ func _test_v52_vanguard(arena: Node2D) -> void:
 	check(arena.shots.size() == 5 and is_equal_approx(arena.shots[0].damage, 10.0 * scale), "零式基础技发射 5 枚追猎针")
 	arena.enemies = [arena.make_enemy("boss", arena.pilot + Vector2(40, 0)), arena.make_enemy("boss", arena.pilot + Vector2(160, 0))]
 	arena.advance_shots(0.01)
-	check(arena.shots.is_empty() and arena.enemies[1].hp < arena.enemies[1].max_hp and is_equal_approx(arena.skill_energy, 0.65), "追猎针及其继承的链雷命中均不回充")
+	check(arena.shots.is_empty() and arena.enemies[0].hp < arena.enemies[0].max_hp and arena.enemies[1].hp == arena.enemies[1].max_hp and is_equal_approx(arena.skill_energy, 0.65), "追猎针命中不回充且绝不触发链雷特效")
 	arena.skill_energy = 5.0
 	check(arena.skill_energy == 4.0 and arena.trigger_skill() and arena.last_skill_overcharged and arena.skill_energy == 0.0, "能量上限 4 段，满能必定施放超载并耗尽")
 	check(arena.skills_used == 2 and arena.skill_overcharge_count == 1 and arena.get_player_stats_snapshot().skill_overcharge_count == 1, "两次施放中仅超载计入快照的超载次数")
@@ -4273,7 +4273,7 @@ func test_v53_strict_tutorial_lock() -> void:
 	_v53_click(arena, arena.next_wave_button().get_center())
 	check(arena.phase == "combat" and not arena.tutorial.bench_open and arena.tutorial.stage == 3 and arena.props.is_empty(), "点击返回进入强制面板教学")
 	var snapshot: Dictionary = arena.get_player_stats_snapshot()
-	check("分裂" in str(snapshot.skill_sources) and "索敌" in snapshot.skill_traits_label and "6 枚" in snapshot.skill_basic_text and "9 枚" in snapshot.skill_overcharge_text, "实际教学装配后显示两档追猎针与索敌来源")
+	check("分裂" in str(snapshot.skill_sources) and "不触发" in snapshot.skill_traits_label and "6 枚" in snapshot.skill_basic_text and "9 枚" in snapshot.skill_overcharge_text, "实际教学装配后显示两档追猎针与纯数值加成说明")
 	_v53_key(arena, KEY_I)
 	_v53_key(arena, KEY_I)
 	_v57_buy_tutorial(arena)
@@ -4828,8 +4828,8 @@ func _test_v55_skills(arena: Node2D) -> void:
 		arena.obstacles.clear()
 		var sp: Dictionary = arena.weapon_skill_profile()
 		check(board.verify_invariants() == "" and arena.plan.path.size() == 12 and arena.plan.crit_chance == 0.25, "满板高射速构筑合法")
-		check(sp.dmg_scale == 1.85 and sp.rate_scale == 1.45 and is_equal_approx(sp.crit_chance, 0.1625) and sp.blast == 2
-			and sp.chain_lightning == 2 and sp.armor_pierce == 3 and sp.ricochet == 2 and "暴击16%" in sp.traits_label, "高输出武器继承全部封顶且与属性面板一致")
+		check(sp.dmg_scale == 1.85 and sp.rate_scale == 1.45 and is_equal_approx(sp.crit_chance, 0.1625) and sp.blast == 0
+			and sp.chain_lightning == 0 and sp.armor_pierce == 3 and sp.ricochet == 0 and "暴击16%" in sp.traits_label, "高输出武器仅继承封顶数值加成（零模块特效）且与属性面板一致")
 		for energy in [2.0, 4.0]:
 			var oc: bool = energy == 4.0
 			arena.skill_energy = energy
@@ -4851,8 +4851,8 @@ func _test_v55_skills(arena: Node2D) -> void:
 				var base: float = (13.0 if oc else 10.0) if pilot == 0 else (10.0 if oc else 8.0)
 				var valid: bool = arena.shots.size() == count
 				for shot in arena.shots:
-					valid = valid and is_equal_approx(shot.damage, base * (arena.damage_mult + 0.08) * 1.85) and shot.blast == 2 and shot.chain_lightning == 2 and is_equal_approx(shot.crit_chance, 0.1625)
-				check(valid, "追猎针与火花的数量、伤害和继承词条封顶")
+					valid = valid and is_equal_approx(shot.damage, base * (arena.damage_mult + 0.08) * 1.85) and shot.blast == 0 and shot.chain_lightning == 0 and shot.ricochet == 0 and is_equal_approx(shot.crit_chance, 0.1625)
+				check(valid, "追猎针与火花的数量、伤害和数值加成封顶且零特效触发")
 	arena.setup_run(0, 1, 5544)
 	arena.overdrive_t = 1.0
 	arena.fire()
@@ -4993,7 +4993,7 @@ func _test_v56_bosses(a: Node2D) -> void:
 	var hp0: float = a.player_hp
 	var armor0: float = a.player_armor
 	a._advance_hazards(1.0)
-	check(a.player_hp == hp0 and a.player_armor == armor0 - 10.0, "熔岩每秒伤害优先扣甲")
+	check(a.player_hp == hp0 and a.player_armor == armor0 - 12.0, "熔岩每秒伤害优先扣甲")
 	a.obstacles = [Rect2(810, 240, 40, 300)]
 	a._forge_attack(forge, 1, Vector2.LEFT)
 	var cross: Dictionary = a.boss_hazards[-1]
@@ -5094,8 +5094,8 @@ func _test_v56_skill_scaling(a: Node2D) -> void:
 		a.obstacles.clear()
 		a.props.clear()
 		var sp: Dictionary = a.weapon_skill_profile()
-		check(sp.range_scale == 1.48 and sp.split_bonus == 2 and sp.turn_boosted == 2 and sp.turn_level == 3 and sp.slow_level == 2 and sp.seek_level >= 1, "技能射程封顶并读取主路叠层")
-		check("射程" in str(sp.sources) and "聚焦裂变" in str(sp.sources) and "偏折" in str(sp.sources) and sp.skill_summary.has("overcharge"), "来源覆盖射程、共振和偏折")
+		check(sp.range_scale == 1.48 and sp.split_bonus == 2 and sp.turn_boosted == 0 and sp.turn_level == 0 and sp.slow_level == 0 and sp.seek_level == 0, "技能射程与数量封顶，不继承模块特效")
+		check("射程" in str(sp.sources) and "聚焦裂变" in str(sp.sources) and sp.skill_summary.has("overcharge"), "来源覆盖射程与共振数值加成")
 		for oc in [false, true]:
 			var tier: Dictionary = sp.skill_summary.overcharge if oc else sp.skill_summary.basic
 			a.pilot = Vector2(240, 300)
@@ -5111,14 +5111,14 @@ func _test_v56_skill_scaling(a: Node2D) -> void:
 				check(far.hp == far.max_hp and is_equal_approx(tower.range, 360.0 * 1.48), "折光塔不会超射程锁定")
 				far.p.x -= 40.0
 				a.advance_pylons(0.2)
-				check(far.slow_t > 0 and is_equal_approx(far.max_hp - far.hp, tier.damage) and is_equal_approx(tower.buff_radius, (62.0 if oc else 46.0) * lerpf(1.0, 1.48, 0.72)), "折光塔命中 500px 外目标并继承减速与光环增幅")
+				check(far.slow_t == 0.0 and is_equal_approx(far.max_hp - far.hp, tier.damage) and is_equal_approx(tower.buff_radius, (62.0 if oc else 46.0) * lerpf(1.0, 1.48, 0.72)), "折光塔命中 500px 外目标仅结算数值伤与光环增幅，不触发减速特效")
 			else:
 				var shot: Dictionary = a.shots[0]
 				var count: int = (10 if oc else 6) if pilot == 0 else (9 if oc else 6)
-				check(a.shots.size() == count and tier.count == count and shot.turn_level == 3 and shot.turn_boosted == 2 and shot.slow_level == 2 and shot.seek >= 1, "追猎针/火花数量、偏折和索敌生效")
+				check(a.shots.size() == count and tier.count == count and shot.turn_level == 0 and shot.slow_level == 0 and shot.blast == 0 and shot.chain_lightning == 0 and shot.seek == (1 if pilot == 0 else 0), "追猎针/火花仅吃数值加成，零模块特效")
 				check(is_equal_approx(shot.remaining, (420 if pilot == 0 else 180) * 1.48) and shot.life * shot.v.length() >= shot.remaining - 0.001, "技能弹丸可飞完整射程")
 				if pilot == 2:
-					check(is_equal_approx(a.pilot.x - 240.0, (252 if oc else 196) * lerpf(1.0, 1.48, 0.85)) and shot.blast >= 1, "实算突斩位移和火花爆炸")
+					check(is_equal_approx(a.pilot.x - 240.0, (252 if oc else 196) * lerpf(1.0, 1.48, 0.85)) and shot.blast == 0, "实算突斩位移且火花不带爆炸特效")
 	a.plan.crit_chance = 0.9
 	check(a.weapon_skill_profile().crit_chance == 0.25, "极端暴击率封顶")
 
@@ -5204,7 +5204,10 @@ func _test_v56_deflect_rework(a: Node2D) -> void:
 		shielded.shield_hp = 20.0
 		a.damage_enemy(0, 10.0, pos, src, 0, 0.0, spec)
 		a.damage_enemy(0, 1.0, pos, src, 0, 0.0, spec)
-		check(shielded.shield_hp == 0.0 and near.hp == near.max_hp - 18.0 and far.hp == far.max_hp, src + " 只触发一次 68px 裂盾震荡")
+		if src == "skill":
+			check(near.hp == near.max_hp and far.hp == far.max_hp, "skill 不触发偏折 68px 裂盾震荡模块特效")
+		else:
+			check(shielded.shield_hp == 0.0 and near.hp == near.max_hp - 18.0 and far.hp == far.max_hp, src + " 只触发一次 68px 裂盾震荡")
 	a.enemies.clear()
 	a.launch(pos, Vector2.RIGHT * 220, spec)
 	var returning: Dictionary = a.shots[0]
@@ -6948,6 +6951,61 @@ func _test_v81_milestone() -> void:
 	_v53_click(a, V81Panel.RES_CODEX_TAB_1.get_center())
 	check(a.res_guide_open and a.res_guide_page == 0, "v8.1 点击基础羁绊页签切回第 1 页")
 	a.res_guide_open = false
+	# v8.2 专项回归：技能弹禁特效只吃数值加成 + 引力黑洞智能合并/上限2座/事件视界防抖/Boss抗性 + 敌方伤害提升
+	a.setup_run(2, 1, 8201)
+	a.board = _v81_board(["寒霜", "灼烧", "引力", "爆炸", "链雷", "命散", "反弹"])
+	a.plan = a.board.compile_plan()
+	a.start_wave(1)
+	a.obstacles.clear(); a.props.clear()
+	var sk_e1: Dictionary = a.make_enemy("boss", a.pilot + Vector2(90, 0))
+	var sk_e2: Dictionary = a.make_enemy("boss", a.pilot + Vector2(150, 75))
+	a.enemies = [sk_e1, sk_e2]
+	a.bursts.clear(); a.pylon_beams.clear(); a.events.reset()
+	a.skill_energy = 2.0
+	check(a.trigger_skill(), "v8.2 满特效配装下释放绯刃主动技")
+	for _sk in 8:
+		a.advance_shots(0.02)
+	check(sk_e1.hp < sk_e1.max_hp and sk_e1.get("ailments", {}).is_empty() and a.bursts.is_empty() and a.pylon_beams.is_empty() and a.events.zones.is_empty(), "v8.2 技能斩击与技能弹丸不触发冰/火/引力/爆炸/链雷/命散等任何模块特效")
+	t.select_character(0)
+	t.board = _v81_board(["寒霜", "灼烧", "引力", "爆炸", "链雷"])
+	t.plan = t.board.compile_plan()
+	t.reset_lab()
+	t.set_target_count(2)
+	t.skill_energy = 2.0
+	t.aim = t.pilot.direction_to(t.targets[0])
+	t.trigger_skill()
+	check(t.shots.all(func(b): return b.damage_src == "skill" and b.blast == 0 and b.chain_lightning == 0), "v8.2 靶场技能弹丸同样零特效标记")
+	# 引力黑洞优化：重叠吞并叠层、同屏最多2座不挤出火海/冰域、事件视界防抖、Boss 0.28x 抗拉
+	a.events.reset()
+	a.events.spawn_zone(Vector2(200, 200), {"element": "fire", "effect": "dot", "radius": 70.0, "seconds": 3.0, "power": 1.1})
+	var ev_e1: Dictionary = a.make_enemy("scout", Vector2(400, 300))
+	var ev_e2: Dictionary = a.make_enemy("scout", Vector2(450, 300))
+	var ev_boss: Dictionary = a.make_enemy("boss", Vector2(450, 300))
+	a.enemies = [ev_e1, ev_e2]
+	var gspec := {"gravity_level": 2, "gravity_boosted": 0}
+	a.events.apply_elements(a, ev_e1, Vector2(380, 300), gspec, a._gravity_anchor(ev_e1))
+	check(a.events.zones.filter(func(z): return z.element == "void").size() == 1 and a.events.zones[-1].p.x > 405.0, "v8.2 引力黑洞锚定敌群质心而非碰撞边缘")
+	a.events.advance(a, 0.40)
+	a.events.apply_elements(a, ev_e2, Vector2(440, 300), gspec, a._gravity_anchor(ev_e2))
+	var vzs: Array = a.events.zones.filter(func(z): return z.element == "void")
+	check(vzs.size() == 1 and int(vzs[0].stacks) == 2 and float(vzs[0].radius) > 68.0 and float(vzs[0].life) <= 2.6, "v8.2 重叠引力黑洞冷却后自动吞并叠层并扩大半径")
+	a.events.void_wait = 0.0
+	a.events.spawn_void(Vector2(800, 300), 68.0, 1.5, 1.0, false)
+	a.events.void_wait = 0.0
+	a.events.spawn_void(Vector2(1000, 500), 68.0, 2.0, 1.0, false)
+	check(a.events.zones.filter(func(z): return z.element == "void").size() == Circuit.MAX_VOID_ZONES and a.events.zones.any(func(z): return z.element == "fire"), "v8.2 同屏引力黑洞严格上限 2 座且绝不挤出火海/冰域")
+	var pull_sc: Vector2 = a.events.advance_target(ev_e2, vzs[0].p + Vector2(50, 0), 19.0, 0.1).shift
+	var pull_bs: Vector2 = a.events.advance_target(ev_boss, vzs[0].p + Vector2(50, 0), 46.0, 0.1).shift
+	var pull_core: Vector2 = a.events.advance_target(ev_e2, vzs[0].p + Vector2(8, 0), 19.0, 0.1).shift
+	check(pull_sc.length() > pull_bs.length() * 3.0 and pull_core.is_zero_approx(), "v8.2 Boss 具备重型抗拉且事件视界 14px 内平滑防抖")
+	# 敌方伤害上调校验
+	a.start_wave(1)
+	a.enemy_shots.clear()
+	var sc_u: Dictionary = a.make_enemy("scout", Vector2(600, 360))
+	sc_u.fire_cd = 0.0
+	a.enemies = [sc_u]
+	a.advance_enemies(0.02)
+	check(not a.enemy_shots.is_empty() and is_equal_approx(float(a.enemy_shots[0].dmg), 12.0), "v8.2 侦察蜂基础弹伤适度上调至 12")
 	t.queue_free()
 	a.queue_free()
 	await process_frame

@@ -554,7 +554,7 @@ const STATUS_COLORS := {"burn":Color("FF843C"), "poison":Color("65FF8D"), "chill
 
 static func draw_events(c: CanvasItem, events, elapsed: float) -> void:
 	for z in events.zones:
-		element_zone(c, z.p, z.radius, z.life / z.max_life, elapsed, z.element)
+		element_zone(c, z.p, z.radius, z.life / z.max_life, elapsed, z.element, int(z.get("stacks", 1)), float(z.get("merge_flash", 0.0)))
 	for turret in events.turrets:
 		var p: Vector2 = turret.p + Vector2(0, -10 + sin(elapsed * 6.0) * 3.0)
 		glow(c, p, 14.0, CYAN)
@@ -572,14 +572,17 @@ static func status_particles(c: CanvasItem, p: Vector2, r: float, states: Dictio
 			var dot := p + Vector2.from_angle(k * TAU / 5 + t) * (r + 5) - Vector2(0, phase * 12)
 			c.draw_circle(dot, 2.6 - phase, Color(col, 1.0 - phase * 0.65))
 
-static func element_zone(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float, element: String) -> void:
+static func element_zone(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float, element: String, stacks := 1, merge_flash := 0.0) -> void:
 	if element == "ice":
 		_ice_crystal(c, p, r, life_ratio, elapsed)
+		return
+	if element == "void":
+		_void_singularity(c, p, r, life_ratio, elapsed, stacks, merge_flash)
 		return
 	var col: Color = ELEMENT_COLORS[element]
 	var alpha := clampf(life_ratio * 3.0, 0.0, 1.0)
 	var time := elapsed + p.x * 0.03
-	c.draw_circle(p, r, Color(Color("361268") if element == "void" else col, alpha * 0.19))
+	c.draw_circle(p, r, Color(col, alpha * 0.19))
 	c.draw_arc(p, r, 0, TAU, 32, Color(col, alpha * 0.62), 1.6, true)
 	for k in 8:
 		var phase := fposmod(time * 1.6 + k * 0.37, 1.0)
@@ -591,13 +594,37 @@ static func element_zone(c: CanvasItem, p: Vector2, r: float, life_ratio: float,
 				c.draw_circle(q - Vector2(3, 14) * phase, 1.5, Color(GOLD, alpha))
 			"poison":
 				c.draw_arc(q, 2.0 + 5.0 * phase, 0.0, TAU, 12, Color(col, alpha * (1.0 - phase)), 1.5)
-			"void":
-				var angle := k * PI + time * 2.4 + k * 0.35
-				c.draw_arc(p, r * (k + 1) / 10.0, angle, angle + PI * 0.86, 16, Color(col, alpha * 0.68), 2.0)
 			"volt":
 				var bend := axis.orthogonal() * r * sin(time * 25 + k) * 0.22
 				c.draw_polyline(PackedVector2Array([p + axis * r * 0.2, p + axis * r * 0.55 + bend,
 					p + axis * r * 0.58 - bend, p + axis * r * 0.9]), Color(col, alpha * (0.45 + phase * 0.5)), 1.6, true)
+
+static func _void_singularity(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float, stacks := 1, merge_flash := 0.0) -> void:
+	var alpha := clampf(life_ratio * 3.2, 0.0, 1.0)
+	var t := elapsed + p.x * 0.02
+	var col := Color("C28BFF") if stacks >= 2 else Color("AF75FF")
+	var core_r := clampf(r * 0.20, 10.0, 20.0)
+	# 引力场外晕 + 引力透镜边界环
+	c.draw_circle(p, r, Color("240B48", alpha * (0.16 + 0.04 * float(stacks - 1))))
+	c.draw_arc(p, r, 0.0, TAU, 36, Color(col, alpha * 0.52), 1.5, true)
+	c.draw_arc(p, r * 0.68, t * 1.4, t * 1.4 + TAU * 0.72, 24, Color("7C5CFF", alpha * 0.42), 1.3, true)
+	# 6 条向心吸积旋臂 + 吸入星尘
+	for k in 6:
+		var a0 := t * (2.6 + 0.35 * float(stacks - 1)) + float(k) * TAU / 6.0
+		var phase := fposmod(t * 1.35 + float(k) * 0.167, 1.0)
+		var ring_r := lerpf(r * 0.92, core_r + 3.0, phase)
+		c.draw_arc(p, ring_r, a0, a0 + 0.72, 10, Color(col, alpha * (1.0 - phase * 0.55) * 0.78), 1.8, true)
+		var mote_p := p + Vector2.from_angle(a0 + 0.35) * ring_r
+		c.draw_circle(mote_p, 1.8 + (1.0 - phase) * 1.2, Color("EBD6FF", alpha * (1.0 - phase * 0.5)))
+	# 黑洞事件视界内核 + 亮紫白光子环
+	c.draw_circle(p, core_r + 3.5, Color(col, alpha * 0.38))
+	c.draw_circle(p, core_r, Color("070312", alpha * 0.92))
+	c.draw_arc(p, core_r + 0.8, 0.0, TAU, 24, Color("F0DEFF", alpha * 0.92), 2.0, true)
+	if stacks >= 2:
+		c.draw_arc(p, core_r + 5.5, -t * 3.4, -t * 3.4 + TAU * 0.65, 20, Color(GOLD if stacks >= 3 else CYAN, alpha * 0.72), 1.6, true)
+	if merge_flash > 0.01:
+		var mf := clampf(merge_flash / 0.28, 0.0, 1.0)
+		c.draw_arc(p, lerpf(r * 1.06, core_r + 6.0, mf), 0.0, TAU, 28, Color("F4DCFF", mf * 0.88), 2.8 * mf, true)
 
 static func _ice_crystal(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float) -> void:
 	var fade := clampf(life_ratio * 3.0, 0.0, 1.0)

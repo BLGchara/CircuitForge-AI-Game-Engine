@@ -908,16 +908,18 @@ static func advance_burn_zone(b: Dictionary, dt: float) -> int:
 
 # 每个场景独立持有事件状态。只消费编译后的固定参数，不保存场景引用或任意回调。
 const MAX_ZONES := 14
+const MAX_VOID_ZONES := 2
 const ZONE_SPACING := 42.0
 
 class Events:
 	const SOUNDS := {"ice":"frost_trail", "fire":"blast", "void":"fusion", "volt":"laser_hit", "poison":"hit"}
-	const TICKS := {"slow":[0.30, 3.75], "dot":[0.30, 9.0], "pull":[0.30, 4.0], "shock":[0.45, 12.0]}
+	const TICKS := {"slow":[0.30, 3.75], "dot":[0.30, 9.0], "pull":[0.40, 1.65], "shock":[0.45, 12.0]}
 	var zones := []
 	var turrets := []
 	var beam_wait := 0.0
 	var device_wait := 0.0
 	var leech_wait := 0.0
+	var void_wait := 0.0
 
 	func reset() -> void:
 		zones.clear()
@@ -925,8 +927,72 @@ class Events:
 		beam_wait = 0.0
 		device_wait = 0.0
 		leech_wait = 0.0
+		void_wait = 0.0
+
+	# 引力黑洞专项生成：优先与覆盖重叠的现有黑洞吞并叠层（平滑移向敌群质心、扩大半径并封顶寿命），
+	# 独立节流且同屏上限 2 座（绝不把火海/冰域挤出 MAX_ZONES）。
+	func spawn_void(center: Vector2, radius: float, seconds: float, power: float, force := false) -> bool:
+		var best_i := -1
+		var best_d := INF
+		for i in zones.size():
+			var z: Dictionary = zones[i]
+			if z.element == "void" and z.effect == "pull":
+				var merge_dist: float = (float(z.radius) + radius) * 0.65
+				var d := center.distance_to(z.p)
+				if d <= merge_dist and d < best_d:
+					best_d = d
+					best_i = i
+		if best_i >= 0:
+			var z: Dictionary = zones[best_i]
+			var can_stack: bool = force or float(z.get("merge_cd", 0.0)) <= 0.000001
+			if can_stack:
+				var stacks := mini(3, int(z.get("stacks", 1)) + 1)
+				z.stacks = stacks
+				z.p = Vector2(z.p).lerp(center, 0.16)
+				var base_r := maxf(float(z.get("base_radius", z.radius)), radius)
+				var base_pw := maxf(float(z.get("base_power", z.power)), power)
+				z.base_radius = base_r
+				z.base_power = base_pw
+				z.radius = minf(118.0, base_r * (1.0 + 0.09 * float(stacks - 1)))
+				z.power = minf(1.35, base_pw * (1.0 + 0.06 * float(stacks - 1)))
+				z.pull_mult = 1.0 + 0.20 * float(stacks - 1)
+				z.life = minf(2.6, maxf(float(z.life), seconds) + 0.30)
+				z.max_life = maxf(float(z.max_life), float(z.life))
+				z.merge_flash = 0.28
+				z.merge_cd = 0.38
+			else:
+				z.life = maxf(float(z.life), minf(seconds, 1.5))
+			zones.remove_at(best_i)
+			zones.append(z)
+			return false
+		if not force and void_wait > 0.000001:
+			return false
+		var void_idx: Array[int] = []
+		for i in zones.size():
+			if zones[i].element == "void" and zones[i].effect == "pull":
+				void_idx.append(i)
+		if void_idx.size() >= MAX_VOID_ZONES:
+			var drop_i: int = void_idx[0]
+			for vi in void_idx:
+				if float(zones[vi].life) < float(zones[drop_i].life):
+					drop_i = vi
+			zones.remove_at(drop_i)
+		elif zones.size() >= MAX_ZONES:
+			zones.pop_front()
+		zones.append({
+			"p": center, "radius": radius, "base_radius": radius,
+			"life": seconds, "max_life": seconds,
+			"power": power, "base_power": power, "pull_mult": 1.0,
+			"effect": "pull", "element": "void",
+			"stacks": 1, "merge_flash": 0.22, "merge_cd": 0.38
+		})
+		if not force:
+			void_wait = 0.42
+		return true
 
 	func spawn_zone(p: Vector2, op: Dictionary) -> bool:
+		if op.element == "void" and op.effect == "pull":
+			return spawn_void(p, float(op.radius), float(op.seconds), float(op.power), true)
 		for i in zones.size():
 			var z: Dictionary = zones[i]
 			if z.element == op.element and z.effect == op.effect and p.distance_squared_to(z.p) <= 784.0:
@@ -1019,8 +1085,13 @@ class Events:
 		leech_wait = maxf(0.0, leech_wait - dt)
 		beam_wait = maxf(0.0, beam_wait - dt)
 		device_wait = maxf(0.0, device_wait - dt)
+		void_wait = maxf(0.0, void_wait - dt)
 		for i in range(zones.size() - 1, -1, -1):
 			zones[i].life -= dt
+			if zones[i].has("merge_flash"):
+				zones[i].merge_flash = maxf(0.0, float(zones[i].merge_flash) - dt)
+			if zones[i].has("merge_cd"):
+				zones[i].merge_cd = maxf(0.0, float(zones[i].merge_cd) - dt)
 			if zones[i].life <= 0.000001:
 				zones.remove_at(i)
 		for i in range(turrets.size() - 1, -1, -1):
@@ -1049,8 +1120,8 @@ class Events:
 		target.ailments[op.kind] = {"life":maxf(op.seconds, old.get("life", 0.0)),
 			"strength":maxf(op.strength, old.get("strength", 0.0)), "wait":old.get("wait", 0.0)}
 
-	# 同一击先附着冰火，再检查热震。区域按元素合并，持续光束不会重复堆叠。
-	func apply_elements(world, e: Dictionary, hit_pt: Vector2, spec: Dictionary) -> void:
+	# 同一击先附着冰火，再检查热震。引力黑洞锚定目标/敌群质心并走智能吞并+冷却节流。
+	func apply_elements(world, e: Dictionary, hit_pt: Vector2, spec: Dictionary, anchor_pt := Vector2.INF) -> void:
 		var fl := int(spec.get("frost_level", 0))
 		if fl > 0:
 			var fb := int(spec.get("frost_boosted", 0))
@@ -1072,7 +1143,8 @@ class Events:
 		if gl > 0:
 			var gb := int(spec.get("gravity_boosted", 0))
 			var gr := 88.0 if gb > 0 else 68.0
-			spawn_zone(hit_pt, {"element": "void", "effect": "pull", "radius": gr, "seconds": 1.25 + 0.25 * float(gl - 1), "power": 0.90 + 0.25 * float(gl - 1)})
+			var v_pos: Vector2 = anchor_pt if not is_inf(anchor_pt.x) else Vector2(e.get("p", hit_pt))
+			spawn_void(v_pos, gr, 1.35 + 0.25 * float(gl - 1), 0.90 + 0.25 * float(gl - 1), false)
 			if gl >= 2:
 				inflict(world, e, {"kind": "vuln", "strength": 0.14, "seconds": 2.0})
 
@@ -1096,8 +1168,7 @@ class Events:
 		return maxf(4.0, base_hit * 0.18)
 
 	func vortex(pos: Vector2, advanced: bool) -> void:
-		spawn_zone(pos, {"element": "void", "effect": "pull", "radius": 58.0 * (1.35 if advanced else 1.0),
-			"seconds": 0.85, "power": 0.95})
+		spawn_void(pos, 58.0 * (1.35 if advanced else 1.0), 1.15, 1.05, true)
 
 	func chain_stun(world, target: Dictionary, pos: Vector2, mods: Dictionary) -> bool:
 		var ailments: Dictionary = target.get("ailments", {})
@@ -1147,7 +1218,12 @@ class Events:
 				target.chill_vuln_t = 0.12
 				slow = maxf(slow, z.power)
 			elif effect == "pull":
-				shift = p.move_toward(z.p, 140.0 * z.power * step) - p
+				var d_v := p.distance_to(z.p)
+				if d_v > 14.0:
+					var resist := 0.28 if String(target.get("kind", "")) in ["boss", "commander"] else 1.0
+					var radial := lerpf(0.75, 1.25, clampf(1.0 - d_v / maxf(1.0, float(z.radius) + radius), 0.0, 1.0))
+					var pull_step := minf(d_v - 14.0, 145.0 * float(z.power) * float(z.get("pull_mult", 1.0)) * radial * resist * step)
+					shift = p.direction_to(z.p) * pull_step
 			var wait := float(waits.get(effect, 0.0)) - step
 			while wait < 0.0:
 				wait += TICKS[effect][0]
