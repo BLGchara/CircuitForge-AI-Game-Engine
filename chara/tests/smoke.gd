@@ -74,6 +74,7 @@ func run() -> void:
 	await _test_v61_dual_hp_armor()
 	await test_v59()
 	_test_v60_wave1()
+	await _test_v62_wave3()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -167,7 +168,7 @@ func _v510_layout(game: Node2D) -> void:
 	check(game.SETTINGS_CARD == Rect2(128, 56, 1024, 608) and Rect2(0, 0, 1280, 720).encloses(game.SETTINGS_CARD), "设置外框单屏可见")
 	var title_rects := [
 		game.title_btn(0), game.title_btn(1), game.title_btn(2), game.title_btn(3),
-		game.audio_studio_btn(), game.tutorial_badge_btn(), game.newcomer_badge_btn(), game.cheat_badge_btn(),
+		game.audio_studio_btn(), game.tech_tree_btn(), game.tutorial_badge_btn(), game.newcomer_badge_btn(), game.cheat_badge_btn(),
 		game.bgm_badge_btn(), game.library_button(), game.profile_badge_btn(),
 		game.title_pilot_nav_btn(-1), game.title_pilot_nav_btn(1)
 	]
@@ -6230,3 +6231,132 @@ func _test_v58_inspect_card(a: Node2D, training: Node2D) -> void:
 				check(valid, tag + "说明完整并避开状态和反馈栏 " + part)
 			panel.queue_redraw()
 			await process_frame
+
+func _test_v62_wave3() -> void:
+	const TechTree = preload("res://scripts/tech_tree.gd")
+	const Profile = preload("res://scripts/profile.gd")
+	const ArenaScript = preload("res://scripts/arena.gd")
+
+	# 1) 科技树 12 节点前置、扣晶、模块解锁、技能分支切换、chara 赠晶、save_settings 保护
+	var tpath := "user://smoke_v62_tech_%d.json" % OS.get_process_id()
+	var tbak := Profile.backup_for(tpath)
+	if FileAccess.file_exists(tpath):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tpath))
+	var rec := Profile.record_run({"won": true, "wave": 7, "diff_level": 2, "avg_dps": 55.0, "kills": 20, "grade": "S", "special_clears": 2}, tpath)
+	check(int(rec.get("shards_earned", 0)) >= 80 and int(Profile.load_profile(tpath).core_shards) == int(rec.shards_earned), "v6.2 战后结算发放核心晶体并持久化")
+	check(not TechTree.can_unlock(Profile.load_profile(tpath), "arm_shop_free").ok, "v6.2 未解锁前置节点拦截")
+	var u1 := TechTree.unlock_node("arm_watts_1", tpath)
+	check(u1.ok and TechTree.is_unlocked(u1.profile, "arm_watts_1"), "v6.2 解锁武装 T1 供电 +1W")
+	var p_cheat := Profile.activate_cheat_chara(tpath)
+	check(int(p_cheat.core_shards) >= 999, "v6.2 chara 作弊码赠送 999 核心晶体")
+	for nid in ["arm_shop_free", "arm_unlock_pack", "arm_watts_2", "def_armor_1", "def_regen_fast", "def_break_nova", "def_hp_1", "pilot_vanguard_mod", "pilot_prism_mod", "pilot_striker_mod", "pilot_skill_cap"]:
+		var ur := TechTree.unlock_node(nid, tpath)
+		check(ur.ok, "v6.2 解锁科技节点 " + nid)
+	check(TechTree.set_skill_branch("vanguard", "b", tpath).ok, "v6.2 切换零式技能 B 分支")
+	check(TechTree.set_skill_branch("prism", "b", tpath).ok, "v6.2 切换星织技能 B 分支")
+	check(TechTree.set_skill_branch("striker", "b", tpath).ok, "v6.2 切换绯刃技能 B 分支")
+	Profile.save_settings({"show_telemetry": true}, tpath)
+	var after_set := Profile.load_profile(tpath)
+	check(after_set.tech_nodes.size() == 12 and after_set.skill_branch.vanguard == "b", "v6.2 save_settings 绝不篡改科技树与晶体")
+	var bonuses := TechTree.compute_bonuses(after_set)
+	check(bonuses.bonus_watts == 2 and bonuses.bonus_capacity == 1 and bonuses.bonus_armor == 10.0 and bonuses.bonus_hp == 10.0 and bonuses.free_shop_refresh and bonuses.break_nova and bonuses.start_skill_energy == 1.0, "v6.2 全节点汇总属性精确")
+
+	# 2) 局内接入科技树 + 破甲脉冲清弹 + 黑市首刷免费 + 3 机师 B 分支实战
+	var a := Node2D.new()
+	a.set_script(ArenaScript)
+	a.skip_profile_save = true
+	root.add_child(a)
+	a.setup_run(0, 1, 6201)
+	var base_w: int = int(a.bonus_watts)
+	var base_arm: float = float(a.player_max_armor)
+	var base_hp: float = float(a.player_max_hp)
+	a.apply_tech_bonuses(after_set)
+	check(a.bonus_watts == base_w + 2 and a.player_max_armor == base_arm + 10.0 and a.player_max_hp == base_hp + 10.0 and a.tech_break_nova and a.tech_free_shop_refresh, "v6.2 战役精确应用科技树加成")
+	a.start_wave(1)
+	check(a.skill_energy >= 3.0 - 0.01 and a.plan.capacity == a.board.compile_plan().capacity + 1, "v6.2 科技树开局 3/4 技能充能与弹匣 +1")
+	# 破甲反击脉冲清 140px 敌弹
+	a.player_armor = 10.0
+	a.invuln = 0.0
+	a.enemy_shots = [{"p": a.pilot + Vector2(60, 0), "v": Vector2.LEFT * 100.0, "dmg": 8.0, "r": 5.0, "life": 2.0, "delay": 0.0, "trail": [], "turn_rate": 0.0, "accel": 0.0, "homing_t": 0.0, "split_t": 0.0, "split_n": 0, "bounces": 0, "lava": false}]
+	a.hurt_player(20.0)
+	check(a.player_armor == 0.0 and a.enemy_shots.is_empty(), "v6.2 科技树破甲反击脉冲清除近身敌弹")
+	# 黑市首刷免费
+	a.wave = 3
+	a.enter_hub(true, false)
+	check(a.shop_refresh_cost == 0, "v6.2 科技树黑市首刷免费 0G")
+	a.credits = 0
+	check(a.refresh_shop_stock() and a.shop_refresh_cost == 15, "v6.2 零金币完成首刷后恢复 15G")
+	# 零式 B 分支：1.5x 裂变追猎针
+	a.start_wave(2)
+	a.shots.clear()
+	a.skill_energy = 2.0
+	check(a.trigger_skill() and a.shots.size() >= 6 and a.shots[0].steps.size() >= 1, "v6.2 零式 B 分支发射带裂变的弹幕风暴")
+	# 绯刃 B 分支：斩杀返还 1.5 格充能与冲刺刷新
+	a.setup_run(2, 1, 6202)
+	a.apply_tech_bonuses(after_set)
+	a.start_wave(2)
+	a.enemies = [a.make_enemy("scout", a.pilot + Vector2(80, 0))]
+	a.enemies[0].hp = 5.0
+	a.aim = Vector2.RIGHT
+	a.dash_cd = 1.2
+	a.skill_energy = 2.0
+	check(a.trigger_skill() and a.skill_energy >= 1.4 and a.dash_cd == 0.0, "v6.2 绯刃 B 分支疾风连斩击杀返还充能并刷新冲刺")
+
+	# 3) Bug #5 + #11：敌我双伤炸药桶（敌弹触发/双刃伤玩家/撞墙晕眩/连锁引爆）+ 液氮桶清弹减速 + 诱饵柱牵引
+	a.setup_run(0, 1, 6203)
+	a.start_wave(2)
+	a.obstacles = [Rect2(600, 260, 60, 200)]
+	a.enemies = [a.make_enemy("scout", Vector2(560, 360))]
+	a.enemies[0].hp = 200.0
+	a.pilot = Vector2(460, 360)
+	a.invuln = 0.0
+	a.player_armor = 65.0
+	a.props = [a._make_prop("barrel_tnt", Vector2(510, 360), 1), a._make_prop("barrel_tnt", Vector2(510, 420), 2)]
+	# 敌弹命中并引燃 1 号红桶
+	a.enemy_shots = [{"p": Vector2(510, 360), "v": Vector2.LEFT * 120.0, "dmg": 30.0, "r": 6.0, "life": 2.0, "delay": 0.0, "trail": [], "turn_rate": 0.0, "accel": 0.0, "homing_t": 0.0, "split_t": 0.0, "split_n": 0, "bounces": 0, "lava": false}]
+	a.advance_enemy_shots(0.01)
+	check(a.enemy_shots.is_empty() and float(a.props[0].fuse_t) > 0.3, "v6.2 敌方弹幕可打爆红黑炸药桶并进入 0.38s 引信预警")
+	a.advance_props(0.40)
+	check(a.player_armor < 65.0 and float(a.enemies[0].hp) < 100.0 and float(a.enemies[0].stun_t) > 0.0, "v6.2 炸药桶引爆同时伤敌（含击退撞墙晕眩）与波及未无敌玩家")
+	check(a.props.size() == 1 and float(a.props[0].fuse_t) > 0.0, "v6.2 邻近炸药桶触发连锁引信")
+	# 液氮桶清弹 + 重度减速
+	a.props = [a._make_prop("barrel_cryo", Vector2(500, 360), 3)]
+	a.enemy_shots = [{"p": Vector2(540, 360), "v": Vector2.LEFT * 100.0, "dmg": 10.0, "r": 5.0, "life": 2.0, "delay": 0.0, "trail": [], "turn_rate": 0.0, "accel": 0.0, "homing_t": 0.0, "split_t": 0.0, "split_n": 0, "bounces": 0, "lava": false}]
+	a.damage_prop(0, 50.0, Vector2(500, 360))
+	check(a.enemy_shots.is_empty() and float(a.enemies[0].slow_t) >= 3.0 and float(a.enemies[0].vuln_t) >= 3.0, "v6.2 液氮寒霜桶引爆清除敌弹并施加重度减速与易伤")
+	# 电磁诱饵柱启动牵引
+	a.props = [a._make_prop("decoy_beacon", Vector2(400, 360), 4)]
+	a.damage_prop(0, 10.0, Vector2(400, 360))
+	check(float(a.props[0].active_t) >= 4.0, "v6.2 电磁诱饵柱击打激活 4.5s 牵引")
+
+	# 4) Bug #6：全部 4 种趣味特殊关卡验证
+	a.start_special_wave(2, "mirror_labyrinth")
+	check(a.special_stage.id == "mirror_labyrinth" and a.mirrors.size() == 6, "v6.2 趣味关「棱镜迷宫」部署 6 面折射镜")
+	a.start_special_wave(2, "powder_keg")
+	check(a.special_stage.id == "powder_keg" and a.props.size() == 7, "v6.2 趣味关「爆破工坊」满场铺设 7 只爆炸/液氮桶")
+	a.start_special_wave(2, "bounty_blitz")
+	var couriers: Array = a.enemies.filter(func(e): return e.kind == "courier")
+	check(a.special_stage.id == "bounty_blitz" and couriers.size() == 2, "v6.2 趣味关「赏金追猎」刷出 2 台黄金运输机")
+	a.start_special_wave(2, "laser_grid")
+	a.special_timer = 0.05
+	a._advance_special_stage(0.1)
+	check(a.special_stage.id == "laser_grid" and a.grid_lasers.size() == 1 and float(a.grid_lasers[0].warn_t) > 1.0, "v6.2 趣味关「过载光栅阵」生成带预警的扫描光栅")
+
+	# 5) 科技树弹窗打开/解锁/Esc 关闭
+	var g: Node2D = load("res://scenes/main.tscn").instantiate()
+	g.profile_path = tpath
+	root.add_child(g)
+	g.tech_modal.open_modal()
+	check(g.tech_modal.is_open and g.tech_modal.visible, "v6.2 主页研发科技树弹窗正常开启")
+	g.tech_modal.close_modal()
+	check(not g.tech_modal.is_open, "v6.2 科技树弹窗正常关闭")
+	g.audio_studio.open_studio()
+	check(g.audio_studio.is_open, "v6.2 声画试听台正常开启")
+	g.audio_studio.close_studio()
+	check(not g.audio_studio.is_open, "v6.2 声画试听台正常关闭")
+	g.queue_free()
+	a.queue_free()
+	await process_frame
+	for fp in [tpath, tbak]:
+		if FileAccess.file_exists(fp):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(fp))

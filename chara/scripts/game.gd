@@ -9,6 +9,7 @@ const ArenaScript = preload("res://scripts/arena.gd")
 const LabScene = preload("res://scenes/lab.tscn")
 const ForgeModal = preload("res://scripts/forge_modal.gd")
 const AudioStudio = preload("res://scripts/audio_studio.gd")
+const TechModal = preload("res://scripts/tech_modal.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 
 # v6.1 二游赛博机能风 UI 重构：左导航式设置控制台（彻底替代旧 2×2 后台表单格）
@@ -60,6 +61,7 @@ const SETTINGS_ITEMS := {
 
 var nl_modal: CanvasLayer
 var audio_studio: CanvasLayer
+var tech_modal: CanvasLayer
 
 var font := SystemFont.new()
 var elapsed := 0.0
@@ -101,6 +103,9 @@ func _ready() -> void:
 	audio_studio = AudioStudio.new()
 	audio_studio.setup(self, title_sfx)
 	add_child(audio_studio)
+	tech_modal = TechModal.new()
+	tech_modal.setup(self, title_sfx)
+	add_child(tech_modal)
 	_resume_title()
 	if profile_data.fullscreen:
 		Profile.apply_display_mode(true)
@@ -147,8 +152,11 @@ func title_btn(i: int) -> Rect2:
 func audio_studio_btn() -> Rect2:
 	return Rect2(264, 424, 178, 56)
 
-func tutorial_badge_btn() -> Rect2:
+func tech_tree_btn() -> Rect2:
 	return Rect2(264, 492, 178, 56)
+
+func tutorial_badge_btn() -> Rect2:
+	return Rect2(536, 28, 132, 38)
 
 func newcomer_badge_btn() -> Rect2:
 	return Rect2(74, 564, 126, 38)
@@ -256,6 +264,8 @@ func clear_active() -> void:
 		nl_modal.close_modal()
 	if is_instance_valid(audio_studio) and audio_studio.is_open:
 		audio_studio.close_studio()
+	if is_instance_valid(tech_modal) and tech_modal.is_open:
+		tech_modal.close_modal()
 
 func launch_campaign() -> void:
 	if is_instance_valid(title_sfx):
@@ -442,7 +452,7 @@ func _settings_click(pos: Vector2) -> void:
 		return
 
 func _unhandled_input(event: InputEvent) -> void:
-	if nl_modal.is_open or (is_instance_valid(audio_studio) and audio_studio.is_open):
+	if nl_modal.is_open or (is_instance_valid(audio_studio) and audio_studio.is_open) or (is_instance_valid(tech_modal) and tech_modal.is_open):
 		return
 	if settings_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
@@ -454,11 +464,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F8:
 			audio_studio.open_studio()
 			return
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F7:
+			tech_modal.open_modal()
+			return
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and library_button().has_point(event.position):
 			nl_modal.open_modal("library")
 			return
 		if mode_name == "title" and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and audio_studio_btn().has_point(event.position):
 			audio_studio.open_studio()
+			return
+		if mode_name == "title" and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and tech_tree_btn().has_point(event.position):
+			tech_modal.open_modal()
 			return
 	if mode_name == "lab":
 		return
@@ -667,7 +683,7 @@ func draw_title_screen() -> void:
 	# 左侧编辑级主标题与指令区
 	draw_rect(Rect2(74, 108, 46, 4), Display.MINT)
 	draw_rect(Rect2(126, 108, 18, 4), Display.IRIS)
-	txt(Vector2(154, 114), "PROJECT ECHO  //  v6.1", 12, Display.MINT)
+	txt(Vector2(154, 114), "PROJECT ECHO  //  v6.2", 12, Display.MINT)
 	txt(Vector2(78, 198), "过载回路", 64, Color(c_acc, 0.22))
 	txt(Vector2(74, 194), "过载回路", 64, Display.TEXT)
 	txt(Vector2(76, 232), "O V E R L O A D    C I R C U I T", 16, Display.IRIS)
@@ -688,12 +704,14 @@ func draw_title_screen() -> void:
 	txt(Vector2(b0.position.x + 24, b0.position.y + 32), "▶  开始行动", 23, Display.TEXT)
 	txt(Vector2(b0.position.x + 26, b0.position.y + 54), "首次行动将进入新兵实战引导关" if need_tut else "选择机师与难度 · 7–12 波肉鸽挑战", 12, Display.MINT)
 
-	# 2×2 赛博机能战术宫格（靶场 / 声画试听 / 游戏设置 / 新兵引导）
+	# 2×2 赛博机能战术宫格（靶场 / 声画试听 / 游戏设置 / 研发科技树）
+	var shards_n := int(profile_data.get("core_shards", 0))
+	var tech_n: int = profile_data.get("tech_nodes", []).size()
 	var tiles := [
 		[title_btn(1), "🎯  自由靶场", "无限制试枪调试", Display.BLUE],
 		[audio_studio_btn(), "🎧  声画试听", "热重载音效/角色图", Display.CYAN],
 		[title_btn(2), "⚙  游戏设置", "画面/音频/手感/API", Display.MINT],
-		[tutorial_badge_btn(), "🎓  新兵引导", "重玩 6 阶段教程", Display.GOLD]
+		[tech_tree_btn(), "🔬  研发科技树", "✦ %d 晶体 · %d/12" % [shards_n, tech_n], Display.IRIS]
 	]
 	for t in tiles:
 		var r: Rect2 = t[0]
@@ -716,7 +734,11 @@ func draw_title_screen() -> void:
 	Display.chamfer_box(self, b3, Color(Display.RED, 0.24 if h3 else 0.07), Color(Display.RED if h3 else Display.DIM, 0.72 if h3 else 0.35), 7.0, 1.2)
 	txt(Vector2(b3.position.x, b3.position.y + 24), "✕  退出游戏", 12, Display.RED if h3 else Display.DIM, b3.size.x)
 
-	# 顶部右上极简 3 枚玻璃胶囊（彻底告别 7 枚杂乱按钮！）
+	# 顶部右上极简 4 枚玻璃胶囊（引导关 / 配乐 / 仓库 / 成就）
+	var tb := tutorial_badge_btn()
+	var thov := tb.has_point(mp)
+	Display.chamfer_box(self, tb, Color(Display.CYAN, 0.22 if thov else 0.09), Color(Display.CYAN, 0.85 if thov else 0.44), 7.0, 1.2)
+	txt(Vector2(tb.position.x, tb.position.y + 24), "🎓 新兵引导", 13, Display.CYAN, tb.size.x)
 	var bgb := bgm_badge_btn()
 	var bghov := bgb.has_point(mp)
 	var bgcol := Display.DIM if Sfx.bgm_muted else Display.MINT
@@ -730,7 +752,7 @@ func draw_title_screen() -> void:
 	Display.chamfer_box(self, pb, Color(Display.GOLD, 0.22 if phov else 0.10), Color(Display.GOLD, 0.84 if phov else 0.46), 7.0, 1.2)
 	txt(Vector2(pb.position.x, pb.position.y + 24), "🏆 成就 %d / %d" % [achs_n, Profile.ACHIEVEMENTS.size()], 13, Display.GOLD, pb.size.x)
 
-	txt(Vector2(74, 678), "Enter 开始行动   ·   F8 声画试听台   ·   Esc 退出   ·   键盘直输 chara 全解锁", 12, Color("667B91"))
+	txt(Vector2(74, 678), "Enter 开始行动   ·   F7 科技树   ·   F8 试听台   ·   Esc 退出   ·   键盘直输 chara 全解锁", 12, Color("667B91"))
 
 	if settings_open:
 		_draw_settings(mp)

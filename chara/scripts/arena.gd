@@ -20,6 +20,13 @@ const NlForge = preload("res://scripts/nl_forge.gd")
 const CHARGE_RULE := "时间回复（上限 3×）· 击杀敌机 +1 格（伤害无充能）"
 const ShopRoom = preload("res://scripts/shop_room.gd")
 const TutorialStage = preload("res://scripts/tutorial_stage.gd")
+const TechTree = preload("res://scripts/tech_tree.gd")
+const SPECIAL_STAGES := {
+	"mirror_labyrinth": {"id": "mirror_labyrinth", "name": "棱镜迷宫", "desc": "6面折射镜阵列 · 折射伤害 +40%", "color": Display.CYAN},
+	"powder_keg": {"id": "powder_keg", "name": "爆破工坊", "desc": "连锁炸药桶/液氮桶 · 敌我通伤慎防点爆", "color": Display.HOT},
+	"bounty_blitz": {"id": "bounty_blitz", "name": "赏金追猎", "desc": "击破逃窜黄金运输机夺取巨额金币与芯片", "color": Display.GOLD},
+	"laser_grid": {"id": "laser_grid", "name": "过载光栅阵", "desc": "躲避扫描光栅（伤敌亦伤己）· 技能充能 ×2", "color": Display.IRIS}
+}
 const PanelScript = preload("res://scripts/panel.gd")
 
 const FIELD := Rect2(26, 66, 1228, 628)
@@ -183,6 +190,19 @@ var peak_beams_run := 0
 var debrief_report := {}
 var endless_mode := false
 var newly_unlocked_achs: Array = []
+var last_shards_earned := 0
+var tech_bonuses := {}
+var tech_heal_mult := 1.0
+var tech_break_nova := false
+var tech_free_shop_refresh := false
+var tech_start_skill_energy := 0.0
+var tech_bonus_capacity := 0
+var tech_skill_branch := {"vanguard": "a", "prism": "a", "striker": "a"}
+var special_stage := {}
+var special_clears := 0
+var last_special_id := ""
+var special_timer := 0.0
+var grid_lasers: Array = []
 var skip_profile_save := false
 var profile_path := Profile.runtime_path()
 var fullscreen := false
@@ -440,6 +460,19 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	player_hp = player_max_hp
 	player_max_armor = float(char_data.max_armor) + float(diff_data.player_armor_bonus)
 	armor_regen_delay_bonus = 0.0
+	tech_bonuses = {}
+	tech_heal_mult = 1.0
+	tech_break_nova = false
+	tech_free_shop_refresh = false
+	tech_start_skill_energy = 0.0
+	tech_bonus_capacity = 0
+	tech_skill_branch = {"vanguard": "a", "prism": "a", "striker": "a"}
+	last_shards_earned = 0
+	special_stage = {}
+	special_clears = 0
+	last_special_id = ""
+	special_timer = 0.0
+	grid_lasers.clear()
 	stored.clear()
 	standby_world.clear()
 	mirrors.clear()
@@ -462,7 +495,10 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 		if not board.unlocked_set.is_empty():
 			board.unlocked_set[part] = true
 	_mount_starter_parts(board)
+	if use_prog:
+		apply_tech_bonuses(prof_data)
 	plan = board.compile_plan()
+	plan.capacity = int(plan.capacity) + tech_bonus_capacity
 	ammo = plan.capacity
 	fuel_used = 0.0
 	reload_left = 0.0
@@ -708,7 +744,7 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	elif reward_choices.is_empty():
 		reward_claimed = true
 	if with_shop:
-		shop_refresh_cost = 15
+		shop_refresh_cost = 0 if tech_free_shop_refresh else 15
 		shop_stock = ShopRoom.build_stock(board, rng, wave, bonus_bps_unlocked, campaign_max_waves())
 		refresh_shop_advisor()
 		shop_speech = "欢迎光临黑市安全屋！走近掉落物、商品或改装台，按 F 或点击交互~"
@@ -937,7 +973,8 @@ func _apply_buff(item: Dictionary) -> void:
 	player_max_hp += hp
 	player_max_armor += armor
 	armor_regen_delay_bonus -= delay_delta
-	player_hp = minf(player_max_hp, player_hp - cost + heal)
+	var eff_heal := roundf(heal * tech_heal_mult) if heal > 0.0 else 0.0
+	player_hp = minf(player_max_hp, player_hp - cost + eff_heal)
 	var title := String(item.get("title", item.get("name", kind)))
 	var rarity := String(item.get("rarity", item.get("tag", "黑市强化")))
 	if kind == "gun_and_heal":
@@ -1004,7 +1041,7 @@ func refresh_shop_stock() -> bool:
 		play_sfx("deny", 1.0, 90)
 		return false
 	credits -= shop_refresh_cost
-	shop_refresh_cost += 5
+	shop_refresh_cost = 15 if shop_refresh_cost == 0 else shop_refresh_cost + 5
 	shop_stock = ShopRoom.build_stock(board, rng, wave, bonus_bps_unlocked, campaign_max_waves())
 	refresh_shop_advisor()
 	shop_speech = "刚从星港调来一批新货，快看看有没有合眼缘的！"
@@ -1128,6 +1165,53 @@ func eff_enemy_fire_mult() -> float:
 func eff_enemy_dmg_mult() -> float:
 	return _endless_scale(diff_data.enemy_dmg_mult, 2.20)
 
+func apply_tech_bonuses(pdata: Dictionary) -> void:
+	tech_bonuses = TechTree.compute_bonuses(pdata)
+	var add_w := int(tech_bonuses.bonus_watts)
+	if add_w > 0:
+		bonus_watts += add_w
+		board.bonus_watts = bonus_watts
+		record_buff("tech_watts", "科技树 · 供电研发", "局外科技", Display.MINT, {"watts": add_w})
+	var add_arm := float(tech_bonuses.bonus_armor)
+	if add_arm > 0.0:
+		player_max_armor += add_arm
+		player_armor = player_max_armor
+		record_buff("tech_armor", "科技树 · 复合镀层", "局外科技", Display.CYAN, {"max_armor": add_arm})
+	var add_hp := float(tech_bonuses.bonus_hp)
+	if add_hp > 0.0:
+		player_max_hp += add_hp
+		player_hp = player_max_hp
+		record_buff("tech_hp", "科技树 · 生机舱", "局外科技", Display.RED, {"max_hp": add_hp})
+	var del_d := float(tech_bonuses.regen_delay_delta)
+	if del_d < 0.0:
+		armor_regen_delay_bonus += absf(del_d)
+		record_buff("tech_regen", "科技树 · 极速回充", "局外科技", Display.CYAN, {"armor_delay_delta": del_d})
+	tech_heal_mult = 1.0 + float(tech_bonuses.heal_mult_bonus)
+	tech_break_nova = bool(tech_bonuses.break_nova)
+	tech_free_shop_refresh = bool(tech_bonuses.free_shop_refresh)
+	tech_start_skill_energy = float(tech_bonuses.start_skill_energy)
+	tech_bonus_capacity = int(tech_bonuses.bonus_capacity)
+	tech_skill_branch = tech_bonuses.skill_branch.duplicate()
+
+var _forced_special_id := ""
+
+func start_special_wave(w: int, forced_id := "") -> void:
+	_forced_special_id = forced_id
+	start_wave(w)
+	_forced_special_id = ""
+
+func _pick_special_stage(w: int) -> Dictionary:
+	if _forced_special_id != "" and SPECIAL_STAGES.has(_forced_special_id):
+		return SPECIAL_STAGES[_forced_special_id].duplicate()
+	if tutorial_mode or w < 2 or is_boss_wave(w) or is_midboss_wave(w):
+		return {}
+	if w % 2 != 0 and w != 5:
+		return {}
+	var ids := SPECIAL_STAGES.keys()
+	ids.erase(last_special_id)
+	var chosen: String = ids[rng.randi_range(0, ids.size() - 1)]
+	return SPECIAL_STAGES[chosen].duplicate()
+
 func start_wave(w: int) -> void:
 	wave = w
 	_refill_armor()
@@ -1148,7 +1232,7 @@ func start_wave(w: int) -> void:
 	dash_cd = 0.0
 	dash_t = 0.0
 	dash_ghosts.clear()
-	skill_energy = SKILL_COST_BASIC
+	skill_energy = minf(SKILL_ENERGY_MAX, SKILL_COST_BASIC + tech_start_skill_energy)
 	skill_ready_flash = 0.0
 	skill_ready_tier = 0
 	last_skill_overcharged = false
@@ -1179,22 +1263,38 @@ func start_wave(w: int) -> void:
 	fade_paths.clear()
 	fade_t = 0.0
 	plan = board.compile_plan()
+	plan.capacity = int(plan.capacity) + tech_bonus_capacity
 	ammo = plan.capacity
 	fuel_used = 0.0
 	reload_left = 0.0
 	cooldown = 0.0
+	special_stage = _pick_special_stage(wave)
+	if not special_stage.is_empty():
+		last_special_id = String(special_stage.id)
+	special_timer = 4.5
+	grid_lasers.clear()
 	build_obstacles(wave)
 	spawn_mirrors(wave)
 	spawn_tactical_props(wave)
 	setup_sector_event(wave)
 	spawn_wave_enemies(wave)
+	if String(special_stage.get("id", "")) == "bounty_blitz":
+		for ci in 2:
+			if not pending_spawns.is_empty():
+				pending_spawns.pop_back()
+			elif not spawn_portals.is_empty():
+				spawn_portals.pop_back()
+			var cp := free_spawn_pos(FIELD.get_center().x + 60.0, FIELD.end.x - 80.0, 26.0)
+			enemies.append(make_enemy("courier", cp))
 	transition_t = 0.26
 	var ev_tag := (" · " + String(sector_event.get("name", ""))) if not sector_event.is_empty() else ""
 	var wave_head := ("无尽第 %d 回合 · BOSS 战" % wave) if (endless_mode and is_boss_wave(wave)) else (("第 %d 回合 · BOSS 战" % wave) if is_boss_wave(wave) else (("第 %d 回合 · 指挥官遭遇战" % wave) if is_midboss_wave(wave) else (("无尽第 %d 回合" % wave) if endless_mode else ("第 %d / %d 回合开始" % [wave, campaign_max_waves()]))))
 	if is_boss_wave(w):
 		var archetype: Dictionary = Roster.BOSS_ARCHETYPES[last_boss_id]
 		wave_head = "第 %d 回合 · %s · %s" % [w, archetype.name, archetype.tag]
-	announce(wave_head + "   ·   " + theme.name + ev_tag, 2.6)
+	elif not special_stage.is_empty():
+		wave_head += " · ★ 趣味奇遇「%s」" % String(special_stage.name)
+	announce(wave_head + "   ·   " + theme.name + ev_tag, 2.8)
 	warden_blocks = 0
 	combo_count = 0
 	combo_timer = 0.0
@@ -1203,10 +1303,24 @@ func start_wave(w: int) -> void:
 
 func spawn_mirrors(w: int) -> void:
 	mirrors.clear()
-	if w < 2:
-		return
 	var cx: float = FIELD.get_center().x
 	var cy: float = FIELD.get_center().y
+	if String(special_stage.get("id", "")) == "mirror_labyrinth":
+		var lab_cands := [
+			{"c": Vector2(cx - 210.0, cy - 180.0), "ang": PI * 0.25},
+			{"c": Vector2(cx - 210.0, cy + 180.0), "ang": -PI * 0.25},
+			{"c": Vector2(cx + 20.0, cy - 220.0), "ang": -PI * 0.22},
+			{"c": Vector2(cx + 20.0, cy + 220.0), "ang": PI * 0.22},
+			{"c": Vector2(cx + 250.0, cy - 140.0), "ang": PI * 0.28},
+			{"c": Vector2(cx + 250.0, cy + 140.0), "ang": -PI * 0.28}
+		]
+		for cd in lab_cands:
+			var cp: Vector2 = cd.c
+			var dm := Vector2.from_angle(float(cd.ang))
+			mirrors.append({"a": cp - dm * 46.0, "b": cp + dm * 46.0, "n": dm.orthogonal().normalized()})
+		return
+	if w < 2:
+		return
 	var len_h := 44.0
 	var candidates := [
 		{"c": Vector2(cx - 50.0, cy - 205.0), "ang": PI * 0.25},
@@ -1231,31 +1345,43 @@ func spawn_mirrors(w: int) -> void:
 		if not blocked:
 			mirrors.append({"a": a_p, "b": b_p, "n": dir_m.orthogonal().normalized()})
 
+func _make_prop(kind: String, pos: Vector2, idx_seed: int) -> Dictionary:
+	var max_hp := 24.0 if kind == "barrel_tnt" else (22.0 if kind == "barrel_cryo" else (30.0 if kind == "decoy_beacon" else (38.0 if kind == "crystal" else 34.0)))
+	return {
+		"id": -(wave * 100 + idx_seed + 1),
+		"kind": kind,
+		"p": pos,
+		"hp": max_hp,
+		"max_hp": max_hp,
+		"radius": 19.0 if kind.begins_with("barrel_") else 18.0,
+		"flash": 0.0,
+		"fuse_t": 0.0,
+		"active_t": 0.0
+	}
+
 func spawn_tactical_props(w: int) -> void:
 	props.clear()
-	if w < 2:
-		return
-	var count := 2 if w == 2 else 3
-	for i in count:
-		var kind := "crystal" if (i % 2 == 0) else "capacitor"
-		var pos := free_spawn_pos(FIELD.position.x + 210.0, FIELD.end.x - 190.0, 42.0)
-		var ok := true
-		for pr in props:
-			if pos.distance_to(Vector2(pr.p)) < 110.0:
-				ok = false
+	var kinds: Array = []
+	if String(special_stage.get("id", "")) == "powder_keg":
+		kinds = ["barrel_tnt", "barrel_tnt", "barrel_tnt", "barrel_cryo", "barrel_tnt", "barrel_cryo", "barrel_tnt"]
+	elif w == 1:
+		kinds = ["barrel_tnt", "barrel_tnt"]
+	elif w == 2:
+		kinds = ["barrel_tnt", "barrel_cryo", "crystal", "capacitor"]
+	else:
+		kinds = ["barrel_tnt", "barrel_cryo", "decoy_beacon", "crystal", "capacitor"]
+	for i in kinds.size():
+		var pos := free_spawn_pos(FIELD.position.x + 210.0, FIELD.end.x - 170.0, 42.0)
+		for _retry in 3:
+			var too_close := false
+			for pr in props:
+				if pos.distance_to(Vector2(pr.p)) < 96.0:
+					too_close = true
+					break
+			if not too_close:
 				break
-		if not ok:
-			pos = free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 170.0, 38.0)
-		var max_hp := 38.0 if kind == "crystal" else 34.0
-		props.append({
-			"id": -(w * 100 + i + 1),
-			"kind": kind,
-			"p": pos,
-			"hp": max_hp,
-			"max_hp": max_hp,
-			"radius": 18.0,
-			"flash": 0.0
-		})
+			pos = free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 160.0, 38.0)
+		props.append(_make_prop(String(kinds[i]), pos, i))
 
 func setup_sector_event(w: int) -> void:
 	in_overcharge_zone = false
@@ -1270,6 +1396,13 @@ func build_obstacles(w: int) -> void:
 	obstacles.clear()
 	var cx: float = FIELD.get_center().x
 	var cy: float = FIELD.get_center().y
+	if String(special_stage.get("id", "")) == "mirror_labyrinth":
+		# 棱镜迷宫专属掩体：仅中央双柱，确保 6 面折射镜四周完全无遮挡
+		obstacles = [
+			Rect2(cx - 110, cy - 58, 48, 116),
+			Rect2(cx + 95, cy - 58, 48, 116)
+		]
+		return
 	if is_boss_wave(w):
 		# Boss 战：四角战术掩体柱，保留中央大空域
 		obstacles = [
@@ -1335,6 +1468,12 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		radius = 26.0
 		speed = 58.0
 		fire_cd = 1.9
+	elif kind == "courier":
+		base_hp = 72.0
+		radius = 20.0
+		speed = 158.0
+		fire_cd = 99.0
+		elite_mod = ""
 	elif kind == "sniper":
 		base_hp = 64.0
 		radius = 21.0
@@ -1385,6 +1524,8 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		"radius": radius + (3.0 if elite_mod != "" else 0.0),
 		"speed": speed * eff_enemy_speed_mult(),
 		"slow_t": 0.0, "slow_mult": 1.0,
+		"stun_t": 0.0,
+		"escape_t": 16.0 if kind == "courier" else 0.0,
 		"flash": 0.0,
 		"fire_cd": rng.randf_range(0.6, fire_cd),
 		"ai_t": rng.randf_range(0.0, TAU),
@@ -1808,9 +1949,12 @@ func build_debrief(won: bool) -> void:
 			"grade": String(debrief_report.get("grade", "B")),
 			"condensed": total_condensed, "resonances": plan.get("resonances", []).size(),
 			"skills_used": skills_used, "dashes_used": dashes_used,
-			"shop_buys": shop_buys
+			"shop_buys": shop_buys, "special_clears": special_clears
 		}, profile_path)
 		newly_unlocked_achs = rec.newly_unlocked
+		last_shards_earned = int(rec.get("shards_earned", 0))
+	else:
+		last_shards_earned = TechTree.calc_run_shards({"won": won, "wave": wave, "diff_level": int(diff_data.level), "special_clears": special_clears})
 
 func dash_cooldown_max() -> float:
 	var base := 1.20 if String(char_data.get("id", "")) == "striker" else 1.55
@@ -2040,48 +2184,58 @@ func trigger_skill() -> bool:
 	if dir.is_zero_approx():
 		dir = Vector2.RIGHT
 	if cid == "vanguard":
-		# 零式 · 满能时从左右两侧各发射一扇追猎针。
+		# 零式 · A 标准疾射 / B 科技分支「相位分裂·弹幕风暴」
 		ammo = plan.capacity
 		reload_left = 0.0
 		fuel_used = 0.0
+		var is_b_van := String(tech_skill_branch.get("vanguard", "a")) == "b"
 		overdrive_t = minf(4.0, 3.2 + (s_dmg - 1.0) * 0.90) if is_overcharged else minf(2.8, 2.2 + (s_dmg - 1.0) * 0.70)
 		var needle_spec := _skill_shot(sp, tier.range_px, 0.90 * sp.range_scale)
 		needle_spec.seek = maxi(1, sp.seek_level)
+		if is_b_van:
+			needle_spec["steps"] = [{"op": "split", "count": 2, "angle": 28, "ratio": 0.42}]
+		var total_needles: int = ceili(float(tier.count) * (1.5 if is_b_van else 1.0))
 		var fans := 2 if is_overcharged else 1
 		for fan in fans:
-			var per_fan := ceili(float(tier.count - fan) / fans)
+			var per_fan := ceili(float(total_needles - fan) / fans)
 			var side := float(fan * 2 - 1) if is_overcharged else 0.0
 			var origin := pilot + dir.orthogonal() * side * 8.0
 			for k in per_fan:
-				var needle_dir := dir.rotated((k - (per_fan - 1) * 0.5) * 0.22 - side * 0.055)
-				launch(origin + needle_dir * 20.0, needle_dir * (420.0 / 0.90), needle_spec, tier.damage)
+				var needle_dir := dir.rotated((k - (per_fan - 1) * 0.5) * 0.20 - side * 0.055)
+				launch(origin + needle_dir * 20.0, needle_dir * (420.0 / 0.90), needle_spec, tier.damage * (0.88 if is_b_van else 1.0))
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": pilot, "life": 0.35, "max_life": 0.35, "radius": 86.0 if is_overcharged else 58.0,
 				"color": Display.GOLD if is_overcharged else Display.MINT})
-		play_sfx("fusion", 1.18, 60)
-		if is_overcharged:
-			announce("★ 超载·相位风暴 [4/4]！%.1fs 极限爆发 · %d 发追猎针 ×%.2f 伤！" % [overdrive_t, tier.count, s_dmg], 1.7)
+		play_sfx("skill_cast", 1.12 if is_overcharged else 1.0, 60)
+		if is_b_van:
+			announce("✦ 相位分裂·弹幕风暴！%d 发裂变追猎针齐射！" % total_needles, 1.7)
+		elif is_overcharged:
+			announce("★ 超载·相位风暴 [4/4]！%.1fs 极限爆发 · %d 发追猎针 ×%.2f 伤！" % [overdrive_t, total_needles, s_dmg], 1.7)
 		else:
 			announce("✦ 相位过载 [2/4]！%.1fs 速射爆发 · 武器赋能 ×%.2f 伤" % [overdrive_t, s_dmg], 1.7)
 	elif cid == "prism":
-		# 星织 · 每次部署一座塔，独立保留施放时的档位。
+		# 星织 · A 全息折光塔 / B 科技分支「棱镜寒光塔」
+		var is_b_prism := String(tech_skill_branch.get("prism", "a")) == "b"
 		var deploy_p := push_out_of_obstacles(pilot + dir * 108.0, 20.0)
 		var py_life := minf(6.0, 5.0 + (s_dmg - 1.0) * 1.15) if is_overcharged else minf(4.6, 3.8 + (s_dmg - 1.0) * 0.90)
 		pylons.append({"p": deploy_p, "life": py_life, "max_life": py_life,
 			"range":tier.range_px, "buff_radius":tier.aura, "profile":sp,
-			"fire_cd": 0.10 if is_overcharged else 0.15, "overcharged": is_overcharged})
+			"fire_cd": 0.10 if is_overcharged else 0.15, "overcharged": is_overcharged, "frost_breaker": is_b_prism})
 		if pylons.size() > 1:
 			pylons.pop_front()
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": deploy_p, "life": 0.32, "max_life": 0.32, "radius": 72.0 if is_overcharged else 52.0,
-				"color": Display.GOLD if is_overcharged else Display.IRIS})
-		play_sfx("split", 0.86, 60)
-		if is_overcharged:
+				"color": Display.CYAN if is_b_prism else (Display.GOLD if is_overcharged else Display.IRIS)})
+		play_sfx("skill_cast", 1.18 if is_b_prism else 0.96, 60)
+		if is_b_prism:
+			announce("❄ 棱镜寒光塔部署！光束 +35% 破盾与寒霜减速！", 1.7)
+		elif is_overcharged:
 			announce("★ 超载·双束折光圣塔 [4/4]！双目标锁射 · 武器赋能 ×%.2f 伤！" % s_dmg, 1.7)
 		else:
 			announce("✦ 全息折光塔 [2/4]！武器赋能 ×%.2f 伤 · ×%.2f 频！" % [s_dmg, float(sp.rate_scale)], 1.7)
 	else:
-		# 绯刃 · 按实际位移结算穿透斩击，落点向四周发射火花。
+		# 绯刃 · A 绯红闪刃 / B 科技分支「疾风连斩」
+		var is_b_striker := String(tech_skill_branch.get("striker", "a")) == "b"
 		var start_p := pilot
 		var cur_p := pilot
 		var steps := 9 if is_overcharged else 7
@@ -2094,11 +2248,16 @@ func trigger_skill() -> bool:
 		slash_trails.append({"a": start_p, "b": pilot, "life": 0.32, "max_life": 0.32, "overcharged": is_overcharged})
 		var slash_dmg: float = tier.damage
 		var corridor := 48.0 if is_overcharged else 38.0
+		var kills_before := kills
 		for ei in range(enemies.size() - 1, -1, -1):
 			var ep: Vector2 = enemies[ei].p
 			var closest := Geometry2D.get_closest_point_to_segment(ep, start_p, pilot)
 			if ep.distance_to(closest) <= float(enemies[ei].radius) + corridor:
 				_damage_skill_target(ei, slash_dmg, start_p, sp, 0.65)
+		if is_b_striker and kills > kills_before:
+			add_skill_energy(1.5, true)
+			dash_cd = 0.0
+			spawn_popup(pilot, "✦ 疾风连斩 +1.5格 · 冲刺刷新!", Display.GOLD, 13)
 		for pi in range(props.size() - 1, -1, -1):
 			var prp: Vector2 = props[pi].p
 			var clp := Geometry2D.get_closest_point_to_segment(prp, start_p, pilot)
@@ -2112,13 +2271,13 @@ func trigger_skill() -> bool:
 			var ang := dir.angle() + TAU * float(k) / float(spark_count)
 			launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.45), spark_spec, spark_dmg)
 		add_blast_shake(0.16)
-		play_sfx("blast", 1.24, 60)
+		play_sfx("skill_cast", 1.20 if is_overcharged else 1.05, 60)
 		if is_overcharged:
 			if ripples.size() < budget.effective_max_ripples():
 				ripples.append({"p": pilot, "life": 0.32, "max_life": 0.32, "radius": 86.0, "color": Display.GOLD})
 			announce("★ 超载·绯红极意闪刃 [4/4]！高伤长距斩击 ×%.2f 伤！" % s_dmg, 1.5)
 		else:
-			announce("✦ 绯红闪刃 [2/4]！武器赋能 ×%.2f 伤！" % s_dmg, 1.5)
+			announce("✦ %s [2/4]！武器赋能 ×%.2f 伤！" % ["疾风连斩" if is_b_striker else "绯红闪刃", s_dmg], 1.5)
 	return true
 
 func settings_btn(i: int) -> Rect2:
@@ -2877,7 +3036,8 @@ func _physics_process(dt: float) -> void:
 	skill_ready_flash = maxf(0.0, skill_ready_flash - dt)
 	if skill_ready_flash <= 0.0:
 		skill_ready_tier = 0
-	add_skill_energy((SKILL_ENERGY_MAX / skill_cooldown_max()) * dt, true)
+	var skill_rate_mult := 2.0 if String(special_stage.get("id", "")) == "laser_grid" else 1.0
+	add_skill_energy((SKILL_ENERGY_MAX / skill_cooldown_max()) * dt * skill_rate_mult, true)
 	overdrive_t = maxf(0.0, overdrive_t - dt)
 	if combo_timer > 0.0:
 		combo_timer = maxf(0.0, combo_timer - dt)
@@ -2933,8 +3093,8 @@ func _physics_process(dt: float) -> void:
 			stop_beam()
 	elif trigger:
 		fire()
-	for pr in props:
-		pr.flash = maxf(0.0, float(pr.flash) - dt)
+	advance_props(dt)
+	_advance_special_stage(dt)
 	advance_shots(dt)
 	advance_enemies(dt)
 	advance_enemy_shots(dt)
@@ -2976,6 +3136,10 @@ func _physics_process(dt: float) -> void:
 		pickups.clear()
 		# 单次限定紫晶芯片在完成本波实战后晶体熔毁消耗（元气骑士风单次过载）
 		var burned: Array = consume_single_use_blueprints()
+		if not special_stage.is_empty():
+			special_clears += 1
+			credits += 25
+			spawn_popup(pilot, "★ 奇遇通关 +25G · +12 晶体!", Display.GOLD, 14)
 		if wave >= campaign_max_waves() and not endless_mode:
 			if not skip_profile_save and DisplayServer.get_name() != "headless":
 				Profile.unlock_for_wave(wave, profile_path)
@@ -2997,12 +3161,14 @@ func _physics_process(dt: float) -> void:
 				announce("✓ 战场回收重复或满配制品，已自动折算为 +%dG 信用点！" % cashback, 2.5)
 
 # 第一束可能击碎道具并改变数组下标，第二束按对象身份排除已命中的目标。
-func _nearest_pylon_target(origin: Vector2, candidates: Array, previous: Dictionary, reach: float) -> int:
+func _nearest_pylon_target(origin: Vector2, candidates: Array, previous: Dictionary, reach: float, safe_props_only := false) -> int:
 	var best := -1
 	var best_d2 := reach * reach
 	for i in candidates.size():
 		var target: Dictionary = candidates[i]
 		if float(target.hp) <= 0.0 or is_same(target, previous):
+			continue
+		if safe_props_only and String(target.get("kind", "")) in ["barrel_tnt", "barrel_cryo", "decoy_beacon"]:
 			continue
 		var d2 := origin.distance_squared_to(Vector2(target.p))
 		if d2 <= best_d2:
@@ -3040,7 +3206,7 @@ func advance_pylons(dt: float) -> void:
 		var py_dmg: float = tier.damage
 		var previous: Dictionary = {}
 		for _beam in max_targets:
-			var idx := _nearest_pylon_target(py_p, props, previous, tier.range_px)
+			var idx := _nearest_pylon_target(py_p, props, previous, tier.range_px, true)
 			var is_prop := idx >= 0
 			if not is_prop:
 				idx = _nearest_pylon_target(py_p, enemies, previous, tier.range_px)
@@ -3052,7 +3218,13 @@ func advance_pylons(dt: float) -> void:
 			if is_prop:
 				damage_prop(idx, py_dmg, tp, true)
 			else:
-				_damage_skill_target(idx, py_dmg, py_p, sp)
+				var fb := bool(py.get("frost_breaker", false))
+				var e_t: Dictionary = enemies[idx]
+				var bonus_m := 1.35 if (fb and (float(e_t.get("shield_hp", 0.0)) > 0.0 or e_t.has("shield_angle"))) else 1.0
+				_damage_skill_target(idx, py_dmg * bonus_m, py_p, sp)
+				if fb and idx < enemies.size() and float(enemies[idx].hp) > 0.0:
+					apply_slow(enemies[idx], 2.2, 0.65)
+					enemies[idx]["vuln_t"] = maxf(float(enemies[idx].get("vuln_t", 0.0)), 2.0)
 		if not previous.is_empty():
 			py.fire_cd = (0.62 if py_oc else 0.72) / s_rate
 			play_sfx("laser_hit_full", 1.18, 95)
@@ -3389,19 +3561,21 @@ func _homing_target(b: Dictionary, max_range: float) -> Dictionary:
 		if origin.distance_squared_to(ShopRoom.DUMMY_POS) <= limit_sq:
 			return Circuit.homing_hit(origin, ShopRoom.DUMMY_POS)
 		return Circuit.NO_HOMING_TARGET
-	# 只有圈内道具可以抢占敌机的优先级。
+	# 只有圈内有益充能/晶簇道具可以抢占敌机的优先级，避免自动引爆危险炸药桶。
 	if not props.is_empty():
-		var prop: Dictionary = _nearest_homing_target(origin, b.seen, props, limit_sq)
+		var prop: Dictionary = _nearest_homing_target(origin, b.seen, props, limit_sq, true)
 		if prop.found:
 			return prop
-	return _nearest_homing_target(origin, b.seen, enemies, limit_sq)
+	return _nearest_homing_target(origin, b.seen, enemies, limit_sq, false)
 
-func _nearest_homing_target(origin: Vector2, seen: Array, candidates: Array, limit_sq: float) -> Dictionary:
+func _nearest_homing_target(origin: Vector2, seen: Array, candidates: Array, limit_sq: float, safe_props_only := false) -> Dictionary:
 	var best_idx: int = -1
 	var best_sq: float = INF
 	for i in candidates.size():
 		var candidate: Dictionary = candidates[i]
 		if float(candidate.hp) <= 0.0 or int(candidate.get("id", -10000 - i)) in seen:
+			continue
+		if safe_props_only and String(candidate.get("kind", "")) in ["barrel_tnt", "barrel_cryo", "decoy_beacon"]:
 			continue
 		var dist_sq: float = origin.distance_squared_to(candidate.p)
 		if dist_sq <= limit_sq and dist_sq < best_sq:
@@ -3468,21 +3642,185 @@ func raycast_arena(origin: Vector2, dir: Vector2, max_len := 920.0) -> Vector2:
 		best = minf(best, _ray_rect_t(origin, d, ob, best))
 	return origin + d * maxf(0.0, best)
 
+func _detonate_barrel_tnt(pp: Vector2) -> void:
+	var blast_r := 148.0
+	var dmg_e: float = 115.0 * effective_damage_mult()
+	if bursts.size() < MAX_BURSTS:
+		bursts.append({"p": pp, "time": 0.28})
+	if ripples.size() < budget.effective_max_ripples():
+		ripples.append({"p": pp, "life": 0.40, "max_life": 0.40, "radius": blast_r, "color": Display.HOT})
+	play_sfx("barrel_boom", rng.randf_range(0.92, 1.08), 80)
+	add_blast_shake(0.24)
+	spawn_popup(pp, "💥 炸药桶轰爆!", Display.HOT, 15)
+	# 对敌高伤 + 强力击退（撞墙/撞掩体触发额外撞墙伤 + 0.7s 眩晕！）
+	for ei in range(enemies.size() - 1, -1, -1):
+		var e: Dictionary = enemies[ei]
+		if float(e.hp) <= 0.0:
+			continue
+		var dist := Vector2(e.p).distance_to(pp)
+		if dist <= blast_r + float(e.radius):
+			damage_enemy(ei, dmg_e, Vector2(e.p), "skill")
+			if ei < enemies.size() and float(enemies[ei].hp) > 0.0 and String(enemies[ei].kind) not in ["boss", "prism_node"]:
+				var kdir := pp.direction_to(Vector2(enemies[ei].p))
+				if kdir.is_zero_approx():
+					kdir = Vector2.RIGHT
+				var cur_pos := Vector2(enemies[ei].p)
+				var er: float = float(enemies[ei].radius)
+				var slammed := false
+				for _ks in 4:
+					var step_raw := cur_pos + kdir * 18.5
+					var step_clamped := push_out_of_obstacles(step_raw, er)
+					cur_pos = step_clamped
+					if step_raw.distance_to(step_clamped) > 4.0:
+						slammed = true
+						break
+				enemies[ei].p = cur_pos
+				if slammed:
+					enemies[ei]["stun_t"] = maxf(float(enemies[ei].get("stun_t", 0.0)), 0.70)
+					damage_enemy(ei, 22.0 * effective_damage_mult(), cur_pos, "skill")
+					spawn_popup(cur_pos + Vector2(0, -16), "💫 撞墙 +22!", Display.GOLD, 12)
+	# 双刃剑：若玩家未无敌且站在爆炸圈内也会受伤！
+	if invuln <= 0.0 and player_core_pos().distance_to(pp) <= blast_r + CORE_HIT_RADIUS:
+		hurt_player(24.0 * eff_enemy_dmg_mult())
+		spawn_popup(pilot + Vector2(0, -18), "⚠ 炸药波及!", Display.RED, 13)
+	# 连锁引爆邻近炸药桶 / 液氮桶
+	for pi in range(props.size() - 1, -1, -1):
+		var op: Dictionary = props[pi]
+		if Vector2(op.p).distance_to(pp) <= blast_r + float(op.radius):
+			var okind := String(op.get("kind", ""))
+			if okind == "barrel_tnt":
+				if float(op.get("fuse_t", 0.0)) <= 0.0:
+					op.hp = 0.0
+					op.fuse_t = 0.14
+			elif okind == "barrel_cryo":
+				var cp: Vector2 = op.p
+				props.remove_at(pi)
+				_detonate_barrel_cryo(cp)
+	var sp_n: int = mini(16, maxi(0, budget.effective_max_sparks() - sparks.size()))
+	for _s in sp_n:
+		sparks.append({"p": pp, "v": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(90, 290), "life": rng.randf_range(0.18, 0.36)})
+
+func _detonate_barrel_cryo(pp: Vector2) -> void:
+	var cryo_r := 156.0
+	if ripples.size() < budget.effective_max_ripples():
+		ripples.append({"p": pp, "life": 0.42, "max_life": 0.42, "radius": cryo_r, "color": Color("80F2FF")})
+	play_sfx("frost_trail", 0.92, 60)
+	spawn_popup(pp, "❄ 液氮冰爆 · 清弹减速!", Color("80F2FF"), 14)
+	# 清除范围内所有敌方弹幕
+	for si in range(enemy_shots.size() - 1, -1, -1):
+		if Vector2(enemy_shots[si].p).distance_to(pp) <= cryo_r:
+			enemy_shots.remove_at(si)
+	# 重度减速 + 易伤范围内全部敌机
+	for e in enemies:
+		if float(e.hp) > 0.0 and Vector2(e.p).distance_to(pp) <= cryo_r + float(e.radius):
+			apply_slow(e, 3.5, 0.40)
+			e["vuln_t"] = maxf(float(e.get("vuln_t", 0.0)), 3.5)
+
+func advance_props(dt: float) -> void:
+	for pi in range(props.size() - 1, -1, -1):
+		if pi >= props.size():
+			continue
+		var pr: Dictionary = props[pi]
+		pr["flash"] = maxf(0.0, float(pr.get("flash", 0.0)) - dt)
+		var kind := String(pr.get("kind", ""))
+		if kind == "barrel_tnt" and float(pr.get("fuse_t", 0.0)) > 0.0:
+			pr.fuse_t = float(pr.fuse_t) - dt
+			if float(pr.fuse_t) <= 0.0:
+				var pp: Vector2 = pr.p
+				props.remove_at(pi)
+				_detonate_barrel_tnt(pp)
+		elif kind == "decoy_beacon" and float(pr.get("active_t", 0.0)) > 0.0:
+			pr.active_t = float(pr.active_t) - dt
+			# 电磁诱饵微幅偏折 180px 内敌弹
+			for s in enemy_shots:
+				var d: float = Vector2(s.p).distance_to(Vector2(pr.p))
+				if d > 12.0 and d <= 180.0:
+					var pull_dir := Vector2(s.p).direction_to(Vector2(pr.p))
+					s.v = (Vector2(s.v) + pull_dir * (190.0 * dt)).normalized() * Vector2(s.v).length()
+			if float(pr.active_t) <= 0.0:
+				props.remove_at(pi)
+
+func _advance_special_stage(dt: float) -> void:
+	var sid := String(special_stage.get("id", ""))
+	if sid == "":
+		return
+	if sid == "powder_keg":
+		special_timer -= dt
+		if special_timer <= 0.0:
+			special_timer = 7.0
+			if props.size() < 10:
+				for k in 2:
+					if props.size() >= 10:
+						break
+					var kind := "barrel_tnt" if k == 0 else "barrel_cryo"
+					var pos := free_spawn_pos(FIELD.position.x + 200.0, FIELD.end.x - 160.0, 42.0)
+					props.append(_make_prop(kind, pos, props.size() + 30))
+					if ripples.size() < budget.effective_max_ripples():
+						ripples.append({"p": pos, "life": 0.30, "max_life": 0.30, "radius": 38.0, "color": Display.HOT if k == 0 else Color("80F2FF")})
+	elif sid == "laser_grid":
+		special_timer -= dt
+		if special_timer <= 0.0:
+			special_timer = 5.5
+			var horiz := (rng.randi() % 2 == 0)
+			var pos_v := rng.randf_range(FIELD.position.y + 84.0, FIELD.end.y - 84.0) if horiz else rng.randf_range(FIELD.position.x + 140.0, FIELD.end.x - 140.0)
+			grid_lasers.append({"horiz": horiz, "pos": pos_v, "half_w": 26.0, "warn_t": 1.4, "fire_t": 0.65, "hit_cd": 0.0})
+		for gi in range(grid_lasers.size() - 1, -1, -1):
+			var gl: Dictionary = grid_lasers[gi]
+			if float(gl.warn_t) > 0.0:
+				gl.warn_t = float(gl.warn_t) - dt
+			else:
+				gl.fire_t = float(gl.fire_t) - dt
+				gl.hit_cd = maxf(0.0, float(gl.hit_cd) - dt)
+				if float(gl.hit_cd) <= 0.0:
+					gl.hit_cd = 0.24
+					var cpos := player_core_pos()
+					var p_hit: bool = (absf(cpos.y - float(gl.pos)) <= float(gl.half_w)) if bool(gl.horiz) else (absf(cpos.x - float(gl.pos)) <= float(gl.half_w))
+					if p_hit and invuln <= 0.0:
+						hurt_player(14.0 * eff_enemy_dmg_mult())
+					for ei in range(enemies.size() - 1, -1, -1):
+						if float(enemies[ei].hp) <= 0.0:
+							continue
+						var ep: Vector2 = enemies[ei].p
+						var e_hit: bool = (absf(ep.y - float(gl.pos)) <= float(gl.half_w) + float(enemies[ei].radius)) if bool(gl.horiz) else (absf(ep.x - float(gl.pos)) <= float(gl.half_w) + float(enemies[ei].radius))
+						if e_hit:
+							damage_enemy(ei, 26.0, ep, "skill")
+				if float(gl.fire_t) <= 0.0:
+					grid_lasers.remove_at(gi)
+
 func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false) -> void:
 	if index < 0 or index >= props.size():
 		return
 	var pr: Dictionary = props[index]
+	var pkind: String = String(pr.get("kind", ""))
+	if pkind == "decoy_beacon":
+		pr["flash"] = 0.10
+		if float(pr.get("active_t", 0.0)) <= 0.0:
+			pr["active_t"] = 4.5
+			spawn_popup(Vector2(pr.p), "🧲 电磁诱饵启动!", Display.IRIS, 13)
+			play_sfx("fusion", 1.24, 80)
+			if ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": pr.p, "life": 0.36, "max_life": 0.36, "radius": 120.0, "color": Display.IRIS})
+		return
+	if pkind == "barrel_tnt" and float(pr.get("fuse_t", 0.0)) > 0.0:
+		return
 	pr.hp = maxf(0.0, float(pr.hp) - amount)
-	pr.flash = 0.08
+	pr["flash"] = 0.08
 	if float(pr.hp) > 0.001:
 		if is_laser:
 			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.95, 1.26, beam_ratio), 95)
 		else:
 			play_sfx("ui", 1.28, 70)
 		return
+	if pkind == "barrel_tnt":
+		pr.fuse_t = 0.38
+		spawn_popup(Vector2(pr.p), "⚠ 即将引爆!", Display.RED, 13)
+		play_sfx("deny", 1.35, 60)
+		return
 	var pp: Vector2 = pr.p
-	var pkind: String = String(pr.kind)
 	props.remove_at(index)
+	if pkind == "barrel_cryo":
+		_detonate_barrel_cryo(pp)
+		return
 	if pkind == "crystal":
 		var blast_r := 168.0
 		var blast_dmg: float = 72.0 * effective_damage_mult()
@@ -3760,6 +4098,7 @@ func spawn_coin_drop(e: Dictionary) -> void:
 	var lo := 3
 	var hi := 7
 	match String(e.kind):
+		"courier": lo = 42; hi = 52
 		"sniper": lo = 5; hi = 9
 		"warden": lo = 6; hi = 11
 		"bastion": lo = 7; hi = 13
@@ -3782,6 +4121,12 @@ func _drop_coin(pos: Vector2, amount: int) -> void:
 
 func maybe_drop(e: Dictionary) -> void:
 	if e.kind == "boss":
+		return
+	if e.kind == "courier":
+		var pool_c: Array = Roster.module_pool(board, Circuit.FLIGHT_PARTS, Roster.max_module_tier_for_wave(wave), Roster.ModuleSource.DROP)
+		if not pool_c.is_empty():
+			var part_c := Roster.pick_weighted_module(rng, pool_c)
+			pickups.append({"p": Vector2(e.p) + Vector2(14, 0), "v": Vector2(40, -30), "life": 0.25, "type": "part", "kind": part_c, "label": "★ " + part_c, "color": Display.GOLD})
 		return
 	var max_t: int = Roster.max_module_tier_for_wave(wave)
 	if e.kind == "commander":
@@ -4013,10 +4358,11 @@ func advance_shots(dt: float) -> void:
 						mn = -mn
 					b.v = b.v.bounce(mn)
 					b.p = Vector2(hit_m) + b.v.normalized() * 3.0
-					b.damage = float(b.damage) * 1.15
+					var mir_mult := 1.40 if String(special_stage.get("id", "")) == "mirror_labyrinth" else 1.15
+					b.damage = float(b.damage) * mir_mult
 					b["mirror_bounces"] = int(b.get("mirror_bounces", 0)) + 1
 					b.effect = 0.20
-					spawn_popup(Vector2(hit_m), "✦ 折射 +15%", Display.CYAN, 11)
+					spawn_popup(Vector2(hit_m), "✦ 折射 +%d%%" % roundi((mir_mult - 1.0) * 100.0), Display.CYAN, 11)
 					play_sfx("split", 1.24, 65)
 					break
 		# 障碍物碰撞：光幕弹与「反弹」模块可弹射，普通弹遇障碍物终结
@@ -4568,6 +4914,10 @@ func advance_enemies(dt: float) -> void:
 	for e in enemies:
 		if e.hp <= 0.0:
 			continue
+		if float(e.get("stun_t", 0.0)) > 0.0:
+			e.stun_t = maxf(0.0, float(e.stun_t) - dt)
+			e.flash = maxf(0.0, float(e.flash) - dt)
+			continue
 		var slow_t: float = float(e.get("slow_t", 0.0))
 		var eff_slow_mult: float = 1.0
 		if slow_t > 0.0:
@@ -4585,6 +4935,14 @@ func advance_enemies(dt: float) -> void:
 		var desired_v := Vector2.ZERO
 		if e.kind == "prism_node":
 			continue
+		elif e.kind == "courier":
+			e.escape_t = float(e.get("escape_t", 16.0)) - dt
+			if float(e.escape_t) <= 0.0:
+				e.hp = 0.0
+				spawn_popup(e.p, "赏金机已跃迁逃离!", Display.DIM, 12)
+				continue
+			var flee := (-dir + dir.orthogonal() * sin(e.ai_t * 2.4 + float(e.id % 7)) * 0.95).normalized()
+			desired_v = flee * e.speed
 		elif e.kind == "drone":
 			desired_v = dir * e.speed
 			if dist < 44.0:
@@ -4720,9 +5078,20 @@ func advance_enemies(dt: float) -> void:
 		if not confusion.is_empty() and e.kind not in ["boss", "commander"]:
 			var angle: float = e.ai_t * (5.0 + 8.0 * confusion.strength) + float(e.id % 17)
 			desired_v = Vector2.from_angle(angle) * e.speed
+		elif e.kind not in ["boss", "commander", "courier"]:
+			for pr in props:
+				if String(pr.get("kind", "")) == "decoy_beacon" and float(pr.get("active_t", 0.0)) > 0.0 and Vector2(e.p).distance_to(Vector2(pr.p)) <= 230.0:
+					desired_v = Vector2(e.p).direction_to(Vector2(pr.p)) * e.speed
+					break
 		e.p = push_out_of_obstacles(e.p + desired_v * dt * eff_slow_mult, float(e.radius))
+		# 敌机冲撞危险炸药桶也会磨损其耐久
+		for pi in range(props.size() - 1, -1, -1):
+			var pr_b: Dictionary = props[pi]
+			if String(pr_b.get("kind", "")) == "barrel_tnt" and float(pr_b.get("fuse_t", 0.0)) <= 0.0 and Vector2(e.p).distance_to(Vector2(pr_b.p)) < float(e.radius) + float(pr_b.radius):
+				damage_prop(pi, 20.0 * dt, Vector2(pr_b.p))
+				break
 		# 接触伤害（以胸口核心点精准判定）
-		if invuln <= 0 and e.p.distance_to(player_core_pos()) < float(e.radius) + CORE_HIT_RADIUS + 4.0:
+		if invuln <= 0 and e.kind != "courier" and e.p.distance_to(player_core_pos()) < float(e.radius) + CORE_HIT_RADIUS + 4.0:
 			hurt_player(14.0 * eff_enemy_dmg_mult())
 
 func advance_enemy_shots(dt: float) -> void:
@@ -4777,6 +5146,17 @@ func advance_enemy_shots(dt: float) -> void:
 				_zone("lava_zone", s.p, 52.0, 3.5)
 			enemy_shots.remove_at(i)
 			continue
+		# 敌方弹幕同样能击中并引爆战场上的炸药桶与液氮桶！
+		var hit_barrel := false
+		for pi in range(props.size() - 1, -1, -1):
+			var pr_e: Dictionary = props[pi]
+			if String(pr_e.get("kind", "")) in ["barrel_tnt", "barrel_cryo"] and Vector2(s.p).distance_to(Vector2(pr_e.p)) <= float(s.r) + float(pr_e.radius):
+				damage_prop(pi, maxf(10.0, float(s.dmg)), Vector2(s.p))
+				hit_barrel = true
+				break
+		if hit_barrel:
+			enemy_shots.remove_at(i)
+			continue
 		var cpos := player_core_pos()
 		if Vector2(s.p).distance_to(cpos) <= float(s.r) + CORE_HIT_RADIUS:
 			if s.lava:
@@ -4808,6 +5188,19 @@ func hurt_player(dmg: float) -> void:
 		invuln = 0.65
 		play_sfx("armor_break", 1.0, 120)
 		spawn_popup(pilot, "护甲破碎!", Display.CYAN, 16)
+		if tech_break_nova:
+			# 科技树「破甲反击脉冲」：清 140px 敌弹并震飞近身敌机
+			for si in range(enemy_shots.size() - 1, -1, -1):
+				if Vector2(enemy_shots[si].p).distance_to(pilot) <= 140.0:
+					enemy_shots.remove_at(si)
+			for ei in enemies.size():
+				var e_n: Dictionary = enemies[ei]
+				if float(e_n.hp) > 0.0 and String(e_n.kind) not in ["boss", "prism_node"] and Vector2(e_n.p).distance_to(pilot) <= 140.0:
+					var kd := pilot.direction_to(Vector2(e_n.p))
+					e_n.p = push_out_of_obstacles(Vector2(e_n.p) + (kd if not kd.is_zero_approx() else Vector2.RIGHT) * 72.0, float(e_n.radius))
+			if ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": pilot, "life": 0.36, "max_life": 0.36, "radius": 140.0, "color": Display.CYAN})
+			spawn_popup(pilot + Vector2(0, -18), "⚡ 破甲脉冲清弹!", Display.CYAN, 13)
 	else:
 		player_hp = maxf(0.0, player_hp - dmg)
 		hurt_flash = 0.36
@@ -5103,6 +5496,15 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		draw_polyline(dia, Color("90FAFF"), 2.4, true)
 		draw_arc(p, r + 5.5, -spin_n, -spin_n + TAU * 0.72, 18, Color(Display.CYAN, 0.72), 1.6, true)
 		draw_circle(p, 5.2, Color.WHITE)
+	elif e.kind == "courier":
+		# 黄金赏金运输机（带逃逸倒计时与金光拖尾）
+		Display.glow(self, p, r * 1.4, Display.GOLD)
+		var ship := PackedVector2Array([p + Vector2(r * 1.15, 0), p + Vector2(-r * 0.85, -r * 0.78), p + Vector2(-r * 0.45, 0), p + Vector2(-r * 0.85, r * 0.78)])
+		draw_colored_polygon(ship, Color("3A280A") if not flash else Color.WHITE)
+		ship.append(ship[0])
+		draw_polyline(ship, Display.GOLD, 2.4, true)
+		draw_circle(p, 5.5, Color("FFF4B8"))
+		label(Vector2(p.x - 42, p.y + r + 13), "💰 赏金 %.0fs" % ceilf(float(e.get("escape_t", 0.0))), 10, Display.GOLD, 84)
 	elif e.kind in ["sniper", "drone"]:
 		var dia := PackedVector2Array([p + Vector2(0, -r), p + Vector2(r * 0.85, 0), p + Vector2(0, r), p + Vector2(-r * 0.85, 0)])
 		draw_colored_polygon(dia, Color("1F122B"))
@@ -5146,6 +5548,10 @@ func draw_enemy_unit(e: Dictionary) -> void:
 			var etxt: String = String({"swift": "精英·急速", "shielded": "精英·强盾", "splitter": "精英·裂弹"}.get(elite_tag, "精英"))
 			var ey_off := 12.0 if float(e.get("shield_max", 0.0)) > 0.0 else 7.0
 			label(Vector2(p.x - 36, bar.position.y - ey_off), etxt, 10, Display.GOLD, 72)
+		if float(e.get("stun_t", 0.0)) > 0.0:
+			for sk in 3:
+				var sa := elapsed * 7.5 + sk * TAU / 3.0
+				draw_circle(p + Vector2(cos(sa) * 14.0, -r - 14.0 + sin(sa) * 4.5), 3.0, Display.GOLD)
 
 func _draw_stats_button(box: Rect2) -> void:
 	var enabled := not tutorial_bench_locked() and tutorial_allows_combat_action("stats")
@@ -5213,6 +5619,14 @@ func draw_combat_hud() -> void:
 			var tp_r := Rect2(bx, FIELD.position.y + 8.0, tp_w, 20.0)
 			Display.chamfer_box(self, tp_r, Color("1E1230", 0.90), Color(Display.IRIS, 0.82), 5.0, 1.1)
 			label(Vector2(tp_r.position.x, tp_r.position.y + 14.0), tp_txt, 10, Display.IRIS, tp_r.size.x)
+			bx += tp_r.size.x + 6.0
+		if not special_stage.is_empty():
+			var ss_txt := "★ %s · %s" % [special_stage.name, special_stage.desc]
+			var ss_col: Color = special_stage.color
+			var ss_w := clampf(font.get_string_size(ss_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 26.0, 210.0, 390.0)
+			var ss_r := Rect2(FIELD.end.x - ss_w - 10.0, FIELD.end.y - 34.0, ss_w, 26.0)
+			Display.chamfer_box(self, ss_r, Color("0A1424", 0.94), Color(ss_col, 0.85), 6.0, 1.2, ss_col)
+			label(Vector2(ss_r.position.x + 8.0, ss_r.position.y + 17.0), ss_txt, 11, ss_col, ss_r.size.x - 14.0)
 	# 武器与分段弹匣槽
 	Display.chamfer_box(self, Rect2(290, 7, 250, 42), Color("0C1624"), Color(Display.GOLD, 0.45), 8.0, 1.1, Display.GOLD)
 	var mag_txt := "装填 %.1fs" % reload_left if reload_left > 0 else "弹匣 %02d/%02d" % [ammo, plan.capacity]
@@ -5601,7 +6015,9 @@ func draw_end_overlay() -> void:
 		label(Vector2(304, iy), "• " + String(ins), 13, Display.TEXT)
 		iy += 30
 	if not newly_unlocked_achs.is_empty():
-		label(Vector2(304, 526), "🏆 本局新解锁成就：" + " / ".join(newly_unlocked_achs), 13, Display.GOLD)
+		label(Vector2(304, 520), "🏆 本局新解锁成就：" + " / ".join(newly_unlocked_achs), 13, Display.GOLD)
+	if last_shards_earned > 0:
+		label(Vector2(770, 520), "✦ 研发核心晶体 +%d" % last_shards_earned, 14, Display.IRIS, 210)
 	var mp := get_global_mouse_position()
 	if win:
 		var btns := [["进入无尽过载 (%d+) →" % (campaign_max_waves() + 1), Display.GOLD, true], ["再来一局", Display.MINT, false], ["返回主界面", Display.DIM, false]]
@@ -6083,32 +6499,73 @@ func _draw() -> void:
 			label(ep + Vector2(-52, 4), "+10G", 13, Display.GOLD, 104)
 			label(Vector2(ep.x - 52, ep.y + er_z + 14), "信用信标 %.0fs" % ceilf(float(sector_event.timer)), 11, Display.GOLD, 104)
 	_draw_boss_hazards()
-	# 掉落物与战区可破坏战术设施（过载晶簇 / 相位电容柱）
+	# 趣味奇遇「过载光栅阵」扫描光栅预警带与激光
+	for gl in grid_lasers:
+		var band_r := Rect2(FIELD.position.x, float(gl.pos) - float(gl.half_w), FIELD.size.x, float(gl.half_w) * 2.0) if bool(gl.horiz) else Rect2(float(gl.pos) - float(gl.half_w), FIELD.position.y, float(gl.half_w) * 2.0, FIELD.size.y)
+		if float(gl.warn_t) > 0.0:
+			var wa := 0.12 + 0.16 * absf(sin(elapsed * 20.0))
+			draw_rect(band_r, Color(Display.RED, wa))
+			draw_rect(band_r, Color(Display.GOLD, 0.72), false, 1.6)
+			label(band_r.get_center() - Vector2(46, -4), "⚠ 光栅 %.1fs" % float(gl.warn_t), 11, Display.GOLD, 92)
+		else:
+			draw_rect(band_r, Color(Display.IRIS, 0.34))
+			var core_r := band_r.grow(-10.0) if bool(gl.horiz) else band_r.grow(-10.0)
+			draw_rect(core_r, Color("F0C8FF", 0.85))
+	# 掉落物与战区可破坏交互机关（炸药桶 / 液氮桶 / 电磁诱饵 / 晶簇 / 电容柱）
 	for pr in props:
 		var pp: Vector2 = pr.p
 		var pr_r: float = float(pr.radius)
-		var is_cry := String(pr.kind) == "crystal"
-		var pcol := Display.GOLD if is_cry else Display.CYAN
-		var pflash := float(pr.flash) > 0.0
-		var dcol := Display.TEXT if pflash else pcol
-		Display.glow(self, pp, pr_r * 1.15, pcol)
-		var hex := PackedVector2Array()
-		for k in 6:
-			hex.append(pp + Vector2.from_angle(elapsed * (1.2 if is_cry else -1.5) + k * TAU / 6.0) * pr_r)
-		draw_colored_polygon(hex, Color("2B1A0D") if is_cry else Color("0C222D"))
-		hex.append(hex[0])
-		draw_polyline(hex, dcol, 2.2, true)
-		if is_cry:
-			draw_circle(pp, 6.0, Display.HOT if pflash else Display.GOLD)
+		var pkind := String(pr.get("kind", ""))
+		var pflash := float(pr.get("flash", 0.0)) > 0.0
+		if pkind == "barrel_tnt":
+			var primed := float(pr.get("fuse_t", 0.0)) > 0.0
+			var bcol := Display.GOLD if (primed and int(elapsed * 24.0) % 2 == 0) else Display.RED
+			if primed:
+				draw_circle(pp, 148.0, Color(Display.RED, 0.08))
+				draw_arc(pp, 148.0, 0, TAU, 44, Color(Display.HOT, 0.78), 2.0, true)
+			Display.glow(self, pp, pr_r * 1.25, bcol)
+			Display.chamfer_box(self, Rect2(pp - Vector2(15, 19), Vector2(30, 38)), Color("5C1420") if not pflash else Color.WHITE, bcol, 5.0, 2.0)
+			label(Vector2(pp.x - 16, pp.y + 5), "TNT", 11, Display.GOLD, 32)
+			label(Vector2(pp.x - 32.0, pp.y + pr_r + 14.0), "⚠ 引爆!" if primed else "💥炸药桶", 10, bcol, 64)
+		elif pkind == "barrel_cryo":
+			var ccol := Color("7CEEFF")
+			Display.glow(self, pp, pr_r * 1.2, ccol)
+			Display.chamfer_box(self, Rect2(pp - Vector2(15, 19), Vector2(30, 38)), Color("0E3246") if not pflash else Color.WHITE, ccol, 5.0, 2.0)
+			label(Vector2(pp.x - 16, pp.y + 5), "❄", 13, Color.WHITE, 32)
+			label(Vector2(pp.x - 32.0, pp.y + pr_r + 14.0), "❄液氮桶", 10, ccol, 64)
+		elif pkind == "decoy_beacon":
+			var active_d := float(pr.get("active_t", 0.0)) > 0.0
+			var dcol_b := Display.IRIS if active_d else Color("8B75C4")
+			if active_d:
+				var pulse_r := 44.0 + fposmod(elapsed * 180.0, 186.0)
+				draw_arc(pp, pulse_r, 0, TAU, 36, Color(Display.IRIS, clampf(1.0 - pulse_r / 230.0, 0.1, 0.8)), 2.2, true)
+				draw_arc(pp, 230.0, 0, TAU, 48, Color(Display.IRIS, 0.22), 1.2, true)
+			Display.glow(self, pp, pr_r * 1.2, dcol_b)
+			draw_circle(pp, pr_r * 0.78, Color("1A1230") if not pflash else Color.WHITE)
+			draw_arc(pp, pr_r * 0.95, elapsed * 3.0, elapsed * 3.0 + TAU * 0.75, 20, dcol_b, 2.2, true)
+			label(Vector2(pp.x - 34.0, pp.y + pr_r + 14.0), "🧲诱饵 %.0fs" % ceilf(float(pr.active_t)) if active_d else "🧲诱饵柱", 10, dcol_b, 68)
 		else:
-			draw_arc(pp, pr_r * 0.55, 0, TAU, 16, dcol, 2.0, true)
-			draw_circle(pp, 3.8, Color.WHITE)
-		var pr_ratio := clampf(float(pr.hp) / maxf(1.0, float(pr.max_hp)), 0.0, 1.0)
-		if pr_ratio < 0.99:
-			var pb := Rect2(pp.x - 16.0, pp.y - pr_r - 9.0, 32.0, 3.5)
-			draw_rect(pb, Color("1A1E28"))
-			draw_rect(Rect2(pb.position, Vector2(pb.size.x * pr_ratio, pb.size.y)), pcol)
-		label(Vector2(pp.x - 28.0, pp.y + pr_r + 13.0), "⚡引爆" if is_cry else "✦充能", 10, pcol, 56)
+			var is_cry := pkind == "crystal"
+			var pcol := Display.GOLD if is_cry else Display.CYAN
+			var dcol := Display.TEXT if pflash else pcol
+			Display.glow(self, pp, pr_r * 1.15, pcol)
+			var hex := PackedVector2Array()
+			for k in 6:
+				hex.append(pp + Vector2.from_angle(elapsed * (1.2 if is_cry else -1.5) + k * TAU / 6.0) * pr_r)
+			draw_colored_polygon(hex, Color("2B1A0D") if is_cry else Color("0C222D"))
+			hex.append(hex[0])
+			draw_polyline(hex, dcol, 2.2, true)
+			if is_cry:
+				draw_circle(pp, 6.0, Display.HOT if pflash else Display.GOLD)
+			else:
+				draw_arc(pp, pr_r * 0.55, 0, TAU, 16, dcol, 2.0, true)
+				draw_circle(pp, 3.8, Color.WHITE)
+			var pr_ratio := clampf(float(pr.hp) / maxf(1.0, float(pr.max_hp)), 0.0, 1.0)
+			if pr_ratio < 0.99:
+				var pb := Rect2(pp.x - 16.0, pp.y - pr_r - 9.0, 32.0, 3.5)
+				draw_rect(pb, Color("1A1E28"))
+				draw_rect(Rect2(pb.position, Vector2(pb.size.x * pr_ratio, pb.size.y)), pcol)
+			label(Vector2(pp.x - 28.0, pp.y + pr_r + 13.0), "⚡引爆" if is_cry else "✦充能", 10, pcol, 56)
 	for loot in pickups:
 		var lc: Color = loot.color
 		if String(loot.type) == "coin":

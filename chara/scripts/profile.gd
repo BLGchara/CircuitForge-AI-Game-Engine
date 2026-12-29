@@ -74,6 +74,9 @@ static func empty_data() -> Dictionary:
 		"shake_enabled": true,
 		"blast_shake_enabled": true,
 		"guide_enabled": false,
+		"core_shards": 0,
+		"tech_nodes": [],
+		"skill_branch": {"vanguard": "a", "prism": "a", "striker": "a"},
 		"unlocked_modules": Circuit.STARTER_UNLOCKED.duplicate(),
 		"achievements": []
 	}
@@ -173,6 +176,22 @@ static func _profile_data(parsed: Dictionary) -> Dictionary:
 	if bool(data.get("cheat_unlocked", false)):
 		cleaned = valid_all.duplicate()
 	data.unlocked_modules = cleaned
+	data.core_shards = maxi(0, int(data.get("core_shards", 0)))
+	const TechTreeRef = preload("res://scripts/tech_tree.gd")
+	var valid_nodes: Array = TechTreeRef.valid_node_ids()
+	var cleaned_nodes: Array = []
+	for tn in data.get("tech_nodes", []):
+		var ts := String(tn)
+		if ts in valid_nodes and ts not in cleaned_nodes:
+			cleaned_nodes.append(ts)
+	data.tech_nodes = cleaned_nodes
+	var raw_br: Variant = data.get("skill_branch", {})
+	var clean_br := {"vanguard": "a", "prism": "a", "striker": "a"}
+	if raw_br is Dictionary:
+		for cid in ["vanguard", "prism", "striker"]:
+			var v := String(raw_br.get(cid, "a"))
+			clean_br[cid] = "b" if (v == "b" and ("pilot_%s_mod" % cid) in cleaned_nodes) else "a"
+	data.skill_branch = clean_br
 	return data
 
 static func is_predict_unlocked(data: Dictionary) -> bool:
@@ -205,6 +224,7 @@ static func activate_cheat_chara(path := DEFAULT_PATH) -> Dictionary:
 	var data := load_profile(path)
 	data.cheat_unlocked = true
 	data.tutorial_done = true
+	data.core_shards = maxi(999, int(data.get("core_shards", 0)))
 	data.unlocked_modules = Circuit.all_modules().duplicate()
 	for ach in ACHIEVEMENTS:
 		var aid: String = String(ach.id)
@@ -313,5 +333,8 @@ static func record_run(summary: Dictionary, path := DEFAULT_PATH) -> Dictionary:
 		if checks.get(aid, false) and aid not in data.achievements:
 			data.achievements.append(aid)
 			newly.append(String(item.name))
+	const TechTreeRef = preload("res://scripts/tech_tree.gd")
+	var shards_earned: int = TechTreeRef.calc_run_shards(summary)
+	data.core_shards = int(data.get("core_shards", 0)) + shards_earned
 	save_profile(data, path)
-	return {"profile": data, "newly_unlocked": newly}
+	return {"profile": data, "newly_unlocked": newly, "shards_earned": shards_earned}

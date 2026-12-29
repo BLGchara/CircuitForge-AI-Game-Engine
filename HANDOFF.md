@@ -19,13 +19,24 @@
 
 ## 1. 当前版本与基线状态
 
-- **更新日期**：2026-12-27
+- **更新日期**：2026-12-29
 - **当前更新者**：Antigravity
-- **当前版本**：`v5.10`（主界面 4 按钮新增「⚙ 游戏设置中心」单屏 2×2 四大分类集成 + 12 项全局偏好持久化与 5 档独立音量 + 主页直开独立外接 API 配置 + 标题/战役/靶场双向实时同步；GPT 实现阶段全量 **4,701 项回归 + 275 项窗口实机验证全绿**，Gemini 全量审 diff 交付）
+- **当前版本**：`v6.2`（三刀 `/goal` 攻坚全量收官：**v6.0** 4 族 19 原语通用事件-动作 Micro-VM + 自定义音效/ComfyUI 角色热重载与「🎧 声画联动试听台」+ 紫晶星环/狙击阻墙/前 3 波渐进；**v6.1** 「红血 HP + 自动回充青色护甲」双轨生存 + 赛博二次元旗舰 UI 全面重塑；**v6.2** 敌我双伤红黑炸药桶/液氮桶/电磁诱饵柱 + 4 种趣味特殊关卡 + 局外 3 线 12 节点星图研发科技树与三机师 A/B 主动技分支；全量 **`4850 + 206 + 8 + 13 + 4 = 5081` 项回归全绿 + 11 屏 RTX 4060 GPU 实拍全绿**）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
+- **第 48 波 · v6.2 第三刀：敌我双伤机关、4 种趣味特殊关卡与局外星图研发科技树（Gemini 接棒全栈交付）**：
+  - GPT 于 11:48 触达 5h ChatGPT Plus 额度后（15:32 恢复），按用户授权由 Gemini 无缝接棒完成第三刀全部编码、回归与 GPU 验收：
+  - **新建** `chara/scripts/tech_tree.gd`（3 线 12 节点与三机师 A/B 技能分支元数据与汇总计算）与 `chara/scripts/tech_modal.gd`（赛博星图研发控制台 UI，发光导流回路 + A/B 技能形态热切）；
+  - **改动** `profile.gd`（`core_shards` / `tech_nodes` / `skill_branch` 持久化与 `chara` 赠 999 晶体）、`game.gd`（标题页 2×2 战术格接入 `🔬 研发科技树`、`F7` 快捷键与右上 4 胶囊停靠栏）、`arena.gd`（全 12 科技效果、三机师 B 分支、敌我双伤红黑炸药桶含 4 子步防穿墙击退撞墙眩晕、液氮寒霜桶、电磁诱饵柱、4 种趣味奇遇关卡含棱镜迷宫专属中央双柱与赏金追猎替位严守敌数封顶、安全道具索敌隔离防误炸）与 `smoke.gd`（新增 `_test_v62_wave3()`）；
+  - **验收**：全 5 套件 **`4850 + 206 + 8 + 13 + 4 = 5081`** 项 0 失败 + 4 屏 RTX 4060 GPU 实拍全绿（含奇遇角标移至右下对称位与 6 面镜无遮挡精修）。
+- **第 47 波 · v6.1 第二刀：红血+自动回充青色护甲双轨生存 + 赛博二次元旗舰 UI 重塑（Gemini × GPT 协同，提交 `a6d0b8c`）**：
+  - **GPT 双轨生存核心**（`roster.gd` + `arena.gd` + `shop_room.gd` + `game.gd` + `smoke.gd` + `CircuitForge/playtest_runner.gd`）：拆分三机师独立生命/护甲上限（`55/65`、`45/65`、`45/50`），破甲 50% 穿透减免 + `0.65s` 无敌 + `3.5s` 后 `18/s` 自动回甲，进安全屋满甲不白嫖回红血，血契/稳态/泰坦血怒/全补给卡与 AI 试玩器全面适配；
+  - **Gemini 旗舰 UI 重构**（`instruments.gd` + `game.gd` + `arena.gd`）：新增 `chamfer_box` / `segmented_bar` / `diagonal_bg`；重构非对称全息立绘封面（2.55× 机师展示台 + 切换器）、左导航 4 分区设置控制台（取代旧 2×2 表单）、出击整备页与战斗左上角双轨 HUD；全量 **`4815 + 206 + 8 + 13 + 4 = 5046`** 项 0 失败 + 5 屏 GPU 实拍全绿。
+- **第 46 波 · v6.0 第一刀：4 族 19 原语通用事件-动作微虚拟机（Micro-VM）、声画联动试听台与实战修复（Gemini × GPT 协同，提交 `d88b124`）**：
+  - **GPT 核心架构与修复**（新建 `event_vm.gd`，改 `pattern.gd` + `circuit.gd` + `nl_forge.gd` + `api_auditor.gd` + `forge_modal.gd` + `beam.gd` + `arena.gd` + `lab.gd` + `roster.gd` + `smoke.gd` + `CircuitForge/sandbox.py`）：移除寒冰特例，实装 `zone/status/motion/utility` 4 族通用可组合安全原语（19 原语同步 `sandbox.py`）与三段永不死胡同审核 + `sanitize_player_text()` 零英文泄露；修复紫晶融合星环继承、狙击/Boss 红线 `raycast_arena()` 墙壁截断、高难 1–3 波渐进曲线；
+  - **Gemini 声画联动试听台与素材热重载接口**（新建 `audio_studio.gd` + `chara/AUDIO_AND_ASSET_GUIDE.md`，改 `sfx.gd` + `roster.gd` + `game.gd`）：开放 `.ogg`/`.wav` 与 ComfyUI 角色 PNG 零重编译热加载（26 音效 + 4 配乐），内置 `F8` 声画同步试听台；全量 **`4753 + 206 + 8 + 13 + 4 = 4984`** 项 0 失败 + 2 屏 GPU 实拍全绿。
 - **第 45 波 · v5.10 主界面「⚙ 游戏设置中心」、12 项全局偏好持久化与全模式双向同步（Gemini × GPT 协同）**：
   - **GPT 核心实现与 497 项回归 + 275 项窗口验证（7 文件白名单）**（`profile.gd` + `sfx.gd` + `forge_modal.gd` + `game.gd` + `arena.gd` + `lab.gd` + `smoke.gd`）：① `profile.gd` 持久化 12 项 `SETTINGS_KEYS` 白名单设置，新增 `save_settings` / `reset_settings_to_default` / `apply_display_mode` / `runtime_path`（无头隔离），切新人/恢复原档完整保留 12 项偏好；② `sfx.gd` 新增 5 档独立音量曲线与 `apply_audio_prefs` / `cycle_bgm` 实时同步；③ `forge_modal.gd` 新增 `open_api_config_standalone()` 支持主页设置直开外接 API 配置并分层 `Esc` 返回；④ `game.gd` 主标题扩为 4 按钮（新增「游戏设置」）并落地单屏 2×2 四大分类设置中心（画面性能 / 音频配乐 / 手感辅助 / 档位 API 与重置）；⑤ `arena.gd` 与 `lab.gd` 全生命周期读写同步全部 12 项偏好；GPT 跑通 `smoke.gd` **4,470/4,470** + 其余 4 套件（总计 **4,701 项**）及 275 项窗口实机测试。
   - **Gemini 架构规划、全量 7 文件 diff 逐行审计与文档/仓库同步**：核验白名单零越界、坐标零重叠、分层 `Esc` 闭环与离线存盘防覆盖保护，按用户指示跳过重复复跑与摄屏，同步更新文档并提交推送仓库。
