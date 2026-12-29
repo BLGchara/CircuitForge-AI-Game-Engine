@@ -151,35 +151,44 @@ func _draw_wrapped(pos: Vector2, s: String, sz: int, col: Color, max_w: float, l
 
 func _draw_tree() -> void:
 	var mp := canvas.get_global_mouse_position()
-	canvas.draw_rect(Rect2(0, 0, 1280, 720), Color("0B0D11", 0.90))
-	Display.chamfer_box(canvas, PANEL_RECT, Display.PANEL, Display.BORDER, 14.0, 1.5, Display.SOLAR)
-	canvas.draw_rect(Rect2(PANEL_RECT.position.x + 3.5, PANEL_RECT.position.y, PANEL_RECT.size.x - 4.5, 62), Color("1D2129"))
-	canvas.draw_line(Vector2(PANEL_RECT.position.x, PANEL_RECT.position.y + 62), Vector2(PANEL_RECT.end.x, PANEL_RECT.position.y + 62), Display.BORDER, 1.0)
+	canvas.draw_rect(Rect2(0, 0, 1280, 720), Color("080808", 0.90))
+	canvas.draw_rect(PANEL_RECT, Display.PANEL)
+	canvas.draw_rect(PANEL_RECT, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	Display.tricolor_rule(canvas, Rect2(PANEL_RECT.position.x, PANEL_RECT.position.y, PANEL_RECT.size.x, 3))
+	var head_r := Rect2(PANEL_RECT.position.x, PANEL_RECT.position.y + 3, PANEL_RECT.size.x, 59)
+	canvas.draw_rect(head_r, Color("1C1C1E"))
+	Display.stripe_band(canvas, head_r, Color(1.0, 1.0, 1.0, 0.045), 9.0)
+	canvas.draw_line(Vector2(PANEL_RECT.position.x, PANEL_RECT.position.y + 62), Vector2(PANEL_RECT.end.x, PANEL_RECT.position.y + 62), Color(1.0, 1.0, 1.0, 0.14), 1.0)
 
 	# 顶部标题与核心晶体余额
-	canvas.draw_rect(Rect2(90, 56, 48, 22), Display.SOLAR)
+	canvas.draw_rect(Rect2(90, 56, 48, 22), Display.EF_YELLOW)
 	_txt(Vector2(90, 72), "TECH", 11, Display.INK_DARK, 48, HORIZONTAL_ALIGNMENT_CENTER)
-	_txt(Vector2(150, 76), "研发科技树  //  STAR MAP", 20, Display.PORCELAIN)
+	_txt(Vector2(150, 76), "研发科技树   |   AIC SCHEMATIC", 20, Display.INK_SLATE)
 	var shards := int(profile_data.get("core_shards", 0))
 	var unlocked_n: int = profile_data.get("tech_nodes", []).size()
 	var sp_r := Rect2(842, 52, 260, 36)
 	canvas.draw_rect(sp_r, Display.CARD)
-	canvas.draw_rect(sp_r, Display.CHAMPAGNE, false, 1.2)
-	_txt(Vector2(sp_r.position.x, sp_r.position.y + 24), "◇ 核心晶体 %d   ｜   已研 %d / %d" % [shards, unlocked_n, TechTree.NODES.size()], 13, Display.SOLAR, sp_r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	canvas.draw_rect(sp_r, Color(Display.EF_YELLOW, 0.55), false, 1.0)
+	canvas.draw_rect(Rect2(sp_r.position.x, sp_r.position.y, 3.0, sp_r.size.y), Display.EF_YELLOW)
+	_txt(Vector2(sp_r.position.x, sp_r.position.y + 24), "◇ 核心晶体 %d   |   已研 %d / %d" % [shards, unlocked_n, TechTree.NODES.size()], 13, Display.EF_YELLOW, sp_r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 	var cr := _close_btn()
 	var chov := cr.has_point(mp)
-	canvas.draw_rect(cr, Display.RED if chov else Display.CARD)
-	canvas.draw_rect(cr, Display.RED if chov else Display.BORDER, false, 1.1)
-	_txt(Vector2(cr.position.x, cr.position.y + 23), "关闭 Esc", 12, Color.WHITE if chov else Display.TEXT, cr.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var cr_fg := Display.ef_button(canvas, cr, chov, false, "danger", Display.RED, 5.0)
+	_txt(Vector2(cr.position.x, cr.position.y + 23), "关闭 Esc", 12, cr_fg, cr.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
-	# 左侧三条 A 骨工业研发轨与节点连线
+	# 左侧三条终末地 AIC 正交科技轨（幽灵大层号 + 严格 90° 正交连线 + 十字锚点 + 单焦点暖黄瞄准框）
 	var rects := _all_node_rects()
 	for bi in TechTree.BRANCHES.size():
 		var br: Dictionary = TechTree.BRANCHES[bi]
 		var col: Color = br.color
 		var rail_r := Rect2(86, 116 + bi * 172, 738, 158)
-		Display.chamfer_box(canvas, rail_r, Color("14171D"), Display.GRID, 0.0, 1.1, col)
-		_txt(Vector2(102, rail_r.position.y + 24), "%s   //   %s" % [br.name, br.sub], 13, Display.PORCELAIN)
+		canvas.draw_rect(rail_r, Color("141416") if bi % 2 == 0 else Color("18181A"))
+		canvas.draw_line(Vector2(rail_r.position.x, rail_r.position.y), Vector2(rail_r.end.x, rail_r.position.y), Color(1.0, 1.0, 1.0, 0.12), 1.0)
+		canvas.draw_rect(Rect2(rail_r.position.x, rail_r.position.y, 3.0, rail_r.size.y), col)
+		# 超大低透明度幽灵轨道编号 (01 / 02 / 03)
+		_txt(Vector2(rail_r.end.x - 104, rail_r.end.y - 18), "0%d" % (bi + 1), 64, Color(1.0, 1.0, 1.0, 0.045), 92, HORIZONTAL_ALIGNMENT_RIGHT)
+		Display.crosshair_mark(canvas, Vector2(rail_r.end.x - 16, rail_r.position.y + 18), 4.5, Color(1.0, 1.0, 1.0, 0.22))
+		_txt(Vector2(102, rail_r.position.y + 24), "%s   |   %s" % [br.name, br.sub], 13, Display.INK_SLATE)
 		var nodes := TechTree.nodes_for_branch(String(br.id))
 		for ti in nodes.size():
 			var nd: Dictionary = nodes[ti]
@@ -190,31 +199,32 @@ func _draw_tree() -> void:
 					var src_r: Rect2 = rects[String(rq)]
 					var a := Vector2(src_r.end.x, src_r.get_center().y)
 					var b := Vector2(dst_r.position.x, dst_r.get_center().y)
+					var mid_x := (a.x + b.x) * 0.5
 					var both_on := TechTree.is_unlocked(profile_data, String(rq))
-					canvas.draw_line(a, b, Display.CHAMPAGNE if both_on else Display.GRID, 2.6 if both_on else 1.8, true)
+					var line_col := Display.EF_YELLOW if both_on else Color(1.0, 1.0, 1.0, 0.16)
+					var ortho := PackedVector2Array([a, Vector2(mid_x, a.y), Vector2(mid_x, b.y), b])
+					canvas.draw_polyline(ortho, line_col, 2.2 if both_on else 1.2, true)
+					canvas.draw_rect(Rect2(a.x - 2, a.y - 2, 4, 4), line_col)
+					canvas.draw_rect(Rect2(b.x - 2, b.y - 2, 4, 4), line_col)
 					if both_on:
 						var dot := a.lerp(b, fposmod(elapsed * 1.1 + ti * 0.25, 1.0))
-						Display.diamond(canvas, dot, 3.6, Display.SOLAR, true)
+						canvas.draw_rect(Rect2(dot.x - 2.5, dot.y - 2.5, 5.0, 5.0), Display.EF_YELLOW)
 			var nid := String(nd.id)
 			var done := TechTree.is_unlocked(profile_data, nid)
 			var avail: bool = TechTree.can_unlock(profile_data, nid).ok
 			var sel := nid == selected_id
 			var hov := dst_r.has_point(mp)
+			Display.ef_panel(canvas, dst_r, Display.EF_YELLOW if (sel or hov) else (col if done else Color(1.0, 1.0, 1.0, 0.18)), sel or hov, 44.0, Color("252318") if sel else (Color("242427") if hov else (Color("1F1F22") if done else Display.PANEL)), 6.0)
 			if sel:
-				canvas.draw_rect(dst_r, Color("2B3345"))
-				canvas.draw_rect(dst_r, Display.SOLAR, false, 1.8)
-				canvas.draw_rect(Rect2(dst_r.position.x, dst_r.position.y, dst_r.size.x, 3.0), Display.SOLAR)
-			else:
-				canvas.draw_rect(dst_r, Color("222733") if done else (Color("1D222C") if hov else Display.PANEL))
-				canvas.draw_rect(dst_r, col if done else (Display.CERULEAN if hov else Display.BORDER), false, 1.4 if done else 1.0)
-				if done or avail:
-					canvas.draw_rect(Rect2(dst_r.position.x, dst_r.position.y, 3.5, dst_r.size.y), Display.CHAMPAGNE if done else col)
+				Display.brackets(canvas, dst_r.grow(3.0), Display.EF_YELLOW, 9.0, 1.8)
+			elif done or avail:
+				canvas.draw_rect(Rect2(dst_r.position.x, dst_r.position.y, 3.0, dst_r.size.y), Display.EF_YELLOW if done else col)
 			var badge_txt := "✓ 已研" if done else ("◇ %d" % int(nd.cost))
-			var badge_col := Display.MINT if done else (Display.SOLAR if (avail or sel) else Display.DIM)
-			_txt(Vector2(dst_r.position.x + 12, dst_r.position.y + 24), "T%d" % int(nd.tier), 11, Display.SOLAR if sel else col)
+			var badge_col := Display.MINT if done else (Display.EF_YELLOW if (avail or sel or hov) else Display.DIM)
+			_txt(Vector2(dst_r.position.x + 12, dst_r.position.y + 24), "T%d" % int(nd.tier), 11, Display.EF_YELLOW if (sel or hov) else col)
 			_txt(Vector2(dst_r.end.x - 86, dst_r.position.y + 24), badge_txt, 11, badge_col, 76, HORIZONTAL_ALIGNMENT_RIGHT)
-			_txt(Vector2(dst_r.position.x + 12, dst_r.position.y + 52), String(nd.name), 15, Display.INK_SLATE if (sel or done or avail) else Display.DIM)
-			_txt(Vector2(dst_r.position.x + 12, dst_r.position.y + 78), String(nd.short), 11, Display.READ_BODY if (sel or done) else Display.DIM, dst_r.size.x - 20)
+			_txt(Vector2(dst_r.position.x + 12, dst_r.position.y + 52), String(nd.name), 15, Display.EF_YELLOW if sel else (Display.INK_SLATE if (done or avail or hov) else Display.DIM))
+			_txt(Vector2(dst_r.position.x + 12, dst_r.position.y + 78), String(nd.short), 11, Display.READ_BODY if (sel or done or hov) else Display.DIM, dst_r.size.x - 20)
 			var ub := String(nd.get("effects", {}).get("unlock_branch", ""))
 			if ub != "" and done:
 				var cur_k := String(profile_data.get("skill_branch", {}).get(ub, "a"))
@@ -222,29 +232,28 @@ func _draw_tree() -> void:
 
 	if unlock_flash > 0.0:
 		var prog := 1.0 - unlock_flash / 0.65
-		canvas.draw_arc(unlock_pos, 24.0 + prog * 96.0, 0, TAU, 36, Color(Display.SOLAR, 1.0 - prog), 3.2)
+		canvas.draw_arc(unlock_pos, 24.0 + prog * 96.0, 0, TAU, 36, Color(Display.EF_YELLOW, 1.0 - prog), 3.0)
 
-	# 右侧：B 润暗房护眼雾钛详情卡 + A 骨实心警示黄研发按钮
+	# 右侧：终末地中性暗炭详情卡 + 暖黄研发主按钮
 	var cur := TechTree.get_node_def(selected_id)
 	var bcol := Display.CERULEAN
 	for br in TechTree.BRANCHES:
 		if String(br.id) == String(cur.get("branch", "")):
 			bcol = br.color
-	Display.porcelain_card(canvas, DETAIL_RECT, bcol, 0.0, Display.SURFACE_ELEV)
+	Display.ef_panel(canvas, DETAIL_RECT, bcol, false, 88.0, Display.SURFACE_ELEV)
 	if not cur.is_empty():
 		var done := TechTree.is_unlocked(profile_data, selected_id)
 		var chk := TechTree.can_unlock(profile_data, selected_id)
-		canvas.draw_rect(Rect2(866, 136, 98, 24), Display.CERULEAN_SOFT)
-		canvas.draw_rect(Rect2(866, 136, 98, 24), Color(Display.CERULEAN, 0.50), false, 1.0)
-		_txt(Vector2(866, 152), "T%d 研发节点" % int(cur.tier), 11, Display.CERULEAN, 98, HORIZONTAL_ALIGNMENT_CENTER)
+		canvas.draw_rect(Rect2(866, 136, 98, 22), Display.EF_YELLOW)
+		_txt(Vector2(866, 151), "T%d 研发节点" % int(cur.tier), 11, Display.INK_DARK, 98, HORIZONTAL_ALIGNMENT_CENTER)
 		_txt(Vector2(866, 196), String(cur.name), 22, Display.INK_SLATE)
-		_txt(Vector2(866, 224), String(cur.short), 14, Display.CERULEAN)
-		canvas.draw_line(Vector2(866, 242), Vector2(1170, 242), Display.PORCELAIN_BORDER, 1.0)
-		Display.diamond(canvas, Vector2(870, 242), 3.2, Display.CHAMPAGNE, true)
+		_txt(Vector2(866, 224), String(cur.short), 14, Display.CHAMPAGNE_INK)
+		canvas.draw_line(Vector2(866, 242), Vector2(1170, 242), Display.BORDER_STRONG, 1.0)
+		canvas.draw_rect(Rect2(866, 240, 5, 5), Display.EF_YELLOW)
 		_draw_wrapped(Vector2(864, 270), String(cur.desc), 14, Display.READ_BODY, 312.0, 22.0)
 
 		var status_y := 366.0
-		_txt(Vector2(866, status_y), "研发花费：◇ %d 核心晶体" % int(cur.cost), 14, Display.CHAMPAGNE_INK)
+		_txt(Vector2(866, status_y), "研发花费：◇ %d 核心晶体" % int(cur.cost), 14, Display.EF_YELLOW)
 		var st_txt := "状态：◆ 已完成研发并永久生效" if done else ("状态：可立即研发" if chk.ok else "状态：" + String(chk.reason))
 		_txt(Vector2(866, status_y + 28), st_txt, 13, Display.MINT if done else (Display.CERULEAN if chk.ok else Display.RED))
 
@@ -257,21 +266,25 @@ func _draw_tree() -> void:
 				var br_r := _branch_switch_btn(ub, key)
 				var active: bool = cur_k == String(key) and (String(key) == "a" or done)
 				var locked: bool = String(key) == "b" and not done
-				canvas.draw_rect(br_r, Display.CHAMPAGNE_SOFT if active else (Display.SURFACE_SUB if locked else Display.SURFACE_HEAD))
-				canvas.draw_rect(br_r, Display.CHAMPAGNE if active else Display.PORCELAIN_BORDER, false, 1.4 if active else 1.0)
-				_txt(Vector2(br_r.position.x + 8, br_r.position.y + 20), ("A 标准" if key == "a" else "B 改型") + (" ✓" if active else ""), 11, Display.INK_MUTED if locked else (Display.CHAMPAGNE_INK if active else Display.CERULEAN))
-				_txt(Vector2(br_r.position.x + 8, br_r.position.y + 39), String(binfo.name).split(" · ")[0], 12, Display.INK_SLATE if not locked else Display.INK_MUTED)
+				var bhov := not locked and br_r.has_point(mp)
+				if locked:
+					canvas.draw_rect(br_r, Display.SURFACE_SUB)
+					canvas.draw_rect(br_r, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
+				else:
+					Display.ef_button(canvas, br_r, bhov, active, "tab", Display.EF_YELLOW, 0.0)
+				_txt(Vector2(br_r.position.x + 10, br_r.position.y + 20), ("A 标准" if key == "a" else "B 改型") + (" ✓" if active else ""), 11, Display.INK_DARK if active else (Display.INK_MUTED if locked else (Display.EF_YELLOW if bhov else Display.CHAMPAGNE_INK)))
+				_txt(Vector2(br_r.position.x + 10, br_r.position.y + 39), String(binfo.name).split(" · ")[0], 12, Display.INK_DARK if active else (Display.INK_MUTED if locked else Display.INK_SLATE))
 
 		var ubtn := _unlock_btn()
 		var uhov := ubtn.has_point(mp)
 		var ulabel := "✓  已研发激活" if done else ("◇  消耗 %d 晶体研发" % int(cur.cost) if chk.ok else String(chk.reason))
 		if chk.ok:
-			Display.solid_cta(canvas, ubtn, uhov, Display.SOLAR)
-			_txt(Vector2(ubtn.position.x, ubtn.position.y + 32), ulabel, 15, Display.INK_DARK, ubtn.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+			Display.solid_cta(canvas, ubtn, uhov, Display.EF_YELLOW)
+			_txt(Vector2(ubtn.position.x + (5.0 if uhov else 0.0), ubtn.position.y + 32), ulabel, 15, Display.INK_DARK, ubtn.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 		else:
 			canvas.draw_rect(ubtn, Display.CHAMPAGNE_SOFT if done else Display.SURFACE_SUB)
-			canvas.draw_rect(ubtn, Display.CHAMPAGNE if done else Display.PORCELAIN_BORDER, false, 1.1)
+			canvas.draw_rect(ubtn, Display.EF_YELLOW if done else Color(1.0, 1.0, 1.0, 0.12), false, 1.0)
 			_txt(Vector2(ubtn.position.x, ubtn.position.y + 32), ulabel, 14, Display.CHAMPAGNE_INK if done else Display.INK_MUTED, ubtn.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 	if toast_timer > 0.0:
-		_txt(Vector2(86, 668), toast_text, 13, Display.SOLAR, 738)
+		_txt(Vector2(86, 668), toast_text, 13, Display.EF_YELLOW, 738)

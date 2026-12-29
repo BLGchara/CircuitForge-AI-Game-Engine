@@ -380,81 +380,63 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	var reward_claimed: bool = bool(arena.reward_claimed)
 	var accent_room := Display.GOLD if is_shop else Display.MINT
 
-	# 1. 安全屋地砖背景（黑市暖紫金 vs 常规安全屋深青蓝）
-	c.draw_rect(field, Color("110F1B") if is_shop else Color("0A121C"))
+	# 1. 安全屋纯中性暗炭工业地板 + 极淡地形等高线（彻底去蓝紫底色，让道具与黑市摊位一目了然）
+	c.draw_rect(field, Display.FIELD)
+	Display.contours(c, field, 2055 if is_shop else 2051, 0.90, true)
 	var tile := 88.0
 	var y := field.position.y
-	var row := 0
 	while y < field.end.y:
-		var x := field.position.x
-		while x < field.end.x:
-			var r := Rect2(x + 2, y + 2, tile - 4, tile - 4).intersection(field)
-			if r.size.x > 6 and r.size.y > 6:
-				var alt := ((int(x / tile) + row) % 2 == 0)
-				if is_shop:
-					c.draw_rect(r, Color("181426", 0.72) if alt else Color("13101F", 0.55))
-					c.draw_rect(r, Color("2E2546", 0.45), false, 1.0)
-				else:
-					c.draw_rect(r, Color("0F1B29", 0.74) if alt else Color("0B1521", 0.58))
-					c.draw_rect(r, Color("1E354A", 0.45), false, 1.0)
-			x += tile
+		c.draw_line(Vector2(field.position.x, y), Vector2(field.end.x, y), Color(1.0, 1.0, 1.0, 0.035), 1.0)
 		y += tile
-		row += 1
+	var x := field.position.x
+	while x < field.end.x:
+		c.draw_line(Vector2(x, field.position.y), Vector2(x, field.end.y), Color(1.0, 1.0, 1.0, 0.035), 1.0)
+		x += tile
 
-	# 中央双分区地垫：黑市时明确分离「冷青全息空投甲板（免费战利品）」与「暖酒红金织商毯（黑市付费摊位）」！
+	# 中央双分区甲板：黑市明确区分「冷青全息空投台」与「暖金黑市商区」
 	if is_shop:
-		# 上区：冷青色全息战利品空投停机台（仅当还有未领战利品时亮起冷青光带）
 		var drop_deck := Rect2(356, 214, 594, 106)
 		if not reward_claimed and not rewards.is_empty():
-			Display.rounded_box(c, drop_deck, Color("091926", 0.94), Color(Display.CYAN, 0.72), 12, 1.8, true)
-			for sx_d in range(372, 932, 26):
-				c.draw_line(Vector2(sx_d, drop_deck.position.y + 3), Vector2(sx_d + 10, drop_deck.position.y + 9), Color(Display.CYAN, 0.24), 1.6)
-				c.draw_line(Vector2(sx_d, drop_deck.end.y - 9), Vector2(sx_d + 10, drop_deck.end.y - 3), Color(Display.CYAN, 0.24), 1.6)
-			Display.pill(c, Rect2(572, 205, 162, 22), Color("072330", 0.98), Display.CYAN)
+			Display.ef_panel(c, drop_deck, Display.CYAN, false, 84.0, Color("15191C", 0.94))
+			Display.stripe_band(c, Rect2(drop_deck.position.x, drop_deck.position.y, drop_deck.size.x, 10), Color(Display.CYAN, 0.14), 8.0)
+			var dtag := Rect2(572, 205, 162, 22)
+			c.draw_rect(dtag, Color("161F24", 0.98))
+			c.draw_rect(dtag, Display.CYAN, false, 1.0)
 			c.draw_string(font, Vector2(572, 220), "⚡ 空投战利品", HORIZONTAL_ALIGNMENT_CENTER, 162, 11, Display.CYAN)
 		else:
-			Display.rounded_box(c, drop_deck, Color("0E1320", 0.55), Color("283446", 0.45), 10, 1.0)
+			c.draw_rect(drop_deck, Color("141416", 0.72))
+			c.draw_rect(drop_deck, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
 			c.draw_string(font, Vector2(drop_deck.position.x, drop_deck.position.y + 58), "✓ 空投已拾取", HORIZONTAL_ALIGNMENT_CENTER, drop_deck.size.x, 12, Display.DIM)
-		# 下区：暖酒红×黄铜金边编织商毯（黑市交易摊位专属暖色调视觉语言）
+		# 下区：暗炭暖金黑市交易台
 		var bazaar := Rect2(356, 330, 594, 264)
-		Display.rounded_box(c, bazaar, Color("29121C", 0.94), Color("E5A948", 0.82), 14, 2.2, true)
-		Display.rounded_box(c, bazaar.grow(-8), Color("331622", 0.68), Color("FFC262", 0.40), 10, 1.2)
-		# 地毯左右边缘金色编织流苏装饰
-		for ty in range(348, 582, 18):
-			c.draw_line(Vector2(bazaar.position.x - 6, ty), Vector2(bazaar.position.x + 1, ty), Color("D99E3D", 0.72), 2.0)
-			c.draw_line(Vector2(bazaar.end.x - 1, ty), Vector2(bazaar.end.x + 6, ty), Color("D99E3D", 0.72), 2.0)
-		Display.pill(c, Rect2(582, 320, 142, 22), Color("2B1510", 0.98), Display.GOLD)
-		c.draw_string(font, Vector2(582, 335), "🛒 黑市货架", HORIZONTAL_ALIGNMENT_CENTER, 142, 11, Display.GOLD)
+		Display.ef_panel(c, bazaar, Display.EF_YELLOW, false, 104.0, Color("1C1814", 0.95))
+		Display.stripe_band(c, Rect2(bazaar.position.x, bazaar.position.y, bazaar.size.x, 12), Color(Display.EF_YELLOW, 0.10), 9.0)
+		var btag := Rect2(582, 320, 142, 22)
+		c.draw_rect(btag, Display.EF_YELLOW)
+		c.draw_string(font, Vector2(582, 335), "黑市货架", HORIZONTAL_ALIGNMENT_CENTER, 142, 11, Display.INK_DARK)
 	else:
 		var rug := Rect2(356, 196, 594, 378)
-		Display.rounded_box(c, rug, Color("0B1A28", 0.92), Color(Display.CYAN, 0.55), 14, 1.8, true)
-		Display.rounded_box(c, rug.grow(-8), Color("0E2233", 0.55), Color(Display.MINT, 0.28), 10, 1.0)
+		Display.ef_panel(c, rug, Display.MINT, false, 96.0, Color("151719", 0.92))
 
-	# 顶部氛围灯带
-	for lx in range(int(field.position.x) + 60, int(field.end.x) - 40, 120):
-		var glow_col := (Display.GOLD if (lx / 120) % 2 == 0 else Display.IRIS) if is_shop else (Display.MINT if (lx / 120) % 2 == 0 else Display.CYAN)
-		c.draw_circle(Vector2(lx, field.position.y + 12), 14.0, Color(glow_col, 0.14))
-		c.draw_circle(Vector2(lx, field.position.y + 12), 4.0, glow_col)
-	c.draw_rect(field, Color(accent_room, 0.48), false, 1.6)
-	Display.brackets(c, field, accent_room, 16.0, 2.0)
+	c.draw_rect(field, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	Display.brackets(c, field, Color(accent_room, 0.75), 14.0, 1.8)
 
-	# 2. 顶部区域：黑市商人露娜（以商毯中轴 cx = 653 居中对齐）
+	# 2. 顶部区域：黑市商人露娜
 	if is_shop:
 		var counter := Rect2(519, 174, 268, 25)
-		Display.rounded_box(c, counter, Color("261D36"), Color(Display.GOLD, 0.72), 7, 1.6, true)
-		c.draw_line(counter.position + Vector2(12, 5), Vector2(counter.end.x - 12, counter.position.y + 5), Color(Display.GOLD, 0.5), 1.8)
+		Display.ef_panel(c, counter, Display.EF_YELLOW, false, 64.0, Color("201C16"))
 		Roster.draw_merchant(c, MERCHANT_POS + Vector2(0, -6), elapsed, 1.08)
-		c.draw_string(font, Vector2(553, 192), "黑市军火商 · 露娜", HORIZONTAL_ALIGNMENT_CENTER, 200, 12, Display.GOLD)
+		c.draw_string(font, Vector2(553, 192), "黑市军火商 | 露娜", HORIZONTAL_ALIGNMENT_CENTER, 200, 12, Display.EF_YELLOW)
 		var speech: String = String(arena.shop_speech)
 		if speech != "" and float(arena.banner_timer) <= 0.0:
 			var sw := clampf(font.get_string_size(speech, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 32.0, 220.0, 490.0)
 			var sb := Rect2(653.0 - sw * 0.5, 76.0, sw, 28.0)
-			Display.rounded_box(c, sb, Color("131A29", 0.94), Color(Display.GOLD, 0.72), 9, 1.2, true)
+			Display.ef_panel(c, sb, Display.EF_YELLOW, true, 56.0, Color("18181A", 0.96))
 			c.draw_string(font, Vector2(sb.position.x, sb.position.y + 19), speech, HORIZONTAL_ALIGNMENT_CENTER, sb.size.x, 12, Display.TEXT)
 
-	# 2.5 左上角全息试枪靶（A 骨哑光钛灰仪）
+	# 2.5 左上角全息试枪靶
 	var dbox := Rect2(62, 72, 206, 100)
-	Display.chamfer_box(c, dbox, Color("161A21", 0.94), Display.BORDER, 0.0, 1.2, Display.SOLAR)
+	Display.ef_panel(c, dbox, Display.EF_YELLOW, false, 56.0, Color("171719", 0.95))
 	var dflash: float = float(arena.shop_dummy_flash)
 	var dcol := Display.TEXT if dflash > 0.0 else Display.GOLD
 	var wobble := sin(dflash * 48.0) * 4.5 if dflash > 0.0 else 0.0
@@ -478,72 +460,76 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	var near_kind: String = String(active_near.get("kind", ""))
 	var near_idx: int = int(active_near.get("index", -1))
 
-	# 3. 左中实体「武器改装台」（2D 赛博全息工作台立绘，单一焦点高亮 + 统一底栏格式）
+	# 3. 左中实体「武器改装台」（纯中性暗炭 + 暖黄单焦点 [ ] 瞄准框 + 统一底栏）
 	var wb_in_range := (near_kind == "workbench")
 	var wb_hov := WORKBENCH_RECT.has_point(mp)
 	var wb_accent := Display.MINT
-	var wb_bd := wb_accent if wb_in_range else (Color(wb_accent, 0.78) if wb_hov else Color(wb_accent, 0.44))
-	Display.chamfer_box(c, WORKBENCH_RECT, Color("0A1624", 0.93), wb_bd, 12.0, 2.0 if wb_in_range else 1.2, wb_accent if wb_in_range else Color(wb_accent, 0.55))
+	Display.ef_panel(c, WORKBENCH_RECT, Display.EF_YELLOW if (wb_in_range or wb_hov) else wb_accent, wb_in_range or wb_hov, 60.0, Color("171719", 0.95), 8.0)
 	if wb_in_range:
-		Display.brackets(c, WORKBENCH_RECT.grow(2.5), wb_accent, 9.0, 2.0)
+		Display.brackets(c, WORKBENCH_RECT.grow(3.0), Display.EF_YELLOW, 9.0, 2.0)
 	var wbc := WORKBENCH_RECT.get_center()
-	Display.chamfer_box(c, Rect2(WORKBENCH_RECT.position.x + 34, WORKBENCH_RECT.position.y + 8, WORKBENCH_RECT.size.x - 68, 22), Color("0B1E2A", 0.96), wb_accent if wb_in_range else Color(wb_accent, 0.62), 6.0, 1.1)
-	c.draw_string(font, Vector2(WORKBENCH_RECT.position.x, WORKBENCH_RECT.position.y + 23), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, WORKBENCH_RECT.size.x, 12, wb_accent)
+	var wb_head := Rect2(WORKBENCH_RECT.position.x + 34, WORKBENCH_RECT.position.y + 8, WORKBENCH_RECT.size.x - 68, 22)
+	c.draw_rect(wb_head, Display.EF_YELLOW if wb_in_range else Color("202023"))
+	c.draw_rect(wb_head, Display.EF_YELLOW if wb_in_range else Color(wb_accent, 0.6), false, 1.0)
+	c.draw_string(font, Vector2(WORKBENCH_RECT.position.x, WORKBENCH_RECT.position.y + 23), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, WORKBENCH_RECT.size.x, 12, Display.INK_DARK if wb_in_range else wb_accent)
 	Roster.draw_workbench(c, wbc + Vector2(0.0, 0.0), 130.0, elapsed, wb_in_range or wb_hov)
 	var wb_cta := Rect2(WORKBENCH_RECT.position.x + 18, WORKBENCH_RECT.end.y - 34, WORKBENCH_RECT.size.x - 36, 26)
-	Display.chamfer_box(c, wb_cta, wb_accent if wb_in_range else Color("0E1A28", 0.92), wb_accent if wb_in_range else Color(wb_accent, 0.34), 6.0, 1.2)
-	c.draw_string(font, Vector2(wb_cta.position.x, wb_cta.position.y + 18), "[F] 打开改装" if wb_in_range else "靠近按 F 打开", HORIZONTAL_ALIGNMENT_CENTER, wb_cta.size.x, 11, Display.BASE if wb_in_range else Display.DIM)
+	var wb_fg := Display.ef_button(c, wb_cta, wb_in_range or wb_hov, wb_in_range, "primary" if wb_in_range else "secondary", Display.EF_YELLOW, 4.0)
+	c.draw_string(font, Vector2(wb_cta.position.x, wb_cta.position.y + 18), "[F] 打开改装" if wb_in_range else "靠近按 F 打开", HORIZONTAL_ALIGNMENT_CENTER, wb_cta.size.x, 11, wb_fg if (wb_in_range or wb_hov) else Display.DIM)
 
-	# 3.5 左下实体「试制制作台」（仅黑市开放，与改装台采用完全一致的卡片、标题与底栏视觉规范！）
+	# 3.5 左下实体「试制制作台」（仅黑市开放，与改装台采用完全一致的终末地视觉格式！）
 	var fs_in_range := is_shop and (near_kind == "forge_station")
 	var fs_hov := is_shop and FORGE_STATION_RECT.has_point(mp)
 	if is_shop:
 		var fs_accent := Display.IRIS
-		var fs_bd := fs_accent if fs_in_range else (Color(fs_accent, 0.78) if fs_hov else Color(fs_accent, 0.44))
-		Display.chamfer_box(c, FORGE_STATION_RECT, Color("130D24", 0.94), fs_bd, 12.0, 2.0 if fs_in_range else 1.2, fs_accent if fs_in_range else Color(fs_accent, 0.55))
+		Display.ef_panel(c, FORGE_STATION_RECT, Display.EF_YELLOW if (fs_in_range or fs_hov) else fs_accent, fs_in_range or fs_hov, 60.0, Color("19171E", 0.95), 8.0)
 		if fs_in_range:
-			Display.brackets(c, FORGE_STATION_RECT.grow(2.5), fs_accent, 9.0, 2.0)
+			Display.brackets(c, FORGE_STATION_RECT.grow(3.0), Display.EF_YELLOW, 9.0, 2.0)
 		var fsc := FORGE_STATION_RECT.get_center()
-		Display.chamfer_box(c, Rect2(FORGE_STATION_RECT.position.x + 34, FORGE_STATION_RECT.position.y + 8, FORGE_STATION_RECT.size.x - 68, 22), Color("1B1232", 0.96), fs_accent if fs_in_range else Color(fs_accent, 0.62), 6.0, 1.1)
-		c.draw_string(font, Vector2(FORGE_STATION_RECT.position.x, FORGE_STATION_RECT.position.y + 23), "试制制作台", HORIZONTAL_ALIGNMENT_CENTER, FORGE_STATION_RECT.size.x, 12, fs_accent)
+		var fs_head := Rect2(FORGE_STATION_RECT.position.x + 34, FORGE_STATION_RECT.position.y + 8, FORGE_STATION_RECT.size.x - 68, 22)
+		c.draw_rect(fs_head, Display.EF_YELLOW if fs_in_range else Color("221E2A"))
+		c.draw_rect(fs_head, Display.EF_YELLOW if fs_in_range else Color(fs_accent, 0.6), false, 1.0)
+		c.draw_string(font, Vector2(FORGE_STATION_RECT.position.x, FORGE_STATION_RECT.position.y + 23), "试制制作台", HORIZONTAL_ALIGNMENT_CENTER, FORGE_STATION_RECT.size.x, 12, Display.INK_DARK if fs_in_range else fs_accent)
 		Roster.draw_forge_station(c, fsc + Vector2(0.0, -2.0), 132.0, elapsed, fs_in_range or fs_hov)
 		var fs_cta := Rect2(FORGE_STATION_RECT.position.x + 18, FORGE_STATION_RECT.end.y - 34, FORGE_STATION_RECT.size.x - 36, 26)
-		Display.chamfer_box(c, fs_cta, fs_accent if fs_in_range else Color("17122A", 0.92), fs_accent if fs_in_range else Color(fs_accent, 0.34), 6.0, 1.2)
-		c.draw_string(font, Vector2(fs_cta.position.x, fs_cta.position.y + 18), "[F] 打开制作台" if fs_in_range else "靠近按 F 打开", HORIZONTAL_ALIGNMENT_CENTER, fs_cta.size.x, 11, Display.BASE if fs_in_range else Display.DIM)
+		var fs_fg := Display.ef_button(c, fs_cta, fs_in_range or fs_hov, fs_in_range, "primary" if fs_in_range else "secondary", Display.EF_YELLOW, 4.0)
+		c.draw_string(font, Vector2(fs_cta.position.x, fs_cta.position.y + 18), "[F] 打开制作台" if fs_in_range else "靠近按 F 打开", HORIZONTAL_ALIGNMENT_CENTER, fs_cta.size.x, 11, fs_fg if (fs_in_range or fs_hov) else Display.DIM)
 
-	# 4. 右侧实体「下一回合跃迁传送门」+ 顶部下波情报预告卡（帮助玩家在进门前针对性改装！）
+	# 4. 右侧实体「下一回合跃迁传送门」+ 顶部下波情报预告卡
 	var next_w := int(arena.wave) + 1
-	var intel_txt := "▸ 下波 · 常规战区"
+	var intel_txt := "▸ 下波 | 常规战区"
 	var intel_col := Display.CYAN
 	if arena.is_boss_wave(next_w):
 		var bid := String(arena.boss_id_for_wave(next_w))
 		var bname := String(Roster.BOSS_ARCHETYPES.get(bid, {}).get("name", "首领"))
-		intel_txt = "⚠ 首领 · " + bname
+		intel_txt = "⚠ 首领 | " + bname
 		intel_col = Display.RED
 	elif arena.is_midboss_wave(next_w):
 		intel_txt = "⚔ 指挥官遭遇战"
-		intel_col = Display.GOLD
+		intel_col = Display.EF_YELLOW
 	var intel_r := Rect2(PORTAL_RECT.position.x - 8, PORTAL_RECT.position.y - 34, PORTAL_RECT.size.x + 16, 26)
-	Display.chamfer_box(c, intel_r, Color("0A1220", 0.94), Color(intel_col, 0.78), 6.0, 1.2, intel_col)
+	Display.ef_panel(c, intel_r, intel_col, false, 48.0, Color("171719", 0.95))
 	c.draw_string(font, Vector2(intel_r.position.x, intel_r.position.y + 17), intel_txt, HORIZONTAL_ALIGNMENT_CENTER, intel_r.size.x, 11, intel_col)
 
 	var pt_in_range := (near_kind == "portal")
 	var pt_hov := PORTAL_RECT.has_point(mp)
 	var pt_accent := Display.MINT
-	Display.chamfer_box(c, PORTAL_RECT, Color("0B1C22", 0.93), pt_accent if pt_in_range else (Color(pt_accent, 0.78) if pt_hov else Color(pt_accent, 0.44)), 12.0, 2.0 if pt_in_range else 1.2, pt_accent if pt_in_range else Color(pt_accent, 0.55))
+	Display.ef_panel(c, PORTAL_RECT, Display.EF_YELLOW if (pt_in_range or pt_hov) else pt_accent, pt_in_range or pt_hov, 60.0, Color("16181A", 0.95), 8.0)
 	if pt_in_range:
-		Display.brackets(c, PORTAL_RECT.grow(2.5), pt_accent, 9.0, 2.0)
+		Display.brackets(c, PORTAL_RECT.grow(3.0), Display.EF_YELLOW, 9.0, 2.0)
 	var pc := PORTAL_RECT.get_center() + Vector2(0, -10)
-	c.draw_circle(pc, 46.0, Color(pt_accent, 0.16 if pt_in_range else 0.08))
-	c.draw_arc(pc, 46.0, elapsed * 2.2, elapsed * 2.2 + TAU * 0.78, 32, pt_accent, 2.8, true)
-	c.draw_arc(pc, 32.0, -elapsed * 3.1, -elapsed * 3.1 + TAU * 0.65, 24, Display.CYAN, 2.0, true)
-	c.draw_circle(pc, 12.0 + sin(elapsed * 5.0) * 2.0, Color("D4FFF6", 0.85))
-	Display.chamfer_box(c, Rect2(PORTAL_RECT.position.x + 24, PORTAL_RECT.position.y + 8, PORTAL_RECT.size.x - 48, 22), Color("0A1F24", 0.96), pt_accent if pt_in_range else Color(pt_accent, 0.62), 6.0, 1.1)
-	c.draw_string(font, Vector2(PORTAL_RECT.position.x, PORTAL_RECT.position.y + 23), "跃迁传送门", HORIZONTAL_ALIGNMENT_CENTER, PORTAL_RECT.size.x, 12, pt_accent)
+	c.draw_circle(pc, 46.0, Color(pt_accent, 0.14 if pt_in_range else 0.07))
+	c.draw_arc(pc, 46.0, elapsed * 2.2, elapsed * 2.2 + TAU * 0.78, 32, pt_accent, 2.6, true)
+	c.draw_arc(pc, 32.0, -elapsed * 3.1, -elapsed * 3.1 + TAU * 0.65, 24, Display.EF_YELLOW if pt_in_range else Display.CYAN, 2.0, true)
+	c.draw_circle(pc, 12.0 + sin(elapsed * 5.0) * 2.0, Color("E8FFF8", 0.85))
+	var pt_head := Rect2(PORTAL_RECT.position.x + 24, PORTAL_RECT.position.y + 8, PORTAL_RECT.size.x - 48, 22)
+	c.draw_rect(pt_head, Display.EF_YELLOW if pt_in_range else Color("1F2123"))
+	c.draw_rect(pt_head, Display.EF_YELLOW if pt_in_range else Color(pt_accent, 0.6), false, 1.0)
+	c.draw_string(font, Vector2(PORTAL_RECT.position.x, PORTAL_RECT.position.y + 23), "跃迁传送门", HORIZONTAL_ALIGNMENT_CENTER, PORTAL_RECT.size.x, 12, Display.INK_DARK if pt_in_range else pt_accent)
 	var pt_cta := Rect2(PORTAL_RECT.position.x + 18, PORTAL_RECT.end.y - 34, PORTAL_RECT.size.x - 36, 26)
-	Display.chamfer_box(c, pt_cta, pt_accent if pt_in_range else Color("0E1A28", 0.92), pt_accent if pt_in_range else Color(pt_accent, 0.34), 6.0, 1.2)
+	var pt_fg := Display.ef_button(c, pt_cta, pt_in_range or pt_hov, pt_in_range, "primary" if pt_in_range else "secondary", Display.EF_YELLOW, 4.0)
 	var pt_lbl := "[F] 第 %d 波 →" % next_w if pt_in_range else "靠近进入第 %d 波" % next_w
-	c.draw_string(font, Vector2(pt_cta.position.x, pt_cta.position.y + 18), pt_lbl, HORIZONTAL_ALIGNMENT_CENTER, pt_cta.size.x, 11, Display.BASE if pt_in_range else Display.DIM)
+	c.draw_string(font, Vector2(pt_cta.position.x, pt_cta.position.y + 18), pt_lbl, HORIZONTAL_ALIGNMENT_CENTER, pt_cta.size.x, 11, pt_fg if (pt_in_range or pt_hov) else Display.DIM)
 
 	# 5. 场景内实体「3 选 1 掉落战利品底座」+ 黑市商品（严格以单一最近目标 active_near 为准，杜绝高亮与 F/底栏不一致！）
 	var focus_card := {}
@@ -714,13 +700,13 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 		c.draw_dashed_line(pilot, pp, Color(Display.GOLD, pt_t * 0.78), 2.0, 8.0)
 		c.draw_arc(pp, 26.0 + (1.0 - pt_t) * 28.0, 0.0, TAU, 28, Color(Display.GOLD, pt_t * 0.92), 2.4, true)
 
-	# 8. 底部信息与靠近交互浮窗卡（B 润瓷白高对比检视卡 + A 骨实心交互按钮）
+	# 8. 底部信息与靠近交互浮窗卡（终末地暗炭检视卡 + 暖黄主 CTA）
 	if not focus_card.is_empty():
 		var card := Rect2(356, 604, 594, 78)
 		var fcol: Color = focus_card.color
 		var in_r: bool = bool(focus_card.get("in_range", false))
 		var can_act: bool = in_r and bool(focus_card.get("can_buy", true))
-		Display.porcelain_card(c, card, Display.SOLAR if in_r else fcol)
+		Display.ef_panel(c, card, Display.EF_YELLOW if in_r else fcol, in_r, 88.0, Display.SURFACE_ELEV)
 		c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 21), String(focus_card.head), HORIZONTAL_ALIGNMENT_LEFT, 424, 13, Display.INK_SLATE)
 		var body_s := String(focus_card.body)
 		var cap_info: Dictionary = focus_card.get("notice", {})
@@ -729,7 +715,7 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			body_s = cap_info.detail
 			var npill := Rect2(card.end.x - 148, card.position.y + 7, 136, 18)
 			c.draw_rect(npill, Display.CHAMPAGNE_SOFT)
-			c.draw_rect(npill, Display.CHAMPAGNE, false, 1.0)
+			c.draw_rect(npill, Display.EF_YELLOW, false, 1.0)
 			c.draw_string(font, Vector2(npill.position.x, npill.position.y + 13), cap_info.badge, HORIZONTAL_ALIGNMENT_CENTER, npill.size.x, 10, Display.CHAMPAGNE_INK)
 		var l1 := ""
 		var l2 := ""
@@ -742,8 +728,10 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 		if l2 != "":
 			c.draw_string(font, Vector2(card.position.x + 16, card.position.y + 62), l2, HORIZONTAL_ALIGNMENT_LEFT, 424, 11, Display.INK_MUTED)
 		var bpill := Rect2(card.end.x - 138, card.position.y + (31 if has_cap_badge else 22), 122, 34)
-		var btn_fill := Display.SOLAR if can_act else (Display.SURFACE_SUB if not in_r else Color("2D1A1F"))
-		var btn_bd := Display.SOLAR if can_act else (Display.PORCELAIN_BORDER if not in_r else Display.RED)
-		c.draw_rect(bpill, btn_fill)
-		c.draw_rect(bpill, btn_bd, false, 1.2)
-		c.draw_string(font, Vector2(bpill.position.x, bpill.position.y + 22), String(focus_card.cta), HORIZONTAL_ALIGNMENT_CENTER, bpill.size.x, 12, Display.INK_DARK if can_act else (Display.INK_MUTED if not in_r else Display.RED))
+		if can_act:
+			Display.solid_cta(c, bpill, false, Display.EF_YELLOW)
+			c.draw_string(font, Vector2(bpill.position.x, bpill.position.y + 22), String(focus_card.cta), HORIZONTAL_ALIGNMENT_CENTER, bpill.size.x, 12, Display.INK_DARK)
+		else:
+			c.draw_rect(bpill, Display.SURFACE_SUB if not in_r else Color("2A181B"))
+			c.draw_rect(bpill, Color(1.0, 1.0, 1.0, 0.14) if not in_r else Display.RED, false, 1.0)
+			c.draw_string(font, Vector2(bpill.position.x, bpill.position.y + 22), String(focus_card.cta), HORIZONTAL_ALIGNMENT_CENTER, bpill.size.x, 12, Display.INK_MUTED if not in_r else Display.RED)

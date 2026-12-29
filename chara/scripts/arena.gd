@@ -6458,32 +6458,34 @@ func draw_enemy_unit(e: Dictionary) -> void:
 func _draw_stats_button(box: Rect2) -> void:
 	var enabled := not tutorial_bench_locked() and tutorial_allows_combat_action("stats")
 	var hover := enabled and box.has_point(get_global_mouse_position())
-	draw_rect(box, Display.PORCELAIN if hover else Display.CARD)
-	draw_rect(box, Display.PORCELAIN if hover else (Display.BORDER if enabled else Display.GRID), false, 1.2)
-	if enabled and not hover:
-		draw_rect(Rect2(box.position.x, box.position.y, 3.0, box.size.y), Display.SOLAR)
-	label(box.position + Vector2(0, box.size.y * 0.5 + 5), "属性 I", 12, Display.INK_DARK if hover else (Display.PORCELAIN if enabled else Display.DIM), box.size.x)
+	if enabled:
+		var fg := Display.ef_button(self, box, hover, false, "secondary", Display.EF_YELLOW, 5.0)
+		label(box.position + Vector2(3.0 if hover else 0.0, box.size.y * 0.5 + 5), "属性 I", 12, fg, box.size.x)
+	else:
+		draw_rect(box, Display.SURFACE_SUB)
+		draw_rect(box, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
+		label(box.position + Vector2(0, box.size.y * 0.5 + 5), "属性 I", 12, Display.DIM, box.size.x)
 
 # 保留濒死时的 1 HP，下取整避免把不足 25 的生命显示成可支付血契。
 func _display_hp() -> int:
 	return maxi(1, floori(player_hp)) if player_hp > 0.0 else 0
 
 func _draw_vital_bar(box: Rect2, value: float, maximum: float, threshold: float, color: Color, pulse := 0.0) -> void:
-	Display.segmented_bar(self, box, value / maxf(1.0, maximum), color, Color("252A34"), 8, threshold, pulse)
+	Display.segmented_bar(self, box, value / maxf(1.0, maximum), color, Color("242426"), 8, threshold, pulse)
 
 func _draw_pilot_ammo_bar() -> void:
 	var ax := pilot.x - 24.0
 	var ay := pilot.y + 26.5
 	var aw := 48.0
 	var ah := 5.5
-	draw_rect(Rect2(ax - 1.5, ay - 1.0, aw + 3.0, ah + 2.0), Color("050C14", 0.90))
+	draw_rect(Rect2(ax - 1.5, ay - 1.0, aw + 3.0, ah + 2.0), Color("0C0C0E", 0.90))
 	var reloading := reload_left > 0.0
 	var m_prog: float = 1.0 - reload_left / maxf(0.01, reload_duration) if reloading else (ammo - fuel_used / Circuit.SECONDS_PER_ROUND) / maxf(1.0, float(plan.capacity))
 	m_prog = clampf(m_prog, 0.0, 1.0)
 	var low_ammo := (not reloading and m_prog <= 0.25 and surge_free_ammo_t <= 0.0)
 	var col := Display.MINT if surge_free_ammo_t > 0.0 else (Display.CYAN if reloading else (Display.RED if (low_ammo and int(elapsed * 10.0) % 2 == 0) else (Color("A78BFA") if plan.laser else Display.GOLD)))
 	var segs := 1 if (reloading or plan.laser) else mini(10, maxi(4, int(plan.capacity)))
-	Display.segmented_bar(self, Rect2(ax, ay, aw, ah), 1.0 if surge_free_ammo_t > 0.0 else m_prog, col, Color("142233"), segs, -1.0, elapsed if reloading else 0.0)
+	Display.segmented_bar(self, Rect2(ax, ay, aw, ah), 1.0 if surge_free_ammo_t > 0.0 else m_prog, col, Color("242426"), segs, -1.0, elapsed if reloading else 0.0)
 	if reloading:
 		label(Vector2(ax - 8.0, ay - 3.0), "%.1fs" % reload_left, 9, Display.CYAN, aw + 16.0)
 	elif surge_free_ammo_t > 0.0:
@@ -6516,18 +6518,18 @@ func _draw_skill_hover_tooltip(sk_r: Rect2, sk_col: Color) -> void:
 	label(Vector2(tip_r.position.x + 12, tip_r.position.y + 62), String(lines.oc), 11, Display.CHAMPAGNE_INK)
 
 func draw_combat_hud() -> void:
-	# 「A 为骨」哑光钛灰极简双轨顶栏（零发光噪声，战场主体绝对清晰）
-	draw_rect(Rect2(0, 0, 1280, 56), Color("14171D", 0.96))
-	draw_line(Vector2(0, 56), Vector2(1280, 56), Display.BORDER, 1.2)
+	# 终末地纯中性深炭极简双轨顶栏（1px 结构线 + 暖黄焦点）
+	draw_rect(Rect2(0, 0, 1280, 56), Color("141416", 0.96))
+	draw_line(Vector2(0, 56), Vector2(1280, 56), Color(1.0, 1.0, 1.0, 0.14), 1.0)
 	# 左上角机师双轨生命/护甲战术槽（点击或按 I 打开机师实时属性面板）
 	var st_r := hud_stats_btn()
 	var st_hov := st_r.has_point(get_global_mouse_position())
-	var pod_border: Color = Display.RED if armor_break_flash > 0.0 else (Display.SOLAR if st_hov else Display.BORDER)
-	Display.chamfer_box(self, st_r, Color("222731") if st_hov else Display.PANEL, pod_border, 0.0, 1.4 if st_hov else 1.1, char_data.accent)
+	var pod_border: Color = Display.RED if armor_break_flash > 0.0 else (Display.EF_YELLOW if st_hov else Color(1.0, 1.0, 1.0, 0.14))
+	Display.chamfer_box(self, st_r, Color("242426") if st_hov else Display.PANEL, pod_border, 0.0, 1.3 if st_hov else 1.0, Display.EF_YELLOW if st_hov else char_data.accent)
 	# 迷你立绘头像框
 	var port_r := Rect2(st_r.position.x + 8, st_r.position.y + 5, 34, 34)
-	draw_rect(port_r, Color("101318"))
-	draw_rect(port_r, Color(Display.CHAMPAGNE, 0.60), false, 1.0)
+	draw_rect(port_r, Color("101012"))
+	draw_rect(port_r, Color(Display.EF_YELLOW if st_hov else Display.CHAMPAGNE, 0.65), false, 1.0)
 	var ptex := Roster.get_sprite(char_data)
 	if ptex != null:
 		draw_texture_rect(ptex, port_r.grow(-2), false)
@@ -6542,43 +6544,43 @@ func draw_combat_hud() -> void:
 	# 下轨：猩红核心生命条
 	_draw_vital_bar(Rect2(vbar_x, st_r.position.y + 25, vbar_w, 10), player_hp, player_max_hp, 0.50, Display.RED, 0.0)
 	label(Vector2(vbar_x + vbar_w + 6, st_r.position.y + 35), "血 %d/%d" % [_display_hp(), roundi(player_max_hp)], 11, Color("FF8A9A"))
-	# 副状态微条（A 骨紧凑哑光标签）
+	# 副状态微条（极简暗炭标签）
 	var dash_ready := dash_cd <= 0.01
 	if phase == "combat" and not tutorial_mode:
 		var bx := 26.0
 		var dpill := Rect2(bx, FIELD.position.y + 8.0, 74.0, 20.0)
-		var dcol := Display.PORCELAIN if dash_ready else Display.DIM
-		draw_rect(dpill, Color("181B21", 0.90))
-		draw_rect(dpill, Display.BORDER, false, 1.0)
+		var dcol := Display.INK_SLATE if dash_ready else Display.DIM
+		draw_rect(dpill, Color("171719", 0.92))
+		draw_rect(dpill, Color(1.0, 1.0, 1.0, 0.13), false, 1.0)
 		if dash_ready:
 			draw_rect(Rect2(dpill.position.x, dpill.position.y, 2.5, dpill.size.y), Display.CYAN)
 		label(Vector2(dpill.position.x, dpill.position.y + 14.0), "冲刺 ✓" if dash_ready else "冲刺 %.1fs" % dash_cd, 10, dcol, dpill.size.x)
 		bx += dpill.size.x + 6.0
 		if armor_regening or armor_regen_wait > 0.0:
 			var rpill := Rect2(bx, FIELD.position.y + 8.0, 76.0, 20.0)
-			draw_rect(rpill, Color("181B21", 0.92))
+			draw_rect(rpill, Color("171719", 0.92))
 			draw_rect(rpill, armor_col, false, 1.0)
 			label(Vector2(rpill.position.x, rpill.position.y + 14.0), "◇ 回甲中" if armor_regening else "回甲 %.1fs" % armor_regen_wait, 10, armor_col, rpill.size.x)
 			bx += rpill.size.x + 6.0
 		if is_steady_state():
 			var sp_r := Rect2(bx, FIELD.position.y + 8.0, 96.0, 20.0)
-			draw_rect(sp_r, Color("181B21", 0.92))
+			draw_rect(sp_r, Color("171719", 0.92))
 			draw_rect(Rect2(sp_r.position.x, sp_r.position.y, 2.5, sp_r.size.y), Display.MINT)
-			draw_rect(sp_r, Display.BORDER, false, 1.0)
+			draw_rect(sp_r, Color(1.0, 1.0, 1.0, 0.13), false, 1.0)
 			label(Vector2(sp_r.position.x, sp_r.position.y + 14.0), "稳态 +8%伤", 10, Display.MINT, sp_r.size.x)
 			bx += sp_r.size.x + 6.0
 		if hp_dmg_per_10 > 0.0:
 			var tp_txt := "血怒 +%s%%伤" % _buff_number(hp_to_dmg_bonus() * 100.0)
 			var tp_w := clampf(font.get_string_size(tp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 18.0, 92.0, 148.0)
 			var tp_r := Rect2(bx, FIELD.position.y + 8.0, tp_w, 20.0)
-			draw_rect(tp_r, Color("1D1826", 0.92))
+			draw_rect(tp_r, Color("1C1822", 0.92))
 			draw_rect(Rect2(tp_r.position.x, tp_r.position.y, 2.5, tp_r.size.y), Display.IRIS)
-			draw_rect(tp_r, Display.BORDER, false, 1.0)
+			draw_rect(tp_r, Color(1.0, 1.0, 1.0, 0.13), false, 1.0)
 			label(Vector2(tp_r.position.x, tp_r.position.y + 14.0), tp_txt, 10, Display.IRIS, tp_r.size.x)
 			bx += tp_r.size.x + 6.0
 		if surge_free_ammo_t > 0.0:
 			var sf_r := Rect2(bx, FIELD.position.y + 8.0, 104.0, 20.0)
-			draw_rect(sf_r, Display.SOLAR)
+			draw_rect(sf_r, Display.EF_YELLOW)
 			label(Vector2(sf_r.position.x, sf_r.position.y + 14.0), "无限弹 %.1fs" % surge_free_ammo_t, 10, Display.INK_DARK, sf_r.size.x)
 			bx += sf_r.size.x + 6.0
 		if not special_stage.is_empty():
@@ -6590,81 +6592,81 @@ func draw_combat_hud() -> void:
 				for en in enemies:
 					if String(en.get("kind", "")) == "courier" and float(en.hp) > 0.0:
 						rem_c += 1
-				ss_meta = " · 剩 %d 台" % rem_c if rem_c > 0 else " · 已清空"
+				ss_meta = " | 剩 %d 台" % rem_c if rem_c > 0 else " | 已清空"
 			elif sid == "mirror_labyrinth":
-				ss_meta = " · 折射+40%"
+				ss_meta = " | 折射+40%"
 			elif sid == "laser_grid":
-				ss_meta = " · 充能×2"
+				ss_meta = " | 充能×2"
 			elif sid == "overclock_arena":
-				ss_meta = " · 充能球无限弹"
+				ss_meta = " | 充能球无限弹"
 			elif sid == "swarm_tide":
-				ss_meta = " · 2.5×清屏回弹"
+				ss_meta = " | 2.5×清屏回弹"
 			elif sid == "elite_frenzy":
-				ss_meta = " · 掉率×2"
+				ss_meta = " | 掉率×2"
 			elif sid == "hyper_rush":
-				ss_meta = " · 疾速充能×1.8"
+				ss_meta = " | 疾速充能×1.8"
 			elif sid == "titan_phalanx":
-				ss_meta = " · 盾阵破爆"
+				ss_meta = " | 盾阵破爆"
 			var ss_txt := "◇ %s%s" % [String(special_stage.name), ss_meta]
 			var ss_w := clampf(font.get_string_size(ss_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 28.0, 152.0, 260.0)
 			var ss_y := FIELD.position.y + (60.0 if (combo_count >= 2 and combo_timer > 0.0) else 12.0)
 			var ss_r := Rect2(FIELD.end.x - ss_w - 14.0, ss_y, ss_w, 26.0)
-			Display.chamfer_box(self, ss_r, Color("181B21", 0.94), Display.BORDER, 0.0, 1.1, ss_col)
-			label(Vector2(ss_r.position.x + 8.0, ss_r.position.y + 17.5), ss_txt, 11, Display.PORCELAIN, ss_r.size.x - 14.0)
+			Display.chamfer_box(self, ss_r, Color("171719", 0.94), Color(1.0, 1.0, 1.0, 0.14), 0.0, 1.0, ss_col)
+			label(Vector2(ss_r.position.x + 8.0, ss_r.position.y + 17.5), ss_txt, 11, Display.INK_SLATE, ss_r.size.x - 14.0)
 	# 中央波次进度面板 + 万能核心 + 信用点 + 属性 I + 右上角难度等级
-	var w_accent: Color = Display.SOLAR if (endless_mode or phase == "shop") else (Display.MINT if phase == "hub" else diff_data.color)
+	var w_accent: Color = Display.EF_YELLOW if (endless_mode or phase == "shop") else (Display.MINT if phase == "hub" else diff_data.color)
 	var w_box := Rect2(492, 8, 256, 40)
-	draw_rect(w_box, Display.CARD)
-	draw_rect(w_box, Display.BORDER, false, 1.1)
-	draw_rect(Rect2(w_box.position.x, w_box.position.y, w_box.size.x, 2.5), w_accent)
-	var wave_lbl := "黑市安全屋 · 第 %d 波后" % wave if phase == "shop" else ("整备安全屋 · 第 %d 波后" % wave if phase == "hub" else ("新兵实战引导" if tutorial_mode else (("无尽 WAVE %d · 敌%d" % [wave, remaining_enemy_count()]) if endless_mode else ("WAVE %d/%d · 余敌 %d" % [wave, campaign_max_waves(), remaining_enemy_count()]))))
-	label(Vector2(492, 33), wave_lbl, 14, Display.SOLAR if (endless_mode or phase == "shop") else Display.PORCELAIN, 256)
+	Display.ef_panel(self, w_box, w_accent, false, 72.0, Display.CARD)
+	var wave_lbl := "黑市安全屋 | 第 %d 波后" % wave if phase == "shop" else ("整备安全屋 | 第 %d 波后" % wave if phase == "hub" else ("新兵实战引导" if tutorial_mode else (("无尽 WAVE %d | 敌%d" % [wave, remaining_enemy_count()]) if endless_mode else ("WAVE %d/%d | 余敌 %d" % [wave, campaign_max_waves(), remaining_enemy_count()]))))
+	label(Vector2(492, 33), wave_lbl, 14, Display.EF_YELLOW if (endless_mode or phase == "shop") else Display.INK_SLATE, 256)
 	# 紫色万能核心计数 + 信用点计数器
 	if wildcard_cores > 0 or phase == "shop":
 		var wc_r := Rect2(780, 10, 88, 36)
-		draw_rect(wc_r, Color("1F1A29"))
-		draw_rect(wc_r, Display.IRIS, false, 1.1)
+		draw_rect(wc_r, Color("1D1924"))
+		draw_rect(wc_r, Color(Display.IRIS, 0.72), false, 1.0)
 		label(Vector2(780, 33), "✦ %d/%d" % [wildcard_cores, NlForge.WILDCARD_CORE_CAP], 13, Display.IRIS, 88)
 	var g_r := Rect2(878, 10, 128, 36)
 	draw_rect(g_r, Display.CARD)
-	draw_rect(g_r, Display.BORDER, false, 1.1)
-	draw_rect(Rect2(g_r.position.x, g_r.position.y, 3.0, g_r.size.y), Display.SOLAR)
-	label(Vector2(878, 33), "%d G" % credits, 14, Display.SOLAR, 128)
+	draw_rect(g_r, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	draw_rect(Rect2(g_r.position.x, g_r.position.y, 3.0, g_r.size.y), Display.EF_YELLOW)
+	label(Vector2(878, 33), "%d G" % credits, 14, Display.EF_YELLOW, 128)
 	# 属性入口 + 最右上角高对比难度标签
 	_draw_stats_button(hud_stats_pill_btn())
 	var df_r := Rect2(1116, 10, 144, 36)
 	draw_rect(df_r, Display.CARD)
-	draw_rect(df_r, Display.BORDER, false, 1.1)
-	draw_rect(Rect2(df_r.position.x, df_r.position.y, 4.0, df_r.size.y), diff_data.color)
-	label(Vector2(1116, 33), diff_data.name, 12, Display.PORCELAIN, 144)
-	# 前后双格主动技充能条（A 骨零糊光晕工业仪 + 实心 E 键帽 + 满槽警示黄反相）
+	draw_rect(df_r, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	draw_rect(Rect2(df_r.position.x, df_r.position.y, 3.5, df_r.size.y), diff_data.color)
+	label(Vector2(1116, 33), diff_data.name, 12, Display.INK_SLATE, 144)
+	# 前后双格主动技充能条（终末地暗炭仪 + 暖黄满能标识，绝不反白）
 	if phase in ["combat", "hub", "shop"]:
 		var sk_r := skill_hud_rect()
 		var sk_full := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
 		var sk_basic := skill_energy >= SKILL_COST_BASIC - SKILL_EPSILON
 		var sk_active := overdrive_t > 0.0 or not pylons.is_empty()
-		var sk_col: Color = Display.SOLAR if (sk_full or (sk_active and last_skill_overcharged)) else (char_data.accent if (sk_basic or sk_active) else Display.DIM)
-		draw_rect(sk_r, Color("161920", 0.96))
-		draw_rect(sk_r, sk_col if (sk_full or sk_basic) else Display.BORDER, false, 1.6 if sk_full else 1.1)
-		draw_rect(Rect2(sk_r.position.x, sk_r.position.y, 4.0, sk_r.size.y), sk_col)
+		var sk_col: Color = Display.EF_YELLOW if (sk_full or (sk_active and last_skill_overcharged)) else (char_data.accent if (sk_basic or sk_active) else Display.DIM)
+		draw_rect(sk_r, Color("161618", 0.96))
+		draw_rect(sk_r, sk_col if (sk_full or sk_basic) else Color(1.0, 1.0, 1.0, 0.14), false, 1.4 if sk_full else 1.0)
+		draw_rect(Rect2(sk_r.position.x, sk_r.position.y, 3.5, sk_r.size.y), sk_col)
 		var sk_prog := clampf(skill_energy / SKILL_ENERGY_MAX, 0.0, 1.0)
 		var med_c := Vector2(sk_r.position.x + 26.0, sk_r.position.y + 24.0)
-		draw_circle(med_c, 16.5, Color("1E232C"))
+		draw_circle(med_c, 16.5, Color("1E1E21"))
 		draw_arc(med_c, 16.5, 0.0, TAU, 24, Display.GRID, 2.0, true)
 		var p1 := minf(sk_prog, 0.5)
 		if p1 > 0.001:
 			draw_arc(med_c, 16.5, -PI * 0.5, -PI * 0.5 + TAU * p1, 20, char_data.accent, 2.4, true)
 		if sk_prog > 0.501:
-			draw_arc(med_c, 16.5, PI * 0.5, PI * 0.5 + TAU * (sk_prog - 0.5), 20, Display.SOLAR, 2.6, true)
+			draw_arc(med_c, 16.5, PI * 0.5, PI * 0.5 + TAU * (sk_prog - 0.5), 20, Display.EF_YELLOW, 2.6, true)
 		Display.skill_icon(self, String(char_data.get("id", "vanguard")), med_c, 9.5, sk_col if (sk_full or sk_basic or sk_active) else Display.DIM, elapsed)
 		var kcap := Rect2(sk_r.position.x + 50.0, sk_r.position.y + 6.0, 20.0, 17.0)
 		draw_rect(kcap, sk_col if (sk_full or sk_basic) else Display.CARD)
 		label(Vector2(kcap.position.x, kcap.position.y + 12.5), "E", 10, Display.INK_DARK if (sk_full or sk_basic) else Display.DIM, kcap.size.x)
-		label(Vector2(sk_r.position.x + 76.0, sk_r.position.y + 19.0), String(char_data.get("skill_name", "主动技")), 13, Display.PORCELAIN)
+		label(Vector2(sk_r.position.x + 76.0, sk_r.position.y + 19.0), String(char_data.get("skill_name", "主动技")), 13, Display.INK_SLATE)
 		var st_pill := Rect2(sk_r.end.x - 76.0, sk_r.position.y + 5.0, 66.0, 18.0)
 		var st_str := "超载 2/2" if sk_full else ("可放 1/2" if sk_basic else ("激活中" if sk_active else "%.0f%%" % (sk_prog * 100.0)))
-		draw_rect(st_pill, Display.SOLAR if sk_full else (Display.PORCELAIN if sk_basic else Display.CARD))
-		label(Vector2(st_pill.position.x, st_pill.position.y + 13.0), st_str, 10, Display.INK_DARK if (sk_full or sk_basic) else Display.DIM, st_pill.size.x)
+		draw_rect(st_pill, Display.EF_YELLOW if sk_full else (Color("2A2616") if sk_basic else Display.CARD))
+		if sk_basic and not sk_full:
+			draw_rect(st_pill, Display.EF_YELLOW, false, 1.0)
+		label(Vector2(st_pill.position.x, st_pill.position.y + 13.0), st_str, 10, Display.INK_DARK if sk_full else (Display.EF_YELLOW if sk_basic else Display.DIM), st_pill.size.x)
 		# 前后两格充能条
 		var bar_x := sk_r.position.x + 50.0
 		var bar_y := sk_r.position.y + 28.0
@@ -6675,24 +6677,24 @@ func draw_combat_hud() -> void:
 			var cx := bar_x + float(ci) * (cell_w + gap_mid)
 			var cr := Rect2(cx, bar_y, cell_w, cell_h)
 			var cfill: float = clampf((skill_energy - float(ci) * 2.0) * 0.5, 0.0, 1.0)
-			var ccol: Color = Display.SOLAR if (ci == 1 or sk_full) else char_data.accent
+			var ccol: Color = Display.EF_YELLOW if (ci == 1 or sk_full) else char_data.accent
 			var is_lit := cfill >= 0.999
-			draw_rect(cr, Color("252A34"))
+			draw_rect(cr, Color("242426"))
 			if cfill > 0.01:
 				var fw := cell_w * cfill
 				draw_rect(Rect2(cx, bar_y, fw, cell_h), Color(ccol, 1.0 if is_lit else 0.78))
 		var mid_x := bar_x + cell_w + gap_mid * 0.5
-		draw_line(Vector2(mid_x, bar_y - 2.0), Vector2(mid_x, bar_y + cell_h + 2.0), Display.PORCELAIN if sk_basic else Display.DIM, 1.6)
+		draw_line(Vector2(mid_x, bar_y - 2.0), Vector2(mid_x, bar_y + cell_h + 2.0), Display.EF_YELLOW if sk_basic else Display.DIM, 1.5)
 		if sk_r.has_point(get_global_mouse_position()):
 			_draw_skill_hover_tooltip(sk_r, sk_col)
 		# 右上角连破计数脉冲条
 		if phase == "combat" and combo_count >= 2 and combo_timer > 0.0:
 			var cb_r := Rect2(FIELD.end.x - 196, FIELD.position.y + 12, 182, 42)
 			var hot := combo_count >= 4
-			var cb_col := Display.SOLAR if hot else Display.PORCELAIN
-			Display.chamfer_box(self, cb_r, Color("181B21", 0.95), Display.BORDER, 0.0, 1.2, cb_col)
+			var cb_col := Display.EF_YELLOW if hot else Display.INK_SLATE
+			Display.chamfer_box(self, cb_r, Color("171719", 0.95), Color(1.0, 1.0, 1.0, 0.14), 0.0, 1.0, cb_col)
 			label(Vector2(cb_r.position.x + 12, cb_r.position.y + 22), "×%d COMBO" % combo_count, 14, cb_col)
-			label(Vector2(cb_r.end.x - 74, cb_r.position.y + 22), "速射+12%" if hot else "连破中", 11, Display.PORCELAIN if hot else Display.DIM, 64)
+			label(Vector2(cb_r.end.x - 74, cb_r.position.y + 22), "速射+12%" if hot else "连破中", 11, Display.EF_YELLOW if hot else Display.DIM, 64)
 			var cb_bar := Rect2(cb_r.position.x + 12, cb_r.end.y - 8, cb_r.size.x - 24, 4.0)
 			draw_rect(cb_bar, Display.GRID)
 			draw_rect(Rect2(cb_bar.position, Vector2(cb_bar.size.x * clampf(combo_timer / 4.2, 0.0, 1.0), cb_bar.size.y)), cb_col)
@@ -6701,102 +6703,106 @@ func draw_combat_hud() -> void:
 		if e.kind == "boss":
 			var br := Rect2(298, 72, 684, 48)
 			var bcol: Color = Color("FF4D78") if e.phase2 else e.boss_accent
-			Display.chamfer_box(self, br, Color("16181F", 0.96), Display.BORDER, 0.0, 1.4, bcol)
-			label(Vector2(316, 93), "%s  //  %s" % [e.boss_codename, e.boss_name], 13, Display.PORCELAIN, 276)
+			Display.chamfer_box(self, br, Color("161618", 0.96), Color(1.0, 1.0, 1.0, 0.15), 0.0, 1.2, bcol)
+			label(Vector2(316, 93), "%s  |  %s" % [e.boss_codename, e.boss_name], 13, Display.INK_SLATE, 276)
 			var st_txt := _boss_status(e)
-			var st_col := Display.SOLAR if (float(e.get("charge_t", 0.0)) > 0.0 or float(e.get("phase_invuln", 0.0)) > 0.0 or float(e.get("vuln_t", 0.0)) > 0.0) else Display.CHAMPAGNE
-			draw_rect(Rect2(598, 77, 214, 20), Color("222630"))
+			var st_col := Display.EF_YELLOW if (float(e.get("charge_t", 0.0)) > 0.0 or float(e.get("phase_invuln", 0.0)) > 0.0 or float(e.get("vuln_t", 0.0)) > 0.0) else Display.CHAMPAGNE_INK
+			draw_rect(Rect2(598, 77, 214, 20), Color("222225"))
 			label(Vector2(598, 91), st_txt, 11, st_col, 214)
-			label(Vector2(822, 93), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 13, Display.SOLAR, 144)
+			label(Vector2(822, 93), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 13, Display.EF_YELLOW, 144)
 			var fill_r := Rect2(316, 102, 648, 9)
-			Display.segmented_bar(self, fill_r, clampf(e.hp / maxf(1.0, e.max_hp), 0.0, 1.0), bcol, Color("262A34"), 20)
+			Display.segmented_bar(self, fill_r, clampf(e.hp / maxf(1.0, e.max_hp), 0.0, 1.0), bcol, Color("242426"), 20)
 			if e.boss_id == "overmind" and not e.phase2:
 				var hx := fill_r.position.x + fill_r.size.x * 0.5
-				draw_line(Vector2(hx, fill_r.position.y - 2.0), Vector2(hx, fill_r.end.y + 2.0), Display.SOLAR, 2.0)
+				draw_line(Vector2(hx, fill_r.position.y - 2.0), Vector2(hx, fill_r.end.y + 2.0), Display.EF_YELLOW, 2.0)
 			var gauge := float(e.shield_hp) / maxf(1.0, float(e.shield_max))
 			var gcol := Display.CYAN
 			if float(e.get("charge_t", 0.0)) > 0.0:
 				gauge = clampf(float(e.charge_dmg) / maxf(1.0, float(e.max_hp) * 0.08), 0.0, 1.0)
-				gcol = Display.SOLAR
+				gcol = Display.EF_YELLOW
 			if gauge > 0.001 or float(e.get("charge_t", 0.0)) > 0.0:
 				draw_rect(Rect2(316, 114, 648, 3.5), Display.GRID)
 				draw_rect(Rect2(316, 114, 648.0 * clampf(gauge, 0.0, 1.0), 3.5), gcol)
 		elif e.kind == "commander":
 			var cr := Rect2(396, 74, 488, 36)
-			Display.chamfer_box(self, cr, Color("16181F", 0.95), Display.BORDER, 0.0, 1.2, Display.SOLAR)
-			label(Vector2(412, 92), "PRISM COMMANDER  //  重装棱镜指挥官", 12, Display.SOLAR)
-			label(Vector2(786, 92), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 12, Display.PORCELAIN)
+			Display.chamfer_box(self, cr, Color("161618", 0.95), Color(1.0, 1.0, 1.0, 0.14), 0.0, 1.1, Display.EF_YELLOW)
+			label(Vector2(412, 92), "PRISM COMMANDER  |  重装棱镜指挥官", 12, Display.EF_YELLOW)
+			label(Vector2(786, 92), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 12, Display.INK_SLATE)
 			var cfill := Rect2(412, 98, 456, 6)
-			Display.segmented_bar(self, cfill, clampf(e.hp / maxf(1.0, e.max_hp), 0.0, 1.0), Display.IRIS, Color("262A34"), 14)
+			Display.segmented_bar(self, cfill, clampf(e.hp / maxf(1.0, e.max_hp), 0.0, 1.0), Display.IRIS, Color("242426"), 14)
 			if e.shield_hp > 0:
 				draw_rect(Rect2(412, 106, 456.0 * e.shield_hp / e.shield_max, 2.8), Display.CYAN)
-	# 横幅提示（B 润瓷白精简提示条）
+	# 横幅提示（终末地暗炭页签提示条）
 	if banner_timer > 0.0 and banner_text != "":
 		var in_room := phase in ["hub", "shop"]
 		var bw := clampf(font.get_string_size(banner_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13 if in_room else 14).x + 48.0, 280.0, 760.0)
 		var by := 66.0 if in_room else (128.0 if (is_boss_wave(wave) or is_midboss_wave(wave)) else 98.0)
 		var rect := Rect2(640.0 - bw * 0.5, by, bw, 32.0 if in_room else 34.0)
-		Display.porcelain_card(self, rect, Display.SOLAR if in_room else Display.CERULEAN)
+		Display.ef_panel(self, rect, Display.EF_YELLOW if in_room else Display.CERULEAN, true, 68.0, Display.SURFACE_ELEV)
 		label(Vector2(rect.position.x, rect.position.y + (21 if in_room else 22)), banner_text, 13 if in_room else 14, Display.INK_SLATE, rect.size.x)
 
 func draw_reward_overlay() -> void:
-	draw_rect(Rect2(0, 0, 1280, 720), Color("050A12", 0.84))
-	label(Vector2(0, 114), "第 %d 回合清空  ·  选择一项战利品（3 选 1）" % wave, 28, Display.MINT, 1280)
-	label(Vector2(0, 152), "点击卡片或按数字键 1 / 2 / 3 领取 · 脱战自动回甲，选择补给可恢复生命", 15, Display.DIM, 1280)
+	draw_rect(Rect2(0, 0, 1280, 720), Color("080808", 0.88))
+	Display.contours(self, Rect2(0, 0, 1280, 720), 2042, 0.75, true)
+	Display.section_bar(self, font, 160.0, 1120.0, 114.0, "第 %d 回合清空  |  战利品 3 选 1" % wave, "SUPPLY DROP", Display.EF_YELLOW, 22)
+	label(Vector2(160, 148), "点击卡片或按数字键 1 / 2 / 3 领取  |  脱战自动回甲，选择补给可恢复生命", 14, Display.DIM)
 	var mp := get_global_mouse_position()
 	for i in reward_choices.size():
 		var item: Dictionary = reward_choices[i]
 		var r := reward_card_rect(i)
 		var hov := r.has_point(mp)
 		var col: Color = item.color
-		Display.rounded_box(self, r, Color("111D2C") if hov else Color("0C1521"), col if hov else Color(col, 0.48), 12, 2.0 if hov else 1.2, true)
+		Display.ef_panel(self, r, Display.EF_YELLOW if hov else col, hov, 74.0, Color("222225") if hov else Display.PANEL, 10.0)
 		if hov:
-			Display.brackets(self, r, col, 12.0, 2.2)
-		Display.pill(self, Rect2(r.position.x + 20, r.position.y + 20, 72, 26), Color(col, 0.18), col)
-		label(Vector2(r.position.x + 20, r.position.y + 38), item.rarity, 13, col, 72)
-		label(Vector2(r.end.x - 52, r.position.y + 38), "键 %d" % (i + 1), 13, Display.DIM)
-		label(Vector2(r.position.x + 20, r.position.y + 84), item.title, 21, Display.TEXT)
-		label(Vector2(r.position.x + 20, r.position.y + 118), item.subtitle, 15, col)
-		draw_line(Vector2(r.position.x + 20, r.position.y + 138), Vector2(r.end.x - 20, r.position.y + 138), Display.GRID, 1.0)
-		# 自动分行描述
+			Display.brackets(self, r.grow(4.0), Display.EF_YELLOW, 12.0, 2.0)
+		var rtag := Rect2(r.position.x + 20, r.position.y + 20, 72, 24)
+		draw_rect(rtag, Display.EF_YELLOW if hov else Color("242427"))
+		draw_rect(rtag, Display.EF_YELLOW if hov else col, false, 1.0)
+		label(Vector2(rtag.position.x, rtag.position.y + 16), item.rarity, 12, Display.INK_DARK if hov else col, 72)
+		label(Vector2(r.end.x - 52, r.position.y + 36), "键 %d" % (i + 1), 12, Display.EF_YELLOW if hov else Display.DIM)
+		label(Vector2(r.position.x + 20, r.position.y + 84), item.title, 20, Display.EF_YELLOW if hov else Display.INK_SLATE)
+		label(Vector2(r.position.x + 20, r.position.y + 116), item.subtitle, 14, col)
+		draw_line(Vector2(r.position.x + 20, r.position.y + 136), Vector2(r.end.x - 20, r.position.y + 136), Color(1.0, 1.0, 1.0, 0.12), 1.0)
 		var notice := Roster.reward_cap_notice(board, blueprints, item, wildcard_cores)
 		if notice.badge != "":
-			label(Vector2(r.position.x + 98, r.position.y + 38), notice.badge, 11, Display.GOLD)
+			label(Vector2(r.position.x + 98, r.position.y + 36), notice.badge, 11, Display.EF_YELLOW)
 		var desc: String = notice.detail if notice.detail != "" else item.desc
-		var dy := r.position.y + 168
+		var dy := r.position.y + 166
 		var line_s := ""
 		for ch in desc:
 			line_s += ch
 			if font.get_string_size(line_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x > r.size.x - 44:
-				label(Vector2(r.position.x + 20, dy), line_s, 14, Display.DIM)
+				label(Vector2(r.position.x + 20, dy), line_s, 14, Display.READ_BODY)
 				dy += 24
 				line_s = ""
 		if line_s != "":
-			label(Vector2(r.position.x + 20, dy), line_s, 14, Display.DIM)
+			label(Vector2(r.position.x + 20, dy), line_s, 14, Display.READ_BODY)
 		var cta := Rect2(r.position.x + 24, r.end.y - 54, r.size.x - 48, 36)
-		Display.rounded_box(self, cta, col if hov else Color(col, 0.16), col, 8, 1.2)
-		label(Vector2(cta.position.x, cta.position.y + 24), "选择此补给", 15, Display.BASE if hov else col, cta.size.x)
+		var fg_r := Display.ef_button(self, cta, hov, false, "primary" if hov else "secondary", Display.EF_YELLOW, 6.0)
+		label(Vector2(cta.position.x + (5.0 if hov else 0.0), cta.position.y + 24), "选择此补给", 15, fg_r, cta.size.x)
 
 func draw_intermission_left() -> void:
 	draw_rect(Rect2(0, 0, 808, 720), Display.BASE)
 	var mp := get_global_mouse_position()
 	var box := weapon_button(board.model)
 	draw_rect(box, Display.CARD)
-	draw_rect(box, Display.BORDER, false, 1.1)
-	draw_rect(Rect2(box.position.x, box.position.y, 3.5, box.size.y), Display.SOLAR if plan.laser else Display.MINT)
-	label(box.position + Vector2(0, 22), "◇ 星弧 · 专属激光" if plan.laser else "◇ 星弧 · 突击实弹", 13, Display.PORCELAIN, box.size.x)
+	draw_rect(box, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	draw_rect(Rect2(box.position.x, box.position.y, 3.5, box.size.y), Display.EF_YELLOW if plan.laser else Display.MINT)
+	label(box.position + Vector2(0, 22), "◇ 星弧 · 专属激光" if plan.laser else "◇ 星弧 · 突击实弹", 13, Display.INK_SLATE, box.size.x)
 	_draw_stats_button(intermission_stats_btn())
 	var stats_width: float = intermission_stats_btn().position.x - box.end.x
-	label(Vector2(box.end.x, 36), "HP %d/%d  ·  甲 %d/%d  ·  弹匣 %02d/%02d" % [_display_hp(), roundi(player_max_hp), ceili(player_armor), roundi(player_max_armor), ammo, plan.capacity], 12, Display.TEXT, stats_width)
+	label(Vector2(box.end.x, 36), "HP %d/%d  |  甲 %d/%d  |  弹匣 %02d/%02d" % [_display_hp(), roundi(player_max_hp), ceili(player_armor), roundi(player_max_armor), ammo, plan.capacity], 12, Display.TEXT, stats_width)
 	if not inside:
 		var fb := intermission_forge_btn()
 		var fhov := fb.has_point(mp)
 		var opened := can_use_forge()
-		draw_rect(fb, Display.PORCELAIN if (fhov and opened) else Display.CARD)
-		draw_rect(fb, Display.PORCELAIN if (fhov and opened) else (Display.IRIS if opened else Display.BORDER), false, 1.2)
-		if opened and not fhov:
-			draw_rect(Rect2(fb.position.x, fb.position.y, 3.0, fb.size.y), Display.IRIS)
-		label(fb.position + Vector2(0, 22), "商店制作台 N" if opened else "🔒 商店开放制作台", 12, Display.INK_DARK if (fhov and opened) else (Display.PORCELAIN if opened else Display.DIM), fb.size.x)
+		if opened:
+			var fg_f := Display.ef_button(self, fb, fhov, false, "secondary", Display.IRIS, 5.0)
+			label(fb.position + Vector2(4.0 if fhov else 0.0, 22), "商店制作台 N", 12, fg_f, fb.size.x)
+		else:
+			draw_rect(fb, Display.SURFACE_SUB)
+			draw_rect(fb, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
+			label(fb.position + Vector2(0, 22), "🔒 商店开放制作台", 12, Display.DIM, fb.size.x)
 	if inside:
 		return
 	# 核心区 1：超大「即时试射调试舱」（A 骨哑光钛灰框 + 精密光学网格）
@@ -6804,20 +6810,20 @@ func draw_intermission_left() -> void:
 	Display.grid(self, TEST_BAY.grow(-2), 32)
 	# 试射舱顶部状态标牌
 	var bay_tag := Rect2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 10, 148, 24)
-	draw_rect(bay_tag, Color("181B21", 0.94))
+	draw_rect(bay_tag, Color("18181A", 0.94))
 	draw_rect(bay_tag, Display.BORDER, false, 1.0)
 	draw_rect(Rect2(bay_tag.position.x, bay_tag.position.y, 3.0, bay_tag.size.y), Display.SOLAR)
 	label(Vector2(bay_tag.position.x, bay_tag.position.y + 16), "试射舱 · 左键验枪", 11, Display.PORCELAIN, 148)
 	var dps_col := Display.SOLAR if bench_dps > 1.0 else Display.DIM
 	var dps_tag := Rect2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 10, 154, 24)
-	draw_rect(dps_tag, Color("181B21", 0.94))
+	draw_rect(dps_tag, Color("18181A", 0.94))
 	draw_rect(dps_tag, Display.BORDER, false, 1.0)
 	draw_rect(Rect2(dps_tag.position.x, dps_tag.position.y, 3.0, dps_tag.size.y), dps_col)
 	label(Vector2(dps_tag.position.x, dps_tag.position.y + 16), "实时 DPS  %.1f" % bench_dps, 12, dps_col, 154)
 	# 试射舱内迷你战术掩体柱 + 45° 折射镜（方便立刻测试反弹/偏折/索敌绕柱与平行红蓝光反弹合成超强紫光！）
 	for ob in obstacles:
 		var obr: Rect2 = ob
-		Display.rounded_box(self, obr, Color("1A2C3E"), Color(Display.CYAN, 0.65), 4, 1.2)
+		Display.rounded_box(self, obr, Color("202024"), Color(Display.EF_YELLOW, 0.52), 2, 1.2)
 		label(Vector2(obr.position.x - 14, obr.end.y + 13), "掩体", 10, Display.DIM, obr.size.x + 28)
 	for m in mirrors:
 		var ma: Vector2 = m.a
@@ -6901,21 +6907,22 @@ func draw_intermission_left() -> void:
 			rx += rw + 6.0
 	var rgbtn := res_guide_btn()
 	var rghov := rgbtn.has_point(mp)
-	draw_rect(rgbtn, Display.PORCELAIN if rghov else Display.CARD)
-	draw_rect(rgbtn, Display.PORCELAIN if rghov else Display.BORDER, false, 1.1)
-	if not rghov:
-		draw_rect(Rect2(rgbtn.position.x, rgbtn.position.y, 3.0, rgbtn.size.y), Display.CERULEAN)
-	label(Vector2(rgbtn.position.x, rgbtn.position.y + 18), "羁绊 %d/%d" % [res_list.size(), Circuit.RESONANCE_RECIPES.size()], 11, Display.INK_DARK if rghov else Display.PORCELAIN, rgbtn.size.x)
+	var rgfg := Display.ef_button(self, rgbtn, rghov, false, "secondary", Display.CERULEAN, 5.0)
+	label(Vector2(rgbtn.position.x + (3.0 if rghov else 0.0), rgbtn.position.y + 18), "羁绊 %d/%d" % [res_list.size(), Circuit.RESONANCE_RECIPES.size()], 11, rgfg, rgbtn.size.x)
 	var ubtn := undo_btn()
 	var has_undo := not undo_snapshot.is_empty()
 	var uhov := has_undo and ubtn.has_point(mp)
-	draw_rect(ubtn, Display.SOLAR if uhov else Display.CARD)
-	draw_rect(ubtn, Display.SOLAR if (uhov or has_undo) else Display.GRID, false, 1.1)
-	label(Vector2(ubtn.position.x, ubtn.position.y + 18), "↩ 撤销", 12, Display.INK_DARK if uhov else (Display.SOLAR if has_undo else Display.DIM), ubtn.size.x)
-	# 4 种策略目标智能预测按钮
+	if has_undo:
+		var ufg := Display.ef_button(self, ubtn, uhov, false, "secondary", Display.EF_YELLOW, 5.0)
+		label(Vector2(ubtn.position.x + (3.0 if uhov else 0.0), ubtn.position.y + 18), "↩ 撤销", 12, ufg if uhov else Display.EF_YELLOW, ubtn.size.x)
+	else:
+		draw_rect(ubtn, Display.SURFACE_SUB)
+		draw_rect(ubtn, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
+		label(Vector2(ubtn.position.x, ubtn.position.y + 18), "↩ 撤销", 12, Display.DIM, ubtn.size.x)
+	# 4 种策略目标智能预测按钮（全员暖黄悬停，零反白）
 	var adv_open := is_predict_unlocked()
 	var rec_gi := recommended_goal_idx_for_wave(wave + 1)
-	var g_cols := [Display.SOLAR, Display.CYAN, Display.IRIS, Display.MINT]
+	var g_cols := [Display.EF_YELLOW, Display.CYAN, Display.IRIS, Display.MINT]
 	var g_subs := ["高伤暴击·分裂", "索敌反弹·穿甲", "链雷爆炸·命散", "快换扩容·速射"]
 	for gi in Circuit.PREDICT_GOALS.size():
 		var gd: Dictionary = Circuit.PREDICT_GOALS[gi]
@@ -6923,19 +6930,24 @@ func draw_intermission_left() -> void:
 		var gh := gr.has_point(mp) and adv_open
 		var gcol: Color = g_cols[gi] if adv_open else Display.GRID
 		var gsel := adv_open and (gi == predict_goal_idx)
-		draw_rect(gr, Display.PORCELAIN if gh else (Display.CARD if adv_open else Color("15181E")))
-		draw_rect(gr, gcol if (gh or gsel) else Display.BORDER, false, 1.5 if (gh or gsel) else 1.0)
-		if adv_open and not gh:
-			draw_rect(Rect2(gr.position.x, gr.position.y, 3.0, gr.size.y), gcol)
-		if adv_open and gi == rec_gi:
-			var rtag := Rect2(gr.end.x - 44, gr.position.y - 8, 42, 15)
-			draw_rect(rtag, Display.SOLAR)
-			label(Vector2(rtag.position.x, rtag.position.y + 11), "推荐", 9, Display.INK_DARK, rtag.size.x)
-		label(Vector2(gr.position.x, gr.position.y + 22), String(gd.label), 13, Display.INK_DARK if gh else (Display.PORCELAIN if adv_open else Display.DIM), gr.size.x)
-		label(Vector2(gr.position.x, gr.position.y + 41), g_subs[gi] if adv_open else "解锁14模块开启", 10, Display.INK_MUTED if gh else Display.DIM, gr.size.x)
+		if adv_open:
+			var gfg := Display.ef_button(self, gr, gh, false, "secondary", gcol, 5.0)
+			if gsel and not gh:
+				draw_rect(gr, Display.EF_YELLOW, false, 1.4)
+			if gi == rec_gi:
+				var rtag := Rect2(gr.end.x - 44, gr.position.y - 8, 42, 15)
+				draw_rect(rtag, Display.EF_YELLOW)
+				label(Vector2(rtag.position.x, rtag.position.y + 11), "推荐", 9, Display.INK_DARK, rtag.size.x)
+			label(Vector2(gr.position.x, gr.position.y + 22), String(gd.label), 13, gfg, gr.size.x)
+			label(Vector2(gr.position.x, gr.position.y + 41), g_subs[gi], 10, Color("3A3820") if gh else Display.DIM, gr.size.x)
+		else:
+			draw_rect(gr, Display.SURFACE_SUB)
+			draw_rect(gr, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
+			label(Vector2(gr.position.x, gr.position.y + 22), String(gd.label), 13, Display.DIM, gr.size.x)
+			label(Vector2(gr.position.x, gr.position.y + 41), "解锁14模块开启", 10, Color("606064"), gr.size.x)
 	var next_w_lbl := ("无尽第 %d 波" % (wave + 1)) if endless_mode else ("第 %d/%d 波" % [wave + 1, campaign_max_waves()])
 	var rec_name: String = String(Circuit.PREDICT_GOALS[rec_gi].label)
-	label(Vector2(60, 464), "下波预告（%s）：%s · 推荐「%s」" % [next_w_lbl, String(advisor_brief.get("threat", "常规敌群")), rec_name], 12, Display.CHAMPAGNE)
+	label(Vector2(60, 464), "下波预告（%s）：%s | 推荐「%s」" % [next_w_lbl, String(advisor_brief.get("threat", "常规敌群")), rec_name], 12, Display.CHAMPAGNE_INK)
 
 	# 仅在触发状态提示或悬停锁定制作台时显示反馈卡，平时彻底留白
 	var guide := ""
@@ -6945,107 +6957,106 @@ func draw_intermission_left() -> void:
 		guide = tip
 	if guide != "":
 		var tip_card := Rect2(46, 514, 716, 44)
-		Display.chamfer_box(self, tip_card, Color("0A1422", 0.94), Color(Display.MINT, 0.36), 8.0, 1.1)
-		label(tip_card.position + Vector2(0, 27), guide, 12, Display.IRIS, tip_card.size.x)
-	# 底部主出击按钮（A 骨实心警示黄 CTA）
+		Display.ef_panel(self, tip_card, Display.EF_YELLOW, false, 64.0, Display.SURFACE_ELEV)
+		label(tip_card.position + Vector2(0, 27), guide, 12, Display.CHAMPAGNE_INK, tip_card.size.x)
+	# 底部主出击按钮（终末地暖黄主 CTA）
 	var nb := next_wave_button()
 	var can_go: bool = board.can_fire()
 	var nhov := nb.has_point(mp) and can_go
 	var tut_ready_go := return_to_tutorial and tutorial.modified_weapon and can_go
 	var go_lbl := "返回黑市安全屋  ←" if return_to_shop else ("返回整备安全屋  ←" if return_to_hub else (("★ 改装完成！返回引导战区试射  ←" if tut_ready_go else "返回引导战区  ←") if return_to_tutorial else ("进入第 %d 回合  →" % (wave + 1))))
 	if can_go:
-		Display.solid_cta(self, nb, nhov or (tut_ready_go and int(elapsed * 4.0) % 2 == 0), Display.SOLAR)
-		label(Vector2(nb.position.x, nb.position.y + 33), go_lbl, 15 if tut_ready_go else 17, Display.INK_DARK, nb.size.x)
+		Display.solid_cta(self, nb, nhov or (tut_ready_go and int(elapsed * 4.0) % 2 == 0), Display.EF_YELLOW)
+		label(Vector2(nb.position.x + (6.0 if nhov else 0.0), nb.position.y + 33), go_lbl, 15 if tut_ready_go else 17, Display.INK_DARK, nb.size.x)
 	else:
-		draw_rect(nb, Color("2B1A1E"))
-		draw_rect(nb, Display.RED, false, 1.5)
+		draw_rect(nb, Color("29181A"))
+		draw_rect(nb, Display.RED, false, 1.4)
 		label(Vector2(nb.position.x, nb.position.y + 33), "电力过载 · 请先减负", 16, Display.RED, nb.size.x)
 
 func draw_end_overlay() -> void:
-	draw_rect(Rect2(0, 0, 1280, 720), Color("04070F", 0.90))
+	draw_rect(Rect2(0, 0, 1280, 720), Color("080808", 0.90))
 	var win := (phase == "victory")
 	if debrief_report.is_empty():
 		build_debrief(win)
-	var accent := Display.MINT if win else Display.RED
+	var accent := Display.EF_YELLOW if win else Display.RED
 	var card := Rect2(226, 72, 828, 574)
-	draw_circle(card.get_center(), 380.0, Color(accent, 0.08))
-	Display.chamfer_box(self, card, Color("08101C", 0.98), accent, 16.0, 2.0, accent)
-	Display.diagonal_bg(self, Rect2(card.position.x + 8, card.position.y + 8, card.size.x - 16, 98), 24.0, Color(accent, 0.04))
-	# 顶部标题 + 旋转六角战绩评级徽章
-	label(Vector2(card.position.x + 34, 126), "行动完成 · %s已摧毁" % Roster.BOSS_ARCHETYPES[campaign_boss_id].name if win else "机体过载", 26, accent)
-	label(Vector2(card.position.x + 34, 156), "%s   ·   %s   ·   用时 %.1fs" % [char_data.name, diff_data.name, run_time], 13, Display.DIM)
+	draw_rect(card, Display.PANEL)
+	draw_rect(card, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	Display.tricolor_rule(self, Rect2(card.position.x, card.position.y, card.size.x, 3))
+	Display.stripe_band(self, Rect2(card.position.x, card.position.y + 3, card.size.x, 98), Color(1.0, 1.0, 1.0, 0.035), 9.0)
+	# 顶部标题 + 六角评级徽章
+	label(Vector2(card.position.x + 34, 126), "行动完成 | %s已摧毁" % Roster.BOSS_ARCHETYPES[campaign_boss_id].name if win else "机体过载", 26, accent)
+	label(Vector2(card.position.x + 34, 156), "%s   |   %s   |   用时 %.1fs" % [char_data.name, diff_data.name, run_time], 13, Display.DIM)
 	var grade: String = String(debrief_report.get("grade", "A"))
-	var gcol := Display.GOLD if grade in ["S+", "S"] else (Display.CYAN if grade == "A" else Display.TEXT)
+	var gcol := Display.EF_YELLOW if grade in ["S+", "S"] else (Display.CYAN if grade == "A" else Display.TEXT)
 	var gc := Vector2(card.end.x - 74, 128)
-	Display.glow(self, gc, 38.0, gcol)
 	var ghex := PackedVector2Array()
 	for k in 6:
 		ghex.append(gc + Vector2.from_angle(elapsed * 0.45 + k * TAU / 6.0) * 34.0)
-	draw_colored_polygon(ghex, Color("101929", 0.95))
+	draw_colored_polygon(ghex, Color("1A1A1D", 0.96))
 	ghex.append(ghex[0])
-	draw_polyline(ghex, gcol, 2.2, true)
-	draw_arc(gc, 40.0, -elapsed * 0.9, -elapsed * 0.9 + TAU * 0.72, 24, Color(gcol, 0.55), 1.4, true)
+	draw_polyline(ghex, gcol, 2.0, true)
+	draw_arc(gc, 40.0, -elapsed * 0.9, -elapsed * 0.9 + TAU * 0.72, 24, Color(gcol, 0.55), 1.3, true)
 	label(Vector2(gc.x - 28, gc.y + 10), grade, 26 if grade.length() <= 1 else 22, gcol, 56)
 
-	# 4 枚斜切核心遥测卡片
+	# 4 枚终末地遥测看板
 	var stats := [
-		["抵达回合", "%d / %d" % [wave, campaign_max_waves()], Display.TEXT],
+		["抵达回合", "%d / %d" % [wave, campaign_max_waves()], Display.INK_SLATE],
 		["总计击破", "%d 台" % kills, Display.CYAN],
 		["实时均伤", "%.1f DPS" % float(debrief_report.get("avg_dps", 0.0)), Display.MINT],
-		["核心晶体", "+✦ %d" % last_shards_earned, Display.IRIS]
+		["核心晶体", "+✦ %d" % last_shards_earned, Display.EF_YELLOW]
 	]
 	for i in 4:
 		var tile := Rect2(260 + i * 194, 182, 180, 74)
 		var scol: Color = stats[i][2]
-		Display.chamfer_box(self, tile, Color("0B1523"), Color(scol, 0.45), 9.0, 1.2, scol)
+		Display.ef_panel(self, tile, scol, false, 44.0, Display.SURFACE_ELEV)
 		label(Vector2(tile.position.x, tile.position.y + 24), stats[i][0], 11, Display.DIM, tile.size.x)
 		label(Vector2(tile.position.x, tile.position.y + 54), stats[i][1], 18, scol, tile.size.x)
 
 	# 可视化输出构成条（实弹 / 激光 / 主动技）+ ECHO AI 复盘卡片
 	var dbox := Rect2(260, 272, 760, 276)
-	Display.chamfer_box(self, dbox, Color("0A1320"), Color(Display.IRIS, 0.48), 11.0, 1.3, Display.IRIS)
-	label(Vector2(280, 302), "ECHO AI  //  战后复盘与伤害构成", 14, Display.IRIS)
+	Display.ef_panel(self, dbox, Display.EF_YELLOW, false, 88.0, Display.SURFACE_ELEV)
+	Display.section_bar(self, font, 280.0, 1000.0, 302.0, "战后复盘与伤害构成", "ECHO DEBRIEF", Display.EF_YELLOW, 14)
 	var tot_d := maxf(1.0, total_damage)
 	var p_pct := clampf(proj_damage / tot_d, 0.0, 1.0)
 	var l_pct := clampf(laser_damage / tot_d, 0.0, 1.0)
 	var s_pct := clampf(skill_damage / tot_d, 0.0, 1.0)
 	var bar_r := Rect2(280, 316, 720, 14)
-	draw_rect(bar_r, Color("131F30"))
+	draw_rect(bar_r, Color("2A2A2D"))
 	var bx := bar_r.position.x
 	for seg in [[p_pct, Display.MINT], [l_pct, Display.CYAN], [s_pct, Display.IRIS]]:
 		var sw := bar_r.size.x * float(seg[0])
 		if sw > 1.0:
 			draw_rect(Rect2(bx, bar_r.position.y, sw, bar_r.size.y), seg[1])
 			bx += sw
-	label(Vector2(280, 348), "■ 实弹 %d%%    ■ 激光 %d%%    ■ 主动技 %d%%    ·    总伤 %.0f" % [roundi(p_pct * 100), roundi(l_pct * 100), roundi(s_pct * 100), total_damage], 12, Display.CYAN)
-	label(Vector2(280, 372), "沙盒遥测：  " + String(debrief_report.get("sandbox_line", "")), 12, Color("7EB6A8"))
-	draw_line(Vector2(280, 388), Vector2(1000, 388), Display.GRID, 1.0)
-	label(Vector2(280, 412), "AI 战术改进建议", 13, Display.GOLD)
+	label(Vector2(280, 348), "■ 实弹 %d%%    ■ 激光 %d%%    ■ 主动技 %d%%    |    总伤 %.0f" % [roundi(p_pct * 100), roundi(l_pct * 100), roundi(s_pct * 100), total_damage], 12, Display.READ_BODY)
+	label(Vector2(280, 372), "沙盒遥测：  " + String(debrief_report.get("sandbox_line", "")), 12, Display.DIM)
+	draw_line(Vector2(280, 388), Vector2(1000, 388), Color(1.0, 1.0, 1.0, 0.12), 1.0)
+	label(Vector2(280, 412), "AI 战术改进建议", 13, Display.EF_YELLOW)
 	var iy := 440
 	for ins in debrief_report.get("insights", []):
 		label(Vector2(288, iy), "▸  " + String(ins), 13, Display.TEXT)
 		iy += 28
 	if not newly_unlocked_achs.is_empty():
-		Display.chamfer_box(self, Rect2(280, 506, 720, 30), Color(Display.GOLD, 0.12), Color(Display.GOLD, 0.65), 6.0, 1.1)
-		label(Vector2(292, 526), "🏆 本局新解锁成就：" + " / ".join(newly_unlocked_achs), 12, Display.GOLD)
+		draw_rect(Rect2(280, 506, 720, 30), Display.CHAMPAGNE_SOFT)
+		draw_rect(Rect2(280, 506, 3.0, 30), Display.EF_YELLOW)
+		label(Vector2(292, 526), "◆ 本局新解锁成就：" + " / ".join(newly_unlocked_achs), 12, Display.CHAMPAGNE_INK)
 
 	var mp := get_global_mouse_position()
 	if win:
-		var btns := [["进入无尽过载 (%d+) →" % (campaign_max_waves() + 1), Display.GOLD, true], ["再来一局", Display.MINT, false], ["返回主界面", Display.DIM, false]]
+		var btns := [["进入无尽过载 (%d+) →" % (campaign_max_waves() + 1), "primary", Display.EF_YELLOW], ["再来一局", "secondary", Display.MINT], ["返回主界面", "secondary", Display.DIM]]
 		for i in 3:
 			var br := end_button(i)
 			var hov := br.has_point(mp)
-			var col: Color = btns[i][1]
-			var prim: bool = btns[i][2]
-			Display.chamfer_box(self, br, (col if hov else Color(col, 0.22)) if prim else (Color(col, 0.22) if hov else Color("0E1826")), col if (prim or hov) else Display.BORDER, 8.0, 1.6 if prim else 1.2, col if prim else Color.TRANSPARENT)
-			label(Vector2(br.position.x, br.position.y + 29), btns[i][0], 15, Display.BASE if (prim and hov) else (col if prim else Display.TEXT), br.size.x)
+			var fg_e := Display.ef_button(self, br, hov, false, btns[i][1], btns[i][2], 6.0)
+			label(Vector2(br.position.x + (5.0 if hov else 0.0), br.position.y + 29), btns[i][0], 15, fg_e, br.size.x)
 	else:
 		for i in 2:
 			var br := end_button(i)
 			var hov := br.has_point(mp)
 			var primary := (i == 0)
-			Display.chamfer_box(self, br, (Display.MINT if hov else Color("14544C")) if primary else (Color("1A2A3B") if hov else Color("0E1826")), Display.MINT if primary else Display.BORDER, 8.0, 1.5, Display.MINT if primary else Color.TRANSPARENT)
-			label(Vector2(br.position.x, br.position.y + 30), "再来一局" if primary else "返回主界面", 16, Display.BASE if (primary and hov) else Display.TEXT, br.size.x)
+			var fg_d := Display.ef_button(self, br, hov, false, "primary" if primary else "secondary", Display.EF_YELLOW, 6.0)
+			label(Vector2(br.position.x + (5.0 if hov else 0.0), br.position.y + 30), "再来一局" if primary else "返回主界面", 16, fg_d, br.size.x)
 
 func draw_guide_bar(c: CanvasItem) -> void:
 	var msg := ""
@@ -7062,27 +7073,28 @@ func draw_guide_bar(c: CanvasItem) -> void:
 	if msg == "":
 		return
 	var bar := guide_bar_rect()
-	Display.rounded_box(c, bar, Color("0A1724", 0.96), Color(Display.MINT, 0.78), 10, 1.5, true)
+	Display.ef_panel(c, bar, Display.EF_YELLOW, false, 78.0, Color("171719", 0.96), 6.0)
 	var py := bar.position.y + (bar.size.y - 22) * 0.5
-	Display.pill(c, Rect2(bar.position.x + 10, py, 74, 22), Color(Display.MINT, 0.2), Display.MINT)
-	c.draw_string(font, Vector2(bar.position.x + 10, py + 16), step_tag, HORIZONTAL_ALIGNMENT_CENTER, 74, 12, Display.MINT)
+	c.draw_rect(Rect2(bar.position.x + 10, py, 74, 22), Display.EF_YELLOW)
+	c.draw_string(font, Vector2(bar.position.x + 10, py + 16), step_tag, HORIZONTAL_ALIGNMENT_CENTER, 74, 12, Display.INK_DARK)
 	c.draw_string(font, Vector2(bar.position.x + 94, py + 16), msg, HORIZONTAL_ALIGNMENT_LEFT, bar.size.x - 196, 12, Display.TEXT)
 	var db := guide_dismiss_btn()
 	var hov := db.has_point(get_global_mouse_position())
-	Display.rounded_box(c, db, Display.MINT if hov else Color(Display.MINT, 0.18), Display.MINT, 6, 1.2)
-	c.draw_string(font, Vector2(db.position.x, db.position.y + 18), "知道了", HORIZONTAL_ALIGNMENT_CENTER, db.size.x, 12, Display.BASE if hov else Display.MINT)
+	var fg_db := Display.ef_button(c, db, hov, false, "secondary", Display.EF_YELLOW, 4.0)
+	c.draw_string(font, Vector2(db.position.x, db.position.y + 18), "知道了", HORIZONTAL_ALIGNMENT_CENTER, db.size.x, 12, fg_db)
 
 func draw_stats_overlay(c: CanvasItem) -> void:
-	c.draw_rect(Rect2(0, 0, 1280, 720), Color("0B0D11", 0.86))
+	c.draw_rect(Rect2(0, 0, 1280, 720), Color("080808", 0.88))
 	var card := STATS_CARD
-	var accent: Color = char_data.accent
 	var st: Dictionary = get_player_stats_snapshot()
 	var is_tut_s3: bool = tutorial_mode and tutorial.stage == 3
 	if is_tut_s3:
 		var tbar := Rect2(268, 16, 744, 36)
-		Display.porcelain_card(c, tbar, Display.SOLAR)
-		c.draw_string(font, Vector2(tbar.position.x, tbar.position.y + 23), "引导 4/6：查看下方香槟金「主动技实时解析」与芯片加成，随后按 I / Esc 或点关闭继续！", HORIZONTAL_ALIGNMENT_CENTER, tbar.size.x, 12, Display.INK_SLATE)
-	Display.chamfer_box(c, card, Display.PANEL, Display.BORDER, 14.0, 1.5, Display.SOLAR)
+		Display.ef_panel(c, tbar, Display.EF_YELLOW, true, 88.0, Display.SURFACE_ELEV)
+		c.draw_string(font, Vector2(tbar.position.x, tbar.position.y + 23), "引导 4/6：查看下方暖金「主动技实时解析」与芯片加成，随后按 I / Esc 或点关闭继续！", HORIZONTAL_ALIGNMENT_CENTER, tbar.size.x, 12, Display.INK_SLATE)
+	c.draw_rect(card, Display.PANEL)
+	c.draw_rect(card, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	Display.tricolor_rule(c, Rect2(card.position.x, card.position.y, card.size.x, 3))
 	var mp := get_global_mouse_position()
 	var tabs := ["机师属性  &  主动技", "本局已选 Buff（%d 项）" % st.buff_entries.size()]
 	for i in 2:
@@ -7090,14 +7102,8 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 		var active := i == stats_tab
 		var locked := is_tut_s3 and i == 1
 		var hov := not locked and tab.has_point(mp)
-		if active:
-			c.draw_rect(tab, Display.SOLAR)
-		elif hov:
-			c.draw_rect(tab, Display.PORCELAIN)
-		else:
-			c.draw_rect(tab, Display.CARD)
-			c.draw_rect(tab, Display.BORDER, false, 1.0)
-		c.draw_string(font, tab.position + Vector2(0, 22), ("🔒 " if locked else "") + tabs[i], HORIZONTAL_ALIGNMENT_CENTER, tab.size.x, 14, Display.INK_DARK if (active or hov) else Display.DIM)
+		var tfg := Display.ef_button(c, tab, hov, active, "tab", Display.EF_YELLOW, 0.0)
+		c.draw_string(font, tab.position + Vector2(0, 22), ("🔒 " if locked else "") + tabs[i], HORIZONTAL_ALIGNMENT_CENTER, tab.size.x, 14, Display.DIM if locked else tfg)
 	var wave_desc := ("无尽第 %d 波" % int(st.wave)) if endless_mode else ("第 %d / %d 波" % [int(st.wave), int(st.max_waves)])
 	c.draw_string(font, Vector2(card.position.x, 126), "%s  ◇  %s  ◇  %s  ·  %d G  ·  万能核心 ×%d/%d" % [st.char_name, st.diff_name, wave_desc, int(st.credits), int(st.get("wildcard_cores", 0)), NlForge.WILDCARD_CORE_CAP], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 12, Display.DIM)
 	c.draw_line(Vector2(244, 140), Vector2(1036, 140), Display.BORDER, 1.0)
@@ -7202,12 +7208,12 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 func _draw_buff_page(c: CanvasItem, st: Dictionary) -> void:
 	var entries: Array = st.buff_entries
 	var sums: Dictionary = st.buff_totals
-	var summary := "共 %d 次  ·  供电 +%dW  ·  伤害 +%s%%  ·  生命上限 +%d  ·  护甲上限 +%d  ·  回甲等待 %ss  ·  移速 +%s%%" % [
+	var summary := "共 %d 次  |  供电 +%dW  |  伤害 +%s%%  |  生命上限 +%d  |  护甲上限 +%d  |  回甲等待 %ss  |  移速 +%s%%" % [
 		st.buff_total_picks, int(sums.get("watts", 0)), _buff_number(sums.get("dmg_pct", 0.0)),
 		int(sums.get("max_hp", 0)), int(sums.get("max_armor", 0)), _buff_number(sums.get("armor_delay_delta", 0.0)),
 		_buff_number(sums.get("move_pct", 0.0))]
-	Display.pill(c, Rect2(244, 152, 792, 36), Color("102833"), Color(Display.MINT, 0.6))
-	c.draw_string(font, Vector2(244, 175), summary, HORIZONTAL_ALIGNMENT_CENTER, 792, 14, Display.MINT)
+	Display.ef_panel(c, Rect2(244, 152, 792, 36), Display.EF_YELLOW, false, 84.0, Display.SURFACE_ELEV)
+	c.draw_string(font, Vector2(244, 175), summary, HORIZONTAL_ALIGNMENT_CENTER, 792, 13, Display.CHAMPAGNE_INK)
 	if entries.is_empty():
 		c.draw_string(font, Vector2(244, 372), "本局还没有选取强化", HORIZONTAL_ALIGNMENT_CENTER, 792, 19, Display.TEXT)
 		c.draw_string(font, Vector2(244, 406), "领取战利品或购买黑市强化后，可在这里查看累计效果。", HORIZONTAL_ALIGNMENT_CENTER, 792, 14, Display.DIM)
@@ -7217,22 +7223,27 @@ func _draw_buff_page(c: CanvasItem, st: Dictionary) -> void:
 		var entry: Dictionary = entries[first + i]
 		var box := Rect2(244 + (i % 2) * 406, 200 + (i / 2) * 95, 386, 85)
 		var col: Color = entry.color
-		Display.rounded_box(c, box, Color("0B1420"), Color(col, 0.56), 9, 1.2)
+		Display.ef_panel(c, box, col, false, 56.0, Display.SURFACE_ELEV)
 		_stats_line(c, box.position.x + 16, box.position.y + 30, 240, "%s ×%d" % [entry.title, entry.count], col, 16)
 		var badge := Rect2(box.end.x - 116, box.position.y + 11, 102, 24)
-		Display.pill(c, badge, Color(col, 0.12), Color(col, 0.50))
+		c.draw_rect(badge, Color("262629"))
+		c.draw_rect(badge, Color(col, 0.65), false, 1.0)
 		c.draw_string(font, badge.position + Vector2(0, 17), entry.rarity, HORIZONTAL_ALIGNMENT_CENTER, badge.size.x, 11, col)
-		_stats_line(c, box.position.x + 16, box.position.y + 62, 354, entry.summary, Display.TEXT, 13)
+		_stats_line(c, box.position.x + 16, box.position.y + 62, 354, entry.summary, Display.READ_BODY, 13)
 	var pages := _buff_pages()
-	c.draw_string(font, Vector2(244, 597), "卡面累计  ·  实际倍率见机师属性     %d / %d" % [stats_buff_page + 1, pages], HORIZONTAL_ALIGNMENT_CENTER, 792, 11, Display.DIM)
+	c.draw_string(font, Vector2(244, 597), "卡面累计  |  实际倍率见机师属性     %d / %d" % [stats_buff_page + 1, pages], HORIZONTAL_ALIGNMENT_CENTER, 792, 11, Display.DIM)
 	if pages > 1:
 		for forward in [false, true]:
 			var btn := stats_buff_page_btn(forward)
 			var enabled := stats_buff_page < pages - 1 if forward else stats_buff_page > 0
-			var col := Display.CYAN if enabled else Display.DIM
 			var hover := enabled and btn.has_point(get_global_mouse_position())
-			Display.rounded_box(c, btn, Color(col, 0.24 if hover else 0.08), col, 8, 1.2)
-			c.draw_string(font, btn.position + Vector2(0, 24), "下一页 ▶" if forward else "◀ 上一页", HORIZONTAL_ALIGNMENT_CENTER, btn.size.x, 13, col)
+			if enabled:
+				var fg_bp := Display.ef_button(c, btn, hover, false, "secondary", Display.EF_YELLOW, 5.0)
+				c.draw_string(font, btn.position + Vector2(0, 24), "下一页 ▶" if forward else "◀ 上一页", HORIZONTAL_ALIGNMENT_CENTER, btn.size.x, 13, fg_bp)
+			else:
+				c.draw_rect(btn, Display.SURFACE_SUB)
+				c.draw_rect(btn, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
+				c.draw_string(font, btn.position + Vector2(0, 24), "下一页 ▶" if forward else "◀ 上一页", HORIZONTAL_ALIGNMENT_CENTER, btn.size.x, 13, Display.DIM)
 
 func _stats_line(c: CanvasItem, x: float, y: float, width: float, value: String, col: Color, size := 13) -> void:
 	while size > 9 and font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > width:
@@ -7269,7 +7280,7 @@ func draw_tutorial_spotlight(c: CanvasItem) -> void:
 	var step: int = tutorial_spotlight_step()
 	if step <= 0 or not is_instance_valid(panel_node):
 		return
-	var scrim := Color("030710", 0.68)
+	var scrim := Color("080808", 0.72)
 	var pulse := 0.5 + 0.5 * sin(elapsed * 6.5)
 
 	# 1. 局部镂空暗幕 + 目标高亮框
@@ -7281,157 +7292,147 @@ func draw_tutorial_spotlight(c: CanvasItem) -> void:
 		var slot_r: Rect2 = panel_node.cell_box(slot_idx).grow(5.0)
 		# 压暗左栏 + 右栏上下无关区域，保持右侧弹道电路板与货架清晰聚焦
 		c.draw_rect(Rect2(0.0, 56.0, 808.0, 664.0), scrim)
-		c.draw_rect(Rect2(808.0, 0.0, 472.0, 56.0), Color("030710", 0.55))
-		c.draw_rect(Rect2(808.0, 474.0, 472.0, 246.0), Color("030710", 0.58))
-		# 局部金光聚光框：待装芯片 + 目标电路槽
-		Display.rounded_box(c, chip_r.grow(3.0 * pulse), Color(Display.GOLD, 0.08 + 0.08 * pulse), Display.GOLD, 9, 2.4)
-		Display.brackets(c, chip_r.grow(4.0), Display.GOLD, 9.0, 2.4)
-		Display.rounded_box(c, slot_r, Color(Display.CYAN, 0.06 + 0.06 * pulse), Color(Display.CYAN, 0.90), 8, 2.0)
-		Display.brackets(c, slot_r.grow(3.0), Display.CYAN, 8.0, 2.0)
+		c.draw_rect(Rect2(808.0, 0.0, 472.0, 56.0), Color("080808", 0.60))
+		c.draw_rect(Rect2(808.0, 474.0, 472.0, 246.0), Color("080808", 0.64))
+		# 局部暖黄聚光框：待装芯片 + 目标电路槽
+		Display.rounded_box(c, chip_r.grow(3.0 * pulse), Color(Display.EF_YELLOW, 0.08 + 0.08 * pulse), Display.EF_YELLOW, 2, 2.2)
+		Display.brackets(c, chip_r.grow(4.0), Display.EF_YELLOW, 9.0, 2.2)
+		Display.rounded_box(c, slot_r, Color(Display.CERULEAN, 0.06 + 0.06 * pulse), Color(Display.CERULEAN, 0.90), 2, 1.8)
+		Display.brackets(c, slot_r.grow(3.0), Display.CERULEAN, 8.0, 1.8)
 		# 从货架芯片指向目标槽位的引导流光箭头
-		_draw_spot_arrow(c, Vector2(chip_r.get_center().x, chip_r.position.y - 2.0), Vector2(slot_r.get_center().x, slot_r.end.y + 4.0), Display.GOLD)
+		_draw_spot_arrow(c, Vector2(chip_r.get_center().x, chip_r.position.y - 2.0), Vector2(slot_r.get_center().x, slot_r.end.y + 4.0), Display.EF_YELLOW)
 		var tag_r := Rect2(slot_r.get_center().x - 42.0, slot_r.position.y - 22.0, 84.0, 18.0)
-		Display.pill(c, tag_r, Color("071D2B", 0.96), Display.CYAN)
-		c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 13.0), "自动接入第%d格" % slot_idx, HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 10, Display.CYAN)
-		# 左侧大卡片：清晰阐明本步作用（整体方案 + 为什么这样装）
+		Display.pill(c, tag_r, Color("1A1A1D", 0.96), Display.EF_YELLOW)
+		c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 13.0), "自动接入第%d格" % slot_idx, HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 10, Display.EF_YELLOW)
+		# 左侧大卡片：纯中性终末地暗炭说明卡 + 暖黄焦点
 		var callout := Rect2(86.0, 196.0, 624.0, 174.0)
-		Display.rounded_box(c, callout, Color("0A1624", 0.96), Display.GOLD, 12, 2.0, true)
-		Display.brackets(c, callout, Display.GOLD, 12.0, 2.2)
+		Display.ef_panel(c, callout, Display.EF_YELLOW, true, 110.0, Color("171719", 0.97), 8.0)
 		var ic_box := Rect2(callout.position.x + 22.0, callout.position.y + 24.0, 58.0, 58.0)
-		Display.rounded_box(c, ic_box, Color("132234"), Display.GOLD, 10, 1.5, true)
-		Display.module_icon(c, part_name, ic_box.get_center(), 18.0, Display.GOLD)
-		var title_s := "步骤 1 / 4  ·  装入核心芯片「分裂」" if step == 1 else "步骤 2 / 4  ·  装入「索敌」激发回路共振！"
+		c.draw_rect(ic_box, Color("222225"))
+		c.draw_rect(ic_box, Display.EF_YELLOW, false, 1.2)
+		Display.module_icon(c, part_name, ic_box.get_center(), 18.0, Display.EF_YELLOW)
+		var title_s := "步骤 1 / 4  |  装入核心芯片「分裂」" if step == 1 else "步骤 2 / 4  |  装入「索敌」激发回路共振！"
 		var body1 := "点击右侧高亮闪烁的「分裂」（或鼠标拖入第 2 格）——" if step == 1 else "继续点击右侧高亮的「索敌」（或拖入第 3 格）——"
 		var body2 := "子弹飞行后会一分为三，立刻体验「给子弹写程序」的核心乐趣！" if step == 1 else "与「分裂」串联自动激活【✦聚焦裂变】，3 枚分裂弹全自动追踪敌机！"
-		c.draw_string(font, Vector2(callout.position.x + 96.0, callout.position.y + 46.0), title_s, HORIZONTAL_ALIGNMENT_LEFT, 504.0, 19, Display.GOLD)
+		c.draw_string(font, Vector2(callout.position.x + 96.0, callout.position.y + 46.0), title_s, HORIZONTAL_ALIGNMENT_LEFT, 504.0, 19, Display.EF_YELLOW)
 		c.draw_string(font, Vector2(callout.position.x + 96.0, callout.position.y + 74.0), body1, HORIZONTAL_ALIGNMENT_LEFT, 504.0, 13, Display.TEXT)
 		c.draw_string(font, Vector2(callout.position.x + 24.0, callout.position.y + 114.0), body2, HORIZONTAL_ALIGNMENT_LEFT, 576.0, 13, Display.CYAN)
-		c.draw_string(font, Vector2(callout.position.x + 24.0, callout.position.y + 148.0), "🔒 引导步进锁定：仅可操作高亮芯片，按步骤一步步完成（不可跳过）。", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 12, Display.DIM)
-		_draw_spot_arrow(c, Vector2(callout.end.x + 8.0, callout.get_center().y + 56.0), Vector2(chip_r.position.x - 8.0, chip_r.get_center().y), Display.GOLD)
+		c.draw_string(font, Vector2(callout.position.x + 24.0, callout.position.y + 148.0), "引导步进锁定：仅可操作高亮芯片，按步骤一步步完成（不可跳过）。", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 12, Display.DIM)
+		_draw_spot_arrow(c, Vector2(callout.end.x + 8.0, callout.get_center().y + 56.0), Vector2(chip_r.position.x - 8.0, chip_r.get_center().y), Display.EF_YELLOW)
 	elif step == 3:
 		var bay_hole := TEST_BAY.grow(5.0)
 		_draw_cutout_scrim(c, bay_hole, scrim)
-		Display.rounded_box(c, bay_hole.grow(2.5 * pulse), Color.TRANSPARENT, Display.CYAN, 12, 2.4)
-		Display.brackets(c, bay_hole.grow(5.0), Display.GOLD, 14.0, 2.4)
+		Display.brackets(c, bay_hole.grow(5.0), Display.EF_YELLOW, 14.0, 2.2)
 		var callout3 := Rect2(86.0, 366.0, 624.0, 130.0)
-		Display.rounded_box(c, callout3, Color("0A1726", 0.96), Display.CYAN, 12, 1.8, true)
-		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 38.0), "步骤 3 / 4  ·  ✦【聚焦裂变】共振已激活！快试试手感！", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 18, Display.CYAN)
+		Display.ef_panel(c, callout3, Display.EF_YELLOW, true, 110.0, Color("171719", 0.97), 8.0)
+		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 38.0), "步骤 3 / 4  |  ✦【聚焦裂变】共振已激活！快试试手感！", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 18, Display.EF_YELLOW)
 		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 70.0), "把鼠标移进上方高亮的「即时试射调试舱」，按住鼠标左键开火——", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 13, Display.TEXT)
-		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 98.0), "亲眼看看原本的直线子弹，如何先加速、再一分为三并自动拐弯锁定标靶！（试射后解锁返回）", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 12, Display.GOLD)
-		_draw_spot_arrow(c, Vector2(callout3.get_center().x, callout3.position.y - 6.0), Vector2(TEST_BAY.get_center().x, TEST_BAY.end.y - 24.0), Display.CYAN)
+		c.draw_string(font, Vector2(callout3.position.x + 24.0, callout3.position.y + 98.0), "亲眼看看原本的直线子弹，如何先加速、再一分为三并自动拐弯锁定标靶！（试射后解锁返回）", HORIZONTAL_ALIGNMENT_LEFT, 576.0, 12, Display.CHAMPAGNE_INK)
+		_draw_spot_arrow(c, Vector2(callout3.get_center().x, callout3.position.y - 6.0), Vector2(TEST_BAY.get_center().x, TEST_BAY.end.y - 24.0), Display.EF_YELLOW)
 	else:
 		var nb_hole := next_wave_button().grow(7.0)
 		_draw_cutout_scrim(c, nb_hole, scrim)
-		Display.rounded_box(c, nb_hole.grow(3.0 * pulse), Color(Display.MINT, 0.08 + 0.08 * pulse), Display.MINT, 12, 2.6)
-		Display.brackets(c, nb_hole.grow(5.0), Display.GOLD, 12.0, 2.4)
+		Display.brackets(c, nb_hole.grow(5.0), Display.EF_YELLOW, 12.0, 2.2)
 		var callout4 := Rect2(142.0, 444.0, 524.0, 118.0)
-		Display.rounded_box(c, callout4, Color("0A1B24", 0.96), Display.MINT, 12, 1.8, true)
-		c.draw_string(font, Vector2(callout4.position.x + 22.0, callout4.position.y + 38.0), "步骤 4 / 4  ·  ★ 改装大成功！准备实战清场", HORIZONTAL_ALIGNMENT_LEFT, 480.0, 18, Display.MINT)
-		c.draw_string(font, Vector2(callout4.position.x + 22.0, callout4.position.y + 70.0), "点击下方高亮绿色按钮（或按 Esc）立刻返回引导战区，", HORIZONTAL_ALIGNMENT_LEFT, 480.0, 13, Display.TEXT)
-		c.draw_string(font, Vector2(callout4.position.x + 22.0, callout4.position.y + 96.0), "用刚编好程序的「分裂+索敌」一枪引爆金色晶簇完成毕业！", HORIZONTAL_ALIGNMENT_LEFT, 480.0, 13, Display.GOLD)
-		_draw_spot_arrow(c, Vector2(callout4.get_center().x, callout4.end.y + 4.0), Vector2(nb_hole.get_center().x, nb_hole.position.y - 6.0), Display.MINT)
+		Display.ef_panel(c, callout4, Display.EF_YELLOW, true, 96.0, Color("171719", 0.97), 8.0)
+		c.draw_string(font, Vector2(callout4.position.x + 22.0, callout4.position.y + 38.0), "步骤 4 / 4  |  ★ 改装大成功！准备实战清场", HORIZONTAL_ALIGNMENT_LEFT, 480.0, 18, Display.EF_YELLOW)
+		c.draw_string(font, Vector2(callout4.position.x + 22.0, callout4.position.y + 70.0), "点击下方高亮按钮（或按 Esc）立刻返回引导战区，", HORIZONTAL_ALIGNMENT_LEFT, 480.0, 13, Display.TEXT)
+		c.draw_string(font, Vector2(callout4.position.x + 22.0, callout4.position.y + 96.0), "用刚编好程序的「分裂+索敌」一枪引爆 TNT 完成毕业！", HORIZONTAL_ALIGNMENT_LEFT, 480.0, 13, Display.CHAMPAGNE_INK)
+		_draw_spot_arrow(c, Vector2(callout4.get_center().x, callout4.end.y + 4.0), Vector2(nb_hole.get_center().x, nb_hole.position.y - 6.0), Display.EF_YELLOW)
 
-	# 2. 顶部全局 4 步路线图胶囊（100% 不透明底色，彻底杜绝下层文字透底）
+	# 2. 顶部全局 4 步路线图（纯中性暗炭 + 暖黄当前步块，100% 不透明防透底）
 	var plan_bar := Rect2(44.0, 10.0, 732.0, 42.0)
-	Display.rounded_box(c, plan_bar, Color("08121E", 1.0), Color(Display.GOLD, 0.86), 10, 1.6, true)
-	c.draw_string(font, Vector2(plan_bar.position.x + 14.0, plan_bar.position.y + 26.0), "🎓 首次改装路线：", HORIZONTAL_ALIGNMENT_LEFT, 130.0, 13, Display.GOLD)
+	Display.ef_panel(c, plan_bar, Display.EF_YELLOW, false, 92.0, Color("151517", 1.0))
+	c.draw_string(font, Vector2(plan_bar.position.x + 14.0, plan_bar.position.y + 26.0), "首次改装路线：", HORIZONTAL_ALIGNMENT_LEFT, 130.0, 13, Display.EF_YELLOW)
 	var step_names := ["① 装「分裂」", "② 装「索敌」", "③ 左上试射", "④ 返回清场"]
 	var sx := plan_bar.position.x + 136.0
 	for si in 4:
 		var snum := si + 1
 		var done := step > snum
 		var active := step == snum
-		var scol := Display.MINT if done else (Display.GOLD if active else Display.DIM)
 		var sw := 130.0
 		var sr := Rect2(sx, plan_bar.position.y + 8.0, sw, 26.0)
-		Display.pill(c, sr, Color(scol, 0.24 if active else (0.14 if done else 0.05)), Color(scol, 0.90 if (active or done) else 0.35))
+		c.draw_rect(sr, Display.EF_YELLOW if active else (Color("1C2824") if done else Color("1F1F22")))
+		c.draw_rect(sr, Display.EF_YELLOW if active else (Display.MINT if done else Color(1.0, 1.0, 1.0, 0.12)), false, 1.0)
 		var slbl: String = ("✓ " if done else "") + step_names[si]
-		c.draw_string(font, Vector2(sr.position.x, sr.position.y + 18.0), slbl, HORIZONTAL_ALIGNMENT_CENTER, sw, 11, scol)
+		c.draw_string(font, Vector2(sr.position.x, sr.position.y + 18.0), slbl, HORIZONTAL_ALIGNMENT_CENTER, sw, 11, Display.INK_DARK if active else (Display.MINT if done else Display.DIM))
 		sx += sw + 14.0
 		if si < 3:
 			c.draw_string(font, Vector2(sx - 12.0, plan_bar.position.y + 26.0), "→", HORIZONTAL_ALIGNMENT_LEFT, 14.0, 12, Display.DIM)
 
 func draw_settings_overlay(c: CanvasItem) -> void:
-	c.draw_rect(Rect2(0, 0, 1280, 720), Color("0B0D11", 0.86))
+	c.draw_rect(Rect2(0, 0, 1280, 720), Color("080808", 0.88))
 	var mp := get_global_mouse_position()
 	if settings_page == 0:
 		var card := Rect2(436, 174, 408, 366)
-		Display.chamfer_box(c, card, Display.PANEL, Display.BORDER, 14.0, 1.5, Display.SOLAR)
-		c.draw_string(font, Vector2(card.position.x, 214), "行动暂停  //  PAUSED", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 19, Display.PORCELAIN)
-		c.draw_line(Vector2(468, 232), Vector2(812, 232), Display.BORDER, 1.0)
+		Display.ef_panel(c, card, Display.EF_YELLOW, false, 96.0, Display.PANEL, 8.0)
+		Display.section_bar(c, font, 464.0, 816.0, 214.0, "行动暂停", "PAUSED", Display.EF_YELLOW, 18)
 		var menu_items := [
-			["▶   继续游戏  (Esc)", Display.SOLAR, true],
-			["偏好设置 →", Display.CERULEAN, false],
-			["重新开始新手引导" if tutorial_mode else "重新开始本局", Display.CHAMPAGNE, false],
-			["角色与难度(引导后)" if tutorial_mode else "角色与难度", Color("505866") if tutorial_mode else Display.TEXT, false],
-			["返回主标题", Display.RED, false]
+			["▶   继续游戏  (Esc)", "primary", Display.EF_YELLOW],
+			["偏好设置 →", "secondary", Display.CERULEAN],
+			["重新开始新手引导" if tutorial_mode else "重新开始本局", "secondary", Display.CHAMPAGNE],
+			["角色与难度(引导后)" if tutorial_mode else "角色与难度", "secondary", Display.DIM],
+			["返回主标题", "danger", Display.RED]
 		]
 		for i in menu_items.size():
 			var r := settings_menu_btn(i)
-			var hov := r.has_point(mp) and not (i == 3 and tutorial_mode)
-			var col: Color = menu_items[i][1]
-			var primary: bool = menu_items[i][2]
-			if primary:
-				Display.solid_cta(c, r, hov, Display.SOLAR)
-				c.draw_string(font, Vector2(r.position.x, r.position.y + 27), menu_items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14, Display.INK_DARK)
+			var locked := i == 3 and tutorial_mode
+			var hov := r.has_point(mp) and not locked
+			if locked:
+				c.draw_rect(r, Display.SURFACE_SUB)
+				c.draw_rect(r, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
+				c.draw_string(font, Vector2(r.position.x, r.position.y + 27), menu_items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color("606064"))
 			else:
-				var danger := i == 4
-				c.draw_rect(r, (Display.RED if danger else Display.PORCELAIN) if hov else Display.CARD)
-				c.draw_rect(r, (Display.RED if danger else Display.PORCELAIN) if hov else Display.BORDER, false, 1.1)
-				if not hov and i != 3:
-					c.draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), col)
-				c.draw_string(font, Vector2(r.position.x, r.position.y + 27), menu_items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, (Color.WHITE if danger else Display.INK_DARK) if hov else (Color("687282") if (i == 3 and tutorial_mode) else Display.TEXT))
+				var fg_m := Display.ef_button(c, r, hov, false, menu_items[i][1], menu_items[i][2], 6.0)
+				c.draw_string(font, Vector2(r.position.x + (5.0 if hov and menu_items[i][1] != "danger" else 0.0), r.position.y + 27), menu_items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14 if i == 0 else 13, fg_m)
 		var hbr := settings_handbook_btn()
 		var hbh := hbr.has_point(mp)
-		c.draw_rect(hbr, Display.SOLAR if hbh else Display.SURFACE_HEAD)
-		c.draw_rect(hbr, Display.SOLAR if hbh else Display.CERULEAN, false, 1.2)
-		if not hbh:
-			c.draw_rect(Rect2(hbr.position.x, hbr.position.y, 3.0, hbr.size.y), Display.CERULEAN)
-		c.draw_string(font, Vector2(hbr.position.x, hbr.position.y + 27), "机制手册 →", HORIZONTAL_ALIGNMENT_CENTER, hbr.size.x, 13, Display.INK_DARK if hbh else Display.INK_SLATE)
+		var hbfg := Display.ef_button(c, hbr, hbh, false, "secondary", Display.EF_YELLOW, 5.0)
+		c.draw_string(font, Vector2(hbr.position.x + (4.0 if hbh else 0.0), hbr.position.y + 27), "机制手册 →", HORIZONTAL_ALIGNMENT_CENTER, hbr.size.x, 13, hbfg)
 		return
 	if settings_page == 2:
 		var card_h := Rect2(160, 68, 960, 584)
-		Display.chamfer_box(c, card_h, Display.PANEL, Display.BORDER, 14.0, 1.5, Display.CHAMPAGNE)
-		c.draw_string(font, Vector2(card_h.position.x, 105), "玩家机制手册  ◇  FIELD MANUAL", HORIZONTAL_ALIGNMENT_CENTER, card_h.size.x, 19, Display.PORCELAIN)
-		c.draw_line(Vector2(188, 118), Vector2(1092, 118), Display.BORDER, 1.0)
+		c.draw_rect(card_h, Display.PANEL)
+		c.draw_rect(card_h, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+		Display.tricolor_rule(c, Rect2(card_h.position.x, card_h.position.y, card_h.size.x, 3))
+		Display.section_bar(c, font, 188.0, 1092.0, 105.0, "玩家机制手册", "FIELD MANUAL", Display.EF_YELLOW, 18)
 		var hstage := settings_handbook_stage()
-		c.draw_rect(hstage, Color("14171D"))
-		c.draw_rect(hstage, Display.BORDER, false, 1.0)
+		c.draw_rect(hstage, Color("131315"))
+		c.draw_rect(hstage, Color(1.0, 1.0, 1.0, 0.10), false, 1.0)
 		Handbook.draw_stage(c, font, hstage, handbook_cat, handbook_topic, mp)
 		var hb_back := settings_handbook_back_btn()
 		var hb_bh := hb_back.has_point(mp)
-		Display.solid_cta(c, hb_back, hb_bh, Display.SOLAR)
-		c.draw_string(font, Vector2(hb_back.position.x, hb_back.position.y + 24), "←  返回暂停菜单  (Esc)", HORIZONTAL_ALIGNMENT_CENTER, hb_back.size.x, 14, Display.INK_DARK)
+		Display.solid_cta(c, hb_back, hb_bh, Display.EF_YELLOW)
+		c.draw_string(font, Vector2(hb_back.position.x + (5.0 if hb_bh else 0.0), hb_back.position.y + 24), "←  返回暂停菜单  (Esc)", HORIZONTAL_ALIGNMENT_CENTER, hb_back.size.x, 14, Display.INK_DARK)
 		return
-	# 二级偏好设置页（B 润瓷白清晰表单）
+	# 二级偏好设置页（终末地暗炭面板 + 斜线纹带分组头 + 暖黄悬停）
 	var card2 := Rect2(360, 114, 560, 492)
-	Display.porcelain_card(c, card2, Display.CERULEAN, 52.0)
-	c.draw_string(font, Vector2(card2.position.x, 148), "偏好设置  //  PREFERENCES", HORIZONTAL_ALIGNMENT_CENTER, card2.size.x, 18, Display.INK_SLATE)
+	Display.porcelain_card(c, card2, Display.EF_YELLOW, 52.0)
+	c.draw_string(font, Vector2(card2.position.x, 148), "偏好设置  |  PREFERENCES", HORIZONTAL_ALIGNMENT_CENTER, card2.size.x, 18, Display.INK_SLATE)
 	var cur_t: Dictionary = budget.current_tier()
-	c.draw_string(font, Vector2(394, 196), "01  画面与性能", HORIZONTAL_ALIGNMENT_LEFT, 240, 12, Display.CERULEAN)
-	c.draw_string(font, Vector2(394, 320), "02  音频与手感", HORIZONTAL_ALIGNMENT_LEFT, 240, 12, Display.CHAMPAGNE_INK)
-	c.draw_string(font, Vector2(394, 444), "03  辅助提示", HORIZONTAL_ALIGNMENT_LEFT, 240, 12, Display.INK_MUTED)
+	Display.section_bar(c, font, 394.0, 886.0, 196.0, "01 画面与性能", "DISPLAY", Display.EF_YELLOW, 12)
+	Display.section_bar(c, font, 394.0, 886.0, 320.0, "02 音频与手感", "AUDIO & FEEL", Display.CHAMPAGNE, 12)
+	Display.section_bar(c, font, 394.0, 886.0, 444.0, "03 辅助提示", "ASSIST", Display.DIM, 12)
 	var pref_btns := [
-		[settings_btn(1), "显示：" + ("全屏" if fullscreen else "窗口"), Display.CERULEAN],
-		[settings_btn(3), "性能：" + String(cur_t.name), Display.CERULEAN],
-		[settings_btn(4), "沙盒性能遥测 (F3)：" + ("开" if show_telemetry else "关"), Display.CERULEAN],
+		[settings_btn(1), "显示：" + ("全屏" if fullscreen else "窗口"), Display.EF_YELLOW],
+		[settings_btn(3), "性能：" + String(cur_t.name), Display.EF_YELLOW],
+		[settings_btn(4), "沙盒性能遥测 (F3)：" + ("开" if show_telemetry else "关"), Display.EF_YELLOW],
 		[settings_btn(5), "程序化音效：" + ("静音" if Sfx.muted else "开"), Display.CHAMPAGNE],
 		[settings_bgm_btn(), "配乐：静音" if Sfx.bgm_muted else ("♪ " + Sfx.track_label(Sfx.selected_bgm)), Display.CHAMPAGNE if not Sfx.bgm_muted else Display.INK_MUTED],
-		[settings_btn(6), "总震屏顿帧：" + ("开" if shake_enabled else "关"), Display.CERULEAN],
+		[settings_btn(6), "总震屏顿帧：" + ("开" if shake_enabled else "关"), Display.EF_YELLOW],
 		[settings_blast_shake_btn(), "爆炸抖动：" + ("开" if blast_shake_enabled else "关"), Display.CHAMPAGNE if (shake_enabled and blast_shake_enabled) else Display.INK_MUTED],
-		[settings_btn(2), "瞄准引导线：" + ("开" if show_aim_guide else "关"), Display.CERULEAN],
-		[settings_btn(7), "提示条：" + ("引导关专属" if tutorial_mode else ("开" if guide_enabled else "关")), Display.INK_MUTED if tutorial_mode else Display.CERULEAN]
+		[settings_btn(2), "瞄准引导线：" + ("开" if show_aim_guide else "关"), Display.EF_YELLOW],
+		[settings_btn(7), "提示条：" + ("引导关专属" if tutorial_mode else ("开" if guide_enabled else "关")), Display.INK_MUTED if tutorial_mode else Display.EF_YELLOW]
 	]
 	for pb in pref_btns:
 		var r: Rect2 = pb[0]
 		var hov := r.has_point(mp)
-		c.draw_rect(r, Display.CERULEAN if hov else Display.SURFACE_SUB)
-		c.draw_rect(r, Display.CERULEAN if hov else Display.PORCELAIN_BORDER, false, 1.2)
-		c.draw_string(font, Vector2(r.position.x, r.position.y + 23), pb[1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, Display.INK_DARK if hov else Display.INK_SLATE)
+		var fg_p := Display.ef_button(c, r, hov, false, "secondary", pb[2], 5.0)
+		c.draw_string(font, Vector2(r.position.x + (4.0 if hov else 0.0), r.position.y + 23), pb[1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, fg_p)
 	var back_r := settings_pref_back_btn()
 	var back_h := back_r.has_point(mp)
-	Display.solid_cta(c, back_r, back_h, Display.SOLAR)
-	c.draw_string(font, Vector2(back_r.position.x, back_r.position.y + 24), "←  返回暂停菜单  (Esc)", HORIZONTAL_ALIGNMENT_CENTER, back_r.size.x, 14, Display.INK_DARK)
+	Display.solid_cta(c, back_r, back_h, Display.EF_YELLOW)
+	c.draw_string(font, Vector2(back_r.position.x + (5.0 if back_h else 0.0), back_r.position.y + 24), "←  返回暂停菜单  (Esc)", HORIZONTAL_ALIGNMENT_CENTER, back_r.size.x, 14, Display.INK_DARK)
 
 func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:
 	# 玩家弹丸（高密弹幕自动切换单次 draw_polyline 绘制，保持流畅帧率）
@@ -7560,12 +7561,12 @@ func _draw() -> void:
 		var p_bar_x_s := pilot.x - 24.0
 		var p_bar_y_s := pilot.y + 34.5
 		var sk_full_s := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
-		draw_rect(Rect2(p_bar_x_s - 1.5, p_bar_y_s - 1.0, 51.0, 6.8), Color("050C14", 0.88))
+		draw_rect(Rect2(p_bar_x_s - 1.5, p_bar_y_s - 1.0, 51.0, 6.8), Color("0C0C0E", 0.88))
 		for pci in 2:
 			var pcx := p_bar_x_s + float(pci) * 26.0
 			var pfill: float = clampf((skill_energy - float(pci) * 2.0) * 0.5, 0.0, 1.0)
 			var pcol: Color = Display.GOLD if (pci == 1 or sk_full_s) else char_data.accent
-			draw_rect(Rect2(pcx, p_bar_y_s, 22.0, 4.6), Color("142233"))
+			draw_rect(Rect2(pcx, p_bar_y_s, 22.0, 4.6), Color("242426"))
 			if pfill > 0.01:
 				draw_rect(Rect2(pcx, p_bar_y_s, 22.0 * pfill, 4.6), pcol)
 		for pop in popups:
@@ -7574,7 +7575,7 @@ func _draw() -> void:
 		draw_combat_hud()
 		if transition_t > 0.0:
 			var ta := clampf(transition_t / 0.26, 0.0, 1.0)
-			draw_rect(Rect2(0, 0, 1280, 720), Color("060C16", ta * 0.65))
+			draw_rect(Rect2(0, 0, 1280, 720), Color("080808", ta * 0.65))
 		return
 	var shake_off := Vector2.ZERO
 	if shake_enabled and shake_trauma > 0.005:
@@ -7860,23 +7861,23 @@ func _draw() -> void:
 	var p_bar_y := pilot.y + 34.5
 	var p_cell_w := 22.0
 	var p_mid := 4.0
-	draw_rect(Rect2(p_bar_x - 1.5, p_bar_y - 1.0, 51.0, 6.8), Color("050C14", 0.88))
+	draw_rect(Rect2(p_bar_x - 1.5, p_bar_y - 1.0, 51.0, 6.8), Color("0C0C0E", 0.88))
 	for pci in 2:
 		var pcx := p_bar_x + float(pci) * (p_cell_w + p_mid)
 		var pfill: float = clampf((skill_energy - float(pci) * 2.0) * 0.5, 0.0, 1.0)
 		var pcol: Color = Display.GOLD if (pci == 1 or sk_full_p) else char_data.accent
-		draw_rect(Rect2(pcx, p_bar_y, p_cell_w, 4.6), Color("142233"))
+		draw_rect(Rect2(pcx, p_bar_y, p_cell_w, 4.6), Color("242426"))
 		if pfill > 0.01:
-			var lit_c := pcol.lerp(Color.WHITE, 0.25 * sk_pulse_p) if (sk_full_p and pfill >= 0.999) else pcol
+			var lit_c := pcol.lerp(Display.EF_YELLOW_HOVER, 0.25 * sk_pulse_p) if (sk_full_p and pfill >= 0.999) else pcol
 			draw_rect(Rect2(pcx, p_bar_y, p_cell_w * pfill, 4.6), lit_c)
 	var dash_prog := 1.0 - clampf(dash_cd / dash_cooldown_max(), 0.0, 1.0)
 	var dbar := Rect2(p_bar_x, p_bar_y + 6.5, 48.0, 2.5)
-	draw_rect(dbar, Color("071019", 0.85))
+	draw_rect(dbar, Color("141416", 0.88))
 	draw_rect(Rect2(dbar.position, Vector2(dbar.size.x * dash_prog, dbar.size.y)), Display.CYAN if dash_cd > 0.0 else Color(Display.CYAN, 0.45))
 	if sk_full_p or sk_basic_p:
-		var pip_col: Color = Display.GOLD if sk_full_p else char_data.accent
+		var pip_col: Color = Display.EF_YELLOW if sk_full_p else char_data.accent
 		var pip_r := Rect2(p_bar_x + 51.5, p_bar_y - 4.0, 22.0, 13.0)
-		Display.pill(self, pip_r, Color("0A1826", 0.94), pip_col)
+		Display.pill(self, pip_r, Color("18181A", 0.94), pip_col)
 		label(Vector2(pip_r.position.x, pip_r.position.y + 9.5), "★E" if sk_full_p else "⚡E", 9, pip_col, pip_r.size.x)
 	if skill_ready_flash > 0.0:
 		var rf_s := clampf(skill_ready_flash / (1.8 if skill_ready_tier >= 2 else 1.2), 0.0, 1.0)
@@ -7911,9 +7912,9 @@ func _draw() -> void:
 		draw_rect(Rect2(1266, 56, 14, 664), vc)
 	if transition_t > 0.0:
 		var ta := clampf(transition_t / 0.26, 0.0, 1.0)
-		draw_rect(Rect2(0, 0, 1280, 720), Color("050B14", ta * 0.65))
+		draw_rect(Rect2(0, 0, 1280, 720), Color("080808", ta * 0.65))
 		var scan_y := lerpf(66.0, 694.0, 1.0 - ta)
-		draw_line(Vector2(26, scan_y), Vector2(1254, scan_y), Color(Display.CYAN, ta * 0.85), 3.0)
+		draw_line(Vector2(26, scan_y), Vector2(1254, scan_y), Color(Display.EF_YELLOW, ta * 0.85), 2.4)
 	if tutorial_mode and phase == "combat":
 		tutorial.draw_hud(self, self)
 	if show_telemetry and phase == "combat":

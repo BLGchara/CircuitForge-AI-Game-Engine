@@ -1,46 +1,56 @@
 extends RefCounted
 
-# 「A 为骨（工业机能钛灰）+ B 为润（暗房护眼雾钛星穹）」统一视觉 Token 与程序化绘制规范。仅影响呈现，不修改判定。
-# ── 功能与战斗高可读语义色（柔和去刺眼感，保战场清晰度） ──
-const MINT := Color("46D4B2")
-const CYAN := Color("5ACCE8")
-const BLUE := Color("62A8F5")
-const IRIS := Color("A385F5")
-const HOT := Color("F5DBA0")
-const GOLD := Color("E5BC38")
-const RED := Color("EC626E")
+# 「终末地瑞士工业精密 × 暖黄护眼深炭」统一视觉 Token 与程序化绘制规范。仅影响呈现，不修改判定。
+# ── 功能与战斗高可读语义色（保留战场高区分度，去刺眼荧光） ──
+const MINT := Color("46D4A8")
+const CYAN := Color("4CC9E6")
+const BLUE := Color("5AA2F0")
+const IRIS := Color("A882F6")
+const HOT := Color("F5DDA4")
+const GOLD := Color("E8D422")
+const RED := Color("E65A64")
 
-# ── A 骨：哑光冷钛工业骨架（零暗蓝荧光，耐看护眼） ──
-const TEXT := Color("E8ECF2")
-const DIM := Color("8C96A6")
-const BASE := Color("121419")
-const PANEL := Color("181C23")
-const CARD := Color("1F242D")
-const GRID := Color("272D38")
-const BORDER := Color("394150")
-const FIELD := Color("0F1217")
-const SOLAR := Color("E5BC38")
-const INK_DARK := Color("14161A")
+# ── 终末地暗色纯中性深炭阶梯（零蓝调发灰、零大块反白眩光） ──
+const TEXT := Color("EEEEEE")
+const DIM := Color("8C8C8C")
+const BASE := Color("101010")
+const PANEL := Color("171717")
+const CARD := Color("212121")
+const GRID := Color("2A2A2C")
+const BORDER := Color("3A3A3C")
+const BORDER_STRONG := Color("5A5A5E")
+const FIELD := Color("121212")
 
-# ── B 润：暗房护眼「雾钛星穹」柔光层次 + 香槟星轨金 + 柔冰蓝（彻底消除大面积白屏眩光） ──
-const PORCELAIN := Color("D6DCE6")
-const PORCELAIN_SOFT := Color("222733")
-const PORCELAIN_BORDER := Color("3E4759")
-const INK_SLATE := Color("EDF1F7")
-const INK_MUTED := Color("94A0B4")
-const READ_BODY := Color("C5CEDD")
-const SURFACE_ELEV := Color("212632")
-const SURFACE_HEAD := Color("292F3E")
-const SURFACE_SUB := Color("1A1E28")
-const SURFACE_WARM := Color("27231B")
-const CHAMPAGNE := Color("D4B36A")
-const CHAMPAGNE_SOFT := Color("28241B")
-const CHAMPAGNE_INK := Color("E8C97E")
-const CERULEAN := Color("6CB4FF")
-const CERULEAN_SOFT := Color("1D2B3E")
+# ── 终末地暖黄三态与印刷对位三色（唯一焦点 / 可操作色，黄底恒配深炭黑字） ──
+const EF_YELLOW := Color("E8D422")
+const EF_YELLOW_HOVER := Color("F2E258")
+const EF_YELLOW_PRESSED := Color("A69614")
+const EF_TRI_A := Color("FF00F0")
+const EF_TRI_B := Color("E8D422")
+const EF_TRI_C := Color("00FFA2")
+const SOLAR := Color("E8D422")
+const INK_DARK := Color("141414")
+
+# ── 中性暗炭层级与暖金细标（兼容旧常量名，彻底消除刺眼白悬停与冷蓝灰） ──
+const PORCELAIN := Color("EBEBEB")
+const PORCELAIN_SOFT := Color("1F1F21")
+const PORCELAIN_BORDER := Color("38383A")
+const INK_SLATE := Color("F2F2F2")
+const INK_MUTED := Color("949494")
+const READ_BODY := Color("C8C8C8")
+const SURFACE_ELEV := Color("1F1F21")
+const SURFACE_HEAD := Color("29292B")
+const SURFACE_SUB := Color("19191B")
+const SURFACE_WARM := Color("252216")
+const CHAMPAGNE := Color("D6BE58")
+const CHAMPAGNE_SOFT := Color("282415")
+const CHAMPAGNE_INK := Color("EAD678")
+const CERULEAN := Color("42C6EA")
+const CERULEAN_SOFT := Color("18262C")
 
 static var _box_sb: StyleBoxFlat = null
 static var _glow_tex: ImageTexture = null
+static var _contour_cache: Dictionary = {}
 
 static func _ensure_glow_tex() -> ImageTexture:
 	if _glow_tex != null:
@@ -63,35 +73,327 @@ static func _ensure_glow_tex() -> ImageTexture:
 	_glow_tex = ImageTexture.create_from_image(img)
 	return _glow_tex
 
-static func rounded_box(c:CanvasItem, r:Rect2, fill:Color, border:=Color.TRANSPARENT, radius:=6, width:=1.0, top_glow:=false) -> void:
+static func rounded_box(c:CanvasItem, r:Rect2, fill:Color, border:=Color.TRANSPARENT, radius:=4, width:=1.0, top_glow:=false) -> void:
 	if _box_sb == null:
 		_box_sb = StyleBoxFlat.new()
 		_box_sb.anti_aliasing = false
+	var rad := mini(radius, 4)
 	_box_sb.bg_color = fill
-	_box_sb.corner_detail = 2 if radius <= 8 else 3
-	_box_sb.set_corner_radius_all(radius)
+	_box_sb.corner_detail = 2
+	_box_sb.set_corner_radius_all(rad)
 	if border.a > 0.001:
 		_box_sb.border_color = border
 		_box_sb.set_border_width_all(maxi(1, roundi(width)))
 	else:
 		_box_sb.set_border_width_all(0)
 	c.draw_style_box(_box_sb, r)
-	if top_glow and r.size.x > radius*2 + 8:
-		c.draw_line(Vector2(r.position.x + radius, r.position.y + 1), Vector2(r.end.x - radius, r.position.y + 1), Color(1, 1, 1, 0.08), 1.0)
+	if top_glow and r.size.x > rad * 2 + 8:
+		c.draw_line(Vector2(r.position.x + rad, r.position.y + 1), Vector2(r.end.x - rad, r.position.y + 1), Color(1, 1, 1, 0.06), 1.0)
 
 static func pill(c:CanvasItem, r:Rect2, fill:Color, border:Color) -> void:
-	rounded_box(c, r, fill, border, int(minf(r.size.y * 0.5, 4.0)), 1.0)
+	rounded_box(c, r, fill, border, 2, 1.0)
 
-# 「A 为骨」哑光工业结构块（0 发光硬朗建筑直角 + 左侧实心色标 + 右上精准工程刻点）
-static func chamfer_box(c:CanvasItem, r:Rect2, fill:Color, border:=Color.TRANSPARENT, cut:=10.0, width:=1.4, accent_col:=Color.TRANSPARENT) -> void:
+# 单角微切几何（仅切右下角 = 终末地「可点击进入」语义）
+static func _single_cut_poly(r: Rect2, cut_br: float) -> PackedVector2Array:
 	var x0 := r.position.x; var y0 := r.position.y
 	var x1 := r.end.x; var y1 := r.end.y
-	var k := clampf(cut * 0.22, 0.0, minf(r.size.x, r.size.y) * 0.14) if cut >= 12.0 else 0.0
-	if k >= 1.5:
-		var pts := PackedVector2Array([
-			Vector2(x0, y0), Vector2(x1 - k, y0), Vector2(x1, y0 + k),
-			Vector2(x1, y1), Vector2(x0 + k, y1), Vector2(x0, y1 - k)
-		])
+	var k := clampf(cut_br, 0.0, minf(r.size.x, r.size.y) * 0.34)
+	if k < 1.5:
+		return PackedVector2Array([Vector2(x0, y0), Vector2(x1, y0), Vector2(x1, y1), Vector2(x0, y1)])
+	return PackedVector2Array([
+		Vector2(x0, y0), Vector2(x1, y0), Vector2(x1, y1 - k),
+		Vector2(x1 - k, y1), Vector2(x0, y1)
+	])
+
+# 终末地 1:1:4 印刷对位三色极细标尺（整屏最多 1 处）
+static func tricolor_rule(c: CanvasItem, r: Rect2) -> void:
+	var w1 := r.size.x / 6.0
+	var w2 := r.size.x / 6.0
+	var w3 := r.size.x - w1 - w2
+	c.draw_rect(Rect2(r.position.x, r.position.y, w1, r.size.y), EF_TRI_A)
+	c.draw_rect(Rect2(r.position.x + w1, r.position.y, w2, r.size.y), EF_TRI_B)
+	c.draw_rect(Rect2(r.position.x + w1 + w2, r.position.y, w3, r.size.y), EF_TRI_C)
+
+# 齐平内嵌 -45° 微斜纹带（严格裁剪在 r 边界内部，零溢出投影）
+static func stripe_band(c: CanvasItem, r: Rect2, col := Color(1.0, 1.0, 1.0, 0.08), spacing := 7.0) -> void:
+	if r.size.x < 2.0 or r.size.y < 2.0:
+		return
+	var pts := PackedVector2Array()
+	var x := r.position.x
+	var max_x := r.end.x + r.size.y
+	while x < max_x:
+		var p0 := Vector2(x - r.size.y, r.end.y)
+		var p1 := Vector2(x, r.position.y)
+		if p0.x < r.position.x:
+			var dx := r.position.x - p0.x
+			p0 = Vector2(r.position.x, p0.y - dx)
+		if p1.x > r.end.x:
+			var dx2 := p1.x - r.end.x
+			p1 = Vector2(r.end.x, p1.y + dx2)
+		if p0.x <= r.end.x and p1.x >= r.position.x and p0.y >= r.position.y and p1.y <= r.end.y:
+			pts.append(p0)
+			pts.append(p1)
+		x += spacing
+	if pts.size() >= 2:
+		c.draw_multiline(pts, col, 1.0)
+
+# 终末地招牌斜线纹带分区标题：中文标题  ENGLISH  ■ ///////////////////////
+static func section_bar(c: CanvasItem, font: Font, x0: float, x1: float, y: float, title_cn: String, title_en := "", accent := EF_YELLOW, sz := 14) -> void:
+	c.draw_string(font, Vector2(x0, y), title_cn, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, INK_SLATE)
+	var cur_x := x0 + font.get_string_size(title_cn, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x + 10.0
+	if title_en != "":
+		c.draw_string(font, Vector2(cur_x, y - 1.0), title_en, HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(10, sz - 3), DIM)
+		cur_x += font.get_string_size(title_en, HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(10, sz - 3)).x + 10.0
+	# 实心小方块锚点 + 向右延伸的齐平微斜纹带
+	var sq_sz := 6.0
+	c.draw_rect(Rect2(cur_x, y - sq_sz - 2.0, sq_sz, sq_sz), accent)
+	var band_x := cur_x + sq_sz + 8.0
+	if x1 - band_x > 16.0:
+		stripe_band(c, Rect2(band_x, y - 10.0, x1 - band_x, 9.0), Color(1.0, 1.0, 1.0, 0.13), 6.5)
+
+# 终末地通用看板/卡片（1px 极弱结构线 + 顶边短页签线，悬停或选中时页签线横向舒展变暖黄）
+static func ef_panel(c: CanvasItem, r: Rect2, accent := EF_YELLOW, hovered := false, tab_w := 56.0, bg := SURFACE_ELEV, cut_br := 0.0) -> void:
+	var bd := Color(accent, 0.85) if hovered else Color(1.0, 1.0, 1.0, 0.13)
+	if cut_br >= 2.0:
+		var poly := _single_cut_poly(r, cut_br)
+		c.draw_colored_polygon(poly, bg)
+		var loop := poly.duplicate(); loop.append(poly[0])
+		c.draw_polyline(loop, bd, 1.2 if hovered else 1.0, true)
+	else:
+		c.draw_rect(r, bg)
+		c.draw_rect(r, bd, false, 1.2 if hovered else 1.0)
+	var tw := minf(r.size.x - 2.0, tab_w * (1.85 if hovered else 1.0))
+	if tw > 8.0:
+		c.draw_rect(Rect2(r.position.x, r.position.y, tw, 2.4), accent if hovered else Color(accent, 0.72))
+
+# 终末地全站统一交互按钮（彻底零白屏眩光：悬停统一暖黄擦入 + 左竖条变形右向三角 ▸；危险键仅悬停显红）
+static func ef_button(c: CanvasItem, r: Rect2, hovered: bool, selected := false, variant := "secondary", accent := EF_YELLOW, cut_br := 6.0) -> Color:
+	var bg := CARD
+	var bd := Color(1.0, 1.0, 1.0, 0.14)
+	var fg := TEXT
+	var show_hatch := false
+	var show_morph := false
+	var morph_col := accent
+	var active_cut := cut_br
+	match variant:
+		"primary":
+			bg = EF_YELLOW_HOVER if hovered else accent
+			bd = bg
+			fg = INK_DARK
+			show_hatch = true
+			show_morph = r.size.x >= 110.0
+			morph_col = INK_DARK
+		"secondary":
+			if selected:
+				bg = accent
+				bd = accent
+				fg = INK_DARK
+				show_hatch = true
+			elif hovered:
+				bg = EF_YELLOW
+				bd = EF_YELLOW
+				fg = INK_DARK
+				show_morph = r.size.x >= 96.0
+				morph_col = INK_DARK
+			else:
+				bg = CARD
+				bd = Color(1.0, 1.0, 1.0, 0.15)
+				fg = TEXT
+				show_morph = false
+		"tab":
+			active_cut = 0.0
+			if selected:
+				bg = accent
+				bd = accent
+				fg = INK_DARK
+			elif hovered:
+				bg = Color("2A2A2D")
+				bd = Color(accent, 0.80)
+				fg = INK_SLATE
+			else:
+				bg = Color("1A1A1C")
+				bd = Color(1.0, 1.0, 1.0, 0.10)
+				fg = DIM
+		"danger":
+			if hovered:
+				bg = RED
+				bd = RED
+				fg = Color.WHITE
+			else:
+				bg = Color("1C1C1E")
+				bd = Color(1.0, 1.0, 1.0, 0.12)
+				fg = DIM
+		"ghost":
+			active_cut = 0.0
+			if selected:
+				bg = Color("282518")
+				bd = EF_YELLOW
+				fg = EF_YELLOW
+			elif hovered:
+				bg = EF_YELLOW
+				bd = EF_YELLOW
+				fg = INK_DARK
+			else:
+				bg = Color("1C1C1E")
+				bd = Color(1.0, 1.0, 1.0, 0.12)
+				fg = TEXT
+	var poly := _single_cut_poly(r, active_cut)
+	c.draw_colored_polygon(poly, bg)
+	if show_hatch:
+		stripe_band(c, r.grow(-1.0), Color(INK_DARK, 0.09), 9.0)
+	var loop := poly.duplicate(); loop.append(poly[0])
+	c.draw_polyline(loop, bd, 1.3 if (hovered or selected) else 1.0, true)
+	# 左竖条 -> 悬停变形为右向实心三角 ▸（终末地官网/实机核心交互语言）
+	if show_morph:
+		var cy := r.get_center().y
+		var mx := r.position.x + (13.0 if hovered else 10.0)
+		if hovered:
+			c.draw_colored_polygon(PackedVector2Array([
+				Vector2(mx, cy - 5.0), Vector2(mx + 6.5, cy), Vector2(mx, cy + 5.0)
+			]), morph_col)
+		else:
+			c.draw_rect(Rect2(mx, cy - 7.0, 2.5, 14.0), morph_col)
+	elif variant == "secondary" and not hovered and not selected and accent.a > 0.01 and accent != EF_YELLOW:
+		c.draw_rect(Rect2(r.position.x, r.position.y, 2.6, r.size.y), accent)
+	elif variant == "tab" and hovered and not selected:
+		c.draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), accent)
+	return fg
+
+# 无竖框瑞士列表行（仅底部 1px 细线；悬停左侧落暖黄 3px trace 竖条 + 底面微提亮，绝不反白！）
+static func ef_list_row(c: CanvasItem, r: Rect2, hovered: bool, selected := false, accent := EF_YELLOW) -> float:
+	if selected:
+		c.draw_rect(r, Color("292619"))
+		c.draw_rect(Rect2(r.position.x, r.position.y, 3.2, r.size.y), accent)
+	elif hovered:
+		c.draw_rect(r, Color("252527"))
+		c.draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), EF_YELLOW)
+	c.draw_line(Vector2(r.position.x, r.end.y), Vector2(r.end.x, r.end.y), Color(1.0, 1.0, 1.0, 0.10), 1.0)
+	return 6.0 if (hovered or selected) else 0.0
+
+# 连续地质等高线（移植 endfield-ui-skill marks.dart 域翘曲脊状分形 + Marching Squares，按尺寸与种子缓存零掉帧）
+static func _hash2(x: int, y: int, seed_v: int) -> float:
+	var n: int = (x * 374761393 + y * 668265263 + seed_v * 1442695041) & 0x7fffffff
+	n = ((n ^ (n >> 13)) * 1274126177) & 0x7fffffff
+	return float((n ^ (n >> 16)) & 0x7fffffff) / 2147483647.0
+
+static func _snoise(x: float, y: float, seed_v: int) -> float:
+	var xi := floori(x)
+	var yi := floori(y)
+	var xf := x - float(xi)
+	var yf := y - float(yi)
+	var u := xf * xf * (3.0 - 2.0 * xf)
+	var v := yf * yf * (3.0 - 2.0 * yf)
+	var a := _hash2(xi, yi, seed_v)
+	var b := _hash2(xi + 1, yi, seed_v)
+	var cc := _hash2(xi, yi + 1, seed_v)
+	var d := _hash2(xi + 1, yi + 1, seed_v)
+	return a + (b - a) * u + (cc - a) * v + (a - b - cc + d) * u * v
+
+static func _elev(x: float, y: float, seed_v: int) -> float:
+	var wx := _snoise(x * 0.8 + 1.7, y * 0.8 + 9.2, seed_v)
+	var wy := _snoise(x * 0.8 + 8.3, y * 0.8 + 2.8, seed_v)
+	var px := x + (wx - 0.5) * 1.1
+	var py := y + (wy - 0.5) * 1.1
+	var sum := 0.0
+	var amp := 0.55
+	var freq := 1.0
+	for _o in 3:
+		var n := _snoise(px * freq, py * freq, seed_v) * 2.0 - 1.0
+		var ridge := 1.0 - absf(n)
+		sum += ridge * ridge * amp
+		freq *= 2.05
+		amp *= 0.5
+	return sum
+
+static func _build_contours(w: float, h: float, seed_v: int, corner_mask: bool) -> Dictionary:
+	var key := "%d_%d_%d_%d" % [roundi(w), roundi(h), seed_v, 1 if corner_mask else 0]
+	if _contour_cache.has(key):
+		return _contour_cache[key]
+	var cols := 36
+	var rows := 24
+	var field := PackedFloat32Array()
+	field.resize((rows + 1) * (cols + 1))
+	for r in range(rows + 1):
+		var wy := 1.8 + float(r) / float(rows) * 2.1 * (h / maxf(1.0, w))
+		for c_i in range(cols + 1):
+			var wx := 2.2 + float(c_i) / float(cols) * 2.2
+			field[r * (cols + 1) + c_i] = _elev(wx, wy, seed_v)
+	var dx := w / float(cols)
+	var dy := h / float(rows)
+	var minor := PackedVector2Array()
+	var major := PackedVector2Array()
+	var levels := 9
+	for lv in levels:
+		var th := 0.24 + (float(lv) / float(levels)) * 0.58
+		var is_maj := (lv % 4 == 0)
+		var dst: PackedVector2Array = major if is_maj else minor
+		for r in rows:
+			for c_i in cols:
+				if corner_mask:
+					var nx := (float(c_i) + 0.5) / float(cols)
+					var ny := (float(r) + 0.5) / float(rows)
+					# 仅在右上与左下两对角温和显现，中间留 55% 干净呼吸留白
+					var in_rt := (nx > 0.56 and ny < 0.58 and (nx - 0.56) + (0.58 - ny) > 0.24)
+					var in_lb := (nx < 0.42 and ny > 0.54 and (0.42 - nx) + (ny - 0.54) > 0.22)
+					if not in_rt and not in_lb:
+						continue
+				var v0 := field[r * (cols + 1) + c_i]
+				var v1 := field[r * (cols + 1) + c_i + 1]
+				var v2 := field[(r + 1) * (cols + 1) + c_i + 1]
+				var v3 := field[(r + 1) * (cols + 1) + c_i]
+				var pts: Array[Vector2] = []
+				var p0 := Vector2(float(c_i) * dx, float(r) * dy)
+				var p1 := Vector2(float(c_i + 1) * dx, float(r) * dy)
+				var p2 := Vector2(float(c_i + 1) * dx, float(r + 1) * dy)
+				var p3 := Vector2(float(c_i) * dx, float(r + 1) * dy)
+				if (v0 < th) != (v1 < th):
+					pts.append(p0.lerp(p1, (th - v0) / (v1 - v0)))
+				if (v1 < th) != (v2 < th):
+					pts.append(p1.lerp(p2, (th - v1) / (v2 - v1)))
+				if (v2 < th) != (v3 < th):
+					pts.append(p2.lerp(p3, (th - v2) / (v3 - v2)))
+				if (v3 < th) != (v0 < th):
+					pts.append(p3.lerp(p0, (th - v3) / (v0 - v3)))
+				if pts.size() == 2:
+					dst.append(pts[0]); dst.append(pts[1])
+				elif pts.size() == 4:
+					dst.append(pts[0]); dst.append(pts[1])
+					dst.append(pts[2]); dst.append(pts[3])
+	var res := {"minor": minor, "major": major}
+	if _contour_cache.size() >= 16:
+		_contour_cache.clear()
+	_contour_cache[key] = res
+	return res
+
+static func contours(c: CanvasItem, r: Rect2, seed_v := 2026, alpha_scale := 1.0, corner_mask := true) -> void:
+	var data := _build_contours(r.size.x, r.size.y, seed_v, corner_mask)
+	var min_pts: PackedVector2Array = data.minor
+	var maj_pts: PackedVector2Array = data.major
+	if r.position == Vector2.ZERO:
+		if not min_pts.is_empty():
+			c.draw_multiline(min_pts, Color(1.0, 1.0, 1.0, 0.048 * alpha_scale), 1.0)
+		if not maj_pts.is_empty():
+			c.draw_multiline(maj_pts, Color(1.0, 1.0, 1.0, 0.095 * alpha_scale), 1.3)
+	else:
+		var off := r.position
+		if not min_pts.is_empty():
+			var shifted := PackedVector2Array()
+			shifted.resize(min_pts.size())
+			for i in min_pts.size():
+				shifted[i] = min_pts[i] + off
+			c.draw_multiline(shifted, Color(1.0, 1.0, 1.0, 0.048 * alpha_scale), 1.0)
+		if not maj_pts.is_empty():
+			var shifted2 := PackedVector2Array()
+			shifted2.resize(maj_pts.size())
+			for i in maj_pts.size():
+				shifted2[i] = maj_pts[i] + off
+			c.draw_multiline(shifted2, Color(1.0, 1.0, 1.0, 0.095 * alpha_scale), 1.3)
+
+# 终末地工业结构块（0 发光纯中性暗炭 + 1px 结构细线 + 单右下微切角 + 左迹线色标）
+static func chamfer_box(c:CanvasItem, r:Rect2, fill:Color, border:=Color.TRANSPARENT, cut:=10.0, width:=1.2, accent_col:=Color.TRANSPARENT) -> void:
+	var k := clampf(cut * 0.45, 0.0, minf(r.size.x, r.size.y) * 0.22) if cut >= 6.0 else 0.0
+	if k >= 2.0:
+		var pts := _single_cut_poly(r, k)
 		c.draw_colored_polygon(pts, fill)
 		if border.a > 0.001:
 			var loop := pts.duplicate()
@@ -101,32 +403,27 @@ static func chamfer_box(c:CanvasItem, r:Rect2, fill:Color, border:=Color.TRANSPA
 		c.draw_rect(r, fill)
 		if border.a > 0.001:
 			c.draw_rect(r, border, false, width)
-	# 极克制的左上微弱高光边（无霓虹光晕）
-	if r.size.x > 24.0 and fill.a > 0.35:
-		c.draw_line(Vector2(x0 + 1.0, y0 + 1.0), Vector2(x1 - k - 1.0, y0 + 1.0), Color(1.0, 1.0, 1.0, 0.05), 1.0)
-	# 左侧实心工业色标条
+	# 左侧 3px 结构色标条
 	if accent_col.a > 0.001:
-		c.draw_rect(Rect2(x0, y0, 3.5, maxf(2.0, r.size.y - k)), accent_col)
-	# 大面板右下精密建筑标尺微刻点
-	if r.size.x >= 120.0 and r.size.y >= 44.0 and border.a > 0.001:
-		c.draw_line(Vector2(x1 - 7.0, y1 - 3.0), Vector2(x1 - 3.0, y1 - 3.0), Color(border, 0.72), 1.2)
-		c.draw_line(Vector2(x1 - 3.0, y1 - 7.0), Vector2(x1 - 3.0, y1 - 3.0), Color(border, 0.72), 1.2)
+		c.draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), accent_col)
+	# 大面板顶部短页签头（终末地看板特征）
+	if r.size.x >= 160.0 and r.size.y >= 64.0 and accent_col.a > 0.001:
+		c.draw_rect(Rect2(r.position.x, r.position.y, minf(72.0, r.size.x * 0.28), 2.4), accent_col)
 
-# 「B 为润」暗房护眼雾钛星穹阅读卡（低眩光柔雾冷灰基底 + 极细顶高光 + 香槟菱形微标，久看不伤眼）
-static func porcelain_card(c:CanvasItem, r:Rect2, accent:=CHAMPAGNE, header_h:=0.0, bg:=SURFACE_ELEV) -> void:
-	c.draw_rect(Rect2(r.position.x + 2.0, r.position.y + 2.0, r.size.x, r.size.y), Color(0.02, 0.03, 0.05, 0.34))
+# 终末地暗房护眼结构阅读卡（纯中性深炭 + 1px 细线 + 齐平内嵌微斜纹顶栏 + 顶页签短线）
+static func porcelain_card(c:CanvasItem, r:Rect2, accent:=EF_YELLOW, header_h:=0.0, bg:=SURFACE_ELEV) -> void:
 	c.draw_rect(r, bg)
 	if header_h > 0.0 and header_h < r.size.y:
-		c.draw_rect(Rect2(r.position.x, r.position.y, r.size.x, header_h), SURFACE_HEAD)
-		c.draw_line(Vector2(r.position.x, r.position.y + header_h), Vector2(r.end.x, r.position.y + header_h), PORCELAIN_BORDER, 1.0)
-	c.draw_rect(r, PORCELAIN_BORDER, false, 1.1)
-	c.draw_line(Vector2(r.position.x + 1.0, r.position.y + 3.0), Vector2(r.end.x - 1.0, r.position.y + 3.0), Color(1.0, 1.0, 1.0, 0.05), 1.0)
+		var head_r := Rect2(r.position.x, r.position.y, r.size.x, header_h)
+		c.draw_rect(head_r, SURFACE_HEAD)
+		stripe_band(c, head_r, Color(1.0, 1.0, 1.0, 0.055), 8.0)
+		c.draw_line(Vector2(r.position.x, r.position.y + header_h), Vector2(r.end.x, r.position.y + header_h), BORDER_STRONG, 1.0)
+	c.draw_rect(r, Color(1.0, 1.0, 1.0, 0.13), false, 1.0)
 	if accent.a > 0.001:
-		c.draw_rect(Rect2(r.position.x, r.position.y, r.size.x, 2.2), accent)
-	if r.size.x >= 160.0 and r.size.y >= 64.0:
-		diamond(c, Vector2(r.end.x - 11.0, r.end.y - 11.0), 2.8, Color(CHAMPAGNE, 0.55), false)
+		var tw := minf(r.size.x, 86.0 if header_h <= 0.0 else r.size.x)
+		c.draw_rect(Rect2(r.position.x, r.position.y, tw, 2.2), accent)
 
-# B 润星轨菱形几何标徽（◇ / ◆）
+# 几何菱形微标（◇ / ◆）
 static func diamond(c:CanvasItem, center:Vector2, r:float, col:Color, filled:=true) -> void:
 	var pts := PackedVector2Array([
 		center + Vector2(0.0, -r), center + Vector2(r, 0.0),
@@ -139,33 +436,21 @@ static func diamond(c:CanvasItem, center:Vector2, r:float, col:Color, filled:=tr
 		loop.append(pts[0])
 		c.draw_polyline(loop, col, 1.2, true)
 
-# A 骨精密十字坐标锚点 (+)
-static func crosshair_mark(c:CanvasItem, p:Vector2, arm:=4.0, col:=Color("4A5260")) -> void:
+# 精密十字坐标锚点 (+)
+static func crosshair_mark(c:CanvasItem, p:Vector2, arm:=4.0, col:=Color(1.0, 1.0, 1.0, 0.28)) -> void:
 	c.draw_line(p - Vector2(arm, 0.0), p + Vector2(arm, 0.0), col, 1.0)
 	c.draw_line(p - Vector2(0.0, arm), p + Vector2(0.0, arm), col, 1.0)
 
-# A 骨微型工业条形码装饰条
-static func barcode_strip(c:CanvasItem, r:Rect2, col:=Color("F1F4F8", 0.36)) -> void:
-	var widths := [2.0, 1.0, 3.0, 1.0, 2.0, 4.0, 1.0, 2.0, 1.0, 3.0, 2.0, 1.0, 2.0, 3.0]
-	var x := r.position.x
-	var idx := 0
-	while x + 2.0 < r.end.x:
-		var w: float = minf(float(widths[idx % widths.size()]), r.end.x - x)
-		c.draw_rect(Rect2(x, r.position.y, w, r.size.y), col)
-		x += w + (2.0 if idx % 3 == 0 else 1.5)
-		idx += 1
+# 兼容接口保留（终末地反例已去除伪装饰条形码）
+static func barcode_strip(_c:CanvasItem, _r:Rect2, _col:=Color("F1F4F8", 0.36)) -> void:
+	pass
 
-# A 骨实心反相主按钮（常态警示黄/主色 + 纯黑字；悬停瓷白反相 + 纯黑字；零发光）
-static func solid_cta(c:CanvasItem, r:Rect2, hovered:bool, primary_col:=SOLAR) -> void:
-	var bg := PORCELAIN if hovered else primary_col
-	c.draw_rect(r, bg)
-	if not hovered:
-		diagonal_bg(c, r.grow(-2.0), 14.0, Color(INK_DARK, 0.08))
-	c.draw_rect(Rect2(r.position.x, r.position.y, 4.0, r.size.y), primary_col if hovered else Color.WHITE)
-	c.draw_rect(r, PORCELAIN if hovered else primary_col, false, 1.4)
+# 终末地暖黄主按钮（常态暖黄 + 内嵌微斜纹 + 黑字；悬停提亮至暖亮黄 + 左竖条变形右三角 ▸，彻底根除反白！）
+static func solid_cta(c:CanvasItem, r:Rect2, hovered:bool, primary_col:=EF_YELLOW) -> void:
+	ef_button(c, r, hovered, false, "primary", primary_col, 7.0)
 
-# 分段式工业战术进度条（锐利清晰，无浑浊底色）
-static func segmented_bar(c:CanvasItem, r:Rect2, ratio:float, col:Color, bg:=Color("1D222B"), segs:=8, threshold:=-1.0, pulse_t:=0.0) -> void:
+# 分段式工业战术进度条（中性深炭底槽 + 锐利分段）
+static func segmented_bar(c:CanvasItem, r:Rect2, ratio:float, col:Color, bg:=Color("242426"), segs:=8, threshold:=-1.0, pulse_t:=0.0) -> void:
 	var clamped := clampf(ratio, 0.0, 1.0)
 	c.draw_rect(r, bg)
 	var gap := 2.0
@@ -175,38 +460,29 @@ static func segmented_bar(c:CanvasItem, r:Rect2, ratio:float, col:Color, bg:=Col
 		var seg_min := float(i) / float(segs)
 		var seg_max := float(i + 1) / float(segs)
 		if clamped >= seg_max - 0.001:
-			var boost := 0.12 * absf(sin(pulse_t * 6.0 - float(i) * 0.5)) if pulse_t > 0.0 else 0.0
+			var boost := 0.10 * absf(sin(pulse_t * 6.0 - float(i) * 0.5)) if pulse_t > 0.0 else 0.0
 			c.draw_rect(seg_r, col.lightened(boost))
-			c.draw_line(seg_r.position + Vector2(0, 1), Vector2(seg_r.end.x, seg_r.position.y + 1), Color(1, 1, 1, 0.24), 1.0)
 		elif clamped > seg_min:
 			var frac := (clamped - seg_min) / (seg_max - seg_min)
 			c.draw_rect(Rect2(seg_r.position, Vector2(seg_r.size.x * frac, seg_r.size.y)), col)
 	if threshold > 0.0 and threshold < 1.0:
 		var tx := r.position.x + r.size.x * threshold
-		c.draw_line(Vector2(tx, r.position.y - 1.5), Vector2(tx, r.end.y + 1.5), Color.WHITE if clamped >= threshold - 0.001 else Color("5E7690"), 1.5)
+		c.draw_line(Vector2(tx, r.position.y - 1.5), Vector2(tx, r.end.y + 1.5), EF_YELLOW if clamped >= threshold - 0.001 else Color("58585C"), 1.5)
 
-static func diagonal_bg(c:CanvasItem, r:Rect2, spacing:=22.0, col:=Color(1, 1, 1, 0.025)) -> void:
-	var pts := PackedVector2Array()
-	var x := r.position.x - r.size.y
-	while x < r.end.x:
-		var p0 := Vector2(maxf(r.position.x, x), r.position.y + maxf(0.0, r.position.x - x))
-		var p1 := Vector2(minf(r.end.x, x + r.size.y), r.end.y - maxf(0.0, (x + r.size.y) - r.end.x))
-		if p0.x < r.end.x and p1.x > r.position.x:
-			pts.append(p0); pts.append(p1)
-		x += spacing
-	if pts.size() >= 2:
-		c.draw_multiline(pts, col, 1.0)
+static func diagonal_bg(c:CanvasItem, r:Rect2, spacing:=18.0, col:=Color(1, 1, 1, 0.035)) -> void:
+	stripe_band(c, r, col, spacing)
 
-static func keycap(c:CanvasItem, font:Font, p:Vector2, key:String, desc:String, accent:=MINT, sz:=14) -> float:
-	var kw := maxf(24.0, font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, sz - 1).x + 14.0)
+static func keycap(c:CanvasItem, font:Font, p:Vector2, key:String, desc:String, accent:=EF_YELLOW, sz:=14) -> float:
+	var kw := maxf(24.0, font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, sz - 1).x + 12.0)
 	var box := Rect2(p.x, p.y - 16, kw, 22)
-	rounded_box(c, box, Color("132232"), Color(accent, 0.45), 5, 1.0, true)
+	rounded_box(c, box, Color("212121"), Color(1.0, 1.0, 1.0, 0.22), 2, 1.0, false)
 	c.draw_string(font, Vector2(box.position.x, p.y), key, HORIZONTAL_ALIGNMENT_CENTER, kw, sz - 1, accent)
 	var dw := font.get_string_size(desc, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
 	c.draw_string(font, Vector2(box.end.x + 6, p.y), desc, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, DIM)
 	return kw + 6.0 + dw + 18.0
 
-static func brackets(c:CanvasItem, r:Rect2, col:Color, side:=11.0, width:=1.6) -> void:
+# 终末地唯一焦点四角瞄准括号 [ ]（仅用于当前唯一选定/聚焦目标）
+static func brackets(c:CanvasItem, r:Rect2, col:Color, side:=10.0, width:=1.8) -> void:
 	for dx in [-1, 1]:
 		for dy in [-1, 1]:
 			var tip := r.get_center() + r.size * Vector2(dx, dy) * 0.5
@@ -215,54 +491,45 @@ static func brackets(c:CanvasItem, r:Rect2, col:Color, side:=11.0, width:=1.6) -
 static func grid(c:CanvasItem, r:Rect2, space:=32.0) -> void:
 	c.draw_rect(r, FIELD)
 	var mid := r.get_center().round()
-	# 极淡中性冷灰聚光（彻底去廉价深蓝泛光，让彩弹与 Q 版角色对比度拉满）
-	var spot_r := minf(r.size.x, r.size.y) * 0.58
-	c.draw_texture_rect(_ensure_glow_tex(), Rect2(mid - Vector2(spot_r, spot_r), Vector2(spot_r * 2.0, spot_r * 2.0)), false, Color("2A303C", 0.34))
-	var minor_pts := PackedVector2Array()
+	# 极淡中性地形等高线（替代密集格纸，给弹幕与角色更高对比与留白呼吸感）
+	if r.size.x >= 260.0 and r.size.y >= 120.0:
+		contours(c, r, 2026 + roundi(r.size.x) % 31, 0.82, true)
 	var major_pts := PackedVector2Array()
 	var tick_pts := PackedVector2Array()
 	var cross_pts := PackedVector2Array()
-	var nx := int(r.size.x / 2.0 / space)
-	var ny := int(r.size.y / 2.0 / space)
+	var step := maxf(space * 2.0, 56.0)
+	var nx := int(r.size.x / 2.0 / step)
+	var ny := int(r.size.y / 2.0 / step)
 	for i in range(-nx, nx + 1):
-		var x := mid.x + space * float(i)
-		var major := (i % 4 == 0)
+		var x := mid.x + step * float(i)
+		var major := (i % 2 == 0)
 		if major:
 			major_pts.append(Vector2(x, r.position.y)); major_pts.append(Vector2(x, r.end.y))
-		else:
-			minor_pts.append(Vector2(x, r.position.y)); minor_pts.append(Vector2(x, r.end.y))
-		var tl := 7.0 if major else 3.0
+		var tl := 6.0 if major else 3.0
 		tick_pts.append(Vector2(x, r.position.y)); tick_pts.append(Vector2(x, r.position.y + tl))
 		tick_pts.append(Vector2(x, r.end.y)); tick_pts.append(Vector2(x, r.end.y - tl))
-		if i % 2 == 0:
-			for j in range(-ny, ny + 1):
-				if j % 2 == 0:
-					var y := mid.y + space * float(j)
-					var cr := 2.4 if (major and j % 4 == 0) else 1.4
-					cross_pts.append(Vector2(x - cr, y)); cross_pts.append(Vector2(x + cr, y))
-					cross_pts.append(Vector2(x, y - cr)); cross_pts.append(Vector2(x, y + cr))
+		for j in range(-ny, ny + 1):
+			var y := mid.y + step * float(j)
+			var cr := 2.6 if (major and j % 2 == 0) else 1.5
+			cross_pts.append(Vector2(x - cr, y)); cross_pts.append(Vector2(x + cr, y))
+			cross_pts.append(Vector2(x, y - cr)); cross_pts.append(Vector2(x, y + cr))
 	for j in range(-ny, ny + 1):
-		var y := mid.y + space * float(j)
-		var ymajor := (j % 4 == 0)
+		var y := mid.y + step * float(j)
+		var ymajor := (j % 2 == 0)
 		if ymajor:
 			major_pts.append(Vector2(r.position.x, y)); major_pts.append(Vector2(r.end.x, y))
-		else:
-			minor_pts.append(Vector2(r.position.x, y)); minor_pts.append(Vector2(r.end.x, y))
-		var tl2 := 6.0 if ymajor else 2.5
+		var tl2 := 6.0 if ymajor else 3.0
 		tick_pts.append(Vector2(r.position.x, y)); tick_pts.append(Vector2(r.position.x + tl2, y))
 		tick_pts.append(Vector2(r.end.x, y)); tick_pts.append(Vector2(r.end.x - tl2, y))
-	if not minor_pts.is_empty():
-		c.draw_multiline(minor_pts, Color(GRID, 0.36), 1.0)
 	if not major_pts.is_empty():
-		c.draw_multiline(major_pts, Color(GRID, 0.78), 1.0)
+		c.draw_multiline(major_pts, Color(1.0, 1.0, 1.0, 0.042), 1.0)
 	if not cross_pts.is_empty():
-		c.draw_multiline(cross_pts, Color("485060", 0.65), 1.0)
+		c.draw_multiline(cross_pts, Color(1.0, 1.0, 1.0, 0.14), 1.0)
 	if not tick_pts.is_empty():
-		c.draw_multiline(tick_pts, Color("565F70", 0.72), 1.0)
-	# 细微香槟金中轴校准线 + 四角工业 L 型角标
-	c.draw_line(Vector2(r.position.x + 12, mid.y), Vector2(r.end.x - 12, mid.y), Color(CHAMPAGNE, 0.08), 1.0)
-	c.draw_rect(r, BORDER, false, 1.2)
-	brackets(c, r, Color(SOLAR, 0.78), 12.0, 1.8)
+		c.draw_multiline(tick_pts, Color(1.0, 1.0, 1.0, 0.22), 1.0)
+	c.draw_line(Vector2(r.position.x + 12, mid.y), Vector2(r.end.x - 12, mid.y), Color(EF_YELLOW, 0.06), 1.0)
+	c.draw_rect(r, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	brackets(c, r, Color(EF_YELLOW, 0.72), 11.0, 1.6)
 
 static func glow(c:CanvasItem, p:Vector2, r:float, col:Color) -> void:
 	var outer := r * 2.75

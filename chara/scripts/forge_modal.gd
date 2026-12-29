@@ -67,12 +67,15 @@ func _init(owner_node: Node) -> void:
 		library_path = "user://smoke_v59_default_%d.json" % OS.get_process_id()
 		api_path = "user://smoke_v59_config_%d.json" % OS.get_process_id()
 
-func _box(bg: Color, border: Color, rad := 2) -> StyleBoxFlat:
+func _box(bg: Color, border: Color, rad := 2, left_accent := Color.TRANSPARENT) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
 	s.border_color = border
 	s.set_border_width_all(1)
-	s.set_corner_radius_all(mini(rad, 3))
+	if left_accent.a > 0.01:
+		s.border_width_left = 3
+		s.border_color = left_accent
+	s.set_corner_radius_all(mini(rad, 2))
 	s.content_margin_left = 10
 	s.content_margin_right = 10
 	return s
@@ -84,11 +87,23 @@ func _button(parent: Control, caption: String, rect: Rect2, color: Color, callba
 	b.text = caption
 	b.add_theme_font_override("font", host.font)
 	b.add_theme_font_size_override("font_size", 13)
-	b.add_theme_color_override("font_color", Display.PORCELAIN)
-	b.add_theme_color_override("font_hover_color", Display.INK_DARK)
-	b.add_theme_stylebox_override("normal", _box(Display.CARD, Color(color, 0.72), 2))
-	b.add_theme_stylebox_override("hover", _box(Display.PORCELAIN, Display.PORCELAIN, 2))
-	b.add_theme_stylebox_override("disabled", _box(Display.FIELD, Display.GRID, 2))
+	var is_danger := (color == Display.RED)
+	b.add_theme_color_override("font_color", Display.DIM if is_danger else Display.TEXT)
+	b.add_theme_color_override("font_hover_color", Color.WHITE if is_danger else Display.INK_DARK)
+	b.add_theme_color_override("font_pressed_color", Color.WHITE if is_danger else Display.INK_DARK)
+	b.add_theme_color_override("font_focus_color", Display.TEXT)
+	b.add_theme_color_override("font_disabled_color", Display.DIM)
+	var norm_box := _box(Color("1E1E20") if is_danger else Display.CARD, Color(1.0, 1.0, 1.0, 0.14), 2)
+	if not is_danger and color != Display.DIM:
+		norm_box.border_width_left = 3
+		norm_box.border_color = Color(color, 0.78)
+	var hov_bg := Display.RED if is_danger else Display.EF_YELLOW
+	var prs_bg := Color("B83B44") if is_danger else Display.EF_YELLOW_PRESSED
+	b.add_theme_stylebox_override("normal", norm_box)
+	b.add_theme_stylebox_override("hover", _box(hov_bg, hov_bg, 2))
+	b.add_theme_stylebox_override("pressed", _box(prs_bg, prs_bg, 2))
+	b.add_theme_stylebox_override("focus", _box(Display.CARD, Display.EF_YELLOW, 2))
+	b.add_theme_stylebox_override("disabled", _box(Display.SURFACE_SUB, Color(1.0, 1.0, 1.0, 0.08), 2))
 	b.pressed.connect(callback)
 	parent.add_child(b)
 	return b
@@ -107,12 +122,15 @@ func _label(parent: Control, caption: String, rect: Rect2, color: Color, size_px
 
 func _ready() -> void:
 	visible = false
-	backdrop.color = Color("0B0D11e4")
+	backdrop.color = Color("080808e8")
 	backdrop.size = Vector2(1280, 720)
 	add_child(backdrop)
 	card.position = Vector2(140, 38)
 	card.size = Vector2(1000, 644)
-	card.add_theme_stylebox_override("panel", _box(Display.PANEL, Display.BORDER, 3))
+	var card_sb := _box(Display.PANEL, Color(1.0, 1.0, 1.0, 0.14), 2)
+	card_sb.border_width_top = 3
+	card_sb.border_color = Display.EF_YELLOW
+	card.add_theme_stylebox_override("panel", card_sb)
 	backdrop.add_child(card)
 	default_tab = _button(card, "🏛 默认试制库（4）", Rect2(24, 20, 174, 40), Display.GOLD, show_default_library)
 	library_tab = _button(card, "", Rect2(206, 20, 212, 40), Display.IRIS, show_library)
@@ -153,8 +171,8 @@ func _field(parent: Control, edit: LineEdit, hint: String, rect: Rect2, limit: i
 	edit.add_theme_font_override("font", host.font)
 	edit.add_theme_font_size_override("font_size", 15)
 	edit.add_theme_color_override("font_color", Display.TEXT)
-	edit.add_theme_stylebox_override("normal", _box(Display.FIELD, Display.BORDER))
-	edit.add_theme_stylebox_override("focus", _box(Display.FIELD, Display.MINT))
+	edit.add_theme_stylebox_override("normal", _box(Display.FIELD, Color(1.0, 1.0, 1.0, 0.15), 2))
+	edit.add_theme_stylebox_override("focus", _box(Display.FIELD, Display.EF_YELLOW, 2))
 	parent.add_child(edit)
 
 func _report_area(parent: Control, rect: Rect2) -> Label:
@@ -246,19 +264,14 @@ func open_modal(context := "lab") -> void:
 		show_forge()
 
 func _sync_tab_styles(active_tab: Button) -> void:
-	for pair in [[default_tab, Display.GOLD], [forge_tab, Display.MINT], [library_tab, Display.IRIS]]:
+	for pair in [[default_tab, Display.EF_YELLOW], [forge_tab, Display.EF_YELLOW], [library_tab, Display.EF_YELLOW]]:
 		var btn: Button = pair[0]
-		var col: Color = pair[1]
 		if btn == active_tab:
-			var act_box := _box(Color(col, 0.22), col, 8)
-			act_box.border_width_bottom = 3
-			act_box.border_width_left = 2
-			act_box.border_width_right = 2
-			act_box.border_width_top = 2
+			var act_box := _box(Display.EF_YELLOW, Display.EF_YELLOW, 2)
 			btn.add_theme_stylebox_override("disabled", act_box)
-			btn.add_theme_color_override("font_disabled_color", Color.WHITE)
+			btn.add_theme_color_override("font_disabled_color", Display.INK_DARK)
 		else:
-			btn.add_theme_stylebox_override("disabled", _box(Display.FIELD, Display.BORDER, 8))
+			btn.add_theme_stylebox_override("disabled", _box(Display.SURFACE_SUB, Color(1.0, 1.0, 1.0, 0.08), 2))
 			btn.add_theme_color_override("font_disabled_color", Display.DIM)
 
 func show_forge() -> void:
@@ -726,9 +739,12 @@ func _open_subdialog(title: String, back: String) -> void:
 	subdialog = Panel.new()
 	subdialog.position = card.position
 	subdialog.size = card.size
-	subdialog.add_theme_stylebox_override("panel", _box(Display.PANEL, Display.IRIS, 12))
+	var sub_sb := _box(Display.PANEL, Color(1.0, 1.0, 1.0, 0.14), 2)
+	sub_sb.border_width_top = 3
+	sub_sb.border_color = Display.EF_YELLOW
+	subdialog.add_theme_stylebox_override("panel", sub_sb)
 	backdrop.add_child(subdialog)
-	_label(subdialog, title, Rect2(34, 25, 700, 42), Display.MINT, 20)
+	_label(subdialog, title, Rect2(34, 25, 700, 42), Display.EF_YELLOW, 20)
 	_button(subdialog, back, Rect2(806, 18, 166, 40), Display.DIM, _close_subdialog)
 
 func _close_subdialog() -> void:
@@ -779,8 +795,8 @@ func _show_term(index: int) -> void:
 		if not is_instance_valid(b):
 			continue
 		var act := bi == index
-		b.add_theme_color_override("font_color", Color.WHITE if act else Display.CYAN)
-		b.add_theme_stylebox_override("normal", _box(Color(Display.MINT, 0.24) if act else Color("101D2D"), Display.MINT if act else Color(Display.CYAN, 0.55), 6))
+		b.add_theme_color_override("font_color", Display.INK_DARK if act else Display.TEXT)
+		b.add_theme_stylebox_override("normal", _box(Display.EF_YELLOW if act else Color("1B1B1E"), Display.EF_YELLOW if act else Color(1.0, 1.0, 1.0, 0.12), 2))
 	var term: Dictionary = NlForge.GLOSSARY[index]
 	handbook_lbl.text = "%s　/　%s\n\n%s\n\n参数范围\n%s\n\n例句\n%s" % [term.category,term.name,term.summary,term.params,term.example]
 
@@ -799,7 +815,7 @@ func _refresh_api_status() -> void:
 	api_status = ApiAuditor.status_summary(cfg)
 	api_button.text = api_status.text
 	api_button.add_theme_color_override("font_color", api_status.color)
-	api_button.add_theme_stylebox_override("normal", _box(Display.FIELD, api_status.color, 19))
+	api_button.add_theme_stylebox_override("normal", _box(Display.SURFACE_SUB, api_status.color, 2))
 
 func show_api_config() -> void:
 	if not is_open or mode == "library" or _teaching() or busy or is_instance_valid(subdialog):

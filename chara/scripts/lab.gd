@@ -1632,50 +1632,50 @@ func label(p: Vector2, value: String, size: int, color: Color) -> void:
 func _draw_static_chrome() -> void:
 	var c := _static_bg
 	c.draw_rect(Rect2(0,0,1280,720),INK)
-	# A 骨哑光钛灰顶部仪表栏
-	c.draw_rect(Rect2(0,0,808,68),Color("161920"))
-	c.draw_line(Vector2(0,68),Vector2(808,68),Display.BORDER,1.4)
-	c.draw_rect(Rect2(34,20,6,28),Display.SOLAR)
-	c.draw_string(font,Vector2(50,43),"自由靶场",HORIZONTAL_ALIGNMENT_LEFT,-1,24,PAPER)
-	# 靶场容器与精密光学实验室网格 + 射程测距标尺
-	Display.chamfer_box(c,FIELD.grow(11),Display.FIELD,Display.BORDER,0.0,1.2,Display.SOLAR)
+	# 终末地纯中性深炭顶部仪表栏 + 1:1:4 印刷三色极细顶标
+	c.draw_rect(Rect2(0,0,808,68),Display.PANEL)
+	Display.tricolor_rule(c, Rect2(0, 0, 808, 3))
+	c.draw_line(Vector2(0,68),Vector2(808,68),Color(1.0, 1.0, 1.0, 0.14),1.0)
+	c.draw_rect(Rect2(34,20,5,28),Display.EF_YELLOW)
+	c.draw_string(font,Vector2(48,43),"自由靶场",HORIZONTAL_ALIGNMENT_LEFT,-1,24,Display.INK_SLATE)
+	# 靶场容器与精密等高线光学网格 + 射程测距标尺
+	Display.ef_panel(c, FIELD.grow(11), Display.EF_YELLOW, false, 96.0, Display.FIELD)
 	Display.grid(c,FIELD,36)
 	for dist_m in [100, 200, 300, 400, 500]:
 		var rx: float = 199.0 + float(dist_m)
 		if rx < FIELD.end.x - 16:
-			c.draw_line(Vector2(rx, FIELD.position.y + 4), Vector2(rx, FIELD.position.y + 12), Color(MINT, 0.32), 1.2)
-			c.draw_string(font, Vector2(rx - 18, FIELD.position.y + 24), "%d" % dist_m, HORIZONTAL_ALIGNMENT_CENTER, 36, 10, Color("567188"))
-	# 靶机巡逻静态轨道线与中轴标线
+			c.draw_line(Vector2(rx, FIELD.position.y + 4), Vector2(rx, FIELD.position.y + 12), Color(Display.EF_YELLOW, 0.34), 1.2)
+			c.draw_string(font, Vector2(rx - 18, FIELD.position.y + 24), "%d" % dist_m, HORIZONTAL_ALIGNMENT_CENTER, 36, 10, Display.DIM)
 	for j in targets.size():
 		if not targets_moving:
 			break
 		var base_pos: Vector2 = target_bases[j]
 		var span := 14.0 if j==0 else 46.0
-		c.draw_dashed_line(base_pos-Vector2(0,span),base_pos+Vector2(0,span),Color("294156",0.65),1.2,4.0)
+		c.draw_dashed_line(base_pos-Vector2(0,span),base_pos+Vector2(0,span),Color(1.0, 1.0, 1.0, 0.14),1.2,4.0)
 	for k in 5:
-		c.draw_line(Vector2(366,225+k*65),Vector2(366,251+k*65),Color("2C4558",0.85),2.0)
+		c.draw_line(Vector2(366,225+k*65),Vector2(366,251+k*65),Color(1.0, 1.0, 1.0, 0.16),1.6)
 
 func _draw() -> void:
 	if _static_bg == null:
 		draw_rect(Rect2(0,0,1280,720),INK)
-		draw_rect(Rect2(0,0,808,68),Color("161920"))
-		Display.chamfer_box(self,FIELD.grow(11),Display.FIELD,Display.BORDER,0.0,1.2,Display.SOLAR)
+		draw_rect(Rect2(0,0,808,68),Display.PANEL)
+		Display.ef_panel(self,FIELD.grow(11),Display.EF_YELLOW,false,96.0,Display.FIELD)
 		Display.grid(self,FIELD,36)
-	# 电力仪表卡片 + 实时 DPS + 击破遥测卡（A 骨哑光硬朗仪）
+	# 电力仪表卡片 + 实时 DPS + 击破遥测卡（终末地哑光暗炭仪）
 	var pwr_ok: bool = board.can_fire()
-	var pwr_col := Display.SOLAR if board.unlimited else (MINT if pwr_ok else RED)
-	Display.chamfer_box(self,Rect2(204,13,220,42),Display.CARD,Display.BORDER,0.0,1.1,pwr_col)
+	var pwr_col := Display.EF_YELLOW if board.unlimited else (MINT if pwr_ok else RED)
+	Display.ef_panel(self,Rect2(204,13,220,42),pwr_col,false,48.0,Display.CARD)
 	label(Vector2(216,33),"电力 %d / %s W" % [board.power(),"∞" if board.unlimited else str(board.limit())],13,pwr_col)
 	var pwr_fill := 1.0 if board.unlimited else clampf(float(board.power())/maxf(1.0,float(board.limit())),0.0,1.0)
-	Display.segmented_bar(self,Rect2(216,41,196,7),pwr_fill,pwr_col,Color("262B35"),10)
+	Display.segmented_bar(self,Rect2(216,41,196,7),pwr_fill,pwr_col,Color("242426"),10)
 	# 实时 DPS + 击破遥测卡
-	Display.chamfer_box(self,Rect2(438,13,342,42),Display.CARD,Display.BORDER,0.0,1.1,Display.SOLAR if lab_dps >= 60.0 else Display.CHAMPAGNE)
+	Display.ef_panel(self,Rect2(438,13,342,42),Display.EF_YELLOW if lab_dps >= 60.0 else Display.CHAMPAGNE,false,64.0,Display.CARD)
 	label(Vector2(452,39),"DPS",11,DIM)
-	label(Vector2(484,40),"%6.1f" % lab_dps,17,GOLD if lab_dps >= 60.0 else Display.CYAN)
-	draw_line(Vector2(574,22),Vector2(574,46),Display.GRID,1.0)
+	label(Vector2(484,40),"%6.1f" % lab_dps,17,Display.EF_YELLOW if lab_dps >= 60.0 else Display.CYAN)
+	draw_line(Vector2(574,22),Vector2(574,46),Color(1.0, 1.0, 1.0, 0.12),1.0)
 	label(Vector2(588,39),"击破",11,DIM)
-	label(Vector2(624,40),"%02d" % destroyed,17,GOLD if destroyed>0 else PAPER)
-	draw_line(Vector2(666,22),Vector2(666,46),Display.GRID,1.0)
+	label(Vector2(624,40),"%02d" % destroyed,17,Display.EF_YELLOW if destroyed>0 else PAPER)
+	draw_line(Vector2(666,22),Vector2(666,46),Color(1.0, 1.0, 1.0, 0.12),1.0)
 	label(Vector2(678,39),"共振",11,DIM)
 	var res_n: int = plan.get("resonances", []).size()
 	label(Vector2(714,40),"%d/%d" % [res_n, Circuit.RESONANCE_RECIPES.size()],15,MINT if res_n > 0 else DIM)
@@ -1683,9 +1683,9 @@ func _draw() -> void:
 	# 靶机动态范围环与可选沙盒预算遥测（按 F3 显隐）
 	for j in targets.size():
 		var pos: Vector2 = targets[j]
-		draw_circle(pos,46,Color("162635",0.42))
+		draw_circle(pos,46,Color("1A1A1D",0.44))
 		for k in 4:
-			draw_arc(pos,46,k*PI/2.0+0.12,(k+1)*PI/2.0-0.12,8,Color("2F4D64",0.85),1.6,false)
+			draw_arc(pos,46,k*PI/2.0+0.12,(k+1)*PI/2.0-0.12,8,Color(1.0, 1.0, 1.0, 0.22),1.4,false)
 	if show_telemetry:
 		budget.draw_hud(self, font, Vector2(FIELD.end.x - 310, 138))
 
@@ -1841,60 +1841,67 @@ func _draw() -> void:
 		Display.chamfer_box(self,Rect2(FIELD.end.x-dw-12,FIELD.position.y+12,dw,24),Color("221B0D",0.92),Color(GOLD,0.75),5.0,1.1)
 		label(Vector2(FIELD.end.x-dw+2,FIELD.position.y+28),drop_txt,13,GOLD)
 
-	# 顶部 3 位机师一键切换栏（自动绑定实弹/专属激光与对应主动技）
+	# 顶部 3 位机师一键切换栏 + 羁绊 + 试制工坊（全员终末地暖黄选中/悬停）
 	for index in Roster.CHARACTERS.size():
 		var cd: Dictionary = Roster.CHARACTERS[index]
 		var box := pilot_button(index)
 		var active: bool = index == char_index
 		var hov := box.has_point(mouse)
 		var col: Color = cd.accent
-		Display.chamfer_box(self, box, Color(col, 0.24 if active else (0.14 if hov else 0.06)), col if (active or hov) else Display.BORDER, 7.0, 1.5 if active else 1.0, col if active else Color.TRANSPARENT)
+		var pfg := Display.ef_button(self, box, hov, active, "tab", Display.EF_YELLOW, 0.0)
+		if not active and not hov:
+			draw_rect(Rect2(box.position.x, box.position.y, 2.8, box.size.y), col)
 		var tag := "激光" if bool(cd.get("laser_exclusive", false)) else "实弹"
-		draw_string(font, box.position + Vector2(0, 21), "%d %s·%s" % [index + 1, String(cd.name).get_slice("·", 0), tag], HORIZONTAL_ALIGNMENT_CENTER, box.size.x, 12, Display.TEXT if active else (col if hov else DIM))
+		draw_string(font, box.position + Vector2(0, 21), "%d %s·%s" % [index + 1, String(cd.name).get_slice("·", 0), tag], HORIZONTAL_ALIGNMENT_CENTER, box.size.x, 12, pfg)
 	var mode_s := ("%.1f/s" % plan.dps) if plan.laser else ("%d伤 ×%d" % [roundi(plan.damage), plan.rays.size()])
-	Display.chamfer_box(self, Rect2(414, 76, 132, 32), Color("0C1624"), Display.GRID, 6.0, 1.0)
-	draw_string(font, Vector2(414, 97), mode_s, HORIZONTAL_ALIGNMENT_CENTER, 132, 12, Display.TEXT)
+	draw_rect(Rect2(414, 76, 132, 32), Display.CARD)
+	draw_rect(Rect2(414, 76, 132, 32), Color(1.0, 1.0, 1.0, 0.12), false, 1.0)
+	draw_string(font, Vector2(414, 97), mode_s, HORIZONTAL_ALIGNMENT_CENTER, 132, 12, Display.INK_SLATE)
 	var cb_r := lab_codex_button_rect()
 	var chov := cb_r.has_point(mouse)
-	Display.chamfer_box(self,cb_r,Color(Display.CYAN,0.24 if chov else 0.10),Display.CYAN,7.0,1.2)
-	draw_string(font,cb_r.position+Vector2(0,20),"羁绊 H",HORIZONTAL_ALIGNMENT_CENTER,cb_r.size.x,12,Display.TEXT if chov else Display.CYAN)
+	var cbfg := Display.ef_button(self, cb_r, chov, false, "secondary", Display.CERULEAN, 5.0)
+	draw_string(font, cb_r.position + Vector2(3.0 if chov else 0.0, 20), "羁绊 H", HORIZONTAL_ALIGNMENT_CENTER, cb_r.size.x, 12, cbfg)
 	var fb := forge_button_rect()
 	var fhov := fb.has_point(mouse)
-	Display.chamfer_box(self,fb,Color(Display.IRIS,0.24 if fhov else 0.10),Display.IRIS,7.0,1.3,Display.IRIS if fhov else Color.TRANSPARENT)
-	draw_string(font,fb.position+Vector2(0,20),"✨ 试制工坊 N",HORIZONTAL_ALIGNMENT_CENTER,fb.size.x,13,Display.TEXT if fhov else Display.IRIS)
+	var fbfg := Display.ef_button(self, fb, fhov, false, "secondary", Display.IRIS, 5.0)
+	draw_string(font, fb.position + Vector2(4.0 if fhov else 0.0, 20), "✨ 试制工坊 N", HORIZONTAL_ALIGNMENT_CENTER, fb.size.x, 13, fbfg)
 
-	# 靶场底部战术条（左侧 2 格主动技充能栏 + 右侧当前激活共振）
+	# 靶场底部战术条（纯中性暗炭 + 暖黄满能高亮）
 	var sk_r := Rect2(48, 616, 316, 48)
 	var sk_full := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
 	var sk_basic := skill_energy >= SKILL_COST_BASIC - SKILL_EPSILON
-	var sk_col: Color = GOLD if sk_full else (char_data.accent if sk_basic else Color("58748D"))
-	Display.chamfer_box(self, sk_r, Color("0A1524", 0.96), Color(sk_col, 0.92 if (sk_full or sk_basic) else 0.45), 9.0, 1.5 if sk_full else 1.2)
+	var sk_col: Color = Display.EF_YELLOW if sk_full else (char_data.accent if sk_basic else Display.DIM)
+	draw_rect(sk_r, Color("161618", 0.96))
+	draw_rect(sk_r, sk_col if (sk_full or sk_basic) else Color(1.0, 1.0, 1.0, 0.14), false, 1.4 if sk_full else 1.0)
+	draw_rect(Rect2(sk_r.position.x, sk_r.position.y, 3.5, sk_r.size.y), sk_col)
 	var med_c := Vector2(sk_r.position.x + 25.0, sk_r.position.y + 24.0)
-	draw_circle(med_c, 17.5, Color("0E1E2E"))
+	draw_circle(med_c, 17.5, Color("1E1E21"))
 	draw_arc(med_c, 17.0, 0.0, TAU, 24, Display.GRID, 2.0, true)
 	Display.skill_icon(self, String(char_data.get("id", "vanguard")), med_c, 9.5, sk_col, elapsed)
 	var kcap := Rect2(sk_r.position.x + 50.0, sk_r.position.y + 6.0, 20.0, 17.0)
-	Display.chamfer_box(self, kcap, Color(sk_col, 0.24), sk_col, 4.0, 1.1)
-	draw_string(font, Vector2(kcap.position.x, kcap.position.y + 12.5), "E", HORIZONTAL_ALIGNMENT_CENTER, kcap.size.x, 10, Display.TEXT)
-	label(Vector2(sk_r.position.x + 76.0, sk_r.position.y + 19.0), String(char_data.get("skill_name", "主动技")), 13, Display.TEXT)
+	draw_rect(kcap, sk_col if (sk_full or sk_basic) else Display.CARD)
+	draw_string(font, Vector2(kcap.position.x, kcap.position.y + 12.5), "E", HORIZONTAL_ALIGNMENT_CENTER, kcap.size.x, 10, Display.INK_DARK if (sk_full or sk_basic) else Display.DIM)
+	label(Vector2(sk_r.position.x + 76.0, sk_r.position.y + 19.0), String(char_data.get("skill_name", "主动技")), 13, Display.INK_SLATE)
 	var st_pill := Rect2(sk_r.end.x - 78.0, sk_r.position.y + 5.0, 68.0, 18.0)
 	var st_str := "★ 超载 2/2" if sk_full else ("⚡ 可放 1/2" if sk_basic else "%.0f%%" % (skill_energy / SKILL_ENERGY_MAX * 100.0))
-	Display.pill(self, st_pill, Color(sk_col, 0.26 if (sk_full or sk_basic) else 0.10), Color(sk_col, 0.88 if (sk_full or sk_basic) else 0.45))
-	draw_string(font, Vector2(st_pill.position.x, st_pill.position.y + 13.0), st_str, HORIZONTAL_ALIGNMENT_CENTER, st_pill.size.x, 10, Display.TEXT if (sk_full or sk_basic) else DIM)
+	draw_rect(st_pill, Display.EF_YELLOW if sk_full else (Color("2A2616") if sk_basic else Display.CARD))
+	if sk_basic and not sk_full:
+		draw_rect(st_pill, Display.EF_YELLOW, false, 1.0)
+	draw_string(font, Vector2(st_pill.position.x, st_pill.position.y + 13.0), st_str, HORIZONTAL_ALIGNMENT_CENTER, st_pill.size.x, 10, Display.INK_DARK if sk_full else (Display.EF_YELLOW if sk_basic else Display.DIM))
 	var bar_x := sk_r.position.x + 50.0
 	var bar_y := sk_r.position.y + 28.0
 	for ci in 2:
 		var cx := bar_x + float(ci) * 132.0
 		var cfill: float = clampf((skill_energy - float(ci) * 2.0) * 0.5, 0.0, 1.0)
-		var ccol: Color = GOLD if (ci == 1 or sk_full) else char_data.accent
-		Display.chamfer_box(self, Rect2(cx, bar_y, 124.0, 12.0), Color("0F1D2B"), Color(ccol, 0.82 if cfill >= 0.999 else 0.35), 3.0, 1.1)
+		var ccol: Color = Display.EF_YELLOW if (ci == 1 or sk_full) else char_data.accent
+		draw_rect(Rect2(cx, bar_y, 124.0, 11.0), Color("242426"))
 		if cfill > 0.01:
-			draw_rect(Rect2(cx + 1.0, bar_y + 1.0, 122.0 * cfill, 10.0), Color(ccol, 0.92))
+			draw_rect(Rect2(cx, bar_y, 124.0 * cfill, 11.0), Color(ccol, 0.94))
 	var rcard := Rect2(378, 616, 396, 48)
-	Display.chamfer_box(self, rcard, Color("0A1422", 0.94), Display.BORDER, 8.0, 1.1)
+	Display.ef_panel(self, rcard, Display.EF_YELLOW, false, 64.0, Color("161618", 0.96))
 	var res_list: Array = plan.get("resonances", [])
 	if res_list.is_empty():
-		draw_string(font, Vector2(rcard.position.x, rcard.position.y + 29), "1/2/3 切角色 · E/右键放技 · R 换弹 · T 重置靶机", HORIZONTAL_ALIGNMENT_CENTER, rcard.size.x, 12, DIM)
+		draw_string(font, Vector2(rcard.position.x, rcard.position.y + 29), "1/2/3 切角色 | E/右键放技 | R 换弹 | T 重置靶机", HORIZONTAL_ALIGNMENT_CENTER, rcard.size.x, 12, DIM)
 	else:
 		var rx := rcard.position.x + 12.0
 		for r in res_list.slice(0, 3):
@@ -1902,40 +1909,40 @@ func _draw() -> void:
 			var rw := font.get_string_size(rtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 16.0
 			if rx + rw > rcard.end.x - 10.0:
 				break
-			Display.pill(self, Rect2(rx, rcard.position.y + 13.0, rw, 22.0), Color(r.color, 0.16), r.color)
+			draw_rect(Rect2(rx, rcard.position.y + 13.0, rw, 22.0), Color("222225"))
+			draw_rect(Rect2(rx, rcard.position.y + 13.0, rw, 22.0), r.color, false, 1.0)
 			draw_string(font, Vector2(rx, rcard.position.y + 28.0), rtxt, HORIZONTAL_ALIGNMENT_CENTER, rw, 12, r.color)
 			rx += rw + 6.0
 	if sk_r.has_point(mouse):
 		var tip_r := Rect2(sk_r.position.x, sk_r.position.y - 82, 336, 74)
-		Display.chamfer_box(self, tip_r, Color("07101C", 0.97), Color(sk_col, 0.85), 8.0, 1.3, sk_col)
+		Display.ef_panel(self, tip_r, sk_col, true, 64.0, Color("171719", 0.97))
 		var cid := String(char_data.get("id", "vanguard"))
 		var b_txt := "1格：立即满弹+2.2s 射速爆发+5发追踪星弹" if cid == "vanguard" else ("1格：部署全息折光塔自动电弧+增幅友弹" if cid == "prism" else "1格：无敌突进斩击+4向爆裂火花飞刃")
 		var o_txt := "2格超载：3.2s 深度过载+8发高伤追踪星弹" if cid == "vanguard" else ("2格超载：双束自动索敌折光塔+更大光环" if cid == "prism" else "2格超载：远距大走廊斩击+7向爆裂火花飞刃")
-		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 20), "E · %s（吃羁绊倍率 · 右键/E 释放）" % String(char_data.get("skill_name", "主动技")), 11, sk_col)
-		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 42), b_txt, 11, Display.TEXT)
-		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 62), o_txt, 11, GOLD)
-	# 靶场靶机实时控制坞（数量 1/2/3/5 · 无限血开关 · 移动开关）
+		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 20), "E · %s（吃羁绊倍率 | 右键/E 释放）" % String(char_data.get("skill_name", "主动技")), 11, Display.INK_SLATE)
+		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 42), b_txt, 11, Display.READ_BODY)
+		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 62), o_txt, 11, Display.CHAMPAGNE_INK)
+	# 靶场靶机实时控制坞（纯中性暗炭 + 暖黄激活/悬停）
 	var dock := Rect2(54, 132, 232, 34)
-	Display.chamfer_box(self, dock, Color("07101C", 0.90), Color(Display.CYAN, 0.35), 7.0, 1.0)
-	for button in [[lab_target_count_rect(), "靶数 %d" % target_count, true, Display.CYAN],
-			[lab_inf_hp_rect(), "无限血" if targets_infinite_hp else "常规血", targets_infinite_hp, GOLD],
-			[lab_move_rect(), "移动开" if targets_moving else "静止靶", targets_moving, MINT]]:
+	draw_rect(dock, Color("161618", 0.94))
+	draw_rect(dock, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	for button in [[lab_target_count_rect(), "靶数 %d" % target_count, true, Display.EF_YELLOW],
+			[lab_inf_hp_rect(), "无限血" if targets_infinite_hp else "常规血", targets_infinite_hp, Display.EF_YELLOW],
+			[lab_move_rect(), "移动开" if targets_moving else "静止靶", targets_moving, Display.EF_YELLOW]]:
 		var rect: Rect2 = button[0]
 		var is_on: bool = bool(button[2])
-		var ac: Color = button[3]
 		var hov := rect.has_point(mouse)
-		var bd := ac if (is_on or hov) else Display.BORDER
-		var bg := Color(ac, 0.22 if is_on else (0.12 if hov else 0.04))
-		Display.chamfer_box(self, rect, bg, bd, 5.0, 1.3 if (is_on or hov) else 1.0)
-		draw_string(font, rect.position + Vector2(0, 18), button[1], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 11, Color.WHITE if is_on else (ac if hov else DIM))
+		var bfg := Display.ef_button(self, rect, hov, is_on, "tab", Display.EF_YELLOW, 0.0)
+		draw_string(font, rect.position + Vector2(0, 18), button[1], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 11, bfg)
 
 func draw_target(i: int) -> void:
 	var p: Vector2 = targets[i]
 	var cur_dps: float = target_dps[i] if i < target_dps.size() else 0.0
 	var hot_dps := cur_dps > 0.1
 	var badge := Rect2(p.x - 42, p.y + 30, 84, 20)
-	var dcol := GOLD if cur_dps >= 40.0 else (Display.CYAN if hot_dps else Display.DIM)
-	Display.chamfer_box(self, badge, Color("07111D", 0.92), Color(dcol, 0.72 if hot_dps else 0.32), 5.0, 1.1)
+	var dcol := Display.EF_YELLOW if cur_dps >= 40.0 else (Display.CYAN if hot_dps else Display.DIM)
+	draw_rect(badge, Color("161618", 0.94))
+	draw_rect(badge, Color(dcol, 0.72 if hot_dps else 0.25), false, 1.0)
 	draw_string(font, badge.position + Vector2(0, 14.5), "DPS %.1f" % cur_dps, HORIZONTAL_ALIGNMENT_CENTER, badge.size.x, 10, dcol)
 	if hp[i] == 0:
 		draw_circle(p,22,Color("0D1622",0.75))

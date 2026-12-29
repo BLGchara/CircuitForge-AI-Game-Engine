@@ -208,27 +208,28 @@ func _draw_pilot_cue(c: CanvasItem, arena, txt: String, col: Color, elapsed: flo
 	var w := clampf(font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 22.0, 110.0, 240.0)
 	var p: Vector2 = arena.pilot + Vector2(-w * 0.5, -58.0 + sin(elapsed * 5.0) * 2.5)
 	var r := Rect2(p, Vector2(w, 22.0))
-	Display.pill(c, r, Color("07131E", 0.92), Color(col, 0.85))
+	c.draw_rect(r, Color("161618", 0.94))
+	c.draw_rect(r, Color(col, 0.72), false, 1.0)
+	c.draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), col)
 	c.draw_string(font, Vector2(r.position.x, r.position.y + 15.0), txt, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, col)
 
 func draw_world(c: CanvasItem, arena, elapsed: float) -> void:
 	var font: Font = arena.font
-	# 元气骑士风地面分区指示牌（有顶部播报横幅时自动避让，零重叠）
+	# 顶部引导区指示牌（纯中性暗炭 + 暖黄左迹线，有顶部播报横幅时自动避让）
 	if float(arena.banner_timer) <= 0.0:
-		var zone_titles := ["ZONE 01 · 核心受击与相位冲刺", "ZONE 02 · 射击、换弹与满能大招", "ZONE 03 · 芯片改装台（分裂+索敌）", "ZONE 04 · 机师面板与主动技", "ZONE 05 · 试制合成制作台", "ZONE 06 · TNT 引爆与信标认知", "★ 新兵毕业传送门已开启"]
+		var zone_titles := ["ZONE 01 | 核心受击与相位冲刺", "ZONE 02 | 射击、换弹与满能大招", "ZONE 03 | 芯片改装台（分裂+索敌）", "ZONE 04 | 机师面板与主动技", "ZONE 05 | 试制合成制作台", "ZONE 06 | TNT 引爆与信标认知", "★ 新兵毕业传送门已开启"]
 		var zt: String = zone_titles[clampi(stage, 0, zone_titles.size() - 1)]
 		var zr := Rect2(440.0, 78.0, 400.0, 26.0)
-		Display.pill(c, zr, Color("071522", 0.86), Color(Display.MINT if stage < 6 else Display.GOLD, 0.55))
-		c.draw_string(font, Vector2(zr.position.x, zr.position.y + 18.0), zt, HORIZONTAL_ALIGNMENT_CENTER, zr.size.x, 12, Display.MINT if stage < 6 else Display.GOLD)
+		var zcol := Display.EF_YELLOW if stage == 6 else Display.MINT
+		Display.ef_panel(c, zr, zcol, false, 64.0, Color("161618", 0.94))
+		c.draw_string(font, Vector2(zr.position.x, zr.position.y + 18.0), zt, HORIZONTAL_ALIGNMENT_CENTER, zr.size.x, 12, zcol)
 	if stage == 0:
 		var cue0 := "按 Space 施展无敌冲刺！" if moved_dist >= 85.0 else "WASD 移动 + Space 冲刺"
-		_draw_pilot_cue(c, arena, cue0, Display.MINT, elapsed)
-		# 胸口核心源聚焦光环标注
+		_draw_pilot_cue(c, arena, cue0, Display.EF_YELLOW, elapsed)
 		var cp: Vector2 = arena.player_core_pos()
 		var pr := 15.0 + sin(elapsed * 6.0) * 2.5
 		c.draw_arc(cp, pr, 0.0, TAU, 24, Color(Display.CYAN, 0.75), 1.6, true)
 		c.draw_string(font, cp + Vector2(20, 4), "← 仅此核心受击", HORIZONTAL_ALIGNMENT_LEFT, 120, 11, Display.CYAN)
-		# 训练发球机
 		var tp := Vector2(1010, 380)
 		Display.glow(c, tp, 24.0, Display.RED)
 		c.draw_circle(tp, 20.0, Color("29101A"))
@@ -237,25 +238,28 @@ func draw_world(c: CanvasItem, arena, elapsed: float) -> void:
 		c.draw_string(font, Vector2(tp.x - 54, tp.y - 32), "弹幕训练发射器", HORIZONTAL_ALIGNMENT_CENTER, 108, 12, Display.RED)
 	elif stage == 1:
 		var cue1 := "按 E / 右键 释放大招！" if not did_skill else "左键击破剩余训练机"
-		_draw_pilot_cue(c, arena, cue1, Display.GOLD if not did_skill else Display.CYAN, elapsed)
+		_draw_pilot_cue(c, arena, cue1, Display.EF_YELLOW if not did_skill else Display.CYAN, elapsed)
 	elif stage == 2:
-		_draw_pilot_cue(c, arena, "走上改装台按 F / Tab / 点击打开", Display.MINT, elapsed)
-		_draw_guide_arrow(c, arena.pilot, BENCH_RECT.get_center(), Display.MINT, elapsed)
+		_draw_pilot_cue(c, arena, "走上改装台按 F / Tab / 点击打开", Display.EF_YELLOW, elapsed)
+		_draw_guide_arrow(c, arena.pilot, BENCH_RECT.get_center(), Display.EF_YELLOW, elapsed)
 		var near := BENCH_RECT.grow(28.0).has_point(arena.pilot)
-		Display.rounded_box(c, BENCH_RECT, Color("091724", 0.86), Display.MINT if near else Color(Display.CYAN, 0.68), 14, 2.2 if near else 1.5, true)
-		Display.brackets(c, BENCH_RECT, Display.GOLD if near else Display.MINT, 12.0, 2.2)
-		Display.pill(c, Rect2(BENCH_RECT.position.x + 26, BENCH_RECT.position.y - 12, BENCH_RECT.size.x - 52, 22), Color("081F2C", 0.96), Display.GOLD if near else Display.MINT)
-		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 3), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 12, Display.GOLD if near else Display.MINT)
+		Display.ef_panel(c, BENCH_RECT, Display.EF_YELLOW if near else Display.MINT, near, 56.0, Color("171719", 0.94), 8.0)
+		if near:
+			Display.brackets(c, BENCH_RECT.grow(3.0), Display.EF_YELLOW, 10.0, 2.0)
+		var tbar := Rect2(BENCH_RECT.position.x + 26, BENCH_RECT.position.y - 12, BENCH_RECT.size.x - 52, 22)
+		c.draw_rect(tbar, Display.EF_YELLOW if near else Color("1F1F22", 0.96))
+		c.draw_rect(tbar, Display.EF_YELLOW if near else Color(Display.MINT, 0.7), false, 1.0)
+		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.position.y + 3), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 12, Display.INK_DARK if near else Display.MINT)
 		Roster.draw_workbench(c, BENCH_RECT.get_center() + Vector2(0.0, -4.0), 144.0, elapsed, near)
 		var bcta := Rect2(BENCH_RECT.position.x + 14, BENCH_RECT.end.y - 30, BENCH_RECT.size.x - 28, 24)
-		Display.rounded_box(c, bcta, Display.MINT if near else Color("112333", 0.92), Display.MINT if near else Color(Display.CYAN, 0.65), 6, 1.3)
-		c.draw_string(font, Vector2(bcta.position.x, bcta.position.y + 16.5), "[F / 点击] 立即改装" if near else "走近按 F 或按 Tab", HORIZONTAL_ALIGNMENT_CENTER, bcta.size.x, 11, Display.BASE if near else Display.CYAN)
+		var fg_b := Display.ef_button(c, bcta, near, near, "primary" if near else "secondary", Display.EF_YELLOW, 4.0)
+		c.draw_string(font, Vector2(bcta.position.x, bcta.position.y + 16.5), "[F / 点击] 立即改装" if near else "走近按 F 或按 Tab", HORIZONTAL_ALIGNMENT_CENTER, bcta.size.x, 11, fg_b)
 	elif stage == 4:
-		_draw_guide_arrow(c, arena.pilot, BENCH_RECT.get_center(), Display.IRIS, elapsed)
-		Display.rounded_box(c, BENCH_RECT, Color("140E24", 0.92), Display.IRIS, 14, 2.0, true)
-		Display.brackets(c, BENCH_RECT, Display.GOLD, 11.0, 2.2)
+		_draw_guide_arrow(c, arena.pilot, BENCH_RECT.get_center(), Display.EF_YELLOW, elapsed)
+		Display.ef_panel(c, BENCH_RECT, Display.IRIS, true, 56.0, Color("1A1722", 0.95), 8.0)
+		Display.brackets(c, BENCH_RECT.grow(3.0), Display.EF_YELLOW, 10.0, 2.0)
 		Roster.draw_workbench(c, BENCH_RECT.get_center(), 136.0, elapsed, true)
-		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.end.y - 14), "✨ 试制制作台  [N]", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 14, Display.GOLD)
+		c.draw_string(font, Vector2(BENCH_RECT.position.x, BENCH_RECT.end.y - 14), "✨ 试制制作台  [N]", HORIZONTAL_ALIGNMENT_CENTER, BENCH_RECT.size.x, 14, Display.EF_YELLOW)
 	elif stage == 5:
 		_draw_pilot_cue(c, arena, "射击 TNT 爆裂桶引爆清场！" if not arena.props.is_empty() else "清空残余敌机即可毕业！", Display.GOLD, elapsed)
 		if not arena.props.is_empty():
@@ -273,25 +277,23 @@ func draw_world(c: CanvasItem, arena, elapsed: float) -> void:
 func draw_hud(c: CanvasItem, arena) -> void:
 	var font: Font = arena.font
 	var t_now: float = float(arena.elapsed)
-	# 阶段 1 专属「初始机师 · 零式·霓虹」主动技图解卡片 + 指向左下四格技能槽的动态箭头
+	# 阶段 1 专属「初始机师」主动技图解卡片（终末地暗炭卡 + 暖黄聚焦框）
 	if stage == 1:
 		var ch: Dictionary = arena.char_data
 		var accent: Color = ch.accent
 		if not did_skill:
 			var scard := Rect2(36.0, 118.0, 412.0, 206.0)
-			Display.rounded_box(c, scard, Color("081422", 0.95), Display.GOLD, 11, 1.8, true)
-			Display.brackets(c, scard, accent, 10.0, 2.0)
-			# 左上初始机师立绘头像框
+			Display.ef_panel(c, scard, Display.EF_YELLOW, true, 88.0, Color("171719", 0.96), 8.0)
 			var pbox := Rect2(scard.position.x + 14.0, scard.position.y + 14.0, 68.0, 68.0)
-			Display.rounded_box(c, pbox, Color("0F2132"), accent, 9, 1.4, true)
+			c.draw_rect(pbox, Color("121214"))
+			c.draw_rect(pbox, Color(accent, 0.7), false, 1.0)
 			Roster.draw_character(c, ch, pbox.get_center() + Vector2(2.0, 4.0), 0.0, false, t_now, 0.92, 0.0, false, Color.WHITE, false)
-			# 机师名称 + 主动技矢量徽章
-			c.draw_string(font, Vector2(scard.position.x + 94.0, scard.position.y + 34.0), "初始机师 · %s（%s）" % [String(ch.name), String(ch.role)], HORIZONTAL_ALIGNMENT_LEFT, 304.0, 14, accent)
+			c.draw_string(font, Vector2(scard.position.x + 94.0, scard.position.y + 34.0), "初始机师 | %s（%s）" % [String(ch.name), String(ch.role)], HORIZONTAL_ALIGNMENT_LEFT, 304.0, 14, Display.INK_SLATE)
 			var sk_ic := Vector2(scard.position.x + 105.0, scard.position.y + 58.0)
-			c.draw_circle(sk_ic, 12.0, Color(Display.GOLD, 0.18))
-			Display.skill_icon(c, String(ch.id), sk_ic, 8.5, Display.GOLD, t_now)
-			c.draw_string(font, Vector2(scard.position.x + 124.0, scard.position.y + 64.0), "专属技「%s」 · 按 E 或 鼠标右键" % String(ch.skill_name), HORIZONTAL_ALIGNMENT_LEFT, 276.0, 13, Display.GOLD)
-			c.draw_line(Vector2(scard.position.x + 14.0, scard.position.y + 92.0), Vector2(scard.end.x - 14.0, scard.position.y + 92.0), Display.GRID, 1.0)
+			c.draw_circle(sk_ic, 12.0, Color(Display.EF_YELLOW, 0.18))
+			Display.skill_icon(c, String(ch.id), sk_ic, 8.5, Display.EF_YELLOW, t_now)
+			c.draw_string(font, Vector2(scard.position.x + 124.0, scard.position.y + 64.0), "专属技「%s」 | 按 E 或 鼠标右键" % String(ch.skill_name), HORIZONTAL_ALIGNMENT_LEFT, 276.0, 13, Display.EF_YELLOW)
+			c.draw_line(Vector2(scard.position.x + 14.0, scard.position.y + 92.0), Vector2(scard.end.x - 14.0, scard.position.y + 92.0), Color(1.0, 1.0, 1.0, 0.12), 1.0)
 			var basic := "瞬间满弹 + 至少 2.2s 速射 + 5 发追猎针"
 			var charged := "至少 3.2s 速射 + 双扇 8 发追猎针"
 			if ch.id == "striker":
@@ -300,55 +302,52 @@ func draw_hud(c: CanvasItem, arena) -> void:
 			elif ch.id == "prism":
 				basic = "部署一座单束折光塔，增幅友弹"
 				charged = "部署双束折光塔，同时锁定两个目标"
-			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 116.0), "⚡ 前格基础技：%s" % basic, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.CYAN)
-			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 142.0), "★ 双格满能超载：%s" % charged, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.GOLD)
+			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 116.0), "前格基础技：%s" % basic, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.CYAN)
+			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 142.0), "双格满能超载：%s" % charged, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 12, Display.CHAMPAGNE_INK)
 			c.draw_string(font, Vector2(scard.position.x + 16.0, scard.position.y + 166.0), arena.CHARGE_RULE, HORIZONTAL_ALIGNMENT_LEFT, 382.0, 11, Display.DIM)
 			var cta_s := Rect2(scard.position.x + 14.0, scard.end.y - 30.0, scard.size.x - 28.0, 22.0)
-			Display.pill(c, cta_s, Color(Display.GOLD, 0.20), Display.GOLD)
-			c.draw_string(font, Vector2(cta_s.position.x, cta_s.position.y + 15.0), "★ 当前已 2/2 满能！现在按 E 或 鼠标右键 体验超载大招！", HORIZONTAL_ALIGNMENT_CENTER, cta_s.size.x, 11, Display.GOLD)
-			# 指向左下 4 格充能仪表盘的动态金光指示箭头（绕开任务框左侧边缘清晰直达）
+			c.draw_rect(cta_s, Display.EF_YELLOW)
+			c.draw_string(font, Vector2(cta_s.position.x, cta_s.position.y + 15.0), "★ 当前已 2/2 满能！按 E 或 鼠标右键 体验超载大招", HORIZONTAL_ALIGNMENT_CENTER, cta_s.size.x, 11, Display.INK_DARK)
 			var pulse_sk := 0.55 + 0.45 * sin(t_now * 7.0)
 			var a_from := Vector2(20.0, scard.end.y - 12.0)
 			var a_mid := Vector2(20.0, 654.0)
 			var a_to := Vector2(34.0, 654.0)
-			c.draw_dashed_line(a_from, a_mid, Color(Display.GOLD, pulse_sk), 2.4, 8.0)
-			c.draw_colored_polygon(PackedVector2Array([a_to, a_to + Vector2(-10.0, -6.0), a_to + Vector2(-10.0, 6.0)]), Color(Display.GOLD, pulse_sk))
+			c.draw_dashed_line(a_from, a_mid, Color(Display.EF_YELLOW, pulse_sk), 2.4, 8.0)
+			c.draw_colored_polygon(PackedVector2Array([a_to, a_to + Vector2(-10.0, -6.0), a_to + Vector2(-10.0, 6.0)]), Color(Display.EF_YELLOW, pulse_sk))
 		else:
 			var done_pill := Rect2(36.0, 118.0, 368.0, 30.0)
-			Display.pill(c, done_pill, Color("0A1D28", 0.92), Display.MINT)
-			c.draw_string(font, Vector2(done_pill.position.x, done_pill.position.y + 20.0), "✓ 已掌握初始技「%s」！清空剩余靶机即可前往改装台" % String(ch.skill_name), HORIZONTAL_ALIGNMENT_CENTER, done_pill.size.x, 12, Display.MINT)
+			Display.ef_panel(c, done_pill, Display.MINT, false, 64.0, Color("161618", 0.94))
+			c.draw_string(font, Vector2(done_pill.position.x, done_pill.position.y + 20.0), "✓ 已掌握初始技「%s」！清空剩余靶机前往改装台" % String(ch.skill_name), HORIZONTAL_ALIGNMENT_CENTER, done_pill.size.x, 12, Display.MINT)
 	if stage == 3:
 		var target: Rect2 = arena.hud_stats_btn().grow(5.0)
 		var pulse_st := 0.5 + 0.5 * sin(t_now * 7.0)
-		Display.rounded_box(c, target.grow(2.5 * pulse_st), Color(Display.GOLD, 0.10 + 0.08 * pulse_st), Display.GOLD, 9, 2.4)
-		Display.brackets(c, target.grow(4.0), Display.GOLD, 9.0, 2.2)
+		c.draw_rect(target.grow(2.5 * pulse_st), Color(Display.EF_YELLOW, 0.12 + 0.08 * pulse_st))
+		Display.brackets(c, target.grow(4.0), Display.EF_YELLOW, 9.0, 2.2)
 		var callout_st := Rect2(36.0, 146.0, 412.0, 118.0)
-		Display.rounded_box(c, callout_st, Color("081422", 0.96), Display.GOLD, 11, 1.8, true)
-		Display.brackets(c, callout_st, Display.CYAN, 10.0, 2.0)
-		c.draw_string(font, Vector2(callout_st.position.x + 18.0, callout_st.position.y + 30.0), "📊 打开机师面板  ·  查看主动技吃到的芯片加成", HORIZONTAL_ALIGNMENT_LEFT, 376.0, 14, Display.GOLD)
-		c.draw_string(font, Vector2(callout_st.position.x + 18.0, callout_st.position.y + 58.0), "按键盘 [I] 键，或直接点击上方金框高亮的角色属性卡！", HORIZONTAL_ALIGNMENT_LEFT, 376.0, 12, Display.TEXT)
-		c.draw_string(font, Vector2(callout_st.position.x + 18.0, callout_st.position.y + 82.0), "改装芯片不仅强化枪械，还会直接加成主动技伤害、射程与词条。", HORIZONTAL_ALIGNMENT_LEFT, 376.0, 11, Display.CYAN)
-		c.draw_string(font, Vector2(callout_st.position.x + 18.0, callout_st.position.y + 104.0), "🔒 引导步进锁定：打开并浏览面板后解锁试制制作台。", HORIZONTAL_ALIGNMENT_LEFT, 376.0, 11, Display.DIM)
+		Display.ef_panel(c, callout_st, Display.EF_YELLOW, true, 88.0, Color("171719", 0.96), 8.0)
+		c.draw_string(font, Vector2(callout_st.position.x + 18.0, callout_st.position.y + 30.0), "打开机师面板  |  查看主动技吃到的芯片加成", HORIZONTAL_ALIGNMENT_LEFT, 376.0, 14, Display.EF_YELLOW)
+		c.draw_string(font, Vector2(callout_st.position.x + 18.0, callout_st.position.y + 58.0), "按键盘 [I] 键，或直接点击上方黄框高亮的角色属性卡！", HORIZONTAL_ALIGNMENT_LEFT, 376.0, 12, Display.TEXT)
+		c.draw_string(font, Vector2(callout_st.position.x + 18.0, callout_st.position.y + 82.0), "改装芯片不仅强化枪械，还会直接加成主动技伤害、射程与词条。", HORIZONTAL_ALIGNMENT_LEFT, 376.0, 11, Display.READ_BODY)
+		c.draw_string(font, Vector2(callout_st.position.x + 18.0, callout_st.position.y + 104.0), "引导步进锁定：打开并浏览面板后解锁试制制作台。", HORIZONTAL_ALIGNMENT_LEFT, 376.0, 11, Display.DIM)
 		var ar_from := Vector2(150.0, callout_st.position.y - 6.0)
 		var ar_to := Vector2(150.0, target.end.y + 8.0)
 		var bob_st := sin(t_now * 7.0) * 4.0
-		c.draw_dashed_line(ar_from, ar_to + Vector2(0.0, 12.0 + bob_st), Color(Display.GOLD, 0.92), 2.6, 8.0)
-		c.draw_colored_polygon(PackedVector2Array([ar_to + Vector2(0.0, bob_st), ar_to + Vector2(-8.0, 14.0 + bob_st), ar_to + Vector2(8.0, 14.0 + bob_st)]), Display.GOLD)
+		c.draw_dashed_line(ar_from, ar_to + Vector2(0.0, 12.0 + bob_st), Color(Display.EF_YELLOW, 0.92), 2.6, 8.0)
+		c.draw_colored_polygon(PackedVector2Array([ar_to + Vector2(0.0, bob_st), ar_to + Vector2(-8.0, 14.0 + bob_st), ar_to + Vector2(8.0, 14.0 + bob_st)]), Display.EF_YELLOW)
 	if stage == 4:
-		Display.rounded_box(c, FORGE_CTA, Color("120D24", 0.97), Display.GOLD, 10, 1.8, true)
-		Display.brackets(c, FORGE_CTA, Display.IRIS, 10, 2)
-		c.draw_string(font, FORGE_CTA.position + Vector2(16, 28), "✨ 试制制作台  [N / 点击打开]   ·   🪙 %dG · ✦×%d" % [arena.credits, arena.wildcard_cores], HORIZONTAL_ALIGNMENT_LEFT, 380, 14, Display.GOLD)
+		Display.ef_panel(c, FORGE_CTA, Display.EF_YELLOW, true, 88.0, Color("1A1722", 0.97), 8.0)
+		c.draw_string(font, FORGE_CTA.position + Vector2(16, 28), "试制制作台  [N / 点击打开]   |   %dG · ✦×%d" % [arena.credits, arena.wildcard_cores], HORIZONTAL_ALIGNMENT_LEFT, 380, 14, Display.EF_YELLOW)
 		c.draw_string(font, FORGE_CTA.position + Vector2(16, 54), "引用模块累加功耗并消耗对应模块，独有效果用紫色万能核心替代。", HORIZONTAL_ALIGNMENT_LEFT, 380, 12, Display.TEXT)
 		c.draw_string(font, FORGE_CTA.position + Vector2(16, 76), "合成后本局永久复用，正式局可在第 3 波后的黑市回购。", HORIZONTAL_ALIGNMENT_LEFT, 380, 12, Display.IRIS)
 		var f_bob := sin(t_now * 7.0) * 3.5
 		var f_from := Vector2(BENCH_RECT.get_center().x, FORGE_CTA.end.y + 4.0)
 		var f_tip := Vector2(BENCH_RECT.get_center().x, BENCH_RECT.position.y - 8.0 + f_bob)
-		c.draw_dashed_line(f_from, f_tip - Vector2(0.0, 10.0), Color(Display.GOLD, 0.92), 2.4, 7.0)
-		c.draw_colored_polygon(PackedVector2Array([f_tip, f_tip + Vector2(-8.0, -12.0), f_tip + Vector2(8.0, -12.0)]), Display.GOLD)
+		c.draw_dashed_line(f_from, f_tip - Vector2(0.0, 10.0), Color(Display.EF_YELLOW, 0.92), 2.4, 7.0)
+		c.draw_colored_polygon(PackedVector2Array([f_tip, f_tip + Vector2(-8.0, -12.0), f_tip + Vector2(8.0, -12.0)]), Display.EF_YELLOW)
 	var box := Rect2(36, 482, 410, 128)
-	Display.rounded_box(c, box, Color("08121E", 0.92), Color(Display.MINT, 0.78), 10, 1.5, true)
-	c.draw_string(font, Vector2(box.position.x + 14, box.position.y + 24), "🎓 新兵实战引导  (%d / 6)  ·  温柔护航模式" % mini(6, stage + 1), HORIZONTAL_ALIGNMENT_LEFT, 380, 13, Display.MINT)
-	c.draw_line(Vector2(box.position.x + 12, box.position.y + 34), Vector2(box.end.x - 12, box.position.y + 34), Display.GRID, 1.0)
+	Display.ef_panel(c, box, Display.EF_YELLOW, false, 78.0, Color("161618", 0.95), 6.0)
+	c.draw_string(font, Vector2(box.position.x + 14, box.position.y + 24), "新兵实战引导  (%d / 6)  |  护航模式" % mini(6, stage + 1), HORIZONTAL_ALIGNMENT_LEFT, 380, 13, Display.EF_YELLOW)
+	c.draw_line(Vector2(box.position.x + 12, box.position.y + 34), Vector2(box.end.x - 12, box.position.y + 34), Color(1.0, 1.0, 1.0, 0.12), 1.0)
 	var lines: Array = []
 	if stage == 0:
 		lines = [

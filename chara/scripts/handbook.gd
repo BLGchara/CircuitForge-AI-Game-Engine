@@ -434,92 +434,81 @@ static func draw_stage(c: CanvasItem, font: Font, stage: Rect2, cat_idx: int, to
 	var l2: Rect2 = panes.l2
 	var det: Rect2 = panes.detail
 
-	# 1. 最左：一级目录（A 骨哑光钛灰工业索引栏 · 选中态实心警示黄反相）
-	c.draw_rect(l1, Color("15181E"))
-	c.draw_rect(l1, Display.BORDER, false, 1.0)
+	# 1. 最左：一级目录（终末地无框瑞士索引栏 · 选中态暖黄实心黑字 · 悬停左暖黄 trace，绝不反白）
+	c.draw_rect(l1, Color("151517"))
+	c.draw_line(Vector2(l1.end.x, l1.position.y), Vector2(l1.end.x, l1.end.y), Color(1.0, 1.0, 1.0, 0.10), 1.0)
 	for i in CATEGORIES.size():
 		var item: Dictionary = CATEGORIES[i]
 		var r := cat_rect(stage, i)
 		var sel := i == ci
 		var hov := r.has_point(mp)
+		var shift_x := 0.0
 		if sel:
-			c.draw_rect(r, Display.SOLAR)
-			c.draw_rect(Rect2(r.position.x, r.position.y, 4.0, r.size.y), Color.WHITE)
-		elif hov:
-			c.draw_rect(r, Display.PORCELAIN)
+			c.draw_rect(r, Display.EF_YELLOW)
+			Display.stripe_band(c, r, Color(Display.INK_DARK, 0.07), 8.5)
+			c.draw_rect(Rect2(r.position.x, r.position.y, 3.5, r.size.y), Display.INK_DARK)
 		else:
-			c.draw_rect(r, Color("1D2129"))
-			c.draw_rect(r, Display.GRID, false, 1.0)
-		var code_col := Display.INK_DARK if (sel or hov) else Display.DIM
-		var name_col := Display.INK_DARK if (sel or hov) else Display.TEXT
-		c.draw_string(font, Vector2(r.position.x + 12.0, r.position.y + r.size.y * 0.40), String(item.code), HORIZONTAL_ALIGNMENT_LEFT, 32.0, 10, code_col)
-		c.draw_string(font, Vector2(r.position.x + 12.0, r.position.y + r.size.y * 0.78), String(item.name), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 18.0, 13, name_col)
+			shift_x = Display.ef_list_row(c, r, hov, false, Display.EF_YELLOW)
+		var code_col := Color("3A3820") if sel else (Display.EF_YELLOW if hov else Display.DIM)
+		var name_col := Display.INK_DARK if sel else (Display.EF_YELLOW if hov else Display.TEXT)
+		c.draw_string(font, Vector2(r.position.x + 12.0 + shift_x, r.position.y + r.size.y * 0.40), String(item.code), HORIZONTAL_ALIGNMENT_LEFT, 32.0, 10, code_col)
+		c.draw_string(font, Vector2(r.position.x + 12.0 + shift_x, r.position.y + r.size.y * 0.78), String(item.name), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 18.0, 13, name_col)
 
-	# 2. 中间：二级目录（B 润柔和雾钛分栏 · 选中态柔亮冷灰 + 冰晶蓝左标）
+	# 2. 中间：二级目录（无竖框瑞士列表线 · 悬停/选中左侧暖黄 trace + 微右移）
 	c.draw_rect(l2, Display.SURFACE_SUB)
-	c.draw_rect(l2, Display.PORCELAIN_BORDER, false, 1.1)
-	c.draw_rect(Rect2(l2.position.x, l2.position.y, l2.size.x, 2.2), Display.CHAMPAGNE)
-	c.draw_string(font, Vector2(l2.position.x + 12.0, l2.position.y + 25.0), "%s · %d 项" % [String(cat.name), topics.size()], HORIZONTAL_ALIGNMENT_LEFT, l2.size.x - 24.0, 12, Display.CHAMPAGNE_INK)
-	c.draw_line(Vector2(l2.position.x + 10.0, l2.position.y + 34.0), Vector2(l2.end.x - 10.0, l2.position.y + 34.0), Display.GRID, 1.0)
+	c.draw_line(Vector2(l2.end.x, l2.position.y), Vector2(l2.end.x, l2.end.y), Color(1.0, 1.0, 1.0, 0.10), 1.0)
+	c.draw_rect(Rect2(l2.position.x, l2.position.y, 64.0, 2.2), Display.EF_YELLOW)
+	c.draw_string(font, Vector2(l2.position.x + 12.0, l2.position.y + 25.0), "%s  |  %d 项" % [String(cat.name), topics.size()], HORIZONTAL_ALIGNMENT_LEFT, l2.size.x - 24.0, 12, Display.CHAMPAGNE_INK)
+	c.draw_line(Vector2(l2.position.x + 10.0, l2.position.y + 34.0), Vector2(l2.end.x - 10.0, l2.position.y + 34.0), Display.BORDER_STRONG, 1.0)
 	for i in topics.size():
 		var tp: Dictionary = topics[i]
 		var r := topic_rect(stage, ci, i)
 		var sel := i == ti
 		var hov := r.has_point(mp)
-		if sel:
-			c.draw_rect(r, Color("2B3344"))
-			c.draw_rect(r, Display.CERULEAN, false, 1.2)
-			c.draw_rect(Rect2(r.position.x, r.position.y, 3.5, r.size.y), Display.CERULEAN)
-		elif hov:
-			c.draw_rect(r, Color("252B38"))
-			c.draw_rect(r, Display.PORCELAIN_BORDER, false, 1.0)
-		else:
-			c.draw_rect(r, Color("1F242F"))
-			c.draw_rect(r, Color(Display.GRID, 0.90), false, 1.0)
+		var shift2 := Display.ef_list_row(c, r, hov, sel, Display.EF_YELLOW)
 		var ty := r.position.y + r.size.y * 0.5 + 4.5
 		if sel:
-			Display.diamond(c, Vector2(r.position.x + 12.0, r.get_center().y), 3.0, Display.CERULEAN, true)
-		var tx := r.position.x + (21.0 if sel else 12.0)
+			c.draw_rect(Rect2(r.position.x + 10.0, r.get_center().y - 2.5, 5.0, 5.0), Display.EF_YELLOW)
+		var tx := r.position.x + (21.0 if sel else 12.0 + shift2)
 		var tw := r.size.x - (34.0 if sel else 20.0)
-		c.draw_string(font, Vector2(tx, ty), String(tp.title), HORIZONTAL_ALIGNMENT_LEFT, tw, 12, Display.INK_SLATE if sel else (Display.CERULEAN if hov else Display.READ_BODY))
+		c.draw_string(font, Vector2(tx, ty), String(tp.title), HORIZONTAL_ALIGNMENT_LEFT, tw, 12, Display.EF_YELLOW if sel else (Display.INK_SLATE if hov else Display.READ_BODY))
 		if sel:
-			c.draw_string(font, Vector2(r.end.x - 16.0, ty), "›", HORIZONTAL_ALIGNMENT_CENTER, 12.0, 14, Display.CERULEAN)
+			c.draw_string(font, Vector2(r.end.x - 16.0, ty), "▸", HORIZONTAL_ALIGNMENT_CENTER, 12.0, 13, Display.EF_YELLOW)
 
-	# 3. 右侧大块：B 润「暗房护眼雾钛星穹」阅读白皮书（零白屏眩光 · 柔象牙正字 + 香槟星轨分隔）
-	Display.porcelain_card(c, det, Display.CERULEAN, 0.0, Display.SURFACE_ELEV)
+	# 3. 右侧大块：终末地中性深炭阅读区（齐平斜纹页眉 + 暖黄小块标签 + 1px 瑞士横线）
+	Display.ef_panel(c, det, Display.EF_YELLOW, false, 96.0, Display.SURFACE_ELEV)
 	var pad_d := 20.0
 	var dx := det.position.x + pad_d
 	var dw := det.size.x - pad_d * 2.0
-	var tag_txt := "◇ " + String(topic.tag)
-	var tag_w := clampf(font.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 22.0, 86.0, 174.0)
+	var tag_txt := String(topic.tag)
+	var tag_w := clampf(font.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 22.0, 80.0, 170.0)
 	c.draw_string(font, Vector2(dx, det.position.y + 34.0), String(topic.title), HORIZONTAL_ALIGNMENT_LEFT, dw - tag_w - 10.0, 18, Display.INK_SLATE)
-	var tag_r := Rect2(det.end.x - pad_d - tag_w, det.position.y + 15.0, tag_w, 24.0)
-	c.draw_rect(tag_r, Display.CERULEAN_SOFT)
-	c.draw_rect(tag_r, Color(Display.CERULEAN, 0.48), false, 1.0)
-	c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 16.5), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 11, Display.CERULEAN)
+	var tag_r := Rect2(det.end.x - pad_d - tag_w, det.position.y + 15.0, tag_w, 22.0)
+	c.draw_rect(tag_r, Display.EF_YELLOW)
+	c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 15.5), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 11, Display.INK_DARK)
 	var y_cur := _draw_wrapped(c, font, Vector2(dx, det.position.y + 58.0), dw, String(topic.summary), 12, Display.INK_MUTED, 18.0)
 	var rule_y := y_cur - 3.0
-	c.draw_line(Vector2(dx, rule_y), Vector2(det.end.x - pad_d, rule_y), Display.PORCELAIN_BORDER, 1.0)
-	Display.diamond(c, Vector2(dx + 4.0, rule_y), 3.2, Display.CHAMPAGNE, true)
+	c.draw_line(Vector2(dx, rule_y), Vector2(det.end.x - pad_d, rule_y), Display.BORDER_STRONG, 1.0)
+	c.draw_rect(Rect2(dx, rule_y - 2.0, 5.0, 5.0), Display.EF_YELLOW)
 	y_cur += 16.0
 
 	var points: Array = topic.points
 	for pt in points:
 		var head := String(pt[0])
 		var body := String(pt[1])
-		Display.diamond(c, Vector2(dx + 4.5, y_cur - 4.5), 3.0, Display.CERULEAN, true)
-		c.draw_string(font, Vector2(dx + 15.0, y_cur), head, HORIZONTAL_ALIGNMENT_LEFT, dw - 15.0, 13, Display.INK_SLATE)
+		c.draw_rect(Rect2(dx + 1.0, y_cur - 8.0, 5.0, 5.0), Display.EF_YELLOW)
+		c.draw_string(font, Vector2(dx + 14.0, y_cur), head, HORIZONTAL_ALIGNMENT_LEFT, dw - 14.0, 13, Display.INK_SLATE)
 		y_cur += 19.5
-		y_cur = _draw_wrapped(c, font, Vector2(dx + 15.0, y_cur), dw - 15.0, body, 12, Display.READ_BODY, 17.8)
+		y_cur = _draw_wrapped(c, font, Vector2(dx + 14.0, y_cur), dw - 14.0, body, 12, Display.READ_BODY, 17.8)
 		y_cur += 10.0
 
 	var tip_txt := String(topic.get("tip", ""))
 	if tip_txt != "":
-		var tip_full := "◇ 实战建议：" + tip_txt
+		var tip_full := "实战建议  |  " + tip_txt
 		var tip_lines := _wrap_lines(font, tip_full, dw - 26.0, 12)
 		var tip_h := 16.0 + float(tip_lines.size()) * 17.8
 		var tip_r := Rect2(dx, det.end.y - pad_d - tip_h, dw, tip_h)
 		c.draw_rect(tip_r, Display.CHAMPAGNE_SOFT)
-		c.draw_rect(tip_r, Color(Display.CHAMPAGNE, 0.45), false, 1.0)
-		c.draw_rect(Rect2(tip_r.position.x, tip_r.position.y, 3.5, tip_r.size.y), Display.CHAMPAGNE)
+		c.draw_rect(tip_r, Color(Display.EF_YELLOW, 0.36), false, 1.0)
+		c.draw_rect(Rect2(tip_r.position.x, tip_r.position.y, 3.5, tip_r.size.y), Display.EF_YELLOW)
 		_draw_wrapped(c, font, Vector2(tip_r.position.x + 13.0, tip_r.position.y + 20.0), dw - 26.0, tip_full, 12, Display.CHAMPAGNE_INK, 17.8)

@@ -129,14 +129,16 @@ func draw_hud(c: CanvasItem, font: Font, pos: Vector2) -> void:
 	var h := 26.0
 	var r := Rect2(pos, Vector2(w, h))
 	var ratio := load_ratio()
-	var col := Display.RED if (throttled or ratio > 0.85) else (Display.GOLD if ratio > 0.5 else Display.MINT)
-	Display.pill(c, r, Color("09131F", 0.90), Color(col, 0.62))
-	# 左侧迷你负载条
+	var col := Display.RED if (throttled or ratio > 0.85) else (Display.EF_YELLOW if ratio > 0.5 else Display.MINT)
+	c.draw_rect(r, Color("161618", 0.94))
+	c.draw_rect(r, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+	c.draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), col)
+	# 底部迷你负载条
 	var bar := Rect2(pos + Vector2(10, 19), Vector2(w - 20, 3))
 	c.draw_rect(bar, Display.GRID)
 	c.draw_rect(Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)), col)
 	var tag: String = "熔断" if throttled else String(current_tier().name)
-	var txt := "SANDBOX[%s] %.1fms · 弹%d/%d · 光%d/%d" % [
+	var txt := "SANDBOX[%s] %.1fms | 弹%d/%d | 光%d/%d" % [
 		tag, ema_ms, cur_shots, effective_max_shots(), cur_branches, effective_max_paths()
 	]
 	c.draw_string(font, pos + Vector2(11, 15), txt, HORIZONTAL_ALIGNMENT_LEFT, w - 20, 11, col)
