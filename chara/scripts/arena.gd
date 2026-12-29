@@ -167,6 +167,8 @@ var sparks: Array = []
 var ripples: Array = []
 var bursts: Array = []
 var popups: Array = []
+var impact_slashes: Array = []
+const MAX_IMPACT_SLASHES := 12
 var pickups: Array = []
 var proc_wait: Dictionary = {}
 var reward_choices: Array = []
@@ -1260,6 +1262,7 @@ func start_wave(w: int) -> void:
 	ripples.clear()
 	bursts.clear()
 	popups.clear()
+	impact_slashes.clear()
 	pickups.clear()
 	proc_wait.clear()
 	stop_beam()
@@ -3126,6 +3129,10 @@ func _physics_process(dt: float) -> void:
 		popups[i].life = float(popups[i].life) - dt
 		if float(popups[i].life) <= 0.0:
 			popups.remove_at(i)
+	for i in range(impact_slashes.size() - 1, -1, -1):
+		impact_slashes[i].life = float(impact_slashes[i].life) - dt
+		if float(impact_slashes[i].life) <= 0.0:
+			impact_slashes.remove_at(i)
 	var sim_ms := (Time.get_ticks_usec() - sim_t0) / 1000.0
 	var active_beams := beam.branches if beam_time > 0.0 else 0
 	peak_shots_run = maxi(peak_shots_run, shots.size())
@@ -3717,6 +3724,11 @@ func spawn_popup(pos: Vector2, text: String, col: Color, sz := 12) -> void:
 		return
 	popups.append({"p": pos + Vector2(rng.randf_range(-10.0, 10.0), -18.0), "text": text, "life": 0.55, "max_life": 0.55, "color": col, "size": sz})
 
+func spawn_impact_slash(pos: Vector2, col: Color, rad := 26.0) -> void:
+	if impact_slashes.size() >= MAX_IMPACT_SLASHES:
+		return
+	impact_slashes.append({"p": pos, "col": col, "rad": rad, "ang": rng.randf_range(-0.6, 0.6), "life": 0.22, "max_life": 0.22})
+
 func _ray_rect_t(origin: Vector2, dir: Vector2, rect: Rect2, max_t: float) -> float:
 	var tmin := 0.0
 	var tmax := max_t
@@ -4133,7 +4145,8 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 			if boss_id == "abyss_forge":
 				_break_armor(e)
 			pulse = turn_lv >= 3
-			spawn_popup(e.p, "破盾!", Display.CYAN, 13)
+			spawn_popup(e.p, "⚡破盾!", Display.CYAN, 14)
+			spawn_impact_slash(e.p, Display.CYAN, float(e.radius) * 1.45)
 		if eff_amt <= 0.001:
 			if src != "laser" and absorb >= 3.0:
 				spawn_popup(hit_pt, "盾 −%.0f" % absorb, Display.CYAN, 11)
@@ -4163,12 +4176,17 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		var pcol := Display.GOLD if is_crit else (Display.BLUE if shielded_hit else (Display.GOLD if (dealt >= 22.0 or src == "skill") else Display.TEXT))
 		var ptxt := ("⚡暴击−%.0f" if is_crit else ("盾−%.0f" if shielded_hit else "−%.0f")) % dealt
 		spawn_popup(hit_pt, ptxt, pcol, 14 if is_crit else (13 if dealt >= 25.0 else 11))
+		if is_crit:
+			spawn_impact_slash(hit_pt, Display.GOLD, 24.0)
 	if e.hp <= 0.0001:
 		if phase == "combat" and e.kind != "dummy" and src != "skill":
 			add_skill_energy(1.0, true)
 		e.hp = 0.0
 		if e.kind == "boss":
+			spawn_impact_slash(e.p, Display.GOLD, 72.0)
 			_boss_dead(e)
+		elif e.kind == "commander" or String(e.get("elite", "")) != "":
+			spawn_impact_slash(e.p, Display.GOLD if e.kind == "commander" else Display.HOT, 44.0 if e.kind == "commander" else 30.0)
 		elif e.kind == "prism_node":
 			for parent in enemies:
 				if parent.id == e.owner_id and parent.hp > 0:
@@ -5828,61 +5846,63 @@ func draw_combat_hud() -> void:
 		var su_nm := armed_single_use_name()
 		if su_nm != "":
 			var su_r := Rect2(388, FIELD.end.y - 54, 248, 44)
-			Display.rounded_box(self, su_r, Color("201032", 0.92), Color("D47BFF", 0.88), 8, 1.4, true)
+			Display.chamfer_box(self, su_r, Color("1A0E2C", 0.94), Color("D47BFF", 0.88), 8.0, 1.3, Color("D47BFF"))
 			label(Vector2(su_r.position.x + 12, su_r.position.y + 27), "💎 %s · 单次过载（战后熔毁）" % su_nm, 11, Color("E5B3FF"))
 		# 右上角连破计数脉冲条（≥2 连破出现，≥4 连破激活 +12% 射速/蓄能飙升）
 		if combo_count >= 2 and combo_timer > 0.0:
-			var cb_r := Rect2(FIELD.end.x - 196, FIELD.position.y + 12, 182, 40)
+			var cb_r := Rect2(FIELD.end.x - 196, FIELD.position.y + 12, 182, 42)
 			var hot := combo_count >= 4
 			var cb_col := Display.GOLD if hot else Display.CYAN
-			Display.rounded_box(self, cb_r, Color("131624", 0.90), Color(cb_col, 0.80), 8, 1.4, hot)
-			label(Vector2(cb_r.position.x + 12, cb_r.position.y + 21), "×%d COMBO" % combo_count, 14, cb_col)
-			label(Vector2(cb_r.end.x - 74, cb_r.position.y + 21), "速射+12%" if hot else "连破中", 11, Display.TEXT if hot else Display.DIM, 64)
-			var cb_bar := Rect2(cb_r.position.x + 12, cb_r.end.y - 7, cb_r.size.x - 24, 3.5)
+			Display.chamfer_box(self, cb_r, Color("0F1422", 0.94), Color(cb_col, 0.88), 8.0, 1.4, cb_col if hot else Color.TRANSPARENT)
+			label(Vector2(cb_r.position.x + 12, cb_r.position.y + 22), "×%d COMBO" % combo_count, 14, cb_col)
+			label(Vector2(cb_r.end.x - 74, cb_r.position.y + 22), "速射+12%" if hot else "连破中", 11, Display.TEXT if hot else Display.DIM, 64)
+			var cb_bar := Rect2(cb_r.position.x + 12, cb_r.end.y - 8, cb_r.size.x - 24, 4.0)
 			draw_rect(cb_bar, Display.GRID)
 			draw_rect(Rect2(cb_bar.position, Vector2(cb_bar.size.x * clampf(combo_timer / 4.2, 0.0, 1.0), cb_bar.size.y)), cb_col)
-	# Boss / 指挥官专属顶栏血条
+	# Boss / 指挥官专属顶栏血条（赛博战舰斜切分段血槽）
 	for e in enemies:
 		if e.kind == "boss":
-			var br := Rect2(310, 74, 660, 42)
+			var br := Rect2(298, 72, 684, 48)
 			var bcol: Color = Color("FF4D88") if e.phase2 else e.boss_accent
-			Display.rounded_box(self, br, Color("110D1C", 0.94), Color(bcol, 0.82), 9, 1.5, true)
-			Display.brackets(self, br, bcol, 8.0, 1.8)
-			label(Vector2(326, 94), "%s  ·  %s" % [e.boss_codename, e.boss_name], 13, bcol, 260)
+			Display.chamfer_box(self, br, Color("0E0A18", 0.96), Color(bcol, 0.88), 10.0, 1.6, bcol)
+			Display.diagonal_bg(self, br.grow(-3), 20.0, Color(bcol, 0.04))
+			label(Vector2(316, 93), "%s  //  %s" % [e.boss_codename, e.boss_name], 13, bcol, 276)
 			var st_txt := _boss_status(e)
 			var st_col := Display.GOLD if (float(e.get("charge_t", 0.0)) > 0.0 or float(e.get("phase_invuln", 0.0)) > 0.0 or float(e.get("vuln_t", 0.0)) > 0.0) else Display.CYAN
-			Display.pill(self, Rect2(592, 79, 214, 20), Color(st_col, 0.14), Color(st_col, 0.58))
-			label(Vector2(592, 93), st_txt, 11, st_col, 214)
-			label(Vector2(818, 94), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 13, Display.GOLD, 136)
-			var fill_r := Rect2(326, 102, 628, 7)
-			draw_rect(fill_r, Color("291A34"))
-			draw_rect(Rect2(fill_r.position, Vector2(fill_r.size.x * clampf(e.hp / maxf(1.0, e.max_hp), 0.0, 1.0), 7)), bcol)
+			Display.chamfer_box(self, Rect2(598, 77, 214, 20), Color(st_col, 0.14), Color(st_col, 0.65), 5.0, 1.0)
+			label(Vector2(598, 91), st_txt, 11, st_col, 214)
+			label(Vector2(822, 93), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 13, Display.GOLD, 144)
+			var fill_r := Rect2(316, 102, 648, 9)
+			Display.segmented_bar(self, fill_r, clampf(e.hp / maxf(1.0, e.max_hp), 0.0, 1.0), bcol, Color("22142E"), 20)
+			if e.boss_id == "overmind" and not e.phase2:
+				var hx := fill_r.position.x + fill_r.size.x * 0.5
+				draw_line(Vector2(hx, fill_r.position.y - 2.0), Vector2(hx, fill_r.end.y + 2.0), Display.GOLD, 2.0)
 			var gauge := float(e.shield_hp) / maxf(1.0, float(e.shield_max))
 			var gcol := Display.CYAN
 			if float(e.get("charge_t", 0.0)) > 0.0:
 				gauge = clampf(float(e.charge_dmg) / maxf(1.0, float(e.max_hp) * 0.08), 0.0, 1.0)
 				gcol = Display.GOLD
 			if gauge > 0.001 or float(e.get("charge_t", 0.0)) > 0.0:
-				draw_rect(Rect2(326, 111, 628, 3), Display.GRID)
-				draw_rect(Rect2(326, 111, 628.0 * clampf(gauge, 0.0, 1.0), 3), gcol)
+				draw_rect(Rect2(316, 114, 648, 3.5), Display.GRID)
+				draw_rect(Rect2(316, 114, 648.0 * clampf(gauge, 0.0, 1.0), 3.5), gcol)
 		elif e.kind == "commander":
-			var cr := Rect2(410, 78, 460, 30)
-			Display.rounded_box(self, cr, Color("160E24", 0.90), Color(Display.GOLD, 0.65), 8, 1.3, true)
-			label(Vector2(422, 95), "PRISM COMMANDER · 重装棱镜指挥官", 12, Display.GOLD)
-			label(Vector2(786, 95), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 12, Display.TEXT)
-			var cfill := Rect2(422, 100, 436, 5)
-			draw_rect(cfill, Color("2D1B3B"))
-			draw_rect(Rect2(cfill.position, Vector2(cfill.size.x * clampf(e.hp / e.max_hp, 0.0, 1.0), 5)), Color("DA7BFF"))
+			var cr := Rect2(396, 74, 488, 36)
+			Display.chamfer_box(self, cr, Color("130C20", 0.94), Color(Display.GOLD, 0.78), 8.0, 1.3, Display.GOLD)
+			label(Vector2(412, 92), "PRISM COMMANDER  //  重装棱镜指挥官", 12, Display.GOLD)
+			label(Vector2(786, 92), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 12, Display.TEXT)
+			var cfill := Rect2(412, 98, 456, 6)
+			Display.segmented_bar(self, cfill, clampf(e.hp / maxf(1.0, e.max_hp), 0.0, 1.0), Color("DA7BFF"), Color("2A1838"), 14)
 			if e.shield_hp > 0:
-				draw_rect(Rect2(422, 106, 436.0 * e.shield_hp / e.shield_max, 3), Display.CYAN)
+				draw_rect(Rect2(412, 106, 456.0 * e.shield_hp / e.shield_max, 2.8), Display.CYAN)
 	# 横幅提示
 	if banner_timer > 0.0 and banner_text != "":
 		var in_room := phase in ["hub", "shop"]
-		var bw := clampf(font.get_string_size(banner_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14 if in_room else 16).x + 44.0, 280.0, 740.0)
-		var by := 66.0 if in_room else (124.0 if (is_boss_wave(wave) or is_midboss_wave(wave)) else 82.0)
+		var bw := clampf(font.get_string_size(banner_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14 if in_room else 15).x + 48.0, 280.0, 760.0)
+		var by := 66.0 if in_room else (128.0 if (is_boss_wave(wave) or is_midboss_wave(wave)) else 82.0)
 		var rect := Rect2(640.0 - bw * 0.5, by, bw, 32.0 if in_room else 36.0)
-		Display.pill(self, rect, Color("0A1624", 0.95), Color(Display.GOLD if in_room else Display.MINT, 0.78))
-		label(Vector2(rect.position.x, rect.position.y + (21 if in_room else 24)), banner_text, 14 if in_room else 15, Display.TEXT, rect.size.x)
+		var b_acc := Display.GOLD if in_room else Display.MINT
+		Display.chamfer_box(self, rect, Color("08121E", 0.95), Color(b_acc, 0.80), 8.0, 1.3, b_acc)
+		label(Vector2(rect.position.x, rect.position.y + (21 if in_room else 23)), banner_text, 14 if in_room else 15, Display.TEXT, rect.size.x)
 
 func draw_reward_overlay() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("050A12", 0.84))
@@ -6794,11 +6814,25 @@ func _draw() -> void:
 			draw_circle(s.p, sr + 2.2, Color("26040A", 0.92))
 			draw_circle(s.p, sr, scol)
 			draw_circle(s.p, sr * 0.42, Color("FFF2F5"))
-	# 火花与战斗伤害飘字
+	# 火花、暴击/破盾光斩星芒与高对比战斗伤害飘字
 	_draw_sparks()
+	for isl in impact_slashes:
+		var sa := clampf(float(isl.life) / maxf(0.01, float(isl.max_life)), 0.0, 1.0)
+		var sp: Vector2 = isl.p
+		var sc: Color = isl.col
+		var sr: float = float(isl.rad) * (1.35 - 0.35 * sa)
+		var d1 := Vector2.from_angle(float(isl.ang))
+		var d2 := d1.orthogonal()
+		draw_line(sp - d1 * sr, sp + d1 * sr, Color(sc, sa * 0.92), 3.6 * sa, true)
+		draw_line(sp - d2 * (sr * 0.75), sp + d2 * (sr * 0.75), Color(sc, sa * 0.85), 2.8 * sa, true)
+		draw_line(sp - d1 * (sr * 0.65), sp + d1 * (sr * 0.65), Color(1, 1, 1, sa), 1.6 * sa, true)
+		draw_arc(sp, sr * 0.72, 0.0, TAU, 18, Color(sc, sa * 0.45), 1.4, true)
 	for pop in popups:
 		var pa := clampf(float(pop.life) / maxf(0.01, float(pop.max_life)), 0.0, 1.0)
-		draw_string(font, pop.p, String(pop.text), HORIZONTAL_ALIGNMENT_LEFT, -1, int(pop.get("size", 12)), Color(pop.color, pa))
+		var psz: int = int(pop.get("size", 12))
+		var ptxt := String(pop.text)
+		draw_string(font, Vector2(pop.p) + Vector2(1.0, 1.2), ptxt, HORIZONTAL_ALIGNMENT_LEFT, -1, psz, Color(0.02, 0.04, 0.08, pa * 0.85))
+		draw_string(font, pop.p, ptxt, HORIZONTAL_ALIGNMENT_LEFT, -1, psz, Color(pop.color, pa))
 	# 全息折光塔与协同射束、绯红闪刃轨（区分 2 段基础 vs 4 段金辉超载！）
 	for py in pylons:
 		var pp: Vector2 = py.p
@@ -6842,6 +6876,13 @@ func _draw() -> void:
 			var mid := center + normal * lerpf(68.0, 26.0, fade)
 			var edge := normal.orthogonal() * (8.0 + 7.0 * fade)
 			draw_line(mid - edge, mid + edge, Color(Display.CYAN, fade), 1.0 + 2.0 * fade, true)
+	if armor_regening and player_armor < player_max_armor:
+		# 脱战青甲自动回充微光脉冲环（角色周身柔光上升，直观感知护甲回充）
+		for ri in 2:
+			var prog := fmod(elapsed * 1.4 + float(ri) * 0.5, 1.0)
+			var ry := lerpf(24.0, -24.0, prog)
+			var ra := sin(prog * PI) * 0.65
+			draw_arc(pilot + Vector2(0, ry), 24.0 + prog * 4.0, PI * 0.15, PI * 0.85, 16, Color(Display.CYAN, ra), 1.8, true)
 	if invuln > 0.0:
 		if int(elapsed * 20.0) % 2 == 1:
 			inv_tint = Color(0.85, 0.96, 1.0, 0.58)
@@ -6898,7 +6939,14 @@ func _draw() -> void:
 		draw_arc(mouse, 10.0, 0, TAU, 20, Color(char_data.accent, 0.6), 1.2, true)
 		draw_circle(mouse, 2.0, Color.WHITE)
 	draw_combat_hud()
-	# 低血量 / 胸口核心受击红边警报（柔和不遮挡中心视野）
+	# 破甲瞬间青电边缘警报 + 低血量/胸口核心受击绯红边警报
+	if armor_break_flash > 0.0:
+		var ab_a := clampf(armor_break_flash / ARMOR_BREAK_DURATION, 0.0, 1.0) * 0.52
+		var abc := Color("42E8FF", ab_a)
+		draw_rect(Rect2(0, 56, 1280, 10), abc)
+		draw_rect(Rect2(0, 710, 1280, 10), abc)
+		draw_rect(Rect2(0, 56, 10, 664), abc)
+		draw_rect(Rect2(1270, 56, 10, 664), abc)
 	var hp_r_v := player_hp / maxf(1.0, player_max_hp)
 	var vig_a := maxf(hurt_flash * 0.72, (0.28 * (0.55 + 0.45 * sin(elapsed * 7.0))) if (phase == "combat" and hp_r_v < 0.32) else 0.0)
 	if vig_a > 0.01:
