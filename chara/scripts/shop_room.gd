@@ -144,10 +144,10 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		"kind": "medkit",
 		"name": "纳米急救试剂",
 		"tag": "生命补给",
-		"desc": "立即恢复 42 护甲，最大护甲永久 +12，伤害 +4%。",
-		"heal": 42.0,
+		"desc": "回复 22 生命，最大护甲 +6，伤害 +4%。",
+		"heal": 22.0,
 		"dmg_add": 0.04,
-		"max_hp": 12.0,
+		"max_armor": 6.0,
 		"price": roundi(rng.randi_range(18, 26) * scale),
 		"color": Color("58F29A"),
 		"pos": ITEM_SPOTS[2],
@@ -159,7 +159,14 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	var b_item := {"id": "boost", "pos": ITEM_SPOTS[3], "sold": false, "tag": "机体强化", "color": Display.GOLD if wave > max_waves else Display.CYAN}
 	if wave > max_waves:
 		b_item.merge({"kind":"endless_core", "name":"无尽过载微核", "price":90,
-			"desc":"伤害 +9%（超过 2 倍后 +5%），最大护甲 +18，立即回复 48。"})
+			"desc":"伤害 +9%（超过 2 倍后 +5%），最大生命 +18，回复 48 生命。"})
+	elif wave >= 3 and rng.randf() < 0.08:
+		# 仅战役黑市第 4 格有 8% 概率替换常规强化，无尽保留固定微核。
+		b_item.merge({
+			"kind": "shield_cap", "name": "相位护盾电容", "price": roundi(rng.randi_range(44, 58) * scale),
+			"max_armor": 10.0, "armor_delay_delta": -0.45,
+			"desc": "最大护甲 +10，回甲等待 -0.45 秒（最短 1.6 秒）。"
+		})
 	elif boost_roll == 4:
 		b_item.merge(Roster.titan_reactor(), true)
 		b_item.name = b_item.title
@@ -168,8 +175,8 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	elif boost_roll == 5:
 		b_item.merge({
 			"kind": "blood_pact", "name": "血契超频", "tag": "黑市交易", "color": Color("FF637D"),
-			"price": 0, "hp_cost": 25.0, "min_hp_after": 30.0, "dmg_add": 0.14, "watts": 1,
-			"desc": "消耗 25 当前护甲，永久获得全局伤害 +14% 和核心供电 +1W。交易后至少保留 30 HP。"
+			"price": 0, "hp_cost": 15.0, "min_hp_after": 10.0, "dmg_add": 0.14, "watts": 1,
+			"desc": "需 ≥25 HP。消耗 15 生命，永久获得全局伤害 +14% 和供电 +1W，至少保留 10 HP。"
 		}, true)
 	elif boost_roll == 0:
 		b_item.merge({"kind": "watts", "watts": 2, "name": "高能增压电池", "desc": "星弧核心供电上限永久 +2 W。", "price": roundi(rng.randi_range(34, 46) * scale)})
@@ -186,9 +193,9 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	if bp_pool.is_empty():
 		items.append({
 			"id": "armor_dmg", "kind": "armor_dmg",
-			"name": "重装护盾增幅核", "tag": "战术核心",
-			"desc": "最大护甲 +18，立即回复 18 护甲，伤害 +8%。",
-			"max_hp": 18.0, "heal": 18.0, "dmg_add": 0.08,
+			"name": "复合护甲板", "tag": "战术核心",
+			"desc": "最大护甲 +8，伤害 +8%。",
+			"max_armor": 8.0, "dmg_add": 0.08,
 			"price": rng.randi_range(32, 42), "color": Display.CYAN,
 			"pos": ITEM_SPOTS[4], "sold": false
 		})
@@ -210,7 +217,7 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	})
 	return items
 
-# 展示、ECHO 与结算共用同一护甲门槛，避免把 0 G 当作免费。
+# 展示、ECHO 与结算共用同一生命门槛，护甲不能支付血契。
 static func required_hp(item: Dictionary) -> float:
 	var cost := float(item.get("hp_cost", 0.0))
 	return cost + float(item.get("min_hp_after", 0.0)) if cost > 0.0 else 0.0
@@ -298,7 +305,7 @@ static func _draw_loot_icon(c: CanvasItem, icon_p: Vector2, kind: String, col: C
 			icon_p + Vector2(-8, 13), icon_p + Vector2(-11, -3), icon_p + Vector2(0, -14)
 		]), col, 2.2, true)
 		c.draw_circle(icon_p, 4.2, Color.WHITE if is_once else col)
-	elif kind in ["armor_kit", "vamp_relic", "medkit", "armor_dmg", "blood_pact", "hp_to_dmg"]:
+	elif kind in ["armor_kit", "vamp_relic", "medkit", "armor_dmg", "shield_cap", "blood_pact", "hp_to_dmg"]:
 		c.draw_rect(Rect2(icon_p - Vector2(10, 4), Vector2(20, 8)), col)
 		c.draw_rect(Rect2(icon_p - Vector2(4, 10), Vector2(8, 20)), col)
 	elif kind in ["endless_core", "endless_reactor", "overclock", "power_cell", "capacitor", "watts", "dmg", "rate", "cd"]:
@@ -485,6 +492,7 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			c.draw_string(font, Vector2(486, 244), "⚡ 本波空投战利品（免费 3 选 1 · 走近按 F 或点击拾取）", HORIZONTAL_ALIGNMENT_CENTER, 334, 11, Display.CYAN)
 		for li in mini(rewards.size(), lspots.size()):
 			var ch: Dictionary = rewards[li]
+			var subtitle := String(ch.get("short_subtitle", ch.subtitle))
 			var notice := Roster.reward_cap_notice(arena.board, arena.blueprints, ch)
 			var lp: Vector2 = lspots[li]
 			var col: Color = ch.color
@@ -496,14 +504,14 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			if in_r:
 				focus_card = {
 					"kind": "loot", "in_range": true, "color": col,
-					"head": "[免费空投 · %s] %s  ·  %s" % [String(ch.rarity), String(ch.title), String(ch.subtitle)],
+					"head": "[免费空投 · %s] %s  ·  %s" % [String(ch.rarity), String(ch.title), subtitle],
 					"notice": notice, "body": String(ch.desc),
 					"cta": "[F / 点击] 免费拾取"
 				}
 			elif hov and focus_card.is_empty():
 				focus_card = {
 					"kind": "loot", "in_range": false, "color": col,
-					"head": "[免费空投 · %s] %s  ·  %s" % [String(ch.rarity), String(ch.title), String(ch.subtitle)],
+					"head": "[免费空投 · %s] %s  ·  %s" % [String(ch.rarity), String(ch.title), subtitle],
 					"notice": notice, "body": String(ch.desc),
 					"cta": "需走近拾取"
 				}
@@ -521,7 +529,7 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			_draw_loot_icon(c, ip_icon, String(ch.kind), col, is_once, loot_part)
 			if not is_shop:
 				c.draw_string(font, Vector2(pad.position.x + 4, lp.y + 20), String(ch.title), HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 12, Display.TEXT if in_r else Display.CYAN)
-				c.draw_string(font, Vector2(pad.position.x + 4, lp.y + 37), String(ch.subtitle), HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 10, Display.GOLD if is_once else Display.TEXT)
+				c.draw_string(font, Vector2(pad.position.x + 4, lp.y + 37), subtitle, HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 10, Display.GOLD if is_once else Display.TEXT)
 				c.draw_string(font, Vector2(pad.position.x + 4, pad.end.y - 4), "[F / 点击] 免费拾取" if in_r else "走近拾取", HORIZONTAL_ALIGNMENT_CENTER, pad.size.x - 8, 10, Display.MINT if in_r else Color("6B8096"))
 			else:
 				var title_bar := Rect2(lp.x - 68, pad.end.y - 16, 136, 17)

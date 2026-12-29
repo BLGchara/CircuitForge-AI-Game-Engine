@@ -15,7 +15,8 @@ const CHARACTERS := [
 		"hair_color": Color("68F2D6"),
 		"default_gun": 0,
 		"laser_exclusive": false,
-		"max_hp": 120.0,
+		"max_hp": 55.0,
+		"max_armor": 65.0,
 		"move_speed": 265.0,
 		"bonus_watts": 1,
 		"reload_mult": 0.94,
@@ -39,7 +40,8 @@ const CHARACTERS := [
 		"hair_color": Color("CBA8FF"),
 		"default_gun": 1,
 		"laser_exclusive": true,
-		"max_hp": 105.0,
+		"max_hp": 45.0,
+		"max_armor": 65.0,
 		"move_speed": 255.0,
 		"bonus_watts": 2,
 		"reload_mult": 0.95,
@@ -63,7 +65,8 @@ const CHARACTERS := [
 		"hair_color": Color("FF8B9A"),
 		"default_gun": 0,
 		"laser_exclusive": false,
-		"max_hp": 96.0,
+		"max_hp": 45.0,
+		"max_armor": 50.0,
 		"move_speed": 305.0,
 		"bonus_watts": 1,
 		"reload_mult": 0.82,
@@ -84,9 +87,10 @@ const DIFFICULTIES := [
 		"max_waves": 7,
 		"name": "Ⅰ · 标准演习",
 		"tag": "入门 · 7波",
-		"pros": ["开局额外护甲 +20", "无自动回甲 · 靠战利品或黑市修复", "普通敌机掉落率 12%"],
+		"pros": ["开局额外生命 +10 / 护甲 +10", "脱战自动回甲 · 生命靠汲取或补给恢复", "普通敌机掉落率 12%"],
 		"cons": ["总计 7 回合（第 3/6 波指挥官+黑市 / 第 7 波主脑）", "敌方维持基础血量与弹速，盾卫第4波登场"],
-		"player_hp_bonus": 20.0,
+		"player_hp_bonus": 10.0,
+		"player_armor_bonus": 10.0,
 		"player_watts_bonus": 0,
 		"player_dmg_mult": 1.0,
 		"wave_heal": 0.0,
@@ -105,9 +109,10 @@ const DIFFICULTIES := [
 		"max_waves": 8,
 		"name": "Ⅱ · 高压协议",
 		"tag": "进阶 · 8波",
-		"pros": ["供电上限 +2 W", "开局金币 +12 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 14%"],
+		"pros": ["供电上限 +2 W", "开局金币 +12 · 脱战自动回甲", "普通敌机掉落率 14%"],
 		"cons": ["关卡扩容至 8 波（第 3/6 波指挥官+黑市 / 第 8 波主脑）", "敌方耐久 +22%，弹速与射频 +12%", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": 0.0,
+		"player_armor_bonus": 0.0,
 		"player_watts_bonus": 2,
 		"player_dmg_mult": 1.04,
 		"wave_heal": 0.0,
@@ -126,9 +131,10 @@ const DIFFICULTIES := [
 		"max_waves": 9,
 		"name": "Ⅲ · 过载频段",
 		"tag": "高压 · 9波",
-		"pros": ["供电上限 +3 W，武器伤害 +10%", "开局金币 +14 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 16%"],
+		"pros": ["供电上限 +3 W，武器伤害 +10%", "开局金币 +14 · 脱战自动回甲", "普通敌机掉落率 16%"],
 		"cons": ["关卡扩容至 9 波（第 3/6 波指挥官+黑市 / 第 9 波主脑）", "敌方耐久 +45%，伤害 +20%", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": 0.0,
+		"player_armor_bonus": 0.0,
 		"player_watts_bonus": 3,
 		"player_dmg_mult": 1.10,
 		"wave_heal": 0.0,
@@ -147,9 +153,10 @@ const DIFFICULTIES := [
 		"max_waves": 10,
 		"name": "Ⅳ · 裂变灾域",
 		"tag": "高危 · 10波",
-		"pros": ["供电上限 +4 W，武器伤害 +18%", "开局金币 +18 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 19%"],
+		"pros": ["供电上限 +4 W，武器伤害 +18%", "开局金币 +18 · 脱战自动回甲", "普通敌机掉落率 19%"],
 		"cons": ["10 波 · 第 5、10 波迎战两位不同的随机首领", "敌方耐久 +78%，伤害 +40%，射频 +45%", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": -5.0,
+		"player_armor_bonus": 0.0,
 		"player_watts_bonus": 4,
 		"player_dmg_mult": 1.18,
 		"wave_heal": 0.0,
@@ -168,9 +175,10 @@ const DIFFICULTIES := [
 		"max_waves": 12,
 		"name": "Ⅴ · 深渊过载",
 		"tag": "深渊 · 12波",
-		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +24 · 无自动回甲，靠战利品或黑市修复", "普通敌机掉落率 22%"],
+		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +24 · 脱战自动回甲", "普通敌机掉落率 22%"],
 		"cons": ["12 波 · 第 6、12 波迎战两位不同的随机首领", "敌方耐久 +128%，伤害 +66%，首领机制随机", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
-		"player_hp_bonus": -10.0,
+		"player_hp_bonus": -5.0,
+		"player_armor_bonus": 0.0,
 		"player_watts_bonus": 6,
 		"player_dmg_mult": 1.26,
 		"wave_heal": 0.0,
@@ -380,9 +388,10 @@ static func theme_for_wave(wave: int, boss := false) -> Dictionary:
 static func titan_reactor() -> Dictionary:
 	return {
 		"kind": "hp_to_dmg", "rarity": "紫色遗物", "color": Color("B38CFF"),
-		"title": "泰坦血怒反应炉", "max_hp": 15.0, "hp_dmg_per_10": 0.02,
-		"subtitle": "最大护甲 +15 · 每 10 当前护甲 +2% 伤害",
-		"desc": "最大护甲 +15。每 10 点当前护甲提供 2% 全局伤害，随护甲实时变化，可叠加。"
+		"title": "泰坦血怒反应炉", "max_hp": 8.0, "max_armor": 7.0, "hp_dmg_per_10": 0.02,
+		"subtitle": "最大生命 +8 · 最大护甲 +7 · 每 10 耐久 +2% 伤害",
+		"short_subtitle": "生命 +8 · 甲 +7 · 耐久转伤",
+		"desc": "最大生命 +8，最大护甲 +7。每 10 点当前总耐久（生命 + 护甲）提供 2% 全局伤害，可叠加。"
 	}
 
 static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7) -> Array:
@@ -414,10 +423,10 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 			"rarity": "精良",
 			"color": Color("65AEFF"),
 			"title": "枪械改装 + 维护",
-			"subtitle": "%s ×1  +  回复 18 护甲" % g1,
-			"desc": "获得枪械内部组件并立刻修复机体护甲，适合稳扎稳打推进。",
+			"subtitle": "%s ×1  ·  回复 12 生命" % g1,
+			"desc": "获得枪械内部组件并立即回复生命。",
 			"parts": [g1],
-			"heal": 18.0
+			"heal": 12.0
 		})
 	# 3. 供电成长：第 1–6 波提供精良级「便携储能电芯 (+1W)」；第 7 波起解锁金色史诗「反应堆超频 (+3W · 伤 +10%)」
 	if wave >= 7:
@@ -437,21 +446,23 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 			"rarity": "精良",
 			"color": Color("4FEAC8"),
 			"title": "便携储能电芯",
-			"subtitle": "供电上限 +1 W  ·  回复 22 护甲",
-			"desc": "轻量化前期储能组件，小幅扩充星弧核心供电并修补护甲。",
+			"subtitle": "供电上限 +1 W  ·  回复 14 生命",
+			"desc": "小幅扩充星弧核心供电并立即回复生命。",
 			"watts": 1,
-			"heal": 22.0
+			"heal": 14.0
 		})
 	# 4. 机体扩容 + 全面修复
 	pool.append({
 		"kind": "armor_kit",
 		"rarity": "精良",
 		"color": Color("5DEAFF"),
-		"title": "纳米装甲修复",
-		"subtitle": "最大护甲 +18 · 回甲 45 · 移速 +4%",
-		"desc": "大幅增强容错率，备战后续高危回合与Boss 战。",
-		"max_hp": 18.0,
-		"heal": 45.0,
+		"title": "纳米生命修复",
+		"subtitle": "最大生命 +10 · 最大护甲 +6 · 回复 22 生命 · 移速 +4%",
+		"short_subtitle": "回复 22 生命 · 移速 +4%",
+		"desc": "最大生命 +10，最大护甲 +6，立即回复 22 生命，移速 +4%。",
+		"max_hp": 10.0,
+		"max_armor": 6.0,
+		"heal": 22.0,
 		"move_speed_add": 0.04
 	})
 	# 5. 试制芯片蓝图（强力「紫晶/融合」模组为元气骑士风单次过载限定：实战 1 回合后熔毁）
@@ -477,9 +488,9 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 			"rarity": "紫色遗物",
 			"color": Color("B38CFF"),
 			"title": "纳米汲取核心",
-			"subtitle": "击破回甲 +4  ·  冲刺冷却 -15%",
-			"desc": "每摧毁一台敌机即汲取纳米粒子回复护甲，并加快相位冲刺循环，续航拉满。",
-			"heal_on_kill": 4.0,
+			"subtitle": "击破回复 3 生命  ·  冲刺冷却 -15%",
+			"desc": "每摧毁一台敌机立即回复 3 点生命，并加快相位冲刺循环。",
+			"heal_on_kill": 3.0,
 			"dash_mult": 0.85
 		})
 	# 7. 战术核心遗物：超导电容阵列（星弧射速/充能 +15% + 伤害 +8%）
@@ -495,7 +506,7 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 	})
 	if wave > max_waves:
 		pool.append({"kind":"endless_core", "title":"无尽过载微核", "rarity":"无尽", "color":Color("FFC262"),
-			"subtitle":"伤害 +9% · 护甲上限 +18 · 回复 48", "desc":"伤害倍率超过 2.0 倍后，每次增加 5%。"})
+			"subtitle":"伤害 +9% · 最大生命 +18 · 回复 48 生命", "desc":"伤害倍率超过 2.0 倍后，每次增加 5%。"})
 		pool.append({"kind":"endless_reactor", "title":"超限反应炉", "rarity":"无尽", "color":Color("5DEAFF"),
 			"subtitle":"供电 +2W · 射速/蓄能 +6% · 冲刺/充能加快 5%", "desc":"射速倍率超过 1.9 倍后，每次增加 3%。"})
 	for card in pool:

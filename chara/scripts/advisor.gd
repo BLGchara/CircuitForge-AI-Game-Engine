@@ -84,7 +84,7 @@ static func score_for_wave(board: Circuit, profile_kind: String, hp_ratio: float
 			if int(p.blast) > 0: mult += 0.10
 			if p.rays.size() >= 3: mult += 0.08
 	if hp_ratio < 0.45 and has_seek:
-		# 低血量时优先索敌，让玩家专注躲弹幕走位
+		# 生命与护甲的总耐久偏低时优先索敌，便于走位回甲。
 		mult += 0.10
 	return base * mult
 
@@ -201,7 +201,7 @@ static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp
 	var custom_name := String(best_board.design.get("name", "")) if best_board.grid.has(Circuit.CUSTOM) else ""
 	var strat: String = prof.strategy
 	if hp_ratio < 0.45:
-		strat = "护甲偏低：优先索敌/高爆发以减少暴露走位时间。" + strat
+		strat = "总耐久偏低，优先索敌或高爆发，利用掩体争取回甲时间。" + strat
 	elif custom_name != "":
 		strat = "已自动纳入试制「%s」！" % custom_name + strat
 
@@ -215,7 +215,7 @@ static func recommend(board: Circuit, next_wave: int, blueprints: Array = [], hp
 	if not res_names.is_empty():
 		rationale_parts.append("触发「%s」" % "+".join(res_names.slice(0, 2)))
 	if hp_ratio < 0.45:
-		rationale_parts.append("残甲+10%索敌")
+		rationale_parts.append("低耐久+10%索敌")
 	return {
 		"wave_title": prof.title,
 		"threat": prof.threat,
@@ -287,7 +287,7 @@ static func debrief(stats: Dictionary, board: Circuit, won: bool, wave: int, dif
 	}
 
 # 黑市商店 AI 导购参谋：结合当前持枪形态、库存共振缺口、血量与信用点，精准标注最具性价比的 1 件地面商品。
-static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio: float, wave: int, blueprints: Array = [], current_hp := 0.0) -> Dictionary:
+static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio: float, wave: int, blueprints: Array = [], current_hp := 0.0, current_armor := 0.0, max_hp := 0.0) -> Dictionary:
 	var best_idx := -1
 	var best_score := -1.0
 	var best_reason := ""
@@ -313,23 +313,28 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 		match k:
 			"hp_to_dmg":
 				score = 91.0 if hp_ratio >= 0.8 else 64.0
-				reason = "最大护甲 +15，每 10 当前护甲 +2%% 伤害。按当前护甲可增伤 %.1f%%，修复可继续提升。" % (current_hp * 0.2)
+				reason = "最大生命 +8，最大护甲 +7。每 10 总耐久 +2%% 伤害，当前可增伤 %.1f%%。" % ((current_hp + current_armor) * 0.2)
 			"blood_pact":
-				score = 74.0 if hp_ratio >= 0.85 and current_hp >= 90.0 else 18.0
-				reason = "消耗 25 HP 换 +14%% 伤害、+1W，成交后剩 %d HP。留意满甲稳态的 80%% 门槛。" % floori(current_hp - 25.0)
+				var remaining := current_hp - float(it.hp_cost)
+				score = 74.0 if hp_ratio >= 0.85 and remaining >= max_hp * 0.5 else 18.0
+				reason = "消耗 15 HP 换 +14%% 伤害、+1W，剩 %d HP。稳态需生命≥50%% 且护甲≥80%%。" % floori(remaining)
 			"endless_core":
 				score = 92.0
-				reason = "持续提升伤害和护甲上限，并立即修复 48 护甲。"
+				reason = "持续提升伤害和生命上限，并立即回复 48 生命。"
 			"armor_dmg":
 				score = 88.0 if hp_ratio < 0.80 else 76.0
-				reason = "最大护甲和当前护甲各加 18，同时提升 8% 伤害。"
+				reason = "最大护甲 +8，同时提升 8% 伤害。"
+			"shield_cap":
+				score = 88.0 if hp_ratio < 0.80 else 72.0
+				reason = "最大护甲 +10，回甲等待缩短 0.45 秒，最短 1.6 秒。"
 			"medkit":
-				if hp_ratio < 0.60:
+				# 安全屋已经补甲，满甲可能掩盖生命缺口。
+				if hp_ratio < 0.60 or current_hp < max_hp * 0.60:
 					score = 96.0
-					reason = "当前护甲偏低（%d%%），回复 42，护甲上限 +12，伤害 +4%%。" % roundi(hp_ratio * 100.0)
+					reason = "当前总耐久 %d%%，回复 22 生命，护甲上限 +6，伤害 +4%%。" % roundi(hp_ratio * 100.0)
 				else:
 					score = 26.0
-					reason = "护甲健康，可先投资输出与电力强化。"
+					reason = "耐久充足，可先投资输出与电力强化。"
 			"blueprint":
 				score = 86.0 if board.limit() >= 20 else 70.0
 				reason = "试制蓝图可一步激活高联动弹道，性价比极高！"

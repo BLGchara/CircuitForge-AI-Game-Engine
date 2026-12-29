@@ -60,6 +60,58 @@ static func rounded_box(c:CanvasItem, r:Rect2, fill:Color, border:=Color.TRANSPA
 static func pill(c:CanvasItem, r:Rect2, fill:Color, border:Color) -> void:
 	rounded_box(c, r, fill, border, int(minf(r.size.y * 0.5, 10.0)), 1.0)
 
+# 二游赛博机能风斜切多边形面板（45°切角 + 顶边微光 + 可选左侧荧光饰条）
+static func chamfer_box(c:CanvasItem, r:Rect2, fill:Color, border:=Color.TRANSPARENT, cut:=10.0, width:=1.4, accent_col:=Color.TRANSPARENT) -> void:
+	var k := clampf(cut, 2.0, minf(r.size.x, r.size.y) * 0.42)
+	var x0 := r.position.x; var y0 := r.position.y
+	var x1 := r.end.x; var y1 := r.end.y
+	var pts := PackedVector2Array([
+		Vector2(x0 + k, y0), Vector2(x1, y0),
+		Vector2(x1, y1 - k), Vector2(x1 - k, y1),
+		Vector2(x0, y1), Vector2(x0, y0 + k)
+	])
+	c.draw_colored_polygon(pts, fill)
+	if border.a > 0.001:
+		var loop := pts.duplicate()
+		loop.append(pts[0])
+		c.draw_polyline(loop, border, width, true)
+	c.draw_line(Vector2(x0 + k + 2.0, y0 + 1.0), Vector2(x1 - 4.0, y0 + 1.0), Color(1.0, 1.0, 1.0, 0.09), 1.0)
+	if accent_col.a > 0.001:
+		c.draw_line(Vector2(x0 + 2.5, y0 + k + 4.0), Vector2(x0 + 2.5, y1 - 6.0), accent_col, 3.0)
+
+# 分段式霓虹战术进度条（含高光扫光与可选阈值刻度）
+static func segmented_bar(c:CanvasItem, r:Rect2, ratio:float, col:Color, bg:=Color("0D1928"), segs:=8, threshold:=-1.0, pulse_t:=0.0) -> void:
+	var clamped := clampf(ratio, 0.0, 1.0)
+	c.draw_rect(r, bg)
+	var gap := 2.0
+	var sw := (r.size.x - gap * float(segs - 1)) / float(segs)
+	for i in segs:
+		var seg_r := Rect2(r.position.x + float(i) * (sw + gap), r.position.y, sw, r.size.y)
+		var seg_min := float(i) / float(segs)
+		var seg_max := float(i + 1) / float(segs)
+		if clamped >= seg_max - 0.001:
+			var boost := 0.12 * absf(sin(pulse_t * 6.0 - float(i) * 0.5)) if pulse_t > 0.0 else 0.0
+			c.draw_rect(seg_r, col.lightened(boost))
+			c.draw_line(seg_r.position + Vector2(0, 1), Vector2(seg_r.end.x, seg_r.position.y + 1), Color(1, 1, 1, 0.24), 1.0)
+		elif clamped > seg_min:
+			var frac := (clamped - seg_min) / (seg_max - seg_min)
+			c.draw_rect(Rect2(seg_r.position, Vector2(seg_r.size.x * frac, seg_r.size.y)), col)
+	if threshold > 0.0 and threshold < 1.0:
+		var tx := r.position.x + r.size.x * threshold
+		c.draw_line(Vector2(tx, r.position.y - 1.5), Vector2(tx, r.end.y + 1.5), Color.WHITE if clamped >= threshold - 0.001 else Color("5E7690"), 1.5)
+
+static func diagonal_bg(c:CanvasItem, r:Rect2, spacing:=22.0, col:=Color(1, 1, 1, 0.025)) -> void:
+	var pts := PackedVector2Array()
+	var x := r.position.x - r.size.y
+	while x < r.end.x:
+		var p0 := Vector2(maxf(r.position.x, x), r.position.y + maxf(0.0, r.position.x - x))
+		var p1 := Vector2(minf(r.end.x, x + r.size.y), r.end.y - maxf(0.0, (x + r.size.y) - r.end.x))
+		if p0.x < r.end.x and p1.x > r.position.x:
+			pts.append(p0); pts.append(p1)
+		x += spacing
+	if pts.size() >= 2:
+		c.draw_multiline(pts, col, 1.0)
+
 static func keycap(c:CanvasItem, font:Font, p:Vector2, key:String, desc:String, accent:=MINT, sz:=14) -> float:
 	var kw := maxf(24.0, font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, sz - 1).x + 14.0)
 	var box := Rect2(p.x, p.y - 16, kw, 22)

@@ -115,8 +115,17 @@ var quick_swap_t := 0.0
 var hurt_flash := 0.0
 var transition_t := 0.0
 var bonus_bps_unlocked := false
-var player_hp := 120.0
-var player_max_hp := 120.0
+const ARMOR_REGEN_DELAY := 3.5
+const ARMOR_REGEN_RATE := 18.0
+const ARMOR_BREAK_DURATION := 0.55
+var player_hp := 55.0
+var player_max_hp := 55.0
+var player_armor := 65.0
+var player_max_armor := 65.0
+var armor_regen_wait := 0.0
+var armor_regening := false
+var armor_break_flash := 0.0
+var armor_regen_delay_bonus := 0.0
 var invuln := 0.0
 var damage_mult := 1.0
 var move_speed_mult := 1.0
@@ -124,6 +133,7 @@ var hp_dmg_per_10 := 0.0
 var acquired_buffs: Dictionary = {}
 var fire_rate_bonus := 1.0
 var dash_cd_mult := 1.0
+var skill_cd_mult := 1.0
 var lifesteal_on_kill := 0.0
 var bonus_watts := 0
 var sector_event := {}
@@ -424,9 +434,12 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	damage_mult = float(char_data.damage_mult) * float(diff_data.player_dmg_mult)
 	fire_rate_bonus = 1.0
 	dash_cd_mult = 1.0
+	skill_cd_mult = 1.0
 	lifesteal_on_kill = 0.0
-	player_max_hp = maxf(50.0, float(char_data.max_hp) + float(diff_data.player_hp_bonus))
+	player_max_hp = float(char_data.max_hp) + float(diff_data.player_hp_bonus)
 	player_hp = player_max_hp
+	player_max_armor = float(char_data.max_armor) + float(diff_data.player_armor_bonus)
+	armor_regen_delay_bonus = 0.0
 	stored.clear()
 	standby_world.clear()
 	mirrors.clear()
@@ -654,10 +667,11 @@ func player_core_pos() -> Vector2:
 	return pilot + Vector2(0.0, -2.0)
 
 func refresh_shop_advisor() -> void:
-	shop_advisor = Advisor.recommend_shop(board, shop_stock, credits, player_hp / maxf(1.0, player_max_hp), wave, blueprints, player_hp)
+	shop_advisor = Advisor.recommend_shop(board, shop_stock, credits, hp_total_ratio(), wave, blueprints, player_hp, player_armor, player_max_hp)
 
 func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	phase = "shop" if with_shop else "hub"
+	_refill_armor()
 	inside = false
 	editing = false
 	return_to_shop = false
@@ -806,11 +820,42 @@ func record_shop_dummy_hit(amount: float, hit_pt: Vector2, is_laser := false) ->
 	else:
 		play_sfx("hit", rng.randf_range(0.95, 1.15), 55)
 
+func hp_total_ratio() -> float:
+	return (player_hp + player_armor) / maxf(1.0, player_max_hp + player_max_armor)
+
+func effective_armor_regen_delay() -> float:
+	return maxf(1.6, ARMOR_REGEN_DELAY - armor_regen_delay_bonus)
+
+# 换场只重置护甲。生命损耗保留到主动治疗或下一局。
+func _refill_armor() -> void:
+	player_armor = player_max_armor
+	armor_regen_wait = 0.0
+	armor_regening = false
+	armor_break_flash = 0.0
+	hurt_flash = 0.0
+
+func _advance_armor_regen(dt: float) -> void:
+	if player_armor >= player_max_armor:
+		armor_regening = false
+		return
+	# 跨过等待终点的一帧只恢复剩余时间，避免低帧率多回甲。
+	var regen_dt := maxf(0.0, dt - armor_regen_wait)
+	armor_regen_wait = maxf(0.0, armor_regen_wait - dt)
+	if armor_regen_wait > 0.000001:
+		return
+	armor_regen_wait = 0.0
+	if not armor_regening:
+		armor_regening = true
+		play_sfx("armor_regen", 1.0, 160)
+	player_armor = minf(player_max_armor, player_armor + ARMOR_REGEN_RATE * regen_dt)
+	if player_armor >= player_max_armor:
+		armor_regening = false
+
 func is_steady_state() -> bool:
-	return player_hp >= player_max_hp * 0.80 - 0.001
+	return player_armor >= player_max_armor * 0.80 - 0.001 and player_hp >= player_max_hp * 0.50 - 0.001
 
 func hp_to_dmg_bonus() -> float:
-	return (player_hp / 10.0) * hp_dmg_per_10
+	return ((player_hp + player_armor) / 10.0) * hp_dmg_per_10
 
 func effective_damage_mult() -> float:
 	return damage_mult + (0.08 if is_steady_state() else 0.0) + hp_to_dmg_bonus()
@@ -818,7 +863,7 @@ func effective_damage_mult() -> float:
 func effective_move_speed() -> float:
 	return float(char_data.move_speed) * move_speed_mult * (1.05 if is_steady_state() else 1.0)
 
-# 每种强化只记录一次来源。百分数字段记卡面百分点，护甲转伤保留小数系数。
+# 每种强化只记录一次来源。百分数字段记卡面百分点，耐久转伤保留小数系数。
 func record_buff(id: String, title: String, rarity: String, color: Color, deltas: Dictionary) -> void:
 	if not acquired_buffs.has(id):
 		acquired_buffs[id] = {"id": id, "title": title, "rarity": rarity, "color": color, "count": 0, "deltas": {}}
@@ -835,16 +880,17 @@ func _buff_summary(d: Dictionary) -> String:
 	var parts: PackedStringArray = []
 	for field in [
 		["watts", "供电 +%sW"], ["dmg_pct", "伤害 +%s%%"], ["rate_pct", "射速 +%s%%"],
-		["max_hp", "护甲上限 +%s"], ["heal_total", "回甲 +%s"], ["move_pct", "移速 +%s%%"],
+		["max_hp", "生命上限 +%s"], ["max_armor", "护甲上限 +%s"], ["armor_delay_delta", "回甲等待 %ss"],
+		["heal_total", "回复生命 +%s"], ["move_pct", "移速 +%s%%"],
 		["dash_cd_pct", "冲刺冷却 %s%%"], ["skill_cd_pct", "技能冷却 %s%%"],
-		["lifesteal", "击破回甲 +%s"], ["hp_spent", "消耗 %s HP"],
+		["lifesteal", "击破回复生命 +%s"], ["hp_spent", "消耗 %s HP"],
 		["gold", "开局 +%sG"], ["blueprints", "隐藏蓝图 +%s"]
 	]:
 		var value := float(d.get(field[0], 0.0))
 		if not is_zero_approx(value):
 			parts.append(String(field[1]) % _buff_number(value))
 	if float(d.get("hp_dmg_per_10", 0.0)) > 0.0:
-		parts.append("每10当前护甲 +%s%%伤（现 +%s%%）" % [_buff_number(float(d.hp_dmg_per_10) * 100.0), _buff_number(hp_to_dmg_bonus() * 100.0)])
+		parts.append("每10耐久 +%s%%伤（现 +%s%%）" % [_buff_number(float(d.hp_dmg_per_10) * 100.0), _buff_number(hp_to_dmg_bonus() * 100.0)])
 	return " · ".join(parts)
 
 func get_buff_entries() -> Array:
@@ -861,8 +907,10 @@ func _apply_buff(item: Dictionary) -> void:
 	var watts := int(item.get("watts", 0))
 	var dmg := float(item.get("dmg_add", item.get("dmg_mult", 0.0)))
 	var rate := float(item.get("rate_mult", 1.0))
-	var cd := float(item.get("cd_mult", item.get("dash_mult", 1.0)))
-	var armor := float(item.get("max_hp", 0.0))
+	var cd := float(item.get("cd_mult", 1.0))
+	var hp := float(item.get("max_hp", 0.0))
+	var armor := float(item.get("max_armor", 0.0))
+	var delay_delta := float(item.get("armor_delay_delta", 0.0))
 	var heal := float(item.get("heal", 0.0))
 	var move := float(item.get("move_speed_add", 0.0))
 	var steal := float(item.get("heal_on_kill", 0.0))
@@ -870,7 +918,7 @@ func _apply_buff(item: Dictionary) -> void:
 	var cost := float(item.get("hp_cost", 0.0))
 	if kind == "endless_core":
 		dmg = 0.05 if damage_mult > 2.0 else 0.09
-		armor = 18.0
+		hp = 18.0
 		heal = 48.0
 	elif kind == "endless_reactor":
 		watts = 2
@@ -880,11 +928,15 @@ func _apply_buff(item: Dictionary) -> void:
 	board.bonus_watts = bonus_watts
 	damage_mult += dmg
 	fire_rate_bonus *= rate
-	dash_cd_mult *= cd
+	var dash_factor := cd * float(item.get("dash_mult", 1.0))
+	dash_cd_mult *= dash_factor
+	skill_cd_mult *= cd
 	move_speed_mult += move
 	lifesteal_on_kill += steal
 	hp_dmg_per_10 += conversion
-	player_max_hp += armor
+	player_max_hp += hp
+	player_max_armor += armor
+	armor_regen_delay_bonus -= delay_delta
 	player_hp = minf(player_max_hp, player_hp - cost + heal)
 	var title := String(item.get("title", item.get("name", kind)))
 	var rarity := String(item.get("rarity", item.get("tag", "黑市强化")))
@@ -893,8 +945,9 @@ func _apply_buff(item: Dictionary) -> void:
 		rarity = "精良"
 	record_buff(kind, title, rarity, item.get("color", Display.CYAN), {
 		"watts": watts, "dmg_pct": dmg * 100.0, "rate_pct": (rate - 1.0) * 100.0,
-		"max_hp": armor, "heal_total": heal, "move_pct": move * 100.0,
-		"dash_cd_pct": (cd - 1.0) * 100.0, "skill_cd_pct": (cd - 1.0) * 100.0,
+		"max_hp": hp, "max_armor": armor, "armor_delay_delta": delay_delta,
+		"heal_total": heal, "move_pct": move * 100.0,
+		"dash_cd_pct": (dash_factor - 1.0) * 100.0, "skill_cd_pct": (cd - 1.0) * 100.0,
 		"lifesteal": steal, "hp_dmg_per_10": conversion, "hp_spent": cost
 	})
 
@@ -922,7 +975,7 @@ func buy_shop_item(index: int) -> bool:
 	var k: String = String(it.kind)
 	var conv_gold := 0
 	match k:
-		"medkit", "armor_dmg", "watts", "dmg", "rate", "cd", "hp_to_dmg", "blood_pact", "endless_core", "endless_reactor":
+		"medkit", "armor_dmg", "shield_cap", "watts", "dmg", "rate", "cd", "hp_to_dmg", "blood_pact", "endless_core", "endless_reactor":
 			_apply_buff(it)
 		"flight_part", "gun_part":
 			var p_name: String = String(it.part)
@@ -1077,6 +1130,7 @@ func eff_enemy_dmg_mult() -> float:
 
 func start_wave(w: int) -> void:
 	wave = w
+	_refill_armor()
 	wave_part_drops = 0
 	tutorial_test_fired = false
 	phase = "combat"
@@ -1440,7 +1494,7 @@ func switch_weapon(_index: int) -> void:
 	pass
 
 func refresh_advisor() -> void:
-	advisor_brief = Advisor.recommend(board, wave + 1, blueprints, player_hp / maxf(1.0, player_max_hp), campaign_max_waves(), boss_id_for_wave(wave + 1))
+	advisor_brief = Advisor.recommend(board, wave + 1, blueprints, hp_total_ratio(), campaign_max_waves(), boss_id_for_wave(wave + 1))
 
 func apply_advisor_plan() -> void:
 	if phase != "intermission":
@@ -1597,6 +1651,7 @@ func modify(action: String) -> void:
 						return_to_shop = false
 						return_to_hub = false
 						phase = "shop" if back_shop else "hub"
+						_refill_armor()
 						inside = false
 						editing = false
 						latch_fire_release()
@@ -1797,7 +1852,7 @@ func trigger_dash(move_vec := Vector2.ZERO) -> bool:
 
 func skill_cooldown_max() -> float:
 	var base_cd: float = float(char_data.get("skill_cd", 9.0))
-	return maxf(base_cd / 3.0, base_cd * dash_cd_mult)
+	return maxf(base_cd / 3.0, base_cd * skill_cd_mult)
 
 # 武器赋能主动技：当前改装武器的综合 DPS、射速、回路羁绊与战术词条（暴击/穿甲/链雷/爆炸/反弹）同步强化角色主动技！
 func weapon_skill_profile() -> Dictionary:
@@ -2181,7 +2236,7 @@ func install_blueprint(bp_index: int) -> void:
 		tip = "安装失败：" + String(result.reason)
 
 func hud_stats_btn() -> Rect2:
-	return Rect2(26, 9, 250, 38)
+	return Rect2(22, 6, 260, 44)
 
 func hud_stats_pill_btn() -> Rect2:
 	return Rect2(1070, 10, 92, 36)
@@ -2254,6 +2309,12 @@ func get_player_stats_snapshot() -> Dictionary:
 		"max_waves": campaign_max_waves(),
 		"hp": player_hp,
 		"max_hp": player_max_hp,
+		"armor": player_armor,
+		"max_armor": player_max_armor,
+		"armor_regen_delay": effective_armor_regen_delay(),
+		"armor_regen_wait": armor_regen_wait,
+		"armor_regening": armor_regening,
+		"hp_total_ratio": hp_total_ratio(),
 		"move_speed": effective_move_speed(),
 		"damage_mult_pct": roundi(eff_dmg_mult * 100.0),
 		"fire_rate_pct": roundi(eff_rate * 100.0),
@@ -2689,6 +2750,7 @@ func _physics_process(dt: float) -> void:
 	interact_ping_t = maxf(0.0, interact_ping_t - dt)
 	transition_t = maxf(0.0, transition_t - dt)
 	hurt_flash = maxf(0.0, hurt_flash - dt)
+	armor_break_flash = maxf(0.0, armor_break_flash - dt)
 	for m in motes:
 		m.p += m.v * dt
 		if not FIELD.has_point(m.p):
@@ -2800,6 +2862,7 @@ func _physics_process(dt: float) -> void:
 		return
 	if phase != "combat":
 		return
+	_advance_armor_regen(dt)
 	shake_trauma = maxf(0.0, shake_trauma - dt * 4.5)
 	blast_shake_cd = maxf(0.0, blast_shake_cd - dt)
 	if hitstop_t > 0.0:
@@ -3673,8 +3736,7 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 			spawn_popup(e.p + Vector2(0, -14), "×%d 连破!" % combo_count, Display.GOLD if combo_count >= 4 else Display.CYAN, 13)
 			play_sfx("combo", minf(1.38, 0.94 + combo_count * 0.04), 75)
 		if lifesteal_on_kill > 0.0:
-			player_hp = minf(player_max_hp, player_hp + lifesteal_on_kill)
-			spawn_popup(pilot, "+%.0f" % lifesteal_on_kill, Display.MINT, 12)
+			leech_health(lifesteal_on_kill)
 		add_shake(0.45 if e.kind == "boss" else 0.18)
 		if shake_enabled:
 			hitstop_t = maxf(hitstop_t, 0.06 if e.kind == "boss" else 0.026)
@@ -3866,7 +3928,7 @@ func leech_health(amount: float) -> bool:
 		return false
 	var gain := minf(amount, player_max_hp - player_hp)
 	player_hp += gain
-	spawn_popup(pilot, "汲取 +%.1f" % gain, Display.MINT, 12)
+	spawn_popup(pilot, "汲取 +%.1f HP" % gain, Display.MINT, 12)
 	return true
 
 func _advance_events(dt: float) -> void:
@@ -4726,16 +4788,41 @@ func advance_enemy_shots(dt: float) -> void:
 		spawn_enemy_bullet(nb.p, nb.v, nb.dmg, nb.col, nb.r, nb.opts)
 
 func hurt_player(dmg: float) -> void:
-	player_hp = maxf(0.0, player_hp - dmg)
+	if dmg <= 0.0 or phase != "combat":
+		return
+	armor_regen_wait = effective_armor_regen_delay()
+	armor_regening = false
 	invuln = 0.55
-	hurt_flash = 0.36
-	add_shake(0.36)
+	var absorbed := player_armor >= dmg
+	var hit_color := Display.CYAN
+	if absorbed:
+		player_armor -= dmg
+		play_sfx("shield_block", 1.0, 75)
+		spawn_popup(pilot, "-%.0f 甲" % dmg, Display.CYAN, 12)
+	elif player_armor > 0.0:
+		# 只有跨过护甲的这一击享受溢出减半，恰好耗尽护甲时没有破甲保护。
+		var bleed := (dmg - player_armor) * 0.5
+		player_armor = 0.0
+		player_hp = maxf(0.0, player_hp - bleed)
+		armor_break_flash = ARMOR_BREAK_DURATION
+		invuln = 0.65
+		play_sfx("armor_break", 1.0, 120)
+		spawn_popup(pilot, "护甲破碎!", Display.CYAN, 16)
+	else:
+		player_hp = maxf(0.0, player_hp - dmg)
+		hurt_flash = 0.36
+		hit_color = Display.RED
+		play_sfx("hurt", 1.0, 90)
+	add_shake(0.22 if absorbed else 0.36)
 	if shake_enabled:
-		hitstop_t = maxf(hitstop_t, 0.036)
-	play_sfx("hurt", 1.0, 90)
+		hitstop_t = maxf(hitstop_t, 0.022 if absorbed else 0.036)
 	if ripples.size() < budget.effective_max_ripples():
-		ripples.append({"p": pilot, "life": 0.25, "max_life": 0.25, "radius": 36.0, "color": Display.RED})
+		ripples.append({"p": pilot, "life": 0.25, "max_life": 0.25, "radius": 36.0, "color": hit_color})
+	# 教学护航须在战败判定前生效，避免单次致命伤跳过 tutorial.step()。
+	if tutorial_mode:
+		player_hp = maxf(player_hp, player_max_hp * 0.50)
 	if player_hp <= 0.001:
+		player_hp = 0.0
 		stop_beam()
 		if is_instance_valid(sfx):
 			sfx.set_bgm("")
@@ -5064,51 +5151,78 @@ func _draw_stats_button(box: Rect2) -> void:
 	var enabled := not tutorial_bench_locked() and tutorial_allows_combat_action("stats")
 	var hover := enabled and box.has_point(get_global_mouse_position())
 	var accent := Display.CYAN if enabled else Display.DIM
-	Display.rounded_box(self, box, accent if hover else Color(accent, 0.14), accent, 8, 1.6, hover)
+	Display.chamfer_box(self, box, accent if hover else Color(accent, 0.14), accent, 8.0, 1.5, accent if not hover else Color.TRANSPARENT)
 	label(box.position + Vector2(0, box.size.y * 0.5 + 5), "📊 属性 I", 13, Display.BASE if hover else accent, box.size.x)
 
+# 保留濒死时的 1 HP，下取整避免把不足 25 的生命显示成可支付血契。
+func _display_hp() -> int:
+	return maxi(1, floori(player_hp)) if player_hp > 0.0 else 0
+
+func _draw_vital_bar(box: Rect2, value: float, maximum: float, threshold: float, color: Color, pulse := 0.0) -> void:
+	Display.segmented_bar(self, box, value / maxf(1.0, maximum), color, Color("0A1422"), 8, threshold, pulse)
+
 func draw_combat_hud() -> void:
-	# 干净的极简战斗顶栏（无武器电路面板）
-	draw_rect(Rect2(0, 0, 1280, 56), Color("080F19", 0.94))
-	draw_line(Vector2(0, 56), Vector2(1280, 56), Display.GRID, 1.4)
-	# 角色与生命条 + 相位冲刺状态（点击或按 I 打开机师实时属性面板！）
+	# 赛博机能风极简双轨顶栏（立绘头像 + 分段青色回甲槽 + 猩红核心生命槽）
+	draw_rect(Rect2(0, 0, 1280, 56), Color("070D17", 0.95))
+	Display.diagonal_bg(self, Rect2(0, 0, 1280, 56), 28.0, Color(Display.CYAN, 0.025))
+	draw_line(Vector2(0, 56), Vector2(1280, 56), Color(Display.CYAN, 0.30), 1.4)
+	# 左上角机师双轨生命/护甲战术槽（点击或按 I 打开机师实时属性面板）
 	var st_r := hud_stats_btn()
 	var st_hov := st_r.has_point(get_global_mouse_position())
-	Display.rounded_box(self, st_r, Color("132436") if st_hov else Color("0E1926"), char_data.accent if st_hov else Color(char_data.accent, 0.52), 7, 1.4 if st_hov else 1.2, true)
-	label(Vector2(38, 26), "%s · HP %d/%d" % [char_data.name, ceili(player_hp), roundi(player_max_hp)], 12, char_data.accent)
+	var pod_border: Color = Display.RED if armor_break_flash > 0.0 else (char_data.accent if st_hov else Color(char_data.accent, 0.58))
+	Display.chamfer_box(self, st_r, Color("132436") if st_hov else Color("0C1624"), pod_border, 9.0, 1.5 if st_hov else 1.2, char_data.accent)
+	# 迷你立绘头像框
+	var port_r := Rect2(st_r.position.x + 8, st_r.position.y + 5, 34, 34)
+	Display.chamfer_box(self, port_r, Color("08111D"), Color(char_data.accent, 0.65), 6.0, 1.1)
+	var ptex := Roster.get_sprite(char_data)
+	if ptex != null:
+		draw_texture_rect(ptex, port_r.grow(-2), false)
+	else:
+		draw_circle(port_r.get_center(), 8.0, char_data.accent)
+	# 上轨：青色脱战自动回甲（满甲/回甲中/等待倒计时）
+	var vbar_x := st_r.position.x + 48.0
+	var vbar_w := 136.0
+	var armor_col := Color("76FFEA") if armor_regening else Display.CYAN
+	_draw_vital_bar(Rect2(vbar_x, st_r.position.y + 8, vbar_w, 10), player_armor, player_max_armor, 0.80, armor_col, elapsed if armor_regening else 0.0)
+	label(Vector2(vbar_x + vbar_w + 6, st_r.position.y + 18), "甲 %d/%d" % [ceili(player_armor), roundi(player_max_armor)], 11, armor_col)
+	# 下轨：猩红核心生命条
+	_draw_vital_bar(Rect2(vbar_x, st_r.position.y + 25, vbar_w, 10), player_hp, player_max_hp, 0.50, Display.RED, 0.0)
+	label(Vector2(vbar_x + vbar_w + 6, st_r.position.y + 35), "血 %d/%d" % [_display_hp(), roundi(player_max_hp)], 11, Color("FF8A9A"))
+	# 副状态微条（冲刺状态 + 回甲状态 / 悬停提示）
 	var dash_ready := dash_cd <= 0.01
-	var dash_txt := "属性[I]" if st_hov else ("冲刺 ✓" if dash_ready else "冲刺 %.1fs" % dash_cd)
-	label(Vector2(204, 26), dash_txt, 11, Display.GOLD if st_hov else (Display.CYAN if dash_ready else Display.DIM), 64)
-	var hp_bar := Rect2(38, 33, 224, 6)
-	draw_rect(hp_bar, Display.GRID)
-	var hp_ratio := clampf(player_hp / maxf(1.0, player_max_hp), 0.0, 1.0)
-	draw_rect(Rect2(hp_bar.position, Vector2(hp_bar.size.x * hp_ratio, hp_bar.size.y)), Display.MINT if hp_ratio > 0.35 else Display.RED)
-	# 80% 满甲稳态阈值刻度线
-	var st_tick_x := hp_bar.position.x + hp_bar.size.x * 0.80
-	draw_line(Vector2(st_tick_x, hp_bar.position.y - 1.0), Vector2(st_tick_x, hp_bar.end.y + 1.0), Color.WHITE if is_steady_state() else Color(Display.DIM, 0.75), 1.4)
 	if phase == "combat" and not tutorial_mode:
-		var bx := 36.0
+		var bx := 26.0
+		var dpill := Rect2(bx, FIELD.position.y + 8.0, 74.0, 20.0)
+		var dcol := Display.CYAN if dash_ready else Display.DIM
+		Display.chamfer_box(self, dpill, Color("091A26", 0.90), Color(dcol, 0.72), 5.0, 1.1)
+		label(Vector2(dpill.position.x, dpill.position.y + 14.0), "冲刺 ✓" if dash_ready else "冲刺 %.1fs" % dash_cd, 10, dcol, dpill.size.x)
+		bx += dpill.size.x + 6.0
+		if armor_regening or armor_regen_wait > 0.0:
+			var rpill := Rect2(bx, FIELD.position.y + 8.0, 76.0, 20.0)
+			Display.chamfer_box(self, rpill, Color("09242C", 0.90), Color(armor_col, 0.80), 5.0, 1.1)
+			label(Vector2(rpill.position.x, rpill.position.y + 14.0), "✦ 回甲中" if armor_regening else "回甲 %.1fs" % armor_regen_wait, 10, armor_col, rpill.size.x)
+			bx += rpill.size.x + 6.0
 		if is_steady_state():
 			var sp_r := Rect2(bx, FIELD.position.y + 8.0, 96.0, 20.0)
-			Display.pill(self, sp_r, Color("0A2422", 0.90), Color(Display.MINT, 0.78))
+			Display.chamfer_box(self, sp_r, Color("0A2422", 0.90), Color(Display.MINT, 0.80), 5.0, 1.1)
 			label(Vector2(sp_r.position.x, sp_r.position.y + 14.0), "⚡ 稳态 +8%伤", 10, Display.MINT, sp_r.size.x)
-			bx += sp_r.size.x + 8.0
+			bx += sp_r.size.x + 6.0
 		if hp_dmg_per_10 > 0.0:
 			var tp_txt := "🔥 血怒 +%s%%伤" % _buff_number(hp_to_dmg_bonus() * 100.0)
 			var tp_w := clampf(font.get_string_size(tp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 18.0, 96.0, 148.0)
 			var tp_r := Rect2(bx, FIELD.position.y + 8.0, tp_w, 20.0)
-			Display.pill(self, tp_r, Color("1E1230", 0.90), Color(Display.IRIS, 0.82))
+			Display.chamfer_box(self, tp_r, Color("1E1230", 0.90), Color(Display.IRIS, 0.82), 5.0, 1.1)
 			label(Vector2(tp_r.position.x, tp_r.position.y + 14.0), tp_txt, 10, Display.IRIS, tp_r.size.x)
-	# 武器与弹匣
-	Display.rounded_box(self, Rect2(288, 9, 252, 38), Color("0E1926"), Color(Display.GOLD, 0.42), 7, 1.0, true)
+	# 武器与分段弹匣槽
+	Display.chamfer_box(self, Rect2(290, 7, 250, 42), Color("0C1624"), Color(Display.GOLD, 0.45), 8.0, 1.1, Display.GOLD)
 	var mag_txt := "装填 %.1fs" % reload_left if reload_left > 0 else "弹匣 %02d/%02d" % [ammo, plan.capacity]
-	label(Vector2(300, 26), "%s · %s   %s" % [Circuit.GUN_NAMES[board.model], "激光" if plan.laser else "实弹", mag_txt], 13, Display.GOLD)
-	var m_bar := Rect2(300, 33, 228, 6)
-	draw_rect(m_bar, Display.GRID)
+	label(Vector2(304, 24), "%s · %s   %s" % [Circuit.GUN_NAMES[board.model], "激光" if plan.laser else "实弹", mag_txt], 13, Display.GOLD)
+	var m_bar := Rect2(304, 32, 224, 8)
 	var m_prog: float = 1.0 - reload_left / maxf(0.01, reload_duration) if reload_left > 0 else (ammo - fuel_used / Circuit.SECONDS_PER_ROUND) / maxf(1.0, float(plan.capacity))
-	draw_rect(Rect2(m_bar.position, Vector2(m_bar.size.x * clampf(m_prog, 0.0, 1.0), m_bar.size.y)), Display.CYAN if reload_left > 0 else Display.GOLD)
-	# 中央波次进度胶囊 + 信用点统计胶囊 + 右侧难度
-	Display.pill(self, Rect2(552, 10, 214, 36), Color("111D2D"), Color(Display.GOLD if (endless_mode or phase == "shop") else (Display.MINT if phase == "hub" else diff_data.color), 0.65))
+	Display.segmented_bar(self, m_bar, m_prog, Display.CYAN if reload_left > 0 else Display.GOLD, Color("0A1422"), mini(12, maxi(6, int(plan.capacity))), -1.0, elapsed if reload_left > 0 else 0.0)
+	# 中央波次进度斜切面板 + 信用点统计 + 右侧难度
+	var w_accent: Color = Display.GOLD if (endless_mode or phase == "shop") else (Display.MINT if phase == "hub" else diff_data.color)
+	Display.chamfer_box(self, Rect2(552, 8, 214, 40), Color("101D2E"), Color(w_accent, 0.68), 9.0, 1.3)
 	var wave_lbl := "黑市安全屋 · 第 %d 波后" % wave if phase == "shop" else ("整备安全屋 · 第 %d 波后" % wave if phase == "hub" else ("🎓 新兵实战引导" if tutorial_mode else (("无尽 WAVE %d · 敌%d" % [wave, remaining_enemy_count()]) if endless_mode else ("WAVE %d/%d · 余敌 %d" % [wave, campaign_max_waves(), remaining_enemy_count()]))))
 	label(Vector2(552, 33), wave_lbl, 14, Display.GOLD if (endless_mode or phase == "shop") else (Display.MINT if phase == "hub" else Display.TEXT), 214)
 	# 信用点计数器
@@ -5248,7 +5362,7 @@ func draw_combat_hud() -> void:
 func draw_reward_overlay() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("050A12", 0.84))
 	label(Vector2(0, 114), "第 %d 回合清空  ·  选择一项战利品（3 选 1）" % wave, 28, Display.MINT, 1280)
-	label(Vector2(0, 152), "点击卡片或按数字键 1 / 2 / 3 领取，随后进入回合间武器改装阶段 · 选择补给可主动回甲", 15, Display.DIM, 1280)
+	label(Vector2(0, 152), "点击卡片或按数字键 1 / 2 / 3 领取 · 脱战自动回甲，选择补给可恢复生命", 15, Display.DIM, 1280)
 	var mp := get_global_mouse_position()
 	for i in reward_choices.size():
 		var item: Dictionary = reward_choices[i]
@@ -5291,7 +5405,7 @@ func draw_intermission_left() -> void:
 	label(box.position + Vector2(0, 22), "✦ 星弧 · 专属激光" if plan.laser else "✦ 星弧 · 突击实弹", 13, Display.MINT, box.size.x)
 	_draw_stats_button(intermission_stats_btn())
 	var stats_width: float = intermission_stats_btn().position.x - box.end.x
-	label(Vector2(box.end.x, 36), "护甲 %d/%d  ·  弹匣 %02d/%02d" % [ceili(player_hp), roundi(player_max_hp), ammo, plan.capacity], 13, Display.TEXT, stats_width)
+	label(Vector2(box.end.x, 36), "HP %d/%d  ·  甲 %d/%d  ·  弹匣 %02d/%02d" % [_display_hp(), roundi(player_max_hp), ceili(player_armor), roundi(player_max_armor), ammo, plan.capacity], 12, Display.TEXT, stats_width)
 	if not inside:
 		var fb := intermission_forge_btn()
 		var fhov := fb.has_point(mp)
@@ -5568,21 +5682,23 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 	Display.rounded_box(c, lbox, Color("0B1420"), Color(accent, 0.45), 10, 1.2)
 	c.draw_string(font, Vector2(lbox.position.x + 16, lbox.position.y + 26), "👤 机师体能与局内增益", HORIZONTAL_ALIGNMENT_LEFT, 350, 14, accent)
 	c.draw_line(Vector2(lbox.position.x + 14, lbox.position.y + 37), Vector2(lbox.end.x - 14, lbox.position.y + 37), Display.GRID, 1.0)
+	var regen_status := "回甲中" if st.armor_regening else ("剩 %.2fs" % st.armor_regen_wait if st.armor_regen_wait > 0 else "就绪")
 	var left_rows := [
-		["当前 / 最大护甲", "%d / %d" % [ceili(float(st.hp)), roundi(float(st.max_hp))], Display.MINT],
+		["生命 / 护甲", "HP %d/%d  ·  甲 %d/%d" % [_display_hp(), roundi(st.max_hp), ceili(st.armor), roundi(st.max_armor)], Display.TEXT],
+		["回甲等待", "%.2fs  ·  %s" % [st.armor_regen_delay, regen_status], Display.CYAN],
 		["移动速度", "%d px/s" % roundi(float(st.move_speed)), Display.TEXT],
-		["满甲稳态", "⚡ 激活 (+8%伤/+5%移速)" if st.steady_state_active else "未激活 (需≥80%HP)", Display.MINT if st.steady_state_active else Display.DIM],
-		["护甲转伤（泰坦血怒）", "+%s%% 伤害 (每10甲+%s%%)" % [_buff_number(st.hp_dmg_bonus_pct), _buff_number(st.hp_dmg_per_10 * 100.0)] if st.hp_dmg_per_10 > 0 else "未获取", Display.IRIS if st.hp_dmg_per_10 > 0 else Display.DIM],
+		["满甲稳态", "⚡ 激活 (+8%伤/+5%移速)" if st.steady_state_active else "需护甲≥80% 且生命≥50%", Display.MINT if st.steady_state_active else Display.DIM],
+		["耐久转伤（泰坦血怒）", "+%s%% 伤害 (每10耐久+%s%%)" % [_buff_number(st.hp_dmg_bonus_pct), _buff_number(st.hp_dmg_per_10 * 100.0)] if st.hp_dmg_per_10 > 0 else "未获取", Display.IRIS if st.hp_dmg_per_10 > 0 else Display.DIM],
 		["有效伤害倍率", "%d%%" % int(st.damage_mult_pct), Display.GOLD],
 		["射速 / 蓄能倍率", "%d%%" % int(st.fire_rate_pct), Display.CYAN],
 		["实际换弹用时", "%.2f s" % float(st.reload_s), Display.TEXT],
 		["相位冲刺冷却", "%.2f s" % float(st.dash_cd_s), Display.CYAN],
 		["主动技 4 段充能", "%.1f/4段 · 满充%.1fs" % [float(st.get("skill_energy", 4.0)), float(st.skill_cd_s)], Display.GOLD if float(st.get("skill_energy", 0.0)) >= 3.99 else Display.IRIS],
-		["击破回甲（纳米汲取）", "+%.0f HP / 击破" % float(st.lifesteal) if float(st.lifesteal) > 0.0 else "未获取", Display.MINT if float(st.lifesteal) > 0.0 else Display.DIM],
+		["击破回血（纳米汲取）", "+%.0f HP / 击破" % float(st.lifesteal) if float(st.lifesteal) > 0.0 else "未获取", Display.MINT if float(st.lifesteal) > 0.0 else Display.DIM],
 		["额外核心供电", "+%d W（上限 %d W）" % [int(st.bonus_watts), int(st.limit)], Display.GOLD]
 	]
 	for ri in left_rows.size():
-		var ry := lbox.position.y + 54 + ri * 18
+		var ry := lbox.position.y + 54 + ri * 17
 		c.draw_string(font, Vector2(lbox.position.x + 18, ry), left_rows[ri][0], HORIZONTAL_ALIGNMENT_LEFT, 146, 12, Display.DIM)
 		c.draw_string(font, Vector2(lbox.position.x + 164, ry), left_rows[ri][1], HORIZONTAL_ALIGNMENT_RIGHT, 204, 12, left_rows[ri][2])
 	# 右栏：当前武器实测参数与词条
@@ -5658,9 +5774,10 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 func _draw_buff_page(c: CanvasItem, st: Dictionary) -> void:
 	var entries: Array = st.buff_entries
 	var sums: Dictionary = st.buff_totals
-	var summary := "共选取 %d 次    ·    供电 +%dW    ·    伤害 +%s%%    ·    护甲上限 +%d    ·    移速 +%s%%" % [
+	var summary := "共 %d 次  ·  供电 +%dW  ·  伤害 +%s%%  ·  生命上限 +%d  ·  护甲上限 +%d  ·  回甲等待 %ss  ·  移速 +%s%%" % [
 		st.buff_total_picks, int(sums.get("watts", 0)), _buff_number(sums.get("dmg_pct", 0.0)),
-		int(sums.get("max_hp", 0)), _buff_number(sums.get("move_pct", 0.0))]
+		int(sums.get("max_hp", 0)), int(sums.get("max_armor", 0)), _buff_number(sums.get("armor_delay_delta", 0.0)),
+		_buff_number(sums.get("move_pct", 0.0))]
 	Display.pill(c, Rect2(244, 152, 792, 36), Color("102833"), Color(Display.MINT, 0.6))
 	c.draw_string(font, Vector2(244, 175), summary, HORIZONTAL_ALIGNMENT_CENTER, 792, 14, Display.MINT)
 	if entries.is_empty():
@@ -6123,6 +6240,15 @@ func _draw() -> void:
 		Roster.draw_character(self, char_data, gh.p, float(gh.angle), plan.laser, elapsed, 0.96, 0.0, false, Color(char_data.accent, ga * 0.45), false)
 	# 玩家 2D 机师小人（无敌帧改为高光半透明相移闪烁而非完全消失，保证观感清晰）
 	var inv_tint := Color.WHITE
+	if armor_break_flash > 0.0:
+		# 六片盾面沿法线散开，复用破甲闪光计时，不额外创建粒子节点。
+		var fade := armor_break_flash / ARMOR_BREAK_DURATION
+		var center := player_core_pos()
+		for side in 6:
+			var normal := Vector2.RIGHT.rotated(side * TAU / 6.0)
+			var mid := center + normal * lerpf(68.0, 26.0, fade)
+			var edge := normal.orthogonal() * (8.0 + 7.0 * fade)
+			draw_line(mid - edge, mid + edge, Color(Display.CYAN, fade), 1.0 + 2.0 * fade, true)
 	if invuln > 0.0:
 		if int(elapsed * 20.0) % 2 == 1:
 			inv_tint = Color(0.85, 0.96, 1.0, 0.58)

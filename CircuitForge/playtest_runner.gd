@@ -44,7 +44,8 @@ func _init() -> void:
 func _choose_reward(arena) -> int:
 	var best_i := 0
 	var best_v := -1.0
-	var hp_ratio: float = float(arena.player_hp) / maxf(1.0, float(arena.player_max_hp))
+	var hp_ratio: float = arena.hp_total_ratio()
+	var low_hp: bool = arena.player_hp < arena.player_max_hp * 0.5
 	for i in arena.reward_choices.size():
 		var ch: Dictionary = arena.reward_choices[i]
 		var kind: String = String(ch.get("kind", ""))
@@ -56,9 +57,9 @@ func _choose_reward(arena) -> int:
 			"hp_to_dmg": score = 5.1 if hp_ratio >= 0.8 else 3.6
 			"endless_core": score = 5.3 if hp_ratio < 0.8 else 4.4
 			"endless_reactor": score = 4.5
-			"vamp_relic": score = 4.5 if hp_ratio < 0.85 else 3.8
+			"vamp_relic": score = 5.2 if hp_ratio < 0.85 or low_hp else 3.8
 			"capacitor": score = 4.2
-			"armor_kit": score = 5.4 if hp_ratio < 0.55 else 2.6
+			"armor_kit": score = 5.4 if hp_ratio < 0.55 or low_hp else 2.6
 			"gun_and_heal": score = 4.3 if hp_ratio < 0.65 else 3.1
 			"flight_pack": score = 3.2
 		if score > best_v:
@@ -67,16 +68,16 @@ func _choose_reward(arena) -> int:
 	return best_i
 
 func _choose_shop(arena) -> void:
-	# 低甲优先买修复，血契只在支付后仍有充足护甲时考虑。
+	# 以总耐久评估危险，急救和血契还需单独考虑无法自动恢复的生命。
 	var indices: Array = range(arena.shop_stock.size())
-	if float(arena.player_hp) < float(arena.player_max_hp) * 0.8:
+	if arena.hp_total_ratio() < 0.8 or arena.player_hp < arena.player_max_hp * 0.6:
 		indices.erase(2)
 		indices.push_front(2)
 	for si in indices:
 		var it: Dictionary = arena.shop_stock[si]
 		if bool(it.sold) or int(arena.credits) < int(it.price):
 			continue
-		if it.kind == "medkit" and float(arena.player_hp) >= float(arena.player_max_hp) * 0.85:
+		if it.kind == "medkit" and arena.hp_total_ratio() >= 0.85:
 			continue
 		if it.kind == "blood_pact" and float(arena.player_hp) - float(it.hp_cost) < maxf(float(it.min_hp_after), float(arena.player_max_hp) * 0.65):
 			continue
@@ -204,6 +205,22 @@ func _compute_move_and_dash(arena, target_p: Vector2, human_like := false) -> Di
 		desired = (target_p - pilot).orthogonal()
 	return {"move": desired.normalized() if desired.length_squared() > 0.01 else Vector2.ZERO, "dash": urgent_dash, "dash_dir": dash_v}
 
+# 旧报告按 hp_left/hp_max 展示总耐久，另保留两轨原值便于复盘。
+func _durability(arena) -> Dictionary:
+	return {
+		"hp_left": roundi(arena.player_hp + arena.player_armor),
+		"hp_max": roundi(arena.player_max_hp + arena.player_max_armor),
+		"hp_pct": roundi(100.0 * arena.hp_total_ratio()),
+		"hp": arena.player_hp, "max_hp": arena.player_max_hp,
+		"armor": arena.player_armor, "max_armor": arena.player_max_armor
+	}
+
+func _wave_split(arena) -> Dictionary:
+	var split := _durability(arena)
+	split.wave = int(arena.wave)
+	split.time_s = snappedf(float(arena.wave_timer), 0.1)
+	return split
+
 func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves: int, persona := "pro") -> Dictionary:
 	var t0 := Time.get_ticks_usec()
 	var human_like := (persona == "human")
@@ -234,12 +251,7 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 			won = false
 			break
 		if arena.phase in ["hub", "shop", "reward"]:
-			wave_splits.append({
-				"wave": int(arena.wave),
-				"time_s": snappedf(float(arena.wave_timer), 0.1),
-				"hp_left": roundi(float(arena.player_hp)),
-				"hp_pct": roundi(100.0 * float(arena.player_hp) / maxf(1.0, float(arena.player_max_hp)))
-			})
+			wave_splits.append(_wave_split(arena))
 			if int(arena.wave) >= max_waves:
 				won = true
 				arena.build_debrief(true)
@@ -297,12 +309,7 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 		arena._physics_process(dt)
 
 	if won and (wave_splits.is_empty() or int(wave_splits[-1].wave) != int(arena.wave)):
-		wave_splits.append({
-			"wave": int(arena.wave),
-			"time_s": snappedf(float(arena.wave_timer), 0.1),
-			"hp_left": roundi(float(arena.player_hp)),
-			"hp_pct": roundi(100.0 * float(arena.player_hp) / maxf(1.0, float(arena.player_max_hp)))
-		})
+		wave_splits.append(_wave_split(arena))
 	var avg_dps := float(arena.total_damage) / maxf(1.0, float(arena.run_time))
 	var res := {
 		"persona": persona,
@@ -316,9 +323,6 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 		"wave_reached": int(arena.wave),
 		"max_waves": max_waves,
 		"run_time_s": snappedf(float(arena.run_time), 0.1),
-		"hp_left": roundi(float(arena.player_hp)),
-		"hp_max": roundi(float(arena.player_max_hp)),
-		"hp_pct": roundi(100.0 * float(arena.player_hp) / maxf(1.0, float(arena.player_max_hp))),
 		"kills": int(arena.kills),
 		"total_damage": roundi(float(arena.total_damage)),
 		"avg_dps": snappedf(avg_dps, 0.1),
@@ -331,5 +335,6 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 		"wave_splits": wave_splits,
 		"sim_wall_ms": snappedf((Time.get_ticks_usec() - t0) / 1000.0, 0.1)
 	}
+	res.merge(_durability(arena))
 	arena.queue_free()
 	return res
