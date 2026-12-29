@@ -80,7 +80,7 @@
 
 ### v6.0 · 第一刀：通用事件-动作微虚拟机（Micro-VM）、声画联动试听台与高优先实战修复（2026-12-29）
 - **双模型协同实施（GPT 通用 Micro-VM + 3 项实战修复 + 283 项回归 × Gemini 声画联动试听台 + 自定义音频/ComfyUI 角色热重载接口与中文剪辑手册）**：
-  1. **通用安全事件-动作微虚拟机（Micro-VM）与 3 段不死胡同审核**（新建 `event_vm.gd`，改造 `pattern.gd` + `circuit.gd` + `nl_forge.gd` + `api_auditor.gd` + `forge_modal.gd` + `arena.gd` + `lab.gd` + `CircuitForge/sandbox.py`）：
+  1. **通用安全事件-动作微虚拟机（Micro-VM）与 3 段不死胡同审核**（`pattern.gd` + `circuit.gd` + `fusion.gd` + `nl_forge.gd` + `api_auditor.gd` + `forge_modal.gd` + `arena.gd` + `lab.gd` + `CircuitForge/sandbox.py`）：
      - 杜绝针对单一想法写特例，构建 **4 族可组合正交安全原语**（`zone` 拖尾/落地/周期场域、`status` 减速/灼烧/易伤/混乱、`motion` 牵引/回旋/折跃/停顿、`utility` 弹药/护盾/清弹），将声明式白名单扩容至 **19 项原语** 并同步至 `CircuitForge/sandbox.py`；
      - 实装三段闭环审核（本地直接编译 / 外接 AI 编译微指令并经 36 帧物理沙盒终审 / 永不拒死的「可玩近似草案 + 保留创意记录」），全量接入 `NlForge.sanitize_player_text()` 零英文内部字段泄露。
   2. **自定义音频（`.ogg`/`.wav`）与 ComfyUI 角色 PNG 热重载接口 + 「🎧 声画联动试听台」**（新建 `audio_studio.gd` + `chara/AUDIO_AND_ASSET_GUIDE.md`，增强 `sfx.gd` + `roster.gd` + `game.gd`）：
