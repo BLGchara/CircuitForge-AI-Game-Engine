@@ -19,8 +19,8 @@ const CHARACTERS := [
 		"max_armor": 32.0,
 		"move_speed": 265.0,
 		"bonus_watts": 1,
-		"reload_mult": 0.94,
-		"damage_mult": 1.10,
+		"reload_mult": 0.90,
+		"damage_mult": 1.15,
 		"starter_parts": ["加速"],
 		"starter_gun_parts": ["速射"],
 		"skill_name": "相位过载",
@@ -175,7 +175,7 @@ const DIFFICULTIES := [
 		"max_waves": 12,
 		"name": "Ⅴ · 深渊过载",
 		"tag": "深渊 · 12波",
-		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +24 · 脱战自动回甲", "普通敌机掉落率 28%"],
+		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +34 · 脱战自动回甲", "普通敌机掉落率 28%"],
 		"cons": ["12 波 · 第 6、12 波迎战两位不同的随机首领", "敌方耐久 +128%，伤害 +66%，首领机制随机", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": -5.0,
 		"player_armor_bonus": 0.0,
@@ -402,14 +402,67 @@ static func titan_reactor() -> Dictionary:
 		"desc": "最大生命 +8，最大护甲 +4。每 10 点当前总耐久（生命 + 护甲）提供 2% 全局伤害，可叠加。"
 	}
 
-static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7) -> Array:
+static func _flight_resonance(board, part: String) -> String:
+	# 先预演入库，否则从未获得或已全部装上的芯片会被 available() 排除。
+	var probe = board.copy_board()
+	probe.owned[part] = int(probe.owned.get(part, 0)) + 1
+	var slot: int = probe.grid.find("", 1)
+	if slot < 1:
+		return ""
+	var resonance: String = probe.would_trigger_new_resonance(false, slot, part)
+	if resonance != "":
+		return resonance
+	# 电路转弯后最小空槽未必接入主路。
+	var path: Array = probe._connected_path()
+	if not path.is_empty():
+		var next: int = probe.next_slot(path[-1])
+		if next > 0 and next != slot and probe.grid[next] == "":
+			return probe.would_trigger_new_resonance(false, next, part)
+	return ""
+
+const CORE_FLIGHT := ["重弹", "灼烧", "穿甲", "反弹", "索敌", "引力", "爆炸", "命散", "分裂", "链雷"]
+
+static func is_core_flight(board, part: String) -> bool:
+	const CircuitRef = preload("res://scripts/circuit.gd")
+	if part not in CircuitRef.FLIGHT_PARTS or int(board.owned.get(part, 0)) >= CircuitRef.module_collect_cap(part):
+		return false
+	return part in CORE_FLIGHT or _flight_resonance(board, part) != ""
+
+static func _pity_pick(board, rng: RandomNumberGenerator, candidates: Array, max_tier: int) -> Dictionary:
+	const CircuitRef = preload("res://scripts/circuit.gd")
+	var resonant := []
+	var offensive := []
+	var starter := []
+	for part in candidates:
+		if int(board.owned.get(part, 0)) >= CircuitRef.module_collect_cap(part):
+			continue
+		if _flight_resonance(board, part) != "":
+			resonant.append(part)
+		elif part in CORE_FLIGHT:
+			if CircuitRef.MODULE_TIER[part] >= 2:
+				offensive.append(part)
+			else:
+				starter.append(part)
+	# W1–3 仅允许 T1，优先保底重弹或灼烧，不越级发放。
+	var pool := resonant if not resonant.is_empty() else (offensive if not offensive.is_empty() else starter)
+	if pool.is_empty():
+		# 本阶段已解锁的核心全部满配时仍投放核心包，沿用折金规则，不清空保底。
+		pool = module_pool(board, CORE_FLIGHT, max_tier, ModuleSource.REWARD)
+		if pool.is_empty():
+			return {}
+		var advanced := pool.filter(func(p): return CircuitRef.MODULE_TIER[p] >= 2)
+		return {"part":pick_weighted_module(rng, advanced if not advanced.is_empty() else pool), "resonance":false, "capped":true}
+	return {"part":pick_weighted_module(rng, pool), "resonance":not resonant.is_empty()}
+
+static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7, pity_guarantee := false) -> Array:
 	const CircuitRef = preload("res://scripts/circuit.gd")
 	var max_tier: int = max_module_tier_for_wave(wave)
 	var pool := []
 	# 1. 弹道芯片组合包（按波次渐进，优先发尚未达上限的模块；若已有满配则拾取时自动转化为金币！）
 	var flight_picks: Array = module_pool(board, CircuitRef.FLIGHT_PARTS, max_tier, ModuleSource.REWARD)
 	if not flight_picks.is_empty():
-		var f1 := pick_weighted_module(rng, flight_picks)
+		var pity := _pity_pick(board, rng, flight_picks, max_tier) if pity_guarantee else {}
+		var f1: String = pity.part if not pity.is_empty() else pick_weighted_module(rng, flight_picks)
 		if flight_picks.size() > 1:
 			flight_picks.erase(f1)
 		var f2 := pick_weighted_module(rng, flight_picks)
@@ -422,6 +475,14 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 			"desc": "将两枚弹道芯片加入仓库，可在整备阶段自由装入星弧武器（同款限 3 枚）。",
 			"parts": [f1, f2]
 		})
+		if not pity.is_empty():
+			var pack: Dictionary = pool[-1]
+			pack.pity_guaranteed = true
+			pack.title = "共振芯片补给" if pity.resonance else "核心芯片补给"
+			var badge := "✦ 保底共振" if pity.resonance else "✦ 保底核心"
+			if pity.get("capped", false):
+				badge += "折现"
+			pack.subtitle = badge + " · %s + %s" % [f1, f2]
 	# 2. 枪械组件 + 修复（按波次渐进，绝不掉落已移除的激光模块）
 	var gun_picks: Array = module_pool(board, CircuitRef.GUN_PARTS, max_tier, ModuleSource.REWARD)
 	if not gun_picks.is_empty():
@@ -522,9 +583,11 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 		if tier >= 2:
 			card.color = Color("FFC262") if tier == 3 else Color("B38CFF")
 			card.rarity = "金色 T3" if tier == 3 else "紫色 T2"
-	# 使用本局随机数加权抽 3 张（独立金色史诗卡「反应堆超频」按 0.35 权重降低刷新率）；第 4 波保底一张基础紫色蓝图。
+	# 保底包占一席，第 4 波仍给万能核心留位。其他卡按原权重无放回抽取。
 	var choices: Array = []
-	for i in 3:
+	if pool[0].get("pity_guaranteed", false):
+		choices.append(pool.pop_front())
+	for i in 3 - choices.size():
 		var total_w := 0.0
 		for c_it in pool:
 			total_w += 0.35 if String(c_it.kind) == "overclock" else 1.0

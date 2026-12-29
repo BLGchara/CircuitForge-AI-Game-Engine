@@ -1442,10 +1442,7 @@ func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary, ori
 		pending_burns.append({"p": center_p, "damage": star_damage, "op": op, "origin_mult": origin_mult})
 		return
 	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
-	var before_n := shots.size()
-	Circuit.spawn_burn_zone(shots, shot_cap, center_p, star_damage, op)
-	if origin_mult > 0.0 and shots.size() > before_n:
-		shots[-1]["burn_live_mult"] = origin_mult
+	Circuit.spawn_burn_zone(shots, shot_cap, center_p, star_damage, op, origin_mult)
 
 func end_shot(index: int, impact := -1.0, source_idx := -1) -> void:
 	var b := shots[index]

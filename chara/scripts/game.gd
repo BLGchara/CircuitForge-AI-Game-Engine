@@ -10,6 +10,7 @@ const LabScene = preload("res://scenes/lab.tscn")
 const ForgeModal = preload("res://scripts/forge_modal.gd")
 const AudioStudio = preload("res://scripts/audio_studio.gd")
 const TechModal = preload("res://scripts/tech_modal.gd")
+const Handbook = preload("res://scripts/handbook.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 
 # v6.1 二游赛博机能风 UI 重构：左导航式设置控制台（彻底替代旧 2×2 后台表单格）
@@ -20,7 +21,8 @@ const SETTINGS_TABS := [
 	{"id": 0, "code": "01", "title": "画面与性能", "sub": "显示 · 预算 · 遥测", "color": Display.CYAN},
 	{"id": 1, "code": "02", "title": "音频与配乐", "sub": "轻柔曲目 · 独立音量", "color": Display.MINT},
 	{"id": 2, "code": "03", "title": "手感与辅助", "sub": "瞄准 · 震屏 · 提示", "color": Display.BLUE},
-	{"id": 3, "code": "04", "title": "档位与系统", "sub": "外接 API · 切档 · 重置", "color": Display.IRIS}
+	{"id": 3, "code": "04", "title": "档位与系统", "sub": "外接 API · 切档 · 重置", "color": Display.IRIS},
+	{"id": 4, "code": "05", "title": "机制手册", "sub": "护甲 · 持续伤 · 成长", "color": Display.GOLD}
 ]
 const SETTINGS_ITEM_TABS := {
 	"close": -1, "done": -1, "studio": -1,
@@ -73,6 +75,7 @@ var quit_prompt := false
 var profile_open := false
 var settings_open := false
 var settings_tab := 0
+var handbook_page := 0
 var cheat_open := false
 var cheat_input := ""
 var secret_buffer := ""
@@ -172,7 +175,7 @@ func profile_badge_btn() -> Rect2:
 	return Rect2(1102, 28, 134, 34)
 
 func settings_tab_rect(i: int) -> Rect2:
-	return Rect2(160, 144 + i * 74, 208, 62)
+	return Rect2(160, 136 + i * 68, 208, 56)
 
 func settings_tab_for_item(id: String) -> int:
 	return int(SETTINGS_ITEM_TABS.get(id, -1))
@@ -387,6 +390,12 @@ func _settings_click(pos: Vector2) -> void:
 			settings_tab = ti
 			title_sfx.play("ui")
 			return
+	if settings_tab == 4:
+		var hp := Handbook.hit_tab(SETTINGS_STAGE_RECT, pos)
+		if hp >= 0:
+			handbook_page = hp
+			title_sfx.play("ui")
+		return
 	# 2. Tab 1 支持直接点击 5 档音量可视化波段条
 	if settings_tab == 1:
 		for bus in ["bgm", "sfx"]:
@@ -449,8 +458,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if nl_modal.is_open or (is_instance_valid(audio_studio) and audio_studio.is_open) or (is_instance_valid(tech_modal) and tech_modal.is_open):
 		return
 	if settings_open:
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-			settings_open = false
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode == KEY_ESCAPE:
+				settings_open = false
+			elif settings_tab == 4 and event.keycode in [KEY_LEFT, KEY_A]:
+				handbook_page = posmod(handbook_page - 1, Handbook.PAGES.size())
+				title_sfx.play("ui")
+			elif settings_tab == 4 and event.keycode in [KEY_RIGHT, KEY_D]:
+				handbook_page = posmod(handbook_page + 1, Handbook.PAGES.size())
+				title_sfx.play("ui")
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			_settings_click(event.position)
 		return
@@ -868,8 +884,8 @@ func _draw_settings(mp: Vector2) -> void:
 		var hov := tr.has_point(mp)
 		var col: Color = tab.color
 		Display.chamfer_box(self, tr, Color(col, 0.24 if sel else (0.11 if hov else 0.03)), Color(col, 0.92 if sel else (0.45 if hov else 0.16)), 9.0, 1.5 if sel else 1.0, col if sel else Color.TRANSPARENT)
-		txt(Vector2(tr.position.x + 16, tr.position.y + 26), "%s  %s" % [tab.code, tab.title], 15, Display.TEXT if sel else (col if hov else Color("B6C9DC")))
-		txt(Vector2(tr.position.x + 16, tr.position.y + 47), String(tab.sub), 11, col if sel else Display.DIM)
+		txt(Vector2(tr.position.x + 16, tr.position.y + 24), "%s  %s" % [tab.code, tab.title], 14, Display.TEXT if sel else (col if hov else Color("B6C9DC")))
+		txt(Vector2(tr.position.x + 16, tr.position.y + 44), String(tab.sub), 11, col if sel else Display.DIM)
 	_settings_btn("studio", "🎧  声画联动试听台", Display.CYAN, mp, false)
 
 	# 右侧宽敞配置舞台
@@ -916,12 +932,14 @@ func _draw_settings(mp: Vector2) -> void:
 		_settings_card("blast_shake_enabled", "爆炸范围抖动", b_desc, "开启" if p.blast_shake_enabled else "关闭", Display.BLUE if p.shake_enabled else Display.DIM, mp, int(p.blast_shake_enabled))
 		_settings_card("guide_enabled", "正式局操作提示条", "新手引导关使用专属步进引导，此开关仅控制正式战役提示条", "开启" if p.guide_enabled else "仅新手关", Display.BLUE, mp, int(p.guide_enabled))
 
-	else:
+	elif settings_tab == 3:
 		var status: Dictionary = nl_modal.api_status
 		_settings_card("api", "外接 AI 审核 API 配置", "接入 OpenAI 兼容接口后可审核并合成模板以外的新奇弹道", String(status.text).replace("API ", ""), status.color, mp)
 		_settings_card("newcomer", "新人体验档一键切换", "临时切换至 9 芯片初始档案体验新手流程，原档自动备份随时还原", _newcomer_status().text, Display.IRIS, mp)
 		_settings_card("cheat", "开发口令 / 作弊码", "输入 chara 一键解锁全部 28 模块、传说蓝图、成就与智能预测", "✓ 已全解锁" if p.cheat_unlocked else "输入口令", Display.IRIS, mp)
 		_settings_card("reset", "恢复默认设置", "仅重置以上 12 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 12 项", Display.GOLD, mp)
+	else:
+		Handbook.draw_stage(self, font, SETTINGS_STAGE_RECT, handbook_page, mp)
 
 	if toast_timer > 0.0:
 		txt(Vector2(154, 632), toast_text, 13, Display.GOLD, 740)

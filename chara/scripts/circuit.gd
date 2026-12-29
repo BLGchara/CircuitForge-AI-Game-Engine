@@ -831,23 +831,30 @@ static func shot_impact_damage(b: Dictionary) -> float:
 const MAX_BURN_ZONES := 6
 const BURN_INTERVAL := 0.25
 
-static func _merge_burn(zone: Dictionary, center: Vector2, radius: float, damage: float, duration: float) -> void:
+static func _merge_burn(zone: Dictionary, center: Vector2, radius: float, damage: float, duration: float, origin_mult := -1.0) -> void:
 	var stacks := mini(4, int(zone.get("merge_stacks", 1)) + 1)
 	var base_r := float(zone.get("base_radius", zone.radius))
 	var old_r := float(zone.radius)
-	var base_d := maxf(float(zone.get("base_damage", zone.damage)), damage)
+	var base_d := float(zone.get("base_damage", zone.damage))
+	# 伤害与其出膛倍率一起保留，防止合并后重复计算临时增伤。
+	if damage >= base_d:
+		base_d = damage
+		if origin_mult > 0.0:
+			zone.burn_live_mult = origin_mult
+		else:
+			zone.erase("burn_live_mult")
 	zone.base_radius = base_r
 	zone.base_damage = base_d
 	zone.merge_stacks = stacks
 	zone.center = Vector2(zone.center).lerp(center, 1.0 / stacks)
 	zone.p = zone.center
 	zone.radius = minf(minf(132.0, base_r * 1.88), sqrt(old_r * old_r + radius * radius * 0.44))
-	zone.damage = base_d * (1.0 + (stacks - 1) * 0.18)
+	zone.damage = base_d * (1.0 + float(stacks - 1) * 0.60)
 	zone.life = minf(4.6, maxf(float(zone.life), duration) + 0.45)
 	zone.max_life = maxf(float(zone.max_life), float(zone.life))
 	zone.merge_flash = 0.36
 
-static func spawn_burn_zone(shots: Array, shot_cap: int, center_p: Vector2, star_damage: float, op: Dictionary) -> void:
+static func spawn_burn_zone(shots: Array, shot_cap: int, center_p: Vector2, star_damage: float, op: Dictionary, origin_mult := -1.0) -> void:
 	var dur: float = maxf(float(op.seconds) * 2.2, 2.4)
 	var ticks: float = floorf(dur / BURN_INTERVAL) + 1.0
 	var tick_dmg: float = (star_damage * float(int(op.count)) * 1.35) / ticks
@@ -858,13 +865,13 @@ static func spawn_burn_zone(shots: Array, shot_cap: int, center_p: Vector2, star
 		if not ez.get("burn_zone", false):
 			continue
 		if center_p.distance_to(ez.center) <= (float(op.radius) + float(ez.radius)) * 0.92:
-			_merge_burn(ez, center_p, float(op.radius), tick_dmg, dur)
+			_merge_burn(ez, center_p, float(op.radius), tick_dmg, dur, origin_mult)
 			# 每次移动圆心后重扫，最多吞并 MAX_BURN_ZONES - 1 次。
 			var i := 0
 			while i < shots.size():
 				var other: Dictionary = shots[i]
 				if not is_same(ez, other) and other.get("burn_zone", false) and Vector2(ez.center).distance_to(other.center) <= (float(ez.radius) + float(other.radius)) * 0.92:
-					_merge_burn(ez, other.center, other.radius, other.get("base_damage", other.damage), other.life)
+					_merge_burn(ez, other.center, other.radius, other.get("base_damage", other.damage), other.life, other.get("burn_live_mult", -1.0))
 					shots.remove_at(i)
 					i = 0
 				else:
@@ -892,6 +899,8 @@ static func spawn_burn_zone(shots: Array, shot_cap: int, center_p: Vector2, star
 		"life": dur, "max_life": dur, "remaining": 9999.0,
 		"trail": [], "effect": 0.0, "pierce": 0, "seen": [], "tracking": false, "split_depth": 0
 	})
+	if origin_mult > 0.0:
+		shots[-1].burn_live_mult = origin_mult
 
 static func advance_burn_zone(b: Dictionary, dt: float) -> int:
 	# 首跳在 t=0，末帧只结算寿命以内的跳数。
@@ -913,7 +922,10 @@ const ZONE_SPACING := 42.0
 
 class Events:
 	const SOUNDS := {"ice":"frost_trail", "fire":"blast", "void":"fusion", "volt":"laser_hit", "poison":"hit"}
-	const TICKS := {"slow":[0.30, 3.75], "dot":[0.30, 9.0], "pull":[0.40, 1.65], "shock":[0.45, 12.0]}
+	const TICKS := {"dot":[0.30, 8.4], "shock":[0.45, 5.4], "slow":[0.35, 2.8], "pull":[0.40, 1.65]}
+	const DOT_TICKS := {"burn":8.0, "poison":6.8}
+	const STACK_CD := 0.22
+	const STACK_WEIGHTS := [1.0, 0.5, 0.25]
 	var zones := []
 	var turrets := []
 	var beam_wait := 0.0
@@ -954,7 +966,8 @@ class Events:
 				z.base_radius = base_r
 				z.base_power = base_pw
 				z.radius = minf(118.0, base_r * (1.0 + 0.09 * float(stacks - 1)))
-				z.power = minf(1.35, base_pw * (1.0 + 0.06 * float(stacks - 1)))
+				# 吞并只扩大控制范围、牵引力和寿命，独立黑洞的伤害按场域衰减。
+				z.power = base_pw
 				z.pull_mult = 1.0 + 0.20 * float(stacks - 1)
 				z.life = minf(2.6, maxf(float(z.life), seconds) + 0.30)
 				z.max_life = maxf(float(z.max_life), float(z.life))
@@ -1105,6 +1118,53 @@ class Events:
 			if turret.life <= 0.000001:
 				turrets.remove_at(i)
 
+	# 同源只在跳伤时取最强三层。大步长跨过过期点时，仅计入该跳仍存活的层。
+	func _dot_power(sources: Array, field: String, at: float) -> float:
+		var powers: Array[float] = []
+		for source in sources:
+			if source.life > at + 0.000001:
+				powers.append(source[field])
+		powers.sort()
+		var result := 0.0
+		for i in mini(powers.size(), STACK_WEIGHTS.size()):
+			result += powers[-1 - i] * STACK_WEIGHTS[i]
+		return result
+
+	func _dot_stacks(state: Dictionary) -> Array:
+		if not state.has("stacks"):
+			state.stacks = []
+			if state.get("life", 0.0) > 0.0:
+				state.stacks.append({"life":state.life, "strength":state.strength})
+		return state.stacks
+
+	func _sync_dot(state: Dictionary) -> void:
+		state.life = 0.0
+		state.strength = 0.0
+		for stack in state.stacks:
+			state.life = maxf(state.life, stack.life)
+			state.strength = maxf(state.strength, stack.strength)
+
+	func _inflict_dot(state: Dictionary, op: Dictionary) -> void:
+		var stacks := _dot_stacks(state)
+		var add_layer: bool = stacks.is_empty() or state.get("stack_cd", 0.0) <= 0.000001
+		if add_layer and stacks.size() < STACK_WEIGHTS.size():
+			stacks.append({"life":float(op.seconds), "strength":float(op.strength)})
+		else:
+			# 冷却期续最强层，满层后优先刷新最先到期的一层。
+			var chosen: Dictionary = stacks[0]
+			for s in stacks:
+				if add_layer:
+					if s.life < chosen.life or (s.life == chosen.life and s.strength < chosen.strength):
+						chosen = s
+				elif s.strength > chosen.strength or (s.strength == chosen.strength and s.life > chosen.life):
+					chosen = s
+			chosen.life = maxf(chosen.life, op.seconds)
+			chosen.strength = maxf(chosen.strength, op.strength)
+		if add_layer:
+			state.stack_cd = STACK_CD
+		state.wait = state.get("wait", 0.0)
+		_sync_dot(state)
+
 	func inflict(world, target: Dictionary, op: Dictionary) -> void:
 		if op.is_empty():
 			return
@@ -1117,6 +1177,10 @@ class Events:
 		if not target.has("ailments"):
 			target.ailments = {}
 		var old: Dictionary = target.ailments.get(op.kind, {})
+		if DOT_TICKS.has(op.kind):
+			_inflict_dot(old, op)
+			target.ailments[op.kind] = old
+			return
 		target.ailments[op.kind] = {"life":maxf(op.seconds, old.get("life", 0.0)),
 			"strength":maxf(op.strength, old.get("strength", 0.0)), "wait":old.get("wait", 0.0)}
 
@@ -1137,14 +1201,14 @@ class Events:
 		var bl := int(spec.get("burn_level", 0))
 		if bl > 0:
 			var bb := int(spec.get("burn_boosted", 0))
-			var sb := (0.42 + 0.16 * float(bl - 1)) * (1.40 if bb > 0 else 1.0)
+			var sb := (0.25 + 0.14 * float(bl - 1)) * (1.40 if bb > 0 else 1.0)
 			inflict(world, e, {"kind": "burn", "strength": sb, "seconds": 2.4 + 0.35 * float(bl - 1)})
 		var gl := int(spec.get("gravity_level", 0))
 		if gl > 0:
 			var gb := int(spec.get("gravity_boosted", 0))
 			var gr := 88.0 if gb > 0 else 68.0
 			var v_pos: Vector2 = anchor_pt if not is_inf(anchor_pt.x) else Vector2(e.get("p", hit_pt))
-			spawn_void(v_pos, gr, 1.35 + 0.25 * float(gl - 1), 0.90 + 0.25 * float(gl - 1), false)
+			spawn_void(v_pos, gr, 1.35 + 0.25 * float(gl - 1), 0.78 + 0.25 * float(gl - 1), false)
 			if gl >= 2:
 				inflict(world, e, {"kind": "vuln", "strength": 0.14, "seconds": 2.0})
 
@@ -1190,21 +1254,32 @@ class Events:
 		for kind in ailments.keys():
 			var state: Dictionary = ailments[kind]
 			var step := minf(state.life, dt)
-			if kind in ["burn","poison"]:
-				state.wait -= step
-				while state.wait < 0.0:
-					state.wait += 0.30
-					damage += float(state.strength) * (8.0 if kind == "burn" else 7.0)
-			elif kind == "chill":
-				slow = maxf(slow, state.strength)
-			state.life -= step
+			if DOT_TICKS.has(kind):
+				var stacks := _dot_stacks(state)
+				var at := float(state.get("wait", 0.0))
+				while at < step - 0.000001:
+					damage += _dot_power(stacks, "strength", at) * DOT_TICKS[kind]
+					at += 0.30
+				state.wait = maxf(0.0, at - step)
+				state.stack_cd = maxf(0.0, float(state.get("stack_cd", 0.0)) - dt)
+				for i in range(stacks.size() - 1, -1, -1):
+					stacks[i].life -= dt
+					if stacks[i].life <= 0.000001:
+						stacks.remove_at(i)
+				_sync_dot(state)
+			else:
+				if kind == "chill":
+					slow = maxf(slow, state.strength)
+				state.life -= step
 			if state.life <= 0.000001:
 				ailments.erase(kind)
-		# 相同效果的重叠区域取最强一块，不按覆盖块数重复结算。
+		# 各效果独立计时。控制只取最强单区，伤害按同效果覆盖数衰减。
 		var active := {}
 		for z in zones:
-			if p.distance_to(z.p) <= z.radius + radius and (not active.has(z.effect) or active[z.effect].power < z.power):
-				active[z.effect] = z
+			if p.distance_to(z.p) <= z.radius + radius:
+				if not active.has(z.effect):
+					active[z.effect] = []
+				active[z.effect].append(z)
 		var waits: Dictionary = target.get("zone_waits", {})
 		for effect in waits.keys():
 			if not active.has(effect):
@@ -1212,7 +1287,13 @@ class Events:
 				if waits[effect] <= 0.0:
 					waits.erase(effect)
 		for effect in active:
-			var z: Dictionary = active[effect]
+			var covering: Array = active[effect]
+			var z: Dictionary = covering[0]
+			var life := float(z.life)
+			for other in covering:
+				life = maxf(life, other.life)
+				if other.power > z.power:
+					z = other
 			var step := minf(dt, z.life)
 			if effect == "slow":
 				target.chill_vuln_t = 0.12
@@ -1224,11 +1305,11 @@ class Events:
 					var radial := lerpf(0.75, 1.25, clampf(1.0 - d_v / maxf(1.0, float(z.radius) + radius), 0.0, 1.0))
 					var pull_step := minf(d_v - 14.0, 145.0 * float(z.power) * float(z.get("pull_mult", 1.0)) * radial * resist * step)
 					shift = p.direction_to(z.p) * pull_step
-			var wait := float(waits.get(effect, 0.0)) - step
-			while wait < 0.0:
+			var wait := float(waits.get(effect, 0.0))
+			while wait < minf(dt, life) - 0.000001:
+				damage += _dot_power(covering, "power", wait) * TICKS[effect][1]
 				wait += TICKS[effect][0]
-				damage += z.power * TICKS[effect][1]
-			waits[effect] = wait
+			waits[effect] = maxf(0.0, wait - dt)
 		target.zone_waits = waits
 		if slow > 0.0:
 			target.slow_mult = minf(float(target.get("slow_mult", 1.0)), 1.0 - slow)

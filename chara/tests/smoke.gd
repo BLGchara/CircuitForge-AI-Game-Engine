@@ -79,6 +79,7 @@ func run() -> void:
 	await _test_v70_polish_and_economy()
 	await _test_v80_milestone()
 	await _test_v81_milestone()
+	_test_v83_balance_dot_terrains()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -838,10 +839,11 @@ func _test_v60_waves(a: Node2D) -> void:
 		a.diff_data = d
 		for w in range(1, 5):
 			a.wave = w
-			var ramp: float = 1.0 if d.level == 1 else [0.40, 0.65, 0.85, 1.0][w - 1]
+			var ramps := [[1.0, 1.0, 1.0], [0.45, 0.70, 0.90], [0.45, 0.70, 0.90], [0.65, 0.82, 0.95], [0.82, 0.92, 1.0]]
+			var ramp: float = 1.0 if w == 4 else ramps[d.level - 1][w - 1]
 			check(is_equal_approx(a.diff_wave_ramp(w), ramp) and is_equal_approx(a.eff_enemy_dmg_mult(), lerpf(1, d.enemy_dmg_mult, ramp))
 				and is_equal_approx(a.eff_enemy_fire_mult(), lerpf(1, d.enemy_fire_mult, ramp)) and is_equal_approx(a.eff_enemy_speed_mult(), lerpf(1, d.enemy_speed_mult, ramp)), "难度增量按波次渐进")
-			check(a.make_enemy("scout", origin).hp == roundf(52 * lerpf(1, d.enemy_hp_mult, ramp) * (1 + (w - 1) * 0.14)), "基础耐久与波次成长独立")
+			check(a.make_enemy("scout", origin).hp == roundf(65 * lerpf(1, d.enemy_hp_mult, ramp) * (1 + (w - 1) * 0.14)), "基础耐久与波次成长独立")
 			var warden := false
 			var shielded := false
 			var valid := true
@@ -854,10 +856,10 @@ func _test_v60_waves(a: Node2D) -> void:
 					if item.elite != "":
 						elites += 1
 					if w == 1:
-						valid = valid and item.kind in ["scout", "bastion"] and item.elite == ""
+						valid = valid and item.kind in ["scout", "bastion"] and (item.elite == "" or (d.level == 5 and item.kind == "scout" and item.elite == "swift"))
 					elif w < 4:
 						valid = valid and (item.kind in ["scout","bastion","sniper"] or (w == 3 and item.kind == "commander")) and item.elite in ["","swift","splitter"]
-				valid = valid and (w != 2 or elites <= 1)
+				valid = valid and (w > 2 or elites <= 1)
 			check(valid and warden == (w == 4) and shielded == (w == 4), "传送门和增援池的护盾门槛 %d/%d" % [d.level, w])
 
 func _test_v60_forge(modal: CanvasLayer) -> void:
@@ -992,11 +994,11 @@ func _test_v60_zones(a: Node2D, t: Node2D) -> void:
 		var state: Dictionary = e if world == a else t.target_effects[0]
 		check(state.chill_vuln_t > 0.0 and is_equal_approx(state.slow_mult, 0.6), "实战与靶场均触发寒冰减速易伤")
 		var before: float = e.hp if world == a else t.hp[0]
-		world.advance_shots(0.28)
+		world.advance_shots(0.33)
 		check((e.hp if world == a else t.hp[0]) == before, "相邻冰面不重复灼痛")
 		world.advance_shots(0.02)
 		var after: float = e.hp if world == a else t.hp[0]
-		check(is_equal_approx(before - after, 1.5 * 1.18), "每0.30秒结算寒霜灼痛")
+		check(is_equal_approx(before - after, 2.8 * 0.4 * 1.5 * 1.18), "每0.35秒结算双层寒霜灼痛与易伤")
 		if world == a:
 			a.damage_enemy(0, 10, p)
 		else:
@@ -2627,6 +2629,7 @@ func test_campaign() -> void:
 		dash_arena.advance_pylons(1.0 / 60.0)
 	check(float(dash_arena.enemies[0].hp) < sc_hp0 and not dash_arena.pylon_beams.is_empty(), "全息折光塔自动锁定敌机发射协同光束造成伤害")
 	dash_arena.setup_run(2, 1, 103) # 绯刃·过载 -> 绯红闪刃
+	dash_arena.obstacles.clear() # 此处测无障碍直线位移，单独验证地形通行。
 	dash_arena.enemies.clear()
 	dash_arena.enemies.append(dash_arena.make_enemy("bastion", dash_arena.pilot + Vector2(110, 0)))
 	var ba_hp0: float = float(dash_arena.enemies[0].hp)
@@ -3756,7 +3759,7 @@ func _test_v51_starters(arena: Node2D) -> void:
 			var expected: Dictionary = {}
 			for part in Circuit.all_modules():
 				expected[part] = flight.count(part) + gun.count(part)
-			check(not arena.guide_enabled and arena.credits == 10 + GOLD[i] and arena.stored.is_empty(), label + " 新局重置提示与金币，无备用武器")
+			check(not arena.guide_enabled and arena.credits == 10 + GOLD[i] + (10 if diff.level == 5 else 0) and arena.stored.is_empty(), label + " 新局重置提示与金币，无备用武器")
 			var first_model: int = arena.board.model
 			if diff.level == 5:
 				arena.apply_profile_progression({"cheat_unlocked": true, "unlocked_modules": Circuit.all_modules()})
@@ -4476,10 +4479,10 @@ func test_v54_burn() -> void:
 		var scale: float = 3.6 if mode == "双星收束" else 1.0
 		var expected: float = 24.0 * 0.72 * scale * 0.35 * float(op.count) * 1.35
 		check(zone.tick_interval == 0.25 and zone.tick_cd == 0.0 and float(zone.damage) >= 2.0
-			and is_equal_approx(zone.damage, expected / ticks * (1.18 if parallel else 1.0)), mode + " 每跳按满蓄末端威力结算")
+			and is_equal_approx(zone.damage, expected / ticks * (1.60 if parallel else 1.0)), mode + " 每跳按满蓄末端威力结算")
 		if parallel:
 			check(zone.merge_stacks == 2, "双星平行落点合并")
-			expected *= 1.18 * 12.0 / ticks
+			expected *= 1.60 * 12.0 / ticks
 			ticks = 12
 		sim.targets[0] = zone.center
 		sim.hp[0] = 250.0
@@ -4508,11 +4511,11 @@ func test_v54_burn() -> void:
 		var cd: float = zone.tick_cd
 		world.spawn_orbit_ring(center + Vector2.RIGHT * 24.0, 5.25, orbit)
 		check(world.shots.size() == 1 and is_equal_approx(zone.life, 3.09) and zone.tick_cd == cd
-			and is_equal_approx(zone.damage, damage * 1.18), "重叠后延长寿命和伤害，保留跳伤时钟")
+			and is_equal_approx(zone.damage, damage * 1.60), "重叠后延长寿命和伤害，保留跳伤时钟")
 		for _i in 5:
 			world.spawn_orbit_ring(center, 5.25, orbit)
 		world.spawn_orbit_ring(center, 1.0, orbit)
-		check(world.shots.size() == 1 and is_equal_approx(zone.damage, damage * 1.54), "连续添焰有上限，弱焰不稀释强焰")
+		check(world.shots.size() == 1 and is_equal_approx(zone.damage, damage * 2.80), "连续添焰有上限，弱焰不稀释强焰")
 		for i in range(1, 7):
 			world.spawn_orbit_ring(center + Vector2.RIGHT * 200.0 * i, 5.25, orbit)
 		check(world.shots.size() == 6 and world.shots[0].center == center + Vector2.RIGHT * 200.0, "相距 200px 独立点燃，第七区替换最早一区")
@@ -4678,15 +4681,15 @@ func _test_v55_schedule(arena: Node2D) -> void:
 			check((info.kind == "boss") == boss and ("首领" in review.insights[0]) == boss, context + " 预告与复盘一致")
 			if boss:
 				var enemy: Dictionary = arena.make_enemy("boss", arena.pilot)
-				var hp: float = 1450.0 * arena.diff_data.enemy_hp_mult * (1.0 + maxi(0, w - 7) * 0.12) * (0.72 if w < last else 1.0)
+				var hp: float = 2175.0 * arena.diff_data.enemy_hp_mult * (1.0 + maxi(0, w - 7) * 0.12) * (0.72 if w < last else 1.0)
 				check(arena.spawn_portals[0].kind == "boss" and enemy.hp == roundf(hp) and arena.sector_event.kind == "overcharge", context + " 主脑血量及充能圈")
 			elif commander:
 				check(arena.spawn_portals[0].kind == "commander", context + " 指挥官出场")
 			else:
 				var extra: int = arena.diff_data.extra_enemies
-				if w == 1:
-					extra = 1 if i >= 3 else 0
-				elif w == 2:
+				if w == 1 and i < 4:
+					extra = 1 if i == 3 else 0
+				elif w == 2 and i < 4:
 					extra = mini(1, extra)
 				var sid_s := String(arena.special_stage.get("id", ""))
 				if sid_s == "swarm_tide":
@@ -4701,7 +4704,7 @@ func _test_v55_schedule(arena: Node2D) -> void:
 			check(arena.is_boss_wave(w) == (offset % 5 == 0) and (Advisor.wave_profile(w, last).kind == "boss") == arena.is_boss_wave(w), "无尽按各难度终波起每五波刷新主脑")
 		arena.start_wave(last + 5)
 		var endless_boss: Dictionary = arena.make_enemy("boss", arena.pilot)
-		check(endless_boss.hp == roundf(1450.0 * arena.diff_data.enemy_hp_mult * (1.0 + (last - 7) * 0.12) * pow(1.15, 5)), "无尽首领耐久从终波起计算")
+		check(endless_boss.hp == roundf(2175.0 * arena.diff_data.enemy_hp_mult * (1.0 + (last - 7) * 0.12) * pow(1.15, 5)), "无尽首领耐久从终波起计算")
 	const Profile = preload("res://scripts/profile.gd")
 	var path := "user://smoke_v59_smoke_v55_%d.json" % OS.get_process_id()
 	var loss: Dictionary = Profile.record_run({"wave": 10, "diff_level": 5}, path)
@@ -4901,7 +4904,7 @@ func _test_v56_bosses(a: Node2D) -> void:
 	for w in [3, 6]:
 		a.wave = w
 		var cmd: Dictionary = a.make_enemy("commander", pos)
-		check(cmd.max_hp == (480.0 if w == 3 else 797.0) and cmd.shield_hp == roundf(cmd.max_hp * 0.15), "指挥官成长与外盾 %d" % w)
+		check(cmd.max_hp == (720.0 if w == 3 else 1195.0) and cmd.shield_hp == roundf(cmd.max_hp * 0.15), "指挥官成长与外盾 %d" % w)
 	for level in [4, 5]:
 		var pairs := {}
 		for seed_val in range(1, 17):
@@ -4935,11 +4938,11 @@ func _test_v56_bosses(a: Node2D) -> void:
 			a.diff_data = Roster.DIFFICULTIES[4]
 		a.spawn_enemy_bullet(pos, Vector2.LEFT, 5, Color.RED)
 		a.damage_enemy(0, 99999.0, e.p)
-		var shield := roundf(1450.0 * (0.18 if mode == "normal" else 0.28))
-		check(e.hp == 725.0 and e.phase2 and e.phase_invuln == 1.0 and e.shield_hp == shield and a.enemy_shots.is_empty() and a.spawn_portals.size() == 2, "主脑锁血、清弹、护卫与过载盾 " + mode)
+		var shield := roundf(2175.0 * (0.18 if mode == "normal" else 0.28))
+		check(e.hp == 1087.5 and e.phase2 and e.phase_invuln == 1.0 and e.shield_hp == shield and a.enemy_shots.is_empty() and a.spawn_portals.size() == 2, "主脑锁血、清弹、护卫与过载盾 " + mode)
 		a.advance_enemies(0.75)
 		a.damage_enemy(0, 99999.0, e.p, "laser")
-		check(e.hp == 725.0 and e.shield_hp == shield and a.total_damage == 725.0, "无敌不扣盾、不虚增伤害")
+		check(e.hp == 1087.5 and e.shield_hp == shield and a.total_damage == 1087.5, "无敌不扣盾、不虚增伤害")
 		a.advance_enemies(0.25)
 		a.damage_enemy(0, 99999.0, e.p)
 		check(e.hp == 0.0, "转场后不再锁血")
@@ -4948,12 +4951,12 @@ func _test_v56_bosses(a: Node2D) -> void:
 	a._advance_hazards(8.0)
 	check(a.mirrors.all(func(m): return not m.has("ttl")), "临时折射镜在 8 秒后到期")
 	weaver = _v56_spawn(a, "prism_weaver")
-	check(a.enemies.size() == 3 and a.enemies[1].kind == "prism_node" and a.enemies[1].hp == 203.0, "双节点随本体出场")
+	check(a.enemies.size() == 3 and a.enemies[1].kind == "prism_node" and a.enemies[1].hp == 305.0, "双节点随本体出场")
 	a.damage_enemy(0, 100.0, pos)
-	check(weaver.hp == 1378.0, "双节点减伤 28%")
+	check(weaver.hp == 2103.0, "双节点减伤 28%")
 	a.damage_enemy(1, 999.0, pos)
 	a.damage_enemy(0, 100.0, pos)
-	check(weaver.vuln_t == 4.0 and weaver.hp == 1270.5, "破节点后剩余减伤与易伤相乘")
+	check(weaver.vuln_t == 4.0 and weaver.hp == 1995.5, "破节点后剩余减伤与易伤相乘")
 	weaver.tp_cd = 0.01
 	weaver.hazard_cd = 0.01
 	a.advance_enemies(0.02)
@@ -4973,7 +4976,7 @@ func _test_v56_bosses(a: Node2D) -> void:
 	a.damage_enemy(0, 99999.0, pos)
 	check(forge.hp == 0.0 and not forge.phase2, "熔炉满甲可被单发穿盾击杀")
 	forge = _v56_spawn(a, "abyss_forge")
-	check(forge.armor_layers == 3 and forge.shield_hp == roundf(1450.0 * 0.15), "三层熔炉外甲")
+	check(forge.armor_layers == 3 and forge.shield_hp == roundf(2175.0 * 0.15), "三层熔炉外甲")
 	for layer in [2, 1, 0]:
 		var hp: float = forge.hp
 		a.damage_enemy(0, forge.shield_hp + 10.0, pos)
@@ -5005,22 +5008,22 @@ func _test_v56_bosses(a: Node2D) -> void:
 	a._advance_hazards(1.51)
 	check(a.boss_hazards.is_empty(), "熔柱与熔岩自然到期")
 	var cryo := _v56_spawn(a, "cryo_arbiter")
-	a.damage_enemy(0, 1200.0, pos)
-	check(cryo.hp == 250.0 and cryo.cryo_marks == 2 and a.boss_hazards.size() == 4, "单击跨双阈值完整触发冰域且不锁血")
+	a.damage_enemy(0, 1800.0, pos)
+	check(cryo.hp == 375.0 and cryo.cryo_marks == 2 and a.boss_hazards.size() == 4, "单击跨双阈值完整触发冰域且不锁血")
 	cryo = _v56_spawn(a, "cryo_arbiter")
-	a.damage_enemy(0, 500.0, pos)
-	check(cryo.hp == 950.0 and cryo.cryo_marks == 1 and a.boss_hazards.size() == 2, "冰域首阈值")
-	a.damage_enemy(0, 500.0, pos)
-	check(cryo.hp == 450.0 and cryo.cryo_marks == 2 and a.boss_hazards.size() == 4 and a.boss_hazards[0].ttl == 6.0, "冰域第二阈值不停伤")
+	a.damage_enemy(0, 750.0, pos)
+	check(cryo.hp == 1425.0 and cryo.cryo_marks == 1 and a.boss_hazards.size() == 2, "冰域首阈值")
+	a.damage_enemy(0, 750.0, pos)
+	check(cryo.hp == 675.0 and cryo.cryo_marks == 2 and a.boss_hazards.size() == 4 and a.boss_hazards[0].ttl == 6.0, "冰域第二阈值不停伤")
 	a.pilot = a.boss_hazards[0].p
 	check(a._ice_speed() == 0.65, "冰域限速")
 	cryo.charge_cd = 0.01
 	a.advance_enemies(0.02)
-	a.damage_enemy(0, 115.0, pos)
+	a.damage_enemy(0, 173.0, pos)
 	check(cryo.charge_t == 2.4 and cryo.vuln_t == 0.0, "聚能不足 8% 不打断")
 	a.damage_enemy(0, 1.0, pos)
 	a.damage_enemy(0, 8.0, pos)
-	check(cryo.charge_t == 0 and cryo.vuln_t == 3.2 and cryo.hp == 324.0, "冰冠累计打断并实装增伤")
+	check(cryo.charge_t == 0 and cryo.vuln_t == 3.2 and cryo.hp == 491.0, "冰冠累计打断并实装增伤")
 	cryo.charge_cd = 0.0
 	a.advance_enemies(0.01)
 	a.advance_enemies(2.4)
@@ -5042,13 +5045,13 @@ func _test_v56_endless_balance(a: Node2D) -> void:
 	for n in [1, 5, 12]:
 		a.wave = 10 + n
 		var pos := Vector2(490, 360)
-		check(a.make_enemy("scout", pos).hp == roundf(52.0 * 1.78 * 2.26 * pow(1.13, n)), "无尽普通敌机成长")
-		check(a.make_enemy("commander", pos).hp == roundf(480.0 * 1.78 * 2.54 * pow(1.14, n)), "无尽指挥官成长")
-		check(a.make_enemy("boss", pos).hp == roundf(1450.0 * 1.78 * 1.36 * pow(1.15, n)), "无尽首领成长")
+		check(a.make_enemy("scout", pos).hp == roundf(65.0 * 1.78 * 2.26 * pow(1.13, n) * pow(1.18, n / 6)), "无尽普通敌机成长")
+		check(a.make_enemy("commander", pos).hp == roundf(720.0 * 1.78 * 2.54 * pow(1.14, n) * pow(1.18, n / 6)), "无尽指挥官成长")
+		check(a.make_enemy("boss", pos).hp == roundf(2175.0 * 1.78 * 1.36 * pow(1.15, n) * pow(1.18, n / 6)), "无尽首领成长")
 	a.wave = 300
-	check(a.eff_enemy_speed_mult() <= 1.80 and a.eff_enemy_fire_mult() <= 2.05 and a.eff_enemy_dmg_mult() <= 2.20, "无尽速度、频率与伤害软封顶")
+	check(a.eff_enemy_speed_mult() == 2.15 and a.eff_enemy_fire_mult() == 2.45 and a.eff_enemy_dmg_mult() == 2.80, "无尽速度、频率与伤害硬封顶")
 	a.spawn_enemy_bullet(a.pilot, Vector2.LEFT * 100, 10.0, Color.RED)
-	check(is_equal_approx(a.enemy_shots[0].v.length(), 180.0) and is_equal_approx(a.enemy_shots[0].dmg, 22.0), "高波次弹速与伤害只乘一次")
+	check(is_equal_approx(a.enemy_shots[0].v.length(), 215.0) and is_equal_approx(a.enemy_shots[0].dmg, 28.0), "高波次弹速与伤害只乘一次")
 	a.wave = 11
 	var growth := {}
 	for i in 30:
@@ -5129,10 +5132,10 @@ func _test_v56_burn_merge() -> void:
 		Circuit.spawn_burn_zone(zones, 2, Vector2(x, 0), 10.0, op)
 	var z: Dictionary = zones[0]
 	check(zones.size() == 1 and z.merge_stacks == 3 and z.p == z.center and z.center.is_equal_approx(Vector2(100, 0)), "满弹预算下链式吞并")
-	check(is_equal_approx(z.radius, sqrt(80.0 * 80.0 * 1.88)) and is_equal_approx(z.damage, z.base_damage * 1.36) and z.merge_flash == 0.36, "合并面积、层数和闪光")
+	check(is_equal_approx(z.radius, sqrt(80.0 * 80.0 * 1.88)) and is_equal_approx(z.damage, z.base_damage * 2.20) and z.merge_flash == 0.36, "合并面积、层数和闪光")
 	for i in 120:
 		Circuit.spawn_burn_zone(zones, 2, z.center, 20.0 if i == 1 else 1.0, op)
-	check(zones.size() == 1 and z.radius == 132.0 and z.merge_stacks == 4 and is_equal_approx(z.damage, 20.0 * 5 * 1.35 / 11.0 * 1.54) and z.life == 4.6, "多次合并封顶且不复乘增伤")
+	check(zones.size() == 1 and z.radius == 132.0 and z.merge_stacks == 4 and is_equal_approx(z.damage, 20.0 * 5 * 1.35 / 11.0 * 2.80) and z.life == 4.6, "多次合并封顶且不复乘增伤")
 	Circuit.advance_burn_zone(z, 0.4)
 	check(z.merge_flash == 0.0 and z.max_life == 4.6, "融合脉冲到期")
 	zones.clear()
@@ -5936,8 +5939,8 @@ func _test_v61_dual_hp_armor() -> void:
 	a.advance_enemy_shots(0.01)
 	check(is_equal_approx(a.player_hp, 50.0) and is_equal_approx(a.armor_regen_wait, 2.90) and a.armor_break_flash == 0, "保护期真实敌弹不扣血、不刷新等待，破甲波纹按时消失")
 	a._physics_process(0.06)
-	# 难度 2 首波敌弹倍率为 1.04，令实算伤害恰好为 10。
-	a.spawn_enemy_bullet(a.player_core_pos(), Vector2.ZERO, 10.0 / 1.04, Color.RED)
+	# 难度 2 首波敌弹倍率为 1.045，令实算伤害恰好为 10。
+	a.spawn_enemy_bullet(a.player_core_pos(), Vector2.ZERO, 10.0 / 1.045, Color.RED)
 	check(is_equal_approx(a.enemy_shots[-1].dmg, 10.0), "受击测试使用已计入难度的实算伤害")
 	a.advance_enemy_shots(0.01)
 	check(is_equal_approx(a.player_hp, 40.0) and a.armor_regen_wait == 3.5 and a.hurt_flash > 0 and a.sfx.last_played.has("hurt"), "无甲受击全额扣血、红闪并重置等待")
@@ -6039,23 +6042,23 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 	a.setup_run(0, 1, 5805)
 	a.player_armor = 29.598
 	var low: Dictionary = a.get_player_stats_snapshot()
-	check(not low.steady_state_active and low.move_speed == 265 and low.damage_mult_pct == 110, "低于稳态容差不加成")
+	check(not low.steady_state_active and low.move_speed == 265 and low.damage_mult_pct == 115, "低于稳态容差不加成")
 	a.player_armor = 29.599
 	a.player_hp = 32.498
 	check(not a.is_steady_state(), "护甲达标但生命低于 50% 容差无稳态")
 	a.player_hp = 32.499
-	check(a.is_steady_state() and is_equal_approx(a.effective_move_speed(), 278.25) and is_equal_approx(a.effective_damage_mult(), 1.18), "80% 容差内稳态同时强化输出与移速")
+	check(a.is_steady_state() and is_equal_approx(a.effective_move_speed(), 278.25) and is_equal_approx(a.effective_damage_mult(), 1.23), "80% 容差内稳态同时强化输出与移速")
 	a.player_hp = 65.0
 	a.enter_hub(false, false)
 	_v58_claim(a, r.hp_to_dmg)
 	var st: Dictionary = a.get_player_stats_snapshot()
-	check(a.player_max_hp == 73 and a.player_max_armor == 41 and a.player_hp == 65 and a.player_armor == 37 and is_equal_approx(st.hp_dmg_bonus_pct, 20.4) and st.damage_mult_pct == 138, "泰坦只扩上限 8 生命与 4 甲，当前总耐久 102 增伤 20.4%")
+	check(a.player_max_hp == 73 and a.player_max_armor == 41 and a.player_hp == 65 and a.player_armor == 37 and is_equal_approx(st.hp_dmg_bonus_pct, 20.4) and st.damage_mult_pct == 143, "泰坦只扩上限 8 生命与 4 甲，当前总耐久 102 增伤 20.4%")
 	check("现 +20.4%" in st.buff_entries[0].summary and is_equal_approx(st.hp_dmg_per_10, 0.02) and st.eff_dps > low.eff_dps, "快照与明细实时显示泰坦增伤")
 	a.fire()
 	check(a.shots.size() > 0 and is_equal_approx(a.shots[0].damage, a.plan.damage * a.effective_damage_mult()), "泰坦与稳态共同作用于发射伤害")
 	var strong: float = a.weapon_skill_profile().skill_summary.basic.damage
 	a.player_armor = 15.0
-	check(is_equal_approx(a.effective_damage_mult(), 1.26) and is_equal_approx(a.weapon_skill_profile().skill_summary.basic.damage / strong, 1.26 / 1.384), "失甲失去稳态，主动技同步按当前总耐久转伤")
+	check(is_equal_approx(a.effective_damage_mult(), 1.31) and is_equal_approx(a.weapon_skill_profile().skill_summary.basic.damage / strong, 1.31 / 1.434), "失甲失去稳态，主动技同步按当前总耐久转伤")
 	a.player_hp = 25
 	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.08), "只损失生命也会降低泰坦增伤")
 	a.enter_shop()
@@ -6064,7 +6067,7 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 	a.refresh_shop_advisor()
 	check(a.shop_advisor.index == 1 and "58%" in a.shop_advisor.reason, "满甲但生命低时按总耐久提示并推荐急救")
 	check(a.buy_shop_item(0) and a.player_max_hp == 81 and a.player_max_armor == 45 and a.acquired_buffs.hp_to_dmg.count == 2, "跨奖励与黑市合并两层泰坦")
-	check(a.buy_shop_item(1) and a.player_hp == 47 and a.player_max_hp == 81 and a.player_max_armor == 49 and is_equal_approx(a.damage_mult, 1.14), "黑市试剂回复 22 生命、护甲上限 +4、伤害 +4%")
+	check(a.buy_shop_item(1) and a.player_hp == 47 and a.player_max_hp == 81 and a.player_max_armor == 49 and is_equal_approx(a.damage_mult, 1.19), "黑市试剂回复 22 生命、护甲上限 +4、伤害 +4%")
 	a.player_hp = 68
 	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.436) and "现 +43.6%" in a.get_buff_entries()[0].summary, "两层泰坦当前耐久 109 转伤 +43.6%")
 	a.player_hp = 15
@@ -6099,7 +6102,7 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 	a.player_hp = 25.0
 	a.refresh_shop_advisor()
 	check(a.shop_advisor.index == 0 and a.shop_advisor.affordable and a.buy_shop_item(0) and not a.buy_shop_item(0), "25 HP 零金币可成交一次")
-	check(a.player_hp == 10.0 and a.player_armor == 37 and a.credits == 0 and is_equal_approx(a.damage_mult, 1.24) and a.board.bonus_watts == 2 and a.acquired_buffs.blood_pact.deltas.hp_spent == 15, "血契保留 10 生命，护甲不动，实发 14% 伤害和 1W")
+	check(a.player_hp == 10.0 and a.player_armor == 37 and a.credits == 0 and is_equal_approx(a.damage_mult, 1.29) and a.board.bonus_watts == 2 and a.acquired_buffs.blood_pact.deltas.hp_spent == 15, "血契保留 10 生命，护甲不动，实发 14% 伤害和 1W")
 	a.credits = 5000
 	for i in 5:
 		a.shop_stock = [items.shield_cap.duplicate(true)]
@@ -6749,7 +6752,7 @@ func _v81_dummy_and_mirror(a: Node2D) -> void:
 	shot.status = {"kind": "poison", "strength": 0.1, "seconds": 1.0}
 	a.launch(center - Vector2(2, 0), Vector2.RIGHT * 200.0, shot, 50.0)
 	a.advance_shots(0.01)
-	check(a.dummy_effects.ailments.has_all(["chill", "burn", "vuln", "poison"]) and a.dummy_effects.slow_t > 0.0 and is_equal_approx(a.dummy_effects.ailments.burn.strength, 0.42 * 1.4), "v8.1 沙袋附着冰火、易伤与试制异常")
+	check(a.dummy_effects.ailments.has_all(["chill", "burn", "vuln", "poison"]) and a.dummy_effects.slow_t > 0.0 and is_equal_approx(a.dummy_effects.ailments.burn.strength, 0.25 * 1.4), "v8.1 沙袋附着冰火、易伤与试制异常")
 	check(a.proc_wait.has_all(["dummy_grav", "dummy_shock"]) and a.events.zones.any(func(z): return z.element == "void") and a.events.zones.any(func(z): return z.element == "ice") and a.events.zones.any(func(z): return z.element == "fire" and z.radius == 82.0), "v8.1 沙袋冰区、引力场、极寒焚天")
 	check(a.shop_dummy_total > 59.0 and a.sparks.size() >= 5 and not a.pylon_beams.is_empty() and not a.bursts.is_empty() and a.ripples.any(func(r): return r.radius == 76.0), "v8.1 沙袋融爆、溅射、命中火花与链雷反馈")
 	check(a.shots.size() == 8 and a.shots.all(func(b): return b.source == -999) and a.shots.filter(func(b): return b.nova_child).size() == 5, "v8.1 命散与风铃同时生成三枚碎片和五枚环爆弹")
@@ -6922,6 +6925,292 @@ func _v81_lab(t: Node2D) -> void:
 		var expected: float = Circuit.beam_dps(t.plan, t.beam_ratio) * t.beam_power * 0.01 * (1.0 if raw else 1.22)
 		check(is_equal_approx(t.beam_ratio, 0.75 if raw else 1.0) and not t.beam.contacts.is_empty() and is_equal_approx(t.hp[0], t.MAX_HP - expected), "v8.1 靶场激光伤害与蓄能区分模拟和实射")
 	t.simulation = false
+
+func _test_v83_balance_dot_terrains() -> void:
+	var a := preload("res://scripts/arena.gd").new()
+	a.skip_profile_save = true
+	root.add_child(a)
+	a.set_physics_process(false)
+	for level in range(1, 6):
+		a.setup_run(0, level, 8300 + level)
+		if level == 5:
+			check(a.diff_wave_ramp(1) == 0.82 and a.credits == 44, "v8.3 深渊起步 82% 和额外 10G")
+		elif level == 4:
+			check(a.diff_wave_ramp(1) == 0.65 and a.credits == 28, "v8.3 裂变起步 65%")
+		for w in range(1, 4):
+			for stage in [""] + a.SPECIAL_STAGES.keys():
+				a.start_special_wave(w, stage)
+				var all: Array = a.spawn_portals + a.pending_spawns + a.enemies
+				check(all.all(func(e): return e.kind != "warden" and e.elite != "shielded"),
+					"v8.3 全入口护盾门槛 %d/W%d/%s" % [level, w, stage])
+				if level == 5 and w < 3:
+					check(all.size() >= 7 + w and not a.pending_spawns.is_empty(), "v8.3 深渊增援分批 W%d/%s" % [w, stage])
+	a.setup_run(0, 5, 8309)
+	a.wave_timer = 12.0
+	a.advance_spawns(1.1)
+	check(a.enemies.size() == 3 and a.pending_spawns.size() == 5 and a.pending_spawns[-1].elite == "swift",
+		"v8.3 深渊首波保留末批急速侦察蜂，同场至多 3 名")
+	a.enemies.clear()
+	a.advance_spawns(1.1)
+	check(a.enemies.size() == 3 and a.pending_spawns.size() == 2 and a.enemies.all(func(e): return e.elite == ""), "v8.3 深渊中批按序补员")
+	a.enemies.clear()
+	a.advance_spawns(1.1)
+	check(a.enemies.size() == 2 and a.enemies.any(func(e): return e.elite == "swift" and e.kind == "scout"), "v8.3 空出名额后末批可正常入场")
+	a.setup_run(0, 1, 8310)
+	var p := Vector2(640, 380)
+	var bases := {"scout":65, "sniper":80, "warden":110, "bastion":135, "courier":90, "commander":720, "boss":2175}
+	for kind in bases:
+		check(a.make_enemy(kind, p).hp == bases[kind], "v8.3 标准基础血量 " + kind)
+	check(a.make_enemy("scout", p, "swift").hp == roundf(65 * 1.62), "v8.3 精英倍率与整数化")
+	a.endless_mode = true
+	var last := a.campaign_max_waves()
+	for n in 18:
+		check(a.endless_tier(last + n) == n / 6, "v8.3 无尽分阶 +%d" % n)
+	a.wave = last + 5
+	var hp := float(a.make_enemy("scout", p).hp)
+	var speed := a.eff_enemy_speed_mult()
+	var rate := a.eff_enemy_fire_mult()
+	var dmg := a.eff_enemy_dmg_mult()
+	a.start_wave(last + 6)
+	var growth := 1.0 - pow(0.95, 6)
+	check(a.endless_tier() == 1 and a.make_enemy("scout", p).hp > hp and a.eff_enemy_speed_mult() > speed
+		and a.eff_enemy_fire_mult() > rate and a.eff_enemy_dmg_mult() > dmg, "v8.3 跃迁四维成长")
+	check(is_equal_approx(a.eff_enemy_speed_mult(), lerpf(1.0, 1.80, growth) * 1.04)
+		and is_equal_approx(a.eff_enemy_fire_mult(), lerpf(1.0, 2.05, growth) * 1.04)
+		and is_equal_approx(a.eff_enemy_dmg_mult(), lerpf(1.0, 2.20, growth) + 0.08)
+		and is_equal_approx(a._extra_elite_chance(a.wave, 10, 2) * 0.8, 0.08), "v8.3 跃迁在无尽基础曲线上增加倍率与精英率")
+	check("深渊跃迁 · 第 1 阶" in a.banner_text, "v8.3 里程碑播报")
+	var gold := a.credits
+	var extra := 15 if not a.special_stage.is_empty() else 0
+	a._spawn_exit_gate()
+	a._spawn_exit_gate()
+	check(a.credits == gold + extra + 15 and a.milestone_shards == 12, "v8.3 清场奖励独立于奇遇且仅发一次")
+	a.start_wave(last + 12)
+	gold = a.credits
+	extra = 15 if not a.special_stage.is_empty() else 0
+	a._spawn_exit_gate()
+	check(a.credits == gold + extra + 30 and a.milestone_shards == 36, "v8.3 二阶晶体与金币累加")
+	a.build_debrief(false)
+	check(a.last_shards_earned == a.TechTree.calc_run_shards({"diff_level":1, "wave":a.wave, "special_clears":a.special_clears}) + 36,
+		"v8.3 结算含已发里程碑晶体")
+	_v83_dot(a)
+	_v83_terrains(a)
+	_v83_pity(a)
+	a.free()
+
+func _v83_dot(a: Node2D) -> void:
+	var p := Vector2(640, 380)
+	var events := Circuit.Events.new()
+	var expected := {"dot":28.0, "shock":12.0, "slow":8.0, "pull":4.125}
+	var previous := INF
+	for effect in expected:
+		var tick: Array = Circuit.Events.TICKS[effect]
+		var dps := float(tick[1]) / float(tick[0])
+		check(is_equal_approx(dps, expected[effect]) and dps < previous, "v8.3 场域 DPS " + effect)
+		previous = dps
+	var rings := []
+	var op: Dictionary = V57Roster.starter_blueprints()[0].spec.steps[2]
+	var base := 15.0 * float(op.ratio) * int(op.count) * 1.35 / 11.0
+	for i in 5:
+		Circuit.spawn_burn_zone(rings, 6, p, 15.0 * float(op.ratio), op)
+		check(rings.size() == 1 and rings[0].merge_stacks == mini(i + 1, 4)
+			and is_equal_approx(rings[0].damage, base * [1.0, 1.6, 2.2, 2.8, 2.8][i]), "v8.3 星环吸收 %d" % (i + 1))
+	var ring_dps := base / Circuit.BURN_INTERVAL
+	check(ring_dps >= 12.0 and ring_dps <= 15.0 and absf(ring_dps - 8.0 * 0.25 * 1.75 / 0.30) < 1.5, "v8.3 标准单环与持续灼烧同档")
+	var fire := {"effect":"dot", "element":"fire", "power":1.0, "radius":90.0, "seconds":3.0}
+	for i in 4:
+		var weight: float = [1.0, 1.5, 1.75, 1.75][i]
+		events.spawn_zone(p + Vector2(i * 36 - 54, 0), fire)
+		check(is_equal_approx(events.advance_target({}, p, 0.0, 0.01).damage, 8.4 * weight), "v8.3 火域衰减 %d" % (i + 1))
+		for kind in ["burn", "poison"]:
+			var afflicted := {}
+			for j in i + 1:
+				if j > 0:
+					events.advance_target(afflicted, Vector2.ZERO, 0.0, 0.30)
+				events.inflict(a, afflicted, {"kind":kind, "seconds":3.0, "strength":1.0})
+			var hit := events.advance_target(afflicted, Vector2.ZERO, 0.0, 0.01)
+			check(afflicted.ailments[kind].stacks.size() == mini(i + 1, 3)
+				and is_equal_approx(hit.damage, weight * (8.0 if kind == "burn" else 6.8)), "v8.3 %s 叠层 %d" % [kind, i + 1])
+	events.reset()
+	var continuous := {}
+	for frame in 30:
+		events.apply_elements(a, continuous, p, {"burn_level":1})
+		events.advance_target(continuous, p, 0.0, 1.0 / 60.0)
+		if frame in [0, 13, 14, 27, 28]:
+			check(continuous.ailments.burn.stacks.size() == 1 + frame / 14, "v8.3 激光叠层节流 %d 帧" % frame)
+	var mixed := {}
+	events.inflict(a, mixed, {"kind":"burn", "seconds":0.50, "strength":1.0})
+	events.advance_target(mixed, p, 0.0, 0.22)
+	events.inflict(a, mixed, {"kind":"burn", "seconds":2.0, "strength":0.4})
+	var sum_hit := events.advance_target(mixed, p, 0.0, 0.40)
+	check(is_equal_approx(sum_hit.damage, 8.0 * (1.2 + 0.4)) and mixed.ailments.burn.stacks.size() == 1
+		and mixed.ailments.burn.strength == 0.4 and is_equal_approx(mixed.ailments.burn.life, 1.6), "v8.3 跨步到期按跳剔除、同步上层状态")
+	var target := {}
+	for i in 4:
+		events.spawn_zone(p + Vector2(0, i * 36 - 54), {"effect":"slow", "element":"ice", "radius":90.0, "seconds":3.0, "power":[0.2, 0.4, 0.1, 0.3][i]})
+	var ice := events.advance_target(target, p, 0.0, 0.01)
+	check(is_equal_approx(ice.damage, 2.8 * (0.4 + 0.15 + 0.05)) and is_equal_approx(target.slow_mult, 0.6), "v8.3 取最强三域衰减，减速仅取最强")
+	events.reset()
+	events.spawn_void(p + Vector2(65, 0), 80.0, 2.0, 0.8, true)
+	var strongest := events.advance_target({}, p, 0.0, 0.01)
+	events.spawn_void(p - Vector2(65, 0), 80.0, 2.0, 0.5, true)
+	var dual := events.advance_target({}, p, 0.0, 0.01)
+	check(dual.shift.is_equal_approx(strongest.shift) and is_equal_approx(dual.damage, 1.65 * 1.05), "v8.3 双黑洞仅最强牵引")
+	events.reset()
+	target = {}
+	events.inflict(a, target, {"kind":"burn", "seconds":3.0, "strength":0.6})
+	events.spawn_zone(p, fire)
+	events.spawn_zone(p, {"effect":"slow", "element":"ice", "power":0.4, "radius":60.0, "seconds":3.0})
+	events.spawn_void(p, 60.0, 3.0, 0.8, true)
+	var first := events.advance_target(target, p, 0.0, 0.01)
+	check(is_equal_approx(first.damage, 8.0 * 0.6 + 8.4 + 2.8 * 0.4 + 1.65 * 0.8), "v8.3 异源四路全额相加")
+	events.inflict(a, target, {"kind":"poison", "seconds":3.0, "strength":0.5})
+	events.spawn_zone(p, {"effect":"shock", "element":"volt", "power":1.0, "radius":60.0, "seconds":3.0})
+	var after := events.advance_target(target, p, 0.0, 0.90)
+	check(is_equal_approx(after.damage, (8.0 * 0.6 + 8.4 + 6.8 * 0.5) * 3 + (2.8 * 0.4 + 1.65 * 0.8 + 5.4) * 2), "v8.3 六路独立计时与持续跳伤")
+
+func _v83_terrains(a: Node2D) -> void:
+	a.setup_run(0, 1, 8320)
+	check(a.terrain_name in a.banner_text, "v8.3 开场展示地形")
+	var seen := {}
+	var previous := int(a.terrain_id)
+	var sequence := []
+	var bounds: Rect2 = a.FIELD.grow_individual(-30, -26, -30, -26)
+	for sample in 100:
+		a.build_obstacles(4)
+		var id := int(a.terrain_id)
+		sequence.append(id)
+		check(id >= 0 and id < 10 and id != previous, "v8.3 地形无连抽 %d" % sample)
+		previous = id
+		if seen.has(id):
+			continue
+		seen[id] = a.terrain_name
+		var valid: bool = not a.obstacles.is_empty() and a.terrain_name == a.TERRAIN_NAMES[id]
+		for i in a.obstacles.size():
+			var ob: Rect2 = a.obstacles[i]
+			valid = valid and bounds.encloses(ob) and ob.has_area() and a.FIELD.grow(-68).encloses(ob)
+			for pos in [Vector2(210, 360), a.pilot]:
+				valid = valid and pos.distance_to(pos.clamp(ob.position, ob.end)) >= 56.0
+			for j in i:
+				var other: Rect2 = a.obstacles[j]
+				var gap := (ob.position - other.end).max(other.position - ob.end).max(Vector2.ZERO)
+				# 零间距为同一组拼接墙体，其余间隙至少 68px。
+				valid = valid and (gap.is_zero_approx() or gap.length() >= (72.0 if id == 8 else 68.0))
+		check(valid, "v8.3 边界、出生点与安全通道 " + a.terrain_name)
+		var path: PackedVector2Array = a._detour_path(Vector2(1160, 380))
+		var reachable := not path.is_empty() and path[-1].distance_to(a.pilot) < 6.0
+		for waypoint in path:
+			for ob in a.obstacles:
+				reachable = reachable and waypoint.distance_to(waypoint.clamp(ob.position, ob.end)) >= 29.0
+		check(reachable, "v8.3 精英堡垒能绕掩体到出生区 " + a.terrain_name)
+		if id == 2:
+			check(a.mirrors.size() == 4 and a.mirrors.all(func(m): return is_equal_approx(absf(m.n.x), absf(m.n.y))), "v8.3 斜廊额外两面 45° 镜")
+	check(seen.size() == 10, "v8.3 十个地形均可抽到")
+	a.setup_run(0, 1, 8320)
+	var repeat := []
+	for i in sequence.size():
+		a.build_obstacles(4)
+		repeat.append(a.terrain_id)
+	check(sequence == repeat, "v8.3 种子重放地形序列")
+	a.start_special_wave(2, "mirror_labyrinth")
+	check(a.obstacles.size() == 2 and a.mirrors.size() == 6 and a.terrain_name == "", "v8.3 迷宫独立布局")
+	a.start_wave(7)
+	check(a.obstacles.size() == 4 and a.mirrors.size() == 2 and a.terrain_name == "", "v8.3 首领独立布局")
+	# 一枚敌弹命中液氮桶时，未推进的弹丸可被同步清除；幸存者只前进一次。
+	a.obstacles.clear()
+	a.mirrors.clear()
+	var pos := Vector2(600, 300)
+	a.props = [a._make_prop("barrel_cryo", pos, 0)]
+	a.spawn_enemy_bullet(pos, Vector2.ZERO, 10.0, Color.RED)
+	a.spawn_enemy_bullet(pos, Vector2.ZERO, 999.0, Color.RED)
+	a.spawn_enemy_bullet(pos + Vector2(200, 0), Vector2.RIGHT * 100, 10.0, Color.RED)
+	a.advance_enemy_shots(0.01)
+	check(a.enemy_shots.size() == 1 and a.enemy_shots[0].p == Vector2(801, 300), "v8.3 液氮清弹不越界或重复推进")
+
+func _v83_pity(a: Node2D) -> void:
+	a.setup_run(0, 1, 8330)
+	for w in [1, 2]:
+		a.start_wave(w)
+		a._spawn_exit_gate()
+		a.enter_exit_gate()
+		if w == 1:
+			for i in a.reward_choices.size():
+				if a.reward_choices[i].kind != "flight_pack":
+					a.claim_reward(i)
+					break
+			check(a.build_pity_waves == 1, "v8.3 清场与领奖只计一次")
+	var packs: Array = a.reward_choices.filter(func(c): return c.get("pity_guaranteed", false))
+	check(a.build_pity_waves == 2 and a.reward_choices.size() == 3 and packs.size() == 1
+		and packs[0].kind == "flight_pack" and "✦ 保底共振" in packs[0].subtitle
+		and "重弹" in packs[0].parts and a.board.owned["重弹"] == 0, "v8.3 零库存预演加速+重弹，第二波保底共振")
+	if not packs.is_empty():
+		a.claim_reward(a.reward_choices.find(packs[0]))
+		check(a.build_pity_waves == 0 and a.board.would_trigger_new_resonance(false, 2, "重弹") != "", "v8.3 领取共振包重置保底")
+	a.start_wave(3)
+	a.build_pity_waves = 1
+	a.pickups = [{"type":"part", "kind":"灼烧"}]
+	a._spawn_exit_gate()
+	a.enter_exit_gate()
+	check(a.build_pity_waves == 0, "v8.3 离场回收核心重置保底")
+	a.build_pity_waves = 2
+	a.shop_stock[0] = {"kind":"flight_part", "name":"穿甲", "part":"穿甲", "price":1, "sold":false, "pos":a.pilot}
+	check(a.buy_shop_item(0) and a.build_pity_waves == 0, "v8.3 商店获得核心重置保底")
+	a.build_pity_waves = 2
+	a.board.owned["重弹"] = 3
+	check(a.grant_module_or_gold("重弹").converted and a.build_pity_waves == 2, "v8.3 满配折金不清保底")
+	var bare := Circuit.new()
+	bare.grid.fill("")
+	bare.grid[0] = "枪械"
+	for w in [2, 4, 7]:
+		var cards := V57Roster.build_rewards(bare, a.rng, w, false, 7, true)
+		var pack: Dictionary = cards[0]
+		var tier := int(Circuit.MODULE_TIER[pack.parts[0]])
+		check(cards.size() == 3 and pack.pity_guaranteed and "✦ 保底核心" in pack.subtitle
+			and tier <= V57Roster.max_module_tier_for_wave(w) and (w < 4 or tier >= 2)
+			and (w != 4 or cards.any(func(c): return c.kind == "wildcard_core")), "v8.3 无可触发共振时按阶保底并保留万能核心 W%d" % w)
+	for part in Circuit.FLIGHT_PARTS:
+		bare.owned[part] = Circuit.module_collect_cap(part)
+	var full_pack: Dictionary = V57Roster.build_rewards(bare, a.rng, 7, false, 7, true)[0]
+	check(full_pack.get("pity_guaranteed", false) and "折现" in full_pack.subtitle
+		and V57Roster.reward_cap_notice(bare, [], full_pack).gold > 0, "v8.3 满配核心包明确标注折现")
+	a.setup_run(0, 1, 8331)
+	check(a.build_pity_waves == 0 and a.milestone_shards == 0, "v8.3 新局重置保底与里程碑")
+	# v8.3 机制手册 UI 回归（主设置 Tab 05 + 局内暂停菜单二级页 + 5 章节切换 + 分层 Esc）
+	const V83Handbook = preload("res://scripts/handbook.gd")
+	check(V83Handbook.PAGES.size() == 5, "v8.3 机制手册共 5 大章节")
+	for pi in V83Handbook.PAGES.size():
+		check(V83Handbook.PAGES[pi].cards.size() == 4, "v8.3 机制手册第 %d 章包含 4 张结构化速查卡" % (pi + 1))
+	a.settings_open = false
+	a.settings_page = 0
+	a.handbook_page = 0
+	_v53_key(a, KEY_ESCAPE)
+	check(a.settings_open and a.settings_page == 0, "v8.3 局内按 Esc 打开暂停菜单")
+	check(not a.settings_menu_btn(1).intersects(a.settings_handbook_btn()), "v8.3 偏好设置与机制手册按钮左右并列零重叠")
+	_v53_click(a, a.settings_handbook_btn().get_center())
+	check(a.settings_open and a.settings_page == 2, "v8.3 局内点击机制手册进入手册页")
+	_v53_click(a, V83Handbook.tab_rect(a.settings_handbook_stage(), 2).get_center())
+	check(a.handbook_page == 2, "v8.3 局内机制手册点击切换至「持续伤害」章节")
+	_v53_key(a, KEY_RIGHT)
+	check(a.handbook_page == 3, "v8.3 局内机制手册方向键右键翻至「难度地形」章节")
+	_v53_key(a, KEY_ESCAPE)
+	check(a.settings_open and a.settings_page == 0, "v8.3 局内机制手册按 Esc 返回暂停菜单")
+	_v53_key(a, KEY_ESCAPE)
+	check(not a.settings_open, "v8.3 暂停菜单按 Esc 关闭")
+	var hg: Node2D = preload("res://scenes/main.tscn").instantiate()
+	hg.profile_path = "user://v83_handbook_test.json"
+	root.add_child(hg)
+	hg.set_process(false)
+	hg.settings_open = true
+	check(hg.SETTINGS_TABS.size() == 5 and hg.SETTINGS_NAV_RECT.encloses(hg.settings_tab_rect(4)) and not hg.settings_tab_rect(4).intersects(hg.settings_item_rect("studio")), "v8.3 主设置新增第 5 栏机制手册且与试听台零重叠")
+	_v53_click(hg, hg.settings_tab_rect(4).get_center())
+	check(hg.settings_tab == 4, "v8.3 主设置点击切至第 5 栏机制手册")
+	_v53_click(hg, V83Handbook.tab_rect(hg.SETTINGS_STAGE_RECT, 4).get_center())
+	check(hg.handbook_page == 4, "v8.3 主设置机制手册点击切换至「试制万能」章节")
+	_v53_key(hg, KEY_LEFT)
+	check(hg.handbook_page == 3, "v8.3 主设置机制手册左键切换至上一章节")
+	_v53_key(hg, KEY_ESCAPE)
+	check(not hg.settings_open, "v8.3 主设置机制手册按 Esc 关闭设置")
+	hg.queue_free()
 
 func _test_v81_milestone() -> void:
 	_v81_dual_beams()

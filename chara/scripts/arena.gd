@@ -21,6 +21,7 @@ const CHARGE_RULE := "时间回复（上限 3×）· 击杀敌机 +1 格（伤�
 const ShopRoom = preload("res://scripts/shop_room.gd")
 const TutorialStage = preload("res://scripts/tutorial_stage.gd")
 const TechTree = preload("res://scripts/tech_tree.gd")
+const Handbook = preload("res://scripts/handbook.gd")
 const SPECIAL_STAGES := {
 	"mirror_labyrinth": {"id": "mirror_labyrinth", "name": "棱镜迷宫", "desc": "6面折射镜阵列 · 折射伤害 +40%", "color": Display.CYAN},
 	"powder_keg": {"id": "powder_keg", "name": "爆破工坊", "desc": "连锁炸药桶/液氮桶 · 敌我通伤慎防点爆", "color": Display.HOT},
@@ -95,6 +96,12 @@ var status := ""
 var phase := "combat" # combat / reward / shop / intermission / victory / defeat
 var wave := 1
 var wave_part_drops := 0
+var terrain_id := -1
+var terrain_name := ""
+var _detour_grid: AStarGrid2D
+var build_pity_waves := 0
+var _pity_settled := false
+var milestone_shards := 0
 var credits := 10
 var wildcard_cores := 0
 var shop_stock: Array = []
@@ -227,7 +234,8 @@ var overlay_layer := CanvasLayer.new()
 var overlay_draw := Node2D.new()
 var motes: Array = []
 var settings_open := false
-var settings_page := 0 # 0 = 极简一级暂停菜单，1 = 分类偏好设置二级页
+var settings_page := 0 # 0 = 极简一级暂停菜单，1 = 分类偏好设置二级页，2 = 游戏机制手册
+var handbook_page := 0
 var vortex_rebound_cd := 0.0
 var siphon_oc_cd := 0.0
 var leech_mod_cd := 0.0
@@ -489,6 +497,9 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	tech_bonus_capacity = 0
 	tech_skill_branch = {"vanguard": "a", "prism": "a", "striker": "a"}
 	last_shards_earned = 0
+	milestone_shards = 0
+	build_pity_waves = 0
+	terrain_id = -1
 	special_stage = {}
 	special_clears = 0
 	last_special_id = ""
@@ -531,6 +542,8 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	wave_part_drops = 0
 	kills = 0
 	credits = 10 + meta_gold + int(diff_data.get("start_gold_bonus", 0))
+	if int(diff_data.level) >= 5:
+		credits += 10
 	wildcard_cores = 0
 	shop_stock.clear()
 	shop_advisor.clear()
@@ -751,7 +764,7 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	shop_dummy_total = 0.0
 	shop_dummy_hits.clear()
 	if spawn_rewards:
-		reward_choices = Roster.build_rewards(board, rng, wave, bonus_bps_unlocked, campaign_max_waves())
+		reward_choices = Roster.build_rewards(board, rng, wave, bonus_bps_unlocked, campaign_max_waves(), build_pity_waves >= 2)
 		reward_claimed = false
 	elif reward_choices.is_empty():
 		reward_claimed = true
@@ -772,6 +785,12 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 func enter_shop() -> void:
 	enter_hub(true, false)
 
+# 清场或旧版领奖入口每波只计一次。先拾取核心件则本波不再累加。
+func _settle_build_pity() -> void:
+	if not _pity_settled:
+		build_pity_waves += 1
+		_pity_settled = true
+
 func grant_module_or_gold(part: String, popup_pos := Vector2.ZERO, show_toast := false) -> Dictionary:
 	var cap: int = Circuit.module_collect_cap(part)
 	var cur: int = int(board.owned.get(part, 0))
@@ -784,6 +803,9 @@ func grant_module_or_gold(part: String, popup_pos := Vector2.ZERO, show_toast :=
 		announce("✓ 「%s」已达收集上限（%d/%d），已自动折算为 +%dG 信用点！" % [part, cap, cap, gold], 2.4)
 		play_sfx("coin", rng.randf_range(0.98, 1.16), 45)
 		return {"converted": true, "gold": gold, "part": part, "cap": cap}
+	if Roster.is_core_flight(board, part):
+		build_pity_waves = 0
+		_pity_settled = true
 	board.owned[part] = cur + 1
 	if show_toast:
 		var new_cnt: int = cur + 1
@@ -1289,9 +1311,24 @@ func boss_id_for_wave(w: int) -> String:
 
 # 只渐进应用难度增量。波次自身的成长和无尽上限保持独立。
 func diff_wave_ramp(w: int) -> float:
-	if int(diff_data.level) == 1 or w >= 4:
+	var level := int(diff_data.level)
+	if level <= 1 or w >= 4:
 		return 1.0
-	return [0.40, 0.65, 0.85][maxi(1, w) - 1]
+	var index := maxi(1, w) - 1
+	if level >= 5:
+		return [0.82, 0.92, 1.00][index]
+	if level == 4:
+		return [0.65, 0.82, 0.95][index]
+	return [0.45, 0.70, 0.90][index]
+
+func endless_tier(w := -1) -> int:
+	var target_w := wave if w < 0 else w
+	var endless_n := maxi(0, target_w - campaign_max_waves())
+	return endless_n / 6
+
+func _is_milestone() -> bool:
+	var n := wave - campaign_max_waves()
+	return endless_mode and n > 0 and n % 6 == 0
 
 func _endless_scale(base: float, cap: float) -> float:
 	base = lerpf(1.0, base, diff_wave_ramp(wave))
@@ -1299,13 +1336,14 @@ func _endless_scale(base: float, cap: float) -> float:
 	return minf(cap, lerpf(base, cap, 1.0 - pow(0.95, n)))
 
 func eff_enemy_speed_mult() -> float:
-	return _endless_scale(diff_data.enemy_speed_mult, 1.80)
+	return minf(2.15, _endless_scale(diff_data.enemy_speed_mult, 1.80) * (1.0 + 0.04 * endless_tier()))
 
 func eff_enemy_fire_mult() -> float:
-	return _endless_scale(diff_data.enemy_fire_mult, 2.05)
+	return minf(2.45, _endless_scale(diff_data.enemy_fire_mult, 2.05) * (1.0 + 0.04 * endless_tier()))
 
 func eff_enemy_dmg_mult() -> float:
-	return _endless_scale(diff_data.enemy_dmg_mult, 2.20)
+	# 同时上移渐近曲线的起点与上限。
+	return minf(2.80, _endless_scale(diff_data.enemy_dmg_mult, 2.20) + 0.08 * endless_tier())
 
 func apply_tech_bonuses(pdata: Dictionary) -> void:
 	tech_bonuses = TechTree.compute_bonuses(pdata)
@@ -1349,11 +1387,14 @@ func _pick_special_stage(w: int) -> Dictionary:
 		return {}
 	var ids := SPECIAL_STAGES.keys()
 	ids.erase(last_special_id)
+	if w < 4:
+		ids.erase("titan_phalanx")
 	var chosen: String = ids[rng.randi_range(0, ids.size() - 1)]
 	return SPECIAL_STAGES[chosen].duplicate()
 
 func start_wave(w: int) -> void:
 	wave = w
+	_pity_settled = false
 	_refill_armor()
 	wave_part_drops = 0
 	tutorial_test_fired = false
@@ -1420,7 +1461,6 @@ func start_wave(w: int) -> void:
 	grid_lasers.clear()
 	exit_gate.clear()
 	build_obstacles(wave)
-	spawn_mirrors(wave)
 	spawn_tactical_props(wave)
 	setup_sector_event(wave)
 	spawn_wave_enemies(wave)
@@ -1440,7 +1480,11 @@ func start_wave(w: int) -> void:
 		wave_head = "第 %d 回合 · %s · %s" % [w, archetype.name, archetype.tag]
 	elif not special_stage.is_empty():
 		wave_head += " · ★ 趣味奇遇「%s」" % String(special_stage.name)
-	announce(wave_head + "   ·   " + theme.name + ev_tag, 2.8)
+	var terrain_tag := " · 地形：%s" % terrain_name if terrain_name != "" else ""
+	if _is_milestone():
+		announce("⚠ 深渊跃迁 · 第 %d 阶！全敌强韧提升，战利品与晶体加倍" % endless_tier() + terrain_tag, 3.6)
+	else:
+		announce(wave_head + terrain_tag + "   ·   " + theme.name + ev_tag, 2.8)
 	warden_blocks = 0
 	combo_count = 0
 	combo_timer = 0.0
@@ -1465,6 +1509,11 @@ func spawn_mirrors(w: int) -> void:
 			var dm := Vector2.from_angle(float(cd.ang))
 			mirrors.append({"a": cp - dm * 46.0, "b": cp + dm * 46.0, "n": dm.orthogonal().normalized()})
 		return
+	if terrain_id == 2 and not is_boss_wave(w):
+		for side in [-1, 1]:
+			var cp := Vector2(cx + side * 280, cy - side * 110)
+			var dm := Vector2.from_angle(side * PI * 0.25)
+			mirrors.append({"a":cp - dm * 46.0, "b":cp + dm * 46.0, "n":dm.orthogonal()})
 	if w < 2:
 		return
 	var len_h := 44.0
@@ -1485,7 +1534,7 @@ func spawn_mirrors(w: int) -> void:
 		var b_p := c_p + dir_m * len_h
 		var blocked := false
 		for ob in obstacles:
-			if ob.grow(14.0).has_point(c_p):
+			if _ray_rect_t(a_p, dir_m, ob.grow(14.0), len_h * 2.0) < len_h * 2.0:
 				blocked = true
 				break
 		if not blocked:
@@ -1545,50 +1594,95 @@ func setup_sector_event(w: int) -> void:
 	else:
 		sector_event = {"kind": "bounty_beacon", "name": "信用信标 · 周期产金", "p": pos, "radius": 44.0, "timer": 9.0}
 
+const TERRAIN_NAMES := [
+	"双翼掩体堡", "十字断墙街区", "斜向棱镜走廊", "双核环形岛", "残垣散柱阵",
+	"太极旋臂阵", "俄罗斯方块·断层", "回字核心井", "琴键韵律阵", "星门菱阵"
+]
+
+# 坐标为相对场地中心的块中心。相接的矩形组成整面墙，独立掩体间留出通道。
+func _cover(x: float, y: float, width: float, height: float) -> void:
+	var size := Vector2(width, height)
+	obstacles.append(Rect2(FIELD.get_center() + Vector2(x, y) - size * 0.5, size))
+
 func build_obstacles(w: int) -> void:
+	_detour_grid = null
 	obstacles.clear()
-	var cx: float = FIELD.get_center().x
-	var cy: float = FIELD.get_center().y
+	terrain_name = ""
+	# 专属场地不改写上一个普通地形，避免回到普通场地时重抽同款。
 	if String(special_stage.get("id", "")) == "mirror_labyrinth":
-		# 棱镜迷宫专属掩体：仅中央双柱，确保 6 面折射镜四周完全无遮挡
-		obstacles = [
-			Rect2(cx - 110, cy - 58, 48, 116),
-			Rect2(cx + 95, cy - 58, 48, 116)
-		]
-		return
-	if is_boss_wave(w):
-		# Boss 战：四角战术掩体柱，保留中央大空域
-		obstacles = [
-			Rect2(cx - 320, cy - 190, 56, 118),
-			Rect2(cx - 320, cy + 72, 56, 118),
-			Rect2(cx + 250, cy - 190, 56, 118),
-			Rect2(cx + 250, cy + 72, 56, 118)
-		]
-		return
-	var layout := (w + rng.randi() % 3) % 3
-	if layout == 0:
-		obstacles = [
-			Rect2(cx - 210, cy - 175, 48, 126),
-			Rect2(cx - 210, cy + 49, 48, 126),
-			Rect2(cx + 55, cy - 64, 72, 128),
-			Rect2(cx + 290, cy - 195, 52, 92),
-			Rect2(cx + 290, cy + 103, 52, 92)
-		]
-	elif layout == 1:
-		obstacles = [
-			Rect2(cx - 240, cy - 62, 54, 124),
-			Rect2(cx - 20, cy - 210, 124, 48),
-			Rect2(cx - 20, cy + 162, 124, 48),
-			Rect2(cx + 240, cy - 78, 56, 156)
-		]
+		_cover(-86, 0, 48, 116)
+		_cover(119, 0, 48, 116)
+	elif is_boss_wave(w):
+		for side in [-1, 1]:
+			_cover(-292, side * 131, 56, 118)
+			_cover(278, side * 131, 56, 118)
 	else:
-		obstacles = [
-			Rect2(cx - 230, cy - 160, 96, 46),
-			Rect2(cx - 230, cy + 114, 96, 46),
-			Rect2(cx + 20, cy - 115, 52, 95),
-			Rect2(cx + 20, cy + 20, 52, 95),
-			Rect2(cx + 265, cy - 55, 68, 110)
-		]
+		var next := rng.randi_range(0, TERRAIN_NAMES.size() - (2 if terrain_id >= 0 else 1))
+		if terrain_id >= 0 and next >= terrain_id:
+			next += 1
+		terrain_id = next
+		terrain_name = TERRAIN_NAMES[terrain_id]
+		_build_terrain()
+	spawn_mirrors(w)
+
+func _build_terrain() -> void:
+	match terrain_id:
+		0:
+			for side in [-1, 1]:
+				_cover(-186, side * 112, 48, 126)
+				_cover(316, side * 149, 52, 92)
+			_cover(91, 0, 72, 128)
+		1:
+			for sx in [-1, 1]:
+				for sy in [-1, 1]:
+					_cover(sx * 234, sy * 183, 176, 42)
+					_cover(sx * 301, sy * 116, 42, 92)
+		2:
+			for side in [-1, 1]:
+				for i in 4:
+					_cover(side * (320 - 160 * i), side * (200 - 62 * i), 68, 42)
+		3:
+			for side in [-1, 1]:
+				_cover(210 * side, 0, 152, 112)
+				for sy in [-1, 1]:
+					_cover(210 * side, 77 * sy, 92, 42)
+		4:
+			_cover(-324, -158, 54, 76)
+			_cover(-276, 96, 48, 94)
+			_cover(-141, -35, 62, 84)
+			_cover(-88, 177, 58, 50)
+			_cover(34, -169, 66, 58)
+			_cover(115, 54, 54, 86)
+			_cover(255, -88, 50, 96)
+			_cover(344, 149, 76, 62)
+		5:
+			for side in [-1, 1]:
+				_cover(side * 104, side * 100, 248, 44)
+				_cover(side * 250, side * 27, 44, 190)
+				_cover(side * 311, -side * 90, 166, 44)
+				_cover(-side * 42, side * 150, 44, 144)
+		6:
+			# Z、T、L 三组相邻方格按行列合并。
+			_cover(-288, -158, 112, 56)
+			_cover(-232, -102, 112, 56)
+			_cover(-70, 94, 168, 56)
+			_cover(-70, 150, 56, 56)
+			_cover(234, -40, 56, 168)
+			_cover(290, 16, 56, 56)
+		7:
+			for sx in [-1, 1]:
+				for sy in [-1, 1]:
+					_cover(sx * 142, sy * 192, 140, 40)
+					_cover(sx * 192, sy * 122, 40, 100)
+		8:
+			for i in 6:
+				_cover(-340 + 136 * i, 78 if i % 2 else -78, 32, 268)
+		9:
+			for side in [-1, 1]:
+				_cover(340 * side, 0, 56, 48)
+				_cover(0, 210 * side, 56, 48)
+				for sy in [-1, 1]:
+					_cover(170 * side, 105 * sy, 56, 48)
 
 func free_spawn_pos(min_x: float, max_x: float, radius: float) -> Vector2:
 	var pad_y: float = maxf(52.0, radius + 26.0)
@@ -1605,41 +1699,42 @@ func free_spawn_pos(min_x: float, max_x: float, radius: float) -> Vector2:
 				break
 		if ok:
 			return cand
-	return Vector2(max_x - 40.0, FIELD.get_center().y)
+	# 密集地形下随机采样可能耗尽，至少保证落点不在墙内。
+	return push_out_of_obstacles(Vector2(max_x - 40.0, FIELD.get_center().y), radius)
 
 func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 	var depth := mini(wave, campaign_max_waves())
 	var endless_n := maxi(0, wave - depth)
 	var difficulty_hp := lerpf(1.0, float(diff_data.enemy_hp_mult), diff_wave_ramp(wave))
 	var hp_mult: float = difficulty_hp * (1.0 + (depth - 1) * 0.14) * pow(1.13, endless_n)
-	var base_hp := 52.0
+	var base_hp := 65.0
 	var radius := 19.0
 	var speed := 112.0
 	var fire_cd := 1.4
 	if kind == "bastion":
-		base_hp = 108.0
+		base_hp = 135.0
 		radius = 26.0
 		speed = 58.0
 		fire_cd = 1.9
 	elif kind == "courier":
-		base_hp = 72.0
+		base_hp = 90.0
 		radius = 20.0
 		speed = 158.0
 		fire_cd = 99.0
 		elite_mod = ""
 	elif kind == "sniper":
-		base_hp = 64.0
+		base_hp = 80.0
 		radius = 21.0
 		speed = 82.0
 		fire_cd = 2.2
 	elif kind == "warden":
-		base_hp = 88.0
+		base_hp = 110.0
 		radius = 24.0
 		speed = 76.0
 		fire_cd = 1.75
 	elif kind == "commander":
 		var cmd_tier := 1.0 + maxf(0.0, float(depth - 3) * 0.22)
-		base_hp = 480.0 * difficulty_hp * cmd_tier * pow(1.14, endless_n)
+		base_hp = 720.0 * difficulty_hp * cmd_tier * pow(1.14, endless_n)
 		hp_mult = 1.0
 		radius = 34.0
 		speed = 72.0
@@ -1649,14 +1744,14 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		var boss_tier := 1.0 + maxf(0.0, float(depth - 7) * 0.12)
 		if wave < campaign_max_waves() and is_boss_wave(wave):
 			boss_tier *= 0.72
-		base_hp = 1450.0 * difficulty_hp * boss_tier * pow(1.15, endless_n)
+		base_hp = 2175.0 * difficulty_hp * boss_tier * pow(1.15, endless_n)
 		hp_mult = 1.0
 		radius = 46.0
 		speed = 68.0
 		fire_cd = 1.5
 		elite_mod = ""
 	if elite_mod != "":
-		hp_mult *= 1.45
+		hp_mult *= 1.62
 		if elite_mod == "swift":
 			speed *= 1.35
 			fire_cd *= 0.78
@@ -1666,7 +1761,7 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		speed *= 1.12
 	elif sid_e == "hyper_rush" and kind not in ["boss", "commander"]:
 		speed *= 1.18
-	var max_h := roundf(base_hp * hp_mult)
+	var max_h := roundf(base_hp * hp_mult * pow(1.18, float(endless_tier())))
 	var sh_max := roundf(max_h * 0.38) if elite_mod == "shielded" else 0.0
 	if kind == "commander":
 		sh_max = roundf(max_h * 0.15)
@@ -1728,6 +1823,13 @@ func queue_portal(kind: String, pos: Vector2, delay := 0.9, elite_mod := "") -> 
 		col = Display.GOLD
 	spawn_portals.append({"kind": kind, "elite": elite_mod, "p": pos, "t": delay, "max_t": delay, "color": col})
 
+# 保留原来的固定精英名额，在剩余位置补足每阶 8 个百分点的期望增量。
+func _extra_elite_chance(w: int, count: int, guaranteed: int) -> float:
+	if not endless_mode or endless_tier(w) == 0 or count <= guaranteed:
+		return 0.0
+	var base := float(guaranteed) / count
+	return clampf((minf(0.72, base + 0.08 * endless_tier(w)) - base) / (1.0 - base), 0.0, 1.0)
+
 func spawn_wave_enemies(w: int) -> void:
 	enemies.clear()
 	pending_spawns.clear()
@@ -1736,46 +1838,53 @@ func spawn_wave_enemies(w: int) -> void:
 		queue_portal("boss", Vector2(FIELD.end.x - 210, FIELD.get_center().y), 1.0)
 		return
 	var extra := int(diff_data.extra_enemies)
-	if w <= 2:
+	var abyss := int(diff_data.level) >= 5
+	if w <= 2 and not abyss:
 		extra = 0 if w == 1 and int(diff_data.level) <= 3 else mini(1, extra)
 	if is_midboss_wave(w):
-		queue_portal("commander", Vector2(FIELD.end.x - 220, FIELD.get_center().y), 0.95)
+		queue_portal("commander", push_out_of_obstacles(Vector2(FIELD.end.x - 220, FIELD.get_center().y), 34.0), 0.95)
 		var escorts := ["scout", "sniper", "bastion"] if w < 4 else ["scout", "warden", "sniper", "bastion"]
-		var esc_n := mini(5, 2 + extra)
+		var esc_n := mini(5, 2 + extra + int(abyss and w == 3))
+		var escort_chance := _extra_elite_chance(w, esc_n, int(esc_n > 2))
 		for i in esc_n:
 			var ek: String = escorts[i % escorts.size()]
+			var mod := "swift" if i >= 2 and i == esc_n - 1 else ""
+			if mod == "" and escort_chance > 0.0 and rng.randf() < escort_chance:
+				mod = "swift"
 			if i < 2:
-				queue_portal(ek, free_spawn_pos(FIELD.get_center().x + 20, FIELD.end.x - 90, 28.0), 0.75 + i * 0.22)
+				queue_portal(ek, free_spawn_pos(FIELD.get_center().x + 20, FIELD.end.x - 90, 28.0), 0.75 + i * 0.22, mod)
 			else:
-				pending_spawns.append({"kind": ek, "elite": "swift" if i == esc_n - 1 else "", "at": 4.2 + float(i - 2) * 3.4})
+				pending_spawns.append({"kind": ek, "elite": mod, "at": 4.2 + float(i - 2) * 3.4})
 		return
 	var sid := String(special_stage.get("id", ""))
 	if sid == "swarm_tide":
 		var base_n := 5 + mini(w, 6) + extra
 		var swarm_total := clampi(roundi(float(base_n) * 2.5), 14, 24)
 		var vg_s := mini(swarm_total, 6)
+		var swarm_chance := _extra_elite_chance(w, swarm_total, 1)
 		for i in swarm_total:
 			var sk := "sniper" if (w >= 2 and i % 6 == 5) else "scout"
-			var emod_s := "swift" if (i == swarm_total - 1) else ""
+			var emod_s := "swift" if i == swarm_total - 1 or (swarm_chance > 0.0 and rng.randf() < swarm_chance) else ""
 			if i < vg_s:
 				var sp_p := free_spawn_pos(FIELD.get_center().x - 60, FIELD.end.x - 56, 22.0)
 				queue_portal(sk, sp_p, 0.35 + float(i) * 0.10, emod_s)
 			else:
 				var batch_s := (i - vg_s) / 4
-				pending_spawns.append({"kind": sk, "elite": emod_s, "at": 3.8 + float(batch_s) * 3.8 + float(i % 4) * 0.22})
+				pending_spawns.append({"kind": sk, "elite": emod_s, "at": 3.8 + float(batch_s) * 3.8 + float((i - vg_s) % 4) * 0.22})
 		return
 	if sid == "titan_phalanx":
 		var ph_total := mini(11, 5 + mini(w, 4) + extra)
-		var ph_pool := ["bastion", "warden", "bastion", "sniper", "warden"]
+		var ph_pool := ["bastion", "warden", "bastion", "sniper", "warden"] if w >= 4 else ["bastion", "scout", "sniper"]
+		var ph_chance := _extra_elite_chance(w, ph_total, 2)
 		var vg_p := mini(ph_total, 4)
 		for i in ph_total:
 			var pk: String = ph_pool[i % ph_pool.size()]
-			var emod_p := "shielded" if (i >= ph_total - 2) else ""
+			var emod_p := "shielded" if w >= 4 and (i >= ph_total - 2 or (ph_chance > 0.0 and rng.randf() < ph_chance)) else ""
 			if i < vg_p:
 				queue_portal(pk, free_spawn_pos(FIELD.get_center().x - 20, FIELD.end.x - 68, 28.0), 0.50 + float(i) * 0.16, emod_p)
 			else:
 				var batch_p := (i - vg_p) / 3
-				pending_spawns.append({"kind": pk, "elite": emod_p, "at": 4.8 + float(batch_p) * 4.8 + float(i % 3) * 0.35})
+				pending_spawns.append({"kind": pk, "elite": emod_p, "at": 4.8 + float(batch_p) * 4.8 + float((i - vg_p) % 3) * 0.35})
 		return
 	var total := mini(14, 5 + mini(w, 6) + extra)
 	var kinds := ["scout", "bastion"]
@@ -1798,10 +1907,14 @@ func spawn_wave_enemies(w: int) -> void:
 		else:
 			list.append(kinds[rng.randi() % kinds.size()])
 	var elite_slots := clampi(roundi(float(total) * 0.65), 3, total - 1) if sid == "elite_frenzy" else clampi(w - 1, 0, 2)
+	var elite_chance := _extra_elite_chance(w, total, elite_slots)
 	var vanguard := mini(list.size(), 3 if w == 1 else 4)
 	for i in list.size():
 		var emod := ""
-		if elite_slots > 0 and i >= list.size() - elite_slots:
+		if abyss and w == 1 and i == list.size() - 1:
+			list[i] = "scout"
+			emod = "swift"
+		elif i >= list.size() - elite_slots or (elite_chance > 0.0 and rng.randf() < elite_chance):
 			emod = elite_mods[rng.randi() % elite_mods.size()]
 		if i < vanguard:
 			var pos := free_spawn_pos(FIELD.get_center().x - 40, FIELD.end.x - 64, 28.0)
@@ -2142,6 +2255,7 @@ func build_debrief(won: bool) -> void:
 		last_shards_earned = int(rec.get("shards_earned", 0))
 	else:
 		last_shards_earned = TechTree.calc_run_shards({"won": won, "wave": wave, "diff_level": int(diff_data.level), "special_clears": special_clears})
+	last_shards_earned += milestone_shards
 
 func dash_cooldown_max() -> float:
 	var base := 1.20 if String(char_data.get("id", "")) == "striker" else 1.55
@@ -2460,7 +2574,18 @@ func trigger_skill() -> bool:
 	return true
 
 func settings_menu_btn(i: int) -> Rect2:
+	if i == 1:
+		return Rect2(468, 304, 166, 42)
 	return Rect2(468, 250 + i * 54, 344, 42)
+
+func settings_handbook_btn() -> Rect2:
+	return Rect2(646, 304, 166, 42)
+
+func settings_handbook_stage() -> Rect2:
+	return Rect2(264, 122, 752, 464)
+
+func settings_handbook_back_btn() -> Rect2:
+	return Rect2(490, 598, 300, 38)
 
 func settings_pref_back_btn() -> Rect2:
 	return Rect2(490, 548, 300, 38)
@@ -2499,6 +2624,7 @@ func resonance_mods() -> Dictionary:
 func claim_reward(index: int) -> void:
 	if not (phase in ["hub", "shop", "reward"]) or reward_claimed or index < 0 or index >= reward_choices.size():
 		return
+	_settle_build_pity()
 	var choice: Dictionary = reward_choices[index]
 	var was_legacy_reward := (phase == "reward")
 	var drop_pos: Vector2 = pilot
@@ -2739,7 +2865,7 @@ func _handle_escape() -> void:
 	elif stats_open:
 		_show_stats(false)
 	elif settings_open:
-		if settings_page == 1:
+		if settings_page in [1, 2]:
 			settings_page = 0
 		else:
 			settings_open = false
@@ -2827,6 +2953,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			open_shop_forge()
 		return
 	if settings_open:
+		if settings_page == 2 and event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode in [KEY_LEFT, KEY_A]:
+				handbook_page = posmod(handbook_page - 1, Handbook.PAGES.size())
+				play_sfx("ui")
+				return
+			elif event.keycode in [KEY_RIGHT, KEY_D]:
+				handbook_page = posmod(handbook_page + 1, Handbook.PAGES.size())
+				play_sfx("ui")
+				return
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			if settings_page == 0:
 				if settings_menu_btn(0).has_point(mp):
@@ -2834,6 +2969,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					latch_fire_release()
 				elif settings_menu_btn(1).has_point(mp):
 					settings_page = 1
+					play_sfx("ui")
+				elif settings_handbook_btn().has_point(mp):
+					settings_page = 2
 					play_sfx("ui")
 				elif settings_menu_btn(2).has_point(mp):
 					settings_open = false
@@ -2847,6 +2985,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif settings_menu_btn(4).has_point(mp):
 					settings_open = false
 					return_to_title.emit()
+			elif settings_page == 2:
+				if settings_handbook_back_btn().has_point(mp):
+					settings_page = 0
+					play_sfx("ui")
+				else:
+					var hp := Handbook.hit_tab(settings_handbook_stage(), mp)
+					if hp >= 0:
+						handbook_page = hp
+						play_sfx("ui")
 			else:
 				if settings_pref_back_btn().has_point(mp):
 					settings_page = 0
@@ -3388,6 +3535,20 @@ func is_near_exit_gate() -> bool:
 	return not exit_gate.is_empty() and pilot.distance_to(Vector2(exit_gate.p)) <= float(exit_gate.get("interact_r", EXIT_GATE_INTERACT_R))
 
 func _spawn_exit_gate() -> void:
+	if not exit_gate.is_empty():
+		return
+	_settle_build_pity()
+	if _is_milestone():
+		# 参照奇遇每阶额外发放 15G 和 12 晶体，独立于局末 160 晶体上限。
+		var gold := 15 * endless_tier()
+		var shards := 12 * endless_tier()
+		credits += gold
+		milestone_shards += shards
+		if not skip_profile_save and DisplayServer.get_name() != "headless":
+			var data := Profile.load_profile(profile_path)
+			data.core_shards = int(data.get("core_shards", 0)) + shards
+			Profile.save_profile(data, profile_path)
+		spawn_popup(pilot + Vector2(0, -24), "深渊跃迁 +%dG · +%d 晶体!" % [gold, shards], Display.GOLD, 14)
 	stop_beam()
 	enemy_shots.clear()
 	grid_lasers.clear()
@@ -3605,16 +3766,21 @@ func advance_spawns(dt: float) -> void:
 	# 场上敌人数降至阈值以下时自动提前拉入下一批增援，避免空场冷场
 	var is_swarm := String(special_stage.get("id", "")) == "swarm_tide"
 	var low_water := 4 if is_swarm else 2
-	var pull_cap := 4 if is_swarm else 3
-	var force_next := (enemies.size() + spawn_portals.size() <= low_water and not pending_spawns.is_empty())
+	# 深渊开局按时间顺序补员，给首批和后续精英留出间隔，避免提前拉入队尾。
+	var paced := int(diff_data.level) >= 5 and wave <= 3 and not is_swarm
+	var active := enemies.size() + spawn_portals.size()
+	var pull_cap := 4 if is_swarm else (2 if paced else 3)
+	var force_next := active <= (1 if paced else low_water)
+	var slots := (3 if wave == 1 else 4) - active if paced else pending_spawns.size()
 	var pulled := 0
-	for i in range(pending_spawns.size() - 1, -1, -1):
-		var item: Dictionary = pending_spawns[i]
-		if wave_timer >= float(item.at) or (force_next and pulled < pull_cap):
-			var pos := free_spawn_pos(FIELD.get_center().x - 80, FIELD.end.x - 64, 28.0)
-			queue_portal(item.kind, pos, 0.78 if is_swarm else 0.90, String(item.get("elite", "")))
-			pending_spawns.remove_at(i)
-			pulled += 1
+	while pulled < slots and not pending_spawns.is_empty():
+		var item: Dictionary = pending_spawns[0]
+		if wave_timer < float(item.at) and not (force_next and pulled < pull_cap):
+			break
+		pending_spawns.pop_front()
+		var pos := free_spawn_pos(FIELD.get_center().x - 80, FIELD.end.x - 64, 28.0)
+		queue_portal(item.kind, pos, 0.78 if is_swarm else 0.90, String(item.get("elite", "")))
+		pulled += 1
 	for i in range(spawn_portals.size() - 1, -1, -1):
 		var sp: Dictionary = spawn_portals[i]
 		sp.t = float(sp.t) - dt
@@ -3884,16 +4050,7 @@ func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary, ori
 	if advancing_shots:
 		pending_burns.append({"p": center_p, "damage": star_damage, "op": op, "origin_mult": origin_mult})
 		return
-	var before_n := shots.size()
-	Circuit.spawn_burn_zone(shots, budget.effective_max_shots(), center_p, star_damage, op)
-	if origin_mult > 0.0:
-		var live_m := burn_zone_live_mult()
-		if shots.size() > before_n:
-			shots[-1]["burn_live_mult"] = origin_mult
-		else:
-			for sz in shots:
-				if sz.get("burn_zone", false) and Vector2(sz.center).distance_to(center_p) <= float(sz.radius) + float(op.radius):
-					sz["burn_live_mult"] = live_m
+	Circuit.spawn_burn_zone(shots, budget.effective_max_shots(), center_p, star_damage, op, origin_mult)
 
 func split_shot(b: Dictionary, angles: Array = [0.0, -0.25, 0.25]) -> void:
 	var ordered := angles.duplicate()
@@ -5479,7 +5636,8 @@ func _forge_attack(e: Dictionary, pat: int, dir: Vector2) -> void:
 		4:
 			for side in [-1, 1]:
 				var drone := make_enemy("drone", e.p + dir.orthogonal() * (side * 65.0))
-				drone.max_hp = maxf(22.0, roundf(e.max_hp * 0.012))
+				# 首领已涨 50%，召唤物只涨 25%：原 1.2% × 1.25 / 1.50。
+				drone.max_hp = roundf(maxf(27.5, e.max_hp * 0.010))
 				drone.hp = drone.max_hp
 				drone.speed = 194.0 * eff_enemy_speed_mult()
 				drone.radius = 13.0
@@ -5507,6 +5665,49 @@ func _cryo_attack(e: Dictionary, pat: int, dir: Vector2) -> void:
 			for i in 9:
 				var p: Vector2 = e.p + Vector2.from_angle(i * TAU / 9.0) * 112.0
 				spawn_enemy_bullet(p, p.direction_to(pilot) * 320.0, 14.0, Display.RED, 5.5, {"style":"lance", "delay":0.44})
+
+# 长时间隔墙对峙时才寻路。8px 网格留出精英堡垒半径（29px），按地形延迟构建。
+const DETOUR_CELL := 8.0
+
+func _detour_path(origin: Vector2) -> PackedVector2Array:
+	if _detour_grid == null:
+		_detour_grid = AStarGrid2D.new()
+		_detour_grid.cell_size = Vector2.ONE * DETOUR_CELL
+		_detour_grid.offset = FIELD.position
+		_detour_grid.region = Rect2i(Vector2i(4, 4), Vector2i(FIELD.size / DETOUR_CELL) - Vector2i(7, 7))
+		_detour_grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+		_detour_grid.update()
+		for ob in obstacles:
+			var wall: Rect2 = ob.grow(30.0)
+			var lo := Vector2i(((wall.position - FIELD.position) / DETOUR_CELL).ceil())
+			var hi := Vector2i(((wall.end - FIELD.position) / DETOUR_CELL).floor())
+			_detour_grid.fill_solid_region(Rect2i(lo, hi - lo + Vector2i.ONE))
+	var start := push_out_of_obstacles(origin, 36.0)
+	var goal := push_out_of_obstacles(pilot, 36.0)
+	var from := Vector2i(((start - FIELD.position) / DETOUR_CELL).round())
+	var to := Vector2i(((goal - FIELD.position) / DETOUR_CELL).round())
+	return _detour_grid.get_point_path(from, to, true)
+
+func _detour_velocity(e: Dictionary, desired: Vector2, dt: float) -> Vector2:
+	var pos: Vector2 = e.p
+	if raycast_arena(pos, pilot - pos, pos.distance_to(pilot)).distance_to(pilot) < 1.0:
+		e.blocked_t = maxf(0.0, float(e.get("blocked_t", 0.0)) - 3.0 * dt)
+		e.erase("detour")
+		return desired
+	e.blocked_t = minf(3.0, float(e.get("blocked_t", 0.0)) + dt)
+	if e.blocked_t < 3.0 or desired.is_zero_approx() or e.telegraph > 0.0:
+		return desired
+	if not e.has("detour") or e.route_cd <= 0.0:
+		e.detour = _detour_path(pos)
+		e.route_cd = 0.75
+		e.route_index = 0
+	e.route_cd -= dt
+	var path: PackedVector2Array = e.detour
+	while e.route_index < path.size() and pos.distance_to(path[e.route_index]) < 5.0:
+		e.route_index += 1
+	if e.route_index >= path.size():
+		return desired
+	return ((path[e.route_index] - pos) / maxf(dt, 0.0001)).limit_length(e.speed)
 
 func advance_enemies(dt: float) -> void:
 	_advance_hazards(dt)
@@ -5679,6 +5880,8 @@ func advance_enemies(dt: float) -> void:
 			var angle: float = e.ai_t * (5.0 + 8.0 * confusion.strength) + float(e.id % 17)
 			desired_v = Vector2.from_angle(angle) * e.speed
 		elif e.kind not in ["boss", "commander", "courier"]:
+			if not obstacles.is_empty() and (remaining_enemy_count() <= 2 or wave_timer >= 30.0) and e.kind in ["scout", "bastion", "sniper", "warden"]:
+				desired_v = _detour_velocity(e, desired_v, dt)
 			for pr in props:
 				if String(pr.get("kind", "")) == "decoy_beacon" and float(pr.get("active_t", 0.0)) > 0.0 and Vector2(e.p).distance_to(Vector2(pr.p)) <= 230.0:
 					desired_v = Vector2(e.p).direction_to(Vector2(pr.p)) * e.speed
@@ -5696,8 +5899,15 @@ func advance_enemies(dt: float) -> void:
 
 func advance_enemy_shots(dt: float) -> void:
 	var to_add := []
-	for i in range(enemy_shots.size() - 1, -1, -1):
-		var s: Dictionary = enemy_shots[i]
+	# 液氮桶和破甲脉冲可在命中回调内清弹。按帧初快照推进，只有下标移位时重新定位。
+	var frame_shots := enemy_shots.duplicate()
+	for index in range(frame_shots.size() - 1, -1, -1):
+		var s: Dictionary = frame_shots[index]
+		var i := index
+		if i >= enemy_shots.size() or not is_same(enemy_shots[i], s):
+			i = enemy_shots.find(s)
+			if i < 0:
+				continue
 		if s.delay > 0.0:
 			s.delay -= dt
 			continue
@@ -5768,11 +5978,11 @@ func advance_enemy_shots(dt: float) -> void:
 		for pi in range(props.size() - 1, -1, -1):
 			var pr_e: Dictionary = props[pi]
 			if String(pr_e.get("kind", "")) in ["barrel_tnt", "barrel_cryo"] and Vector2(s.p).distance_to(Vector2(pr_e.p)) <= float(s.r) + float(pr_e.radius):
+				enemy_shots.remove_at(i)
 				damage_prop(pi, maxf(10.0, float(s.dmg)), Vector2(s.p))
 				hit_barrel = true
 				break
 		if hit_barrel:
-			enemy_shots.remove_at(i)
 			continue
 		var cpos := player_core_pos()
 		if Vector2(s.p).distance_to(cpos) <= float(s.r) + CORE_HIT_RADIUS:
@@ -7053,7 +7263,7 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		c.draw_line(Vector2(468, 232), Vector2(812, 232), Color(Display.MINT, 0.25), 1.0)
 		var menu_items := [
 			["▶   继续游戏  (Esc)", Display.MINT, true],
-			["⚙   偏好设置  →", Display.CYAN, false],
+			["⚙  偏好设置 →", Display.CYAN, false],
 			["↺   重新开始新手引导" if tutorial_mode else "↺   重新开始本局", Display.GOLD, false],
 			["◈   角色与难度(引导后)" if tutorial_mode else "◈   角色与难度", Color("48596B") if tutorial_mode else Display.BLUE, false],
 			["⏻   返回主标题", Display.RED, false]
@@ -7066,6 +7276,25 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 			var bg := col if (primary and hov) else Color(col, 0.24 if hov else (0.14 if primary else 0.07))
 			Display.chamfer_box(c, r, bg, col if (hov or primary) else Color(col, 0.42), 8.0, 1.5 if (hov or primary) else 1.1, col if primary else Color.TRANSPARENT)
 			c.draw_string(font, Vector2(r.position.x, r.position.y + 27), menu_items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
+		var hbr := settings_handbook_btn()
+		var hbh := hbr.has_point(mp)
+		Display.chamfer_box(c, hbr, Color(Display.GOLD, 0.24 if hbh else 0.08), Display.GOLD if hbh else Color(Display.GOLD, 0.48), 8.0, 1.5 if hbh else 1.1)
+		c.draw_string(font, Vector2(hbr.position.x, hbr.position.y + 27), "📖  机制手册 →", HORIZONTAL_ALIGNMENT_CENTER, hbr.size.x, 14, Display.GOLD if hbh else Display.TEXT)
+		return
+	if settings_page == 2:
+		var card_h := Rect2(240, 68, 800, 584)
+		Display.chamfer_box(c, card_h, Color("09121F", 0.98), Display.GOLD, 14.0, 1.8, Display.GOLD)
+		Display.diagonal_bg(c, Rect2(card_h.position.x + 8, card_h.position.y + 8, card_h.size.x - 16, 46), 22.0, Color(Display.GOLD, 0.05))
+		Display.brackets(c, card_h, Display.GOLD, 12.0, 1.8)
+		c.draw_string(font, Vector2(card_h.position.x, 105), "📖  游戏机制手册", HORIZONTAL_ALIGNMENT_CENTER, card_h.size.x, 21, Display.GOLD)
+		c.draw_line(Vector2(268, 118), Vector2(1012, 118), Color(Display.GOLD, 0.25), 1.0)
+		var hstage := settings_handbook_stage()
+		Display.chamfer_box(c, hstage, Color("0A1220", 0.94), Color(Display.GOLD, 0.30), 10.0, 1.1)
+		Handbook.draw_stage(c, font, hstage, handbook_page, mp)
+		var hb_back := settings_handbook_back_btn()
+		var hb_bh := hb_back.has_point(mp)
+		Display.chamfer_box(c, hb_back, Display.GOLD if hb_bh else Color(Display.GOLD, 0.14), Display.GOLD, 8.0, 1.4)
+		c.draw_string(font, Vector2(hb_back.position.x, hb_back.position.y + 24), "←  返回暂停菜单  (Esc)", HORIZONTAL_ALIGNMENT_CENTER, hb_back.size.x, 14, Display.BASE if hb_bh else Display.GOLD)
 		return
 	# 二级偏好设置页（按画面与性能 / 音频与手感 / 辅助提示分三区整洁排列）
 	var card2 := Rect2(360, 114, 560, 492)
