@@ -8,7 +8,7 @@ const Roster = preload("res://scripts/roster.gd")
 const Fusion = preload("res://scripts/fusion.gd")
 
 const LIBRARY_PATH := "user://custom_blueprints.json"
-const MAX_SAVED := 12
+const MAX_SAVED := 20
 
 const EXAMPLES := [
 	"「炎星」星形，分裂3发，48度，每发45%，爆炸",

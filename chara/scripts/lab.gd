@@ -166,7 +166,7 @@ func _ready() -> void:
 
 func refresh_blueprints(saved: Array) -> void:
 	blueprints.clear()
-	for bp in Roster.all_blueprints(true):
+	for bp in Roster.starter_blueprints():
 		blueprints.append(bp.spec.duplicate(true))
 	for item in saved:
 		if ForgeModal.NlForge.is_entry_usable(item):

@@ -75,6 +75,7 @@ func run() -> void:
 	await test_v59()
 	_test_v60_wave1()
 	await _test_v62_wave3()
+	await _test_v63_polish()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -168,9 +169,8 @@ func _v510_layout(game: Node2D) -> void:
 	check(game.SETTINGS_CARD == Rect2(128, 56, 1024, 608) and Rect2(0, 0, 1280, 720).encloses(game.SETTINGS_CARD), "设置外框单屏可见")
 	var title_rects := [
 		game.title_btn(0), game.title_btn(1), game.title_btn(2), game.title_btn(3),
-		game.audio_studio_btn(), game.tech_tree_btn(), game.tutorial_badge_btn(), game.newcomer_badge_btn(), game.cheat_badge_btn(),
-		game.bgm_badge_btn(), game.library_button(), game.profile_badge_btn(),
-		game.title_pilot_nav_btn(-1), game.title_pilot_nav_btn(1)
+		game.audio_studio_btn(), game.tech_tree_btn(), game.tutorial_badge_btn(), game.newcomer_badge_btn(),
+		game.bgm_badge_btn(), game.library_button(), game.profile_badge_btn()
 	]
 	for ti in title_rects.size():
 		check(Rect2(0, 0, 1280, 720).encloses(title_rects[ti]), "标题控件在屏内 %d" % ti)
@@ -614,7 +614,7 @@ func _test_v59_warehouse_permissions_and_drafts(a: Node2D, training: Node2D, pat
 	var mixed := lib + [forged, rewritten, {"spec":good.spec, "audit_status":"unaudited"}]
 	training.refresh_blueprints(mixed)
 	a.refresh_blueprints(mixed)
-	check(training.blueprints.size() == V57Roster.all_blueprints(true).size()+1 and a.shop_blueprints.size() == 1 and a.blueprints.is_empty(), "过滤草稿与指纹不符者，不能免费入局")
+	check(training.blueprints.size() == V57Roster.starter_blueprints().size()+1 and a.shop_blueprints.size() == 1 and a.blueprints.is_empty(), "过滤草稿与指纹不符者，不能免费入局")
 	var modal: CanvasLayer = training.nl_modal
 	modal.open_modal("library")
 	var buttons := _v59_buttons(modal.lib_row)
@@ -2359,6 +2359,7 @@ func test_campaign() -> void:
 	arena.spawn_portals.clear()
 	arena.pending_spawns.clear()
 	arena._physics_process(1.0/60.0)
+	arena.enter_exit_gate()
 	check(arena.phase=="hub" and arena.reward_choices.size()==3 and not arena.reward_claimed,"回合结束进入安全屋并投放地面 3 选 1 奖励")
 	arena.claim_reward(0)
 	arena.enter_intermission()
@@ -2427,6 +2428,7 @@ func test_campaign() -> void:
 	arena.spawn_portals.clear()
 	arena.pending_spawns.clear()
 	arena._physics_process(1.0/60.0)
+	arena.enter_exit_gate()
 	check(arena.phase=="victory","击败最终回合 Boss 触发通关结算")
 	# 性能与玩法双控验证：超额分裂自动触发「过载合束」，控上限且能量守恒不亏伤害
 	var c_board = Circuit.new(0, 1)
@@ -2950,6 +2952,7 @@ func test_campaign() -> void:
 	dash_arena.pending_spawns.clear()
 	dash_arena.spawn_portals.clear()
 	dash_arena._physics_process(1.0 / 60.0)
+	dash_arena.enter_exit_gate()
 	check(dash_arena.phase == "hub" and not dash_arena.reward_claimed and dash_arena.reward_choices.size() == 3, "清空第 1 波后自动进入独立可走动整备安全屋并在地面投放 3 选 1 战利品底座")
 	# 远处点击武器改装台与战利品必须被拦截并弹出指引，走近后才可交互！
 	dash_arena.pilot = Vector2(920, 420)
@@ -2989,6 +2992,7 @@ func test_campaign() -> void:
 	dash_arena.pending_spawns.clear()
 	dash_arena.spawn_portals.clear()
 	dash_arena._physics_process(1.0 / 60.0)
+	dash_arena.enter_exit_gate()
 	check(dash_arena.armed_single_use_name() == "" and not dash_arena.board.grid.has(Circuit.CUSTOM) and dash_arena.blueprints.size() == 1 and String(dash_arena.blueprints[0].name) == "棱镜", "紫晶单次芯片完成 1 波实战后自动熔毁卸除并消耗，常规蓝图不受影响")
 	# 第 24 波新手极简化改装验证（v3.8）：连续单点芯片自动串联 + 清空重搭撤销 + 战役右栏 3 键去重
 	var auto_b := Circuit.new(0, 0)
@@ -3441,7 +3445,7 @@ func test_campaign() -> void:
 	check(bool(rest.restored) and not Profile.has_veteran_backup(tmp_b) and not Profile.is_newcomer_state(rest.profile) and rest.profile.unlocked_modules.size() == Circuit.all_modules().size() and bool(rest.profile.tutorial_done), "一键恢复原档完整还原全部模块与成就并清理临时备份")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_p))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_b))
-	check(not game.newcomer_badge_btn().intersects(game.cheat_badge_btn()) and not game.setup_newcomer_btn().intersects(Rect2(812, 44, 248, 36)), "标题页与出击整备页的「切到新人」按钮均与邻近控件零重叠")
+	check(not game.newcomer_badge_btn().intersects(game.title_btn(3)) and not game.setup_newcomer_btn().intersects(Rect2(812, 44, 248, 36)), "标题页与出击整备页的「切到新人」按钮均与邻近控件零重叠")
 
 	# v4.5 专项回归：电路板鼠标拖放交互（货架拖入/替换、槽位互换保留Ⅱ级、空槽拖移、拖出拆下、整枪同部位拖排、蓝图直拖）
 	var drag_lab = load("res://scenes/lab.tscn").instantiate()
@@ -5395,13 +5399,13 @@ func _test_v57_ai_balance_and_warehouse(path: String) -> void:
 	modal = training.nl_modal
 	modal.library_path = path
 	modal.open_modal("lab")
-	for i in 11:
+	for i in 19:
 		modal._use_prompt("「芯%d」星形 爆炸" % i)
 		check(modal.save_current_to_library(), "仓库保存 %d" % i)
 	modal._use_prompt("「新配方」重弹")
-	check(not modal.save_current_to_library() and "雨点" in modal.status_lbl.text and V57Forge.load_library(path)[11].spec.name == "雨点", "满仓提示被替换配方，单击不会丢档")
+	check(not modal.save_current_to_library() and "雨点" in modal.status_lbl.text and V57Forge.load_library(path)[19].spec.name == "雨点", "满仓提示被替换配方，单击不会丢档")
 	modal.show_library()
-	check(modal.saved_library.size() == 12 and modal.lib_row.get_child_count() == 8, "仓库每页六卡与两翻页键")
+	check(modal.saved_library.size() == 20 and modal.lib_row.get_child_count() == 8, "仓库每页六卡与两翻页键")
 	var cards := []
 	for control in modal.lib_row.get_children():
 		if control is Panel:
@@ -5414,25 +5418,25 @@ func _test_v57_ai_balance_and_warehouse(path: String) -> void:
 	check(cards.size() == 6, "仓库完整 2×3")
 	modal._turn_page(1)
 	check(modal.page == 1 and modal.lib_row.get_child_count() == 8, "第二页六卡")
-	modal._load_item(modal.saved_library[11], false)
+	modal._load_item(modal.saved_library[19], false)
 	check(modal.parsed_spec.name == "雨点" and desc.chain_text in modal.preview_lbl.text, "无提示词的旧配方也能预览")
 	modal.show_library()
 	modal._delete_item("芯0")
 	modal._delete_item("芯0")
-	check(V57Forge.load_library(path).size() == 11, "删除后重新读取")
+	check(V57Forge.load_library(path).size() == 19, "删除后重新读取")
 	modal.close_modal()
 	training.board.clear_layer(false)
 	training.board.unlimited = true
 	training.refresh_blueprints(V57Forge.load_library(path))
 	var panel: Node2D = training.get_node("CircuitPanel")
 	var point: Vector2 = panel.blueprint_card(0).get_center()
-	check(training.blueprints.size() == 19 and panel.blueprint_pages() == 7, "精选与本地配方合并、分页")
+	check(training.blueprints.size() == 23 and panel.blueprint_pages() == 8, "初始四枚与本地配方合并、分页")
 	check(panel.shelf(11).end.y < panel.blueprint_arrow(true).position.y and panel.blueprint_card(0).end.y < panel.button(0).position.y, "右侧仓库与货架、操作行分离")
 	for spec in training.blueprints:
 		var view := V57Forge.describe_spec(spec)
 		var height: int = panel._description_lines(view.chain_text, 12).size() * 16 + panel._description_lines(view.effect_text, 11).size() * 15
 		check(height <= 78, "动作链与实战说明保留熔毁提示空间 " + spec.name)
-	check(panel.begin_pointer(point) and panel.end_pointer(point) and training.board.design.name == "棱镜", "右侧短击装入")
+	check(panel.begin_pointer(point) and panel.end_pointer(point) and training.board.design.name == "星环", "右侧短击装入")
 	panel.begin_pointer(panel.blueprint_arrow(true).get_center())
 	panel.begin_pointer(point)
 	panel.update_drag(point + Vector2(7, 0))
@@ -5445,7 +5449,7 @@ func _test_v57_ai_balance_and_warehouse(path: String) -> void:
 	training.nl_modal.open_modal()
 	training.nl_modal.show_library()
 	training.nl_modal._load_item(training.nl_modal.saved_library[0], true)
-	check(not training.nl_modal.is_open and training.board.design.name == "芯10", "靶场免费装入本地配方")
+	check(not training.nl_modal.is_open and training.board.design.name == "芯18", "靶场免费装入本地配方")
 	game.free()
 
 func _test_v57_shop_only_forge(a: Node2D) -> void:
@@ -5687,14 +5691,14 @@ func _test_v58_forge_tab_order_and_default(a: Node2D, training: Node2D) -> void:
 	var modal: CanvasLayer = a.nl_modal
 	modal.saved_library = [{"old":true}]
 	a.open_shop_forge()
-	check(modal.library_tab.get_rect() == Rect2(24, 20, 300, 40) and modal.forge_tab.get_rect() == Rect2(336, 20, 200, 40), "仓库左置与打造页签精确坐标")
+	check(modal.library_tab.get_rect() == Rect2(24, 20, 316, 40) and modal.forge_tab.get_rect() == Rect2(350, 20, 188, 40), "仓库左置与打造页签精确坐标")
 	check(modal.saved_library.is_empty() and modal.forge_page.visible and modal.forge_tab.disabled, "空黑市仓库忽略旧缓存并默认打造")
 	modal._use_prompt("「飞星」星形 爆炸")
 	check(modal.save_current_to_library(), "写入独立 v5.8 测试仓库")
 	modal.close_modal()
 	modal.saved_library.clear()
 	_v53_key(a, KEY_N)
-	check(modal.lib_row.visible and modal.library_tab.disabled and not modal.forge_tab.disabled and "1 / 12" in modal.library_tab.text, "有库存的黑市默认打开仓库并高亮")
+	check(modal.lib_row.visible and modal.library_tab.disabled and not modal.forge_tab.disabled and "1 / 20" in modal.library_tab.text, "有库存的黑市默认打开仓库并高亮")
 	_v53_key(a, KEY_ESCAPE)
 	check(not modal.is_open and not a.editing, "Esc 还原黑市操作")
 	training.nl_modal.open_modal("lab")
@@ -5904,7 +5908,9 @@ func _test_v61_dual_hp_armor() -> void:
 	a.hurt_player(70.0)
 	a.spawn_portals.clear()
 	a._physics_process(0.01)
-	check(a.phase == "hub" and a.player_armor == 65 and is_equal_approx(a.player_hp, 37.5) and a.armor_regen_wait == 0.0 and a.armor_break_flash == 0.0, "破甲后清波只补甲并清除等待与闪光")
+	check(a.phase == "combat" and not a.exit_gate.is_empty() and a.player_armor == 65 and is_equal_approx(a.player_hp, 37.5) and a.armor_regen_wait == 0.0 and a.armor_break_flash == 0.0, "破甲后清波先刷黑洞并只补甲清等待闪光")
+	a.pilot = Vector2(a.exit_gate.p)
+	check(a.enter_exit_gate() and a.phase == "hub", "走近黑洞交互后进入安全屋")
 	a.player_armor = 1.0
 	a.enter_shop()
 	check(a.player_armor == 65 and is_equal_approx(a.player_hp, 37.5), "进入黑市只补甲")
@@ -5936,6 +5942,9 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 		a.spawn_portals.clear()
 		a.pending_spawns.clear()
 		a._physics_process(0.01)
+		check(a.phase == "combat" and not a.exit_gate.is_empty(), "难度 %d 清波生成中央跃迁黑洞" % diff.level)
+		a.pilot = Vector2(a.exit_gate.p)
+		a.enter_exit_gate()
 		check(diff.wave_heal == 0.0 and "脱战自动回甲" in " ".join(diff.pros) and a.phase == "hub" and a.player_hp == 41.0 and a.player_armor == a.player_max_armor, "难度 %d 清波满甲不回血" % diff.level)
 	a.player_armor = 0.0
 	a.enter_endless_mode()
@@ -6360,3 +6369,95 @@ func _test_v62_wave3() -> void:
 	for fp in [tpath, tbak]:
 		if FileAccess.file_exists(fp):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(fp))
+
+func _test_v63_polish() -> void:
+	const Roster = preload("res://scripts/roster.gd")
+	const NlForge = preload("res://scripts/nl_forge.gd")
+	const Beam = preload("res://scripts/beam.gd")
+	const Pattern = preload("res://scripts/pattern.gd")
+	const ArenaScript = preload("res://scripts/arena.gd")
+
+	# 1) 4 枚差异化初始试制芯片 + 20 格自制仓库上限（不含 4 枚初始）
+	var starters := Roster.starter_blueprints()
+	check(starters.size() == 4, "v6.3 初始内置试制芯片精确为 4 枚")
+	var starter_ops := {}
+	for bp in starters:
+		check(Pattern.validate(bp.spec) == "", "v6.3 初始试制通过白名单校验 " + String(bp.name))
+		for st in bp.spec.steps:
+			starter_ops[String(st.op)] = true
+	check(starter_ops.has("orbit") and starter_ops.has("zone") and starter_ops.has("nova") and starter_ops.has("fusion"), "v6.3 4 枚初始试制覆盖火海/寒冰路径/环爆/紫光四种差异机制")
+	check(NlForge.MAX_SAVED == 20, "v6.3 自制试制仓库上限扩展为 20 枚（不计 4 初始）")
+
+	# 2) 激光紫色生成深度物理修复：顶墙/右墙/45°折射镜反弹后严格沿真实光学反射方向射出（绝不贴墙或贴镜侧滑！）+ 贴墙收束不哑火
+	var b_board := Circuit.new(1)
+	b_board.clear_layer(false)
+	b_board.clear_layer(true)
+	b_board.unlimited = true
+	check(b_board.install(1, starters[3].spec) == "", "v6.3 装入紫晶裂变")
+	var plan_par: Dictionary = b_board.compile_plan()
+	var area := Rect2(26, 66, 1228, 628)
+	var b := Beam.new()
+	# 2a) 斜射右侧墙面：未修复前 da+db 会沿右墙竖直下滑，修复后应反射回场地左侧 (dir.x < -0.5)
+	b.trace(plan_par, Vector2(400, 360), Vector2.from_angle(deg_to_rad(18.0)), 3.0, [], [], area, true)
+	var p_right := b.paths.filter(func(p): return p.tone == "purple")
+	var right_dir: Vector2 = (p_right[0].points[1] - p_right[0].points[0]).normalized() if not p_right.is_empty() else Vector2.ZERO
+	check(not b.fused_events.is_empty() and bool(b.fused_events[0].super_fused) and right_dir.x < -0.5, "v6.3 右墙斜射反弹合成超强紫光精准反射回场内（不贴墙竖直滑行）")
+	# 2b) 斜射顶墙：应斜向下反射回场内 (dir.y > 0.25)
+	b.reset()
+	b.trace(plan_par, Vector2(300, 260), Vector2.from_angle(deg_to_rad(-24.0)), 3.0, [], [], area, true)
+	var p_top := b.paths.filter(func(p): return p.tone == "purple")
+	var top_dir: Vector2 = (p_top[0].points[1] - p_top[0].points[0]).normalized() if not p_top.is_empty() else Vector2.ZERO
+	check(not p_top.is_empty() and top_dir.y > 0.25, "v6.3 顶墙斜射反弹合成超强紫光精准向场内下折")
+	# 2c) 水平直射 45° 折射镜：应以精确 90° 向下反射 (|dir.x| < 0.2, dir.y > 0.9)
+	b.reset()
+	var mirror45 := [{"a": Vector2(560, 290), "b": Vector2(660, 390), "n": Vector2(-1, 1).normalized()}]
+	b.trace(plan_par, Vector2(240, 340), Vector2.RIGHT, 3.0, [], [], area, true, 1.0 / 60.0, [], mirror45)
+	var p_mir := b.paths.filter(func(p): return p.tone == "purple")
+	var mir_dir: Vector2 = (p_mir[0].points[1] - p_mir[0].points[0]).normalized() if not p_mir.is_empty() else Vector2.ZERO
+	check(not p_mir.is_empty() and absf(mir_dir.x) < 0.2 and mir_dir.y > 0.9, "v6.3 45°折射镜反弹合成超强紫光以精确 90° 折向场内（绝不沿镜面45°侧滑）")
+	# 2d) 贴掩体收束模式：依然稳定合成紫光，绝不出现 44px 红蓝断桩
+	b_board.equip(true, 0, "收束")
+	var plan_foc: Dictionary = b_board.compile_plan()
+	b.reset()
+	var tight_ob := [Rect2(240, 300, 20, 44)]
+	b.trace(plan_foc, Vector2(236, 360), Vector2.RIGHT, 2.0, [], [], area, true, 1.0 / 60.0, tight_ob)
+	check(not b.fused_events.is_empty() and b.paths.any(func(p): return p.tone == "purple"), "v6.3 贴近掩体边缘开启收束仍稳定合成紫光")
+
+	# 3) 回合清空不瞬切，场地中央生成可交互「跃迁黑洞」：远处点/F拦截，靠近 F / 左键进入对应场景（安全屋/黑市/凯旋）
+	var a := Node2D.new()
+	a.set_script(ArenaScript)
+	a.skip_profile_save = true
+	root.add_child(a)
+	a.setup_run(0, 1, 6301)
+	a.start_wave(1)
+	a.enemies.clear()
+	a.spawn_portals.clear()
+	a.pending_spawns.clear()
+	a._physics_process(0.02)
+	check(a.phase == "combat" and not a.exit_gate.is_empty() and a.exit_gate.next_kind == "hub", "v6.3 第1波清场不瞬切，中央生成安全屋跃迁黑洞")
+	a.pilot = Vector2(120, 360)
+	check(not a.is_near_exit_gate() and not a.try_interact_exit_gate() and a.phase == "combat", "v6.3 远处交互黑洞被严格拦截")
+	a.pilot = Vector2(a.exit_gate.p) + Vector2(-40, 0)
+	_v53_key(a, KEY_F)
+	check(a.phase == "hub" and a.exit_gate.is_empty(), "v6.3 走近黑洞按 F 顺利进入整备安全屋")
+	# 第 3 波清场黑洞通向黑市，支持左键点击进入
+	a.start_wave(3)
+	a.enemies.clear()
+	a.spawn_portals.clear()
+	a.pending_spawns.clear()
+	a._physics_process(0.02)
+	check(a.phase == "combat" and a.exit_gate.next_kind == "shop", "v6.3 第3波清场生成黑市跃迁黑洞")
+	a.pilot = Vector2(a.exit_gate.p) + Vector2(36, 0)
+	_v53_click(a, Vector2(a.exit_gate.p))
+	check(a.phase == "shop" and a.exit_gate.is_empty(), "v6.3 走近左键点击黑洞进入黑市安全屋")
+	# 终波清场黑洞通向凯旋结算
+	a.start_wave(a.campaign_max_waves())
+	a.enemies.clear()
+	a.spawn_portals.clear()
+	a.pending_spawns.clear()
+	a._physics_process(0.02)
+	check(a.phase == "combat" and a.exit_gate.next_kind == "victory", "v6.3 终波Boss清场生成凯旋黑洞")
+	a.pilot = Vector2(a.exit_gate.p)
+	check(a.enter_exit_gate() and a.phase == "victory", "v6.3 进入凯旋黑洞触发通关结算")
+	a.queue_free()
+	await process_frame

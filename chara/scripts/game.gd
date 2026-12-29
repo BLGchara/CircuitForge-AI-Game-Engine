@@ -141,41 +141,35 @@ func activate_cheat_code(code: String) -> bool:
 	show_toast("★ 作弊码「chara」已生效！全部 24 模块、8 蓝图、智能预测与成就已解锁！", 4.2)
 	return true
 
-# 主标题非对称战术按钮几何（0: 开始行动大按钮 / 1: 自由靶场 / 2: 游戏设置 / 3: 退出游戏）
+# 主标题极简按钮几何（0: 开始行动 / 1: 自由靶场 / 2: 游戏设置 / 3: 退出游戏）
 func title_btn(i: int) -> Rect2:
 	match i:
-		0: return Rect2(74, 342, 368, 68)
-		1: return Rect2(74, 424, 178, 56)
-		2: return Rect2(74, 492, 178, 56)
-		_: return Rect2(328, 564, 114, 38)
-
-func audio_studio_btn() -> Rect2:
-	return Rect2(264, 424, 178, 56)
+		0: return Rect2(92, 314, 324, 58)
+		1: return Rect2(92, 388, 156, 46)
+		2: return Rect2(260, 446, 156, 46)
+		_: return Rect2(260, 516, 156, 36)
 
 func tech_tree_btn() -> Rect2:
-	return Rect2(264, 492, 178, 56)
+	return Rect2(260, 388, 156, 46)
 
-func tutorial_badge_btn() -> Rect2:
-	return Rect2(536, 28, 132, 38)
+func audio_studio_btn() -> Rect2:
+	return Rect2(92, 446, 156, 46)
 
 func newcomer_badge_btn() -> Rect2:
-	return Rect2(74, 564, 126, 38)
+	return Rect2(92, 516, 156, 36)
 
-func cheat_badge_btn() -> Rect2:
-	return Rect2(210, 564, 108, 38)
+# 顶部右上极简 4 枚精炼功能胶囊（引导 / 配乐 / 仓库 / 成就）
+func tutorial_badge_btn() -> Rect2:
+	return Rect2(674, 28, 110, 34)
 
-func title_pilot_nav_btn(dir: int) -> Rect2:
-	return Rect2(604, 562, 38, 42) if dir < 0 else Rect2(1118, 562, 38, 42)
-
-# 顶部精简三枚玻璃胶囊（配乐 / 仓库 / 成就）
 func bgm_badge_btn() -> Rect2:
-	return Rect2(680, 28, 222, 38)
+	return Rect2(796, 28, 168, 34)
 
 func library_button() -> Rect2:
-	return Rect2(534, 44, 128, 36) if mode_name == "setup" else Rect2(914, 28, 134, 38)
+	return Rect2(534, 44, 128, 36) if mode_name == "setup" else Rect2(976, 28, 114, 34)
 
 func profile_badge_btn() -> Rect2:
-	return Rect2(1060, 28, 168, 38)
+	return Rect2(1102, 28, 134, 34)
 
 func settings_tab_rect(i: int) -> Rect2:
 	return Rect2(160, 144 + i * 74, 208, 62)
@@ -229,8 +223,8 @@ func draw_newcomer_button(r: Rect2, mp: Vector2) -> void:
 func draw_library_button(mp: Vector2) -> void:
 	var r := library_button()
 	var hov := r.has_point(mp)
-	Display.chamfer_box(self, r, Color("1E1634") if hov else Color("16122A", 0.92), Display.GOLD if hov else Color(Display.IRIS, 0.75), 7.0, 1.3)
-	txt(r.position + Vector2(0, 24), "📦 试制仓库", 13, Display.TEXT, r.size.x)
+	Display.chamfer_box(self, r, Color(Display.IRIS, 0.22 if hov else 0.08), Color(Display.GOLD if hov else Display.IRIS, 0.85 if hov else 0.42), 6.0, 1.2)
+	txt(r.position + Vector2(0, r.size.y * 0.65), "试制仓库", 12, Display.TEXT if hov else Color("D4C4FF"), r.size.x)
 
 func cheat_dialog_btn(i: int) -> Rect2:
 	return Rect2(452 + i * 198, 416, 178, 42)
@@ -527,21 +521,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				quit_prompt = true
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var mp: Vector2 = event.position
-			if title_pilot_nav_btn(-1).has_point(mp):
-				selected_char = (selected_char + Roster.CHARACTERS.size() - 1) % Roster.CHARACTERS.size()
-				title_sfx.play("ui")
-			elif title_pilot_nav_btn(1).has_point(mp):
-				selected_char = (selected_char + 1) % Roster.CHARACTERS.size()
-				title_sfx.play("ui")
-			elif newcomer_badge_btn().has_point(mp):
+			if newcomer_badge_btn().has_point(mp):
 				toggle_newcomer_mode()
-			elif cheat_badge_btn().has_point(mp):
-				cheat_open = true
-				cheat_input = ""
 			elif bgm_badge_btn().has_point(mp):
 				_save_audio(Sfx.cycle_bgm())
 				title_sfx.play("ui")
-				show_toast("♪ 轻柔配乐已切换为「%s」（主界面与战斗均保持轻缓舒缓）" % ("静音" if Sfx.bgm_muted else Sfx.track_label(Sfx.selected_bgm)), 2.4)
+				show_toast("♪ 配乐已切换为「%s」" % ("静音" if Sfx.bgm_muted else Sfx.track_label(Sfx.selected_bgm)), 2.2)
 			elif profile_badge_btn().has_point(mp):
 				profile_data = Profile.load_profile(profile_path)
 				profile_open = true
@@ -618,148 +603,121 @@ func txt(p: Vector2, s: String, sz: int, col: Color, w := -1.0) -> void:
 	draw_string(font, p, s, HORIZONTAL_ALIGNMENT_CENTER if w > 0 else HORIZONTAL_ALIGNMENT_LEFT, w, sz, col)
 
 func draw_title_screen() -> void:
-	var cdata: Dictionary = Roster.CHARACTERS[selected_char]
-	var c_acc: Color = cdata.accent
-	var c_sec: Color = cdata.secondary
 	var mp := get_global_mouse_position()
 
-	# 深空赛博分层画布（随展示机师色调动态呼吸）
-	draw_rect(Rect2(0, 0, 1280, 720), Color("050812"))
-	draw_circle(Vector2(880, 355), 450.0, Color(c_acc, 0.10))
-	draw_circle(Vector2(920, 330), 260.0, Color(c_sec, 0.08))
-	draw_circle(Vector2(210, 560), 320.0, Color("1A1032", 0.30))
-	Display.diagonal_bg(self, Rect2(0, 0, 1280, 720), 42.0, Color(c_acc, 0.024))
+	# 极简深空星域画布
+	draw_rect(Rect2(0, 0, 1280, 720), Color("050711"))
+	draw_circle(Vector2(886, 376), 430.0, Color("241242", 0.30))
+	draw_circle(Vector2(920, 356), 270.0, Color("0D334A", 0.28))
+	draw_circle(Vector2(220, 560), 300.0, Color("1B102E", 0.22))
 	for s in stars:
 		draw_circle(s.p, float(s.r), Color("D7E9FF", float(s.a)))
-	# 右侧建筑斜光柱
 	for k in 4:
-		var ox := 540.0 + k * 170.0 + sin(elapsed * 0.35 + k) * 24.0
-		draw_line(Vector2(ox, 0), Vector2(ox - 230.0, 720), Color(c_acc if k % 2 == 0 else Display.IRIS, 0.042), 22.0, true)
+		var ox := 540.0 + k * 165.0 + sin(elapsed * 0.35 + k) * 24.0
+		draw_line(Vector2(ox, 0), Vector2(ox - 230.0, 720), Color(Display.IRIS if k % 2 == 0 else Display.CYAN, 0.036), 18.0, true)
 
-	# 右侧交互式二游机师全息展台（角色立绘 + 棱镜光环 + 双轨血甲档案卡 + 左右切换预览）
-	var stage_c := Vector2(880, 342)
-	var spin := elapsed * 0.32
-	draw_arc(stage_c, 212.0, 0, TAU, 72, Color(c_acc, 0.16), 1.4, true)
-	draw_arc(stage_c, 180.0, spin, spin + PI * 1.25, 56, Color(c_acc, 0.42), 2.4, true)
-	draw_arc(stage_c, 180.0, spin + PI * 1.45, spin + PI * 1.85, 24, Color(c_sec, 0.46), 2.2, true)
-	draw_arc(stage_c, 136.0, -spin * 1.3, -spin * 1.3 + PI * 1.15, 44, Color(Display.CYAN, 0.36), 1.6, true)
-	# 背景折射光谱
-	for rd in [[-0.42, c_acc, 248.0], [0.04, Display.MINT, 276.0], [0.46, Display.IRIS, 240.0]]:
-		var ang: float = float(rd[0]) + sin(elapsed * 0.8) * 0.025
-		var tip := stage_c + Vector2.from_angle(ang) * float(rd[2])
-		draw_line(stage_c, tip, Color(rd[1], 0.11), 16.0, true)
-		draw_line(stage_c, tip, Color(rd[1], 0.60), 2.2, true)
-	# 全息六边底座与角色展示
-	draw_set_transform(stage_c + Vector2(0, 92), 0.0, Vector2(1.0, 0.30))
-	draw_circle(Vector2.ZERO, 128.0, Color(c_acc, 0.16))
-	draw_arc(Vector2.ZERO, 128.0, 0, TAU, 48, Color(c_acc, 0.72), 2.4, true)
-	draw_arc(Vector2.ZERO, 88.0, 0, TAU, 36, Color(Color.WHITE, 0.42), 1.4, true)
-	draw_set_transform(Vector2.ZERO)
-	Roster.draw_character(self, cdata, stage_c + Vector2(0, 6), 0.0, bool(cdata.get("laser_exclusive", false)), elapsed, 2.55, 0.0, false, Color.WHITE, false)
+	# 右侧经典全息三棱镜折射主视觉徽章（动态旋转 + 光谱折射 + 环绕星轨）
+	var center := Vector2(886, 376)
+	var spin := elapsed * 0.34
+	draw_arc(center, 224.0, 0, TAU, 72, Color(Display.IRIS, 0.16), 1.4, true)
+	draw_arc(center, 184.0, spin, spin + PI * 1.32, 56, Color(Display.MINT, 0.34), 2.2, true)
+	draw_arc(center, 184.0, spin + PI * 1.52, spin + PI * 1.90, 24, Color(Display.GOLD, 0.40), 2.2, true)
+	draw_arc(center, 132.0, -spin * 1.35, -spin * 1.35 + PI * 1.18, 48, Color(Display.CYAN, 0.38), 1.7, true)
+	var entry := center + Vector2(-330.0, -14.0)
+	draw_line(entry, center, Color(Display.CYAN, 0.13), 14.0, true)
+	draw_line(entry, center, Color(Display.MINT, 0.78), 3.4, true)
+	draw_line(entry, center, Color.WHITE, 1.3, true)
+	for rd in [[-0.38, Display.BLUE, 300.0], [0.02, Display.MINT, 330.0], [0.42, Display.IRIS, 295.0]]:
+		var ang: float = float(rd[0]) + sin(elapsed * 0.85) * 0.024
+		var tip := center + Vector2.from_angle(ang) * float(rd[2])
+		draw_line(center, tip, Color(rd[1], 0.13), 16.0, true)
+		draw_line(center, tip, Color(rd[1], 0.80), 3.0, true)
+		draw_line(center, tip, Color("F6FFFF", 0.72), 1.1, true)
+	var tri := PackedVector2Array()
+	for k in 3:
+		tri.append(center + Vector2.from_angle(-PI * 0.5 + k * TAU / 3.0 + sin(elapsed * 0.45) * 0.06) * 56.0)
+	draw_colored_polygon(tri, Color("10263A", 0.86))
+	var tri_line := tri.duplicate()
+	tri_line.append(tri[0])
+	draw_polyline(tri_line, Color("DCF9FF"), 2.2, true)
+	Display.glow(self, center, 24.0, Display.CYAN)
+	draw_circle(center, 8.5, Color.WHITE)
 	for k in 5:
-		var a := elapsed * 0.75 + k * TAU / 5.0
-		var sp := stage_c + Vector2.from_angle(a) * 164.0
-		Display.glow(self, sp, 5.5, c_sec if k % 2 == 0 else c_acc)
-		draw_circle(sp, 3.0, Color.WHITE)
+		var a := elapsed * 0.82 + k * TAU / 5.0
+		var sp := center + Vector2.from_angle(a) * 158.0
+		Display.glow(self, sp, 5.2, Display.GOLD if k % 2 == 0 else Display.IRIS)
+		draw_circle(sp, 3.2, Display.HOT if k % 2 == 0 else Color("E6D3FF"))
 
-	# 展台下方机师双轨档案卡 + 切换箭头
-	var pcard := Rect2(654, 524, 452, 114)
-	Display.chamfer_box(self, pcard, Color("0A1220", 0.88), Color(c_acc, 0.62), 12.0, 1.4, c_acc)
-	Display.pill(self, Rect2(674, 538, 92, 22), Color(c_acc, 0.20), c_acc)
-	txt(Vector2(674, 553), String(cdata.role), 11, c_acc, 92)
-	txt(Vector2(778, 556), "%s   //   %s" % [cdata.name, cdata.codename], 16, Display.TEXT)
-	txt(Vector2(674, 582), "生命 HP %d" % roundi(cdata.max_hp), 12, Color("FF8A9A"))
-	Display.segmented_bar(self, Rect2(754, 572, 116, 10), float(cdata.max_hp) / 70.0, Display.RED, Color("160D17"), 6)
-	txt(Vector2(886, 582), "自动护甲 %d" % roundi(cdata.max_armor), 12, Display.CYAN)
-	Display.segmented_bar(self, Rect2(968, 572, 118, 10), float(cdata.max_armor) / 75.0, Display.CYAN, Color("0A1B29"), 6)
-	var wep_tag := "✦ 专属光学激光" if bool(cdata.get("laser_exclusive", false)) else "✦ 星弧突击实弹"
-	txt(Vector2(674, 616), "%s   ·   主动技：%s   ·   供电 +%dW" % [wep_tag, cdata.skill_name, int(cdata.bonus_watts)], 12, Display.GOLD)
-	for dir in [-1, 1]:
-		var nr := title_pilot_nav_btn(dir)
-		var nh := nr.has_point(mp)
-		Display.chamfer_box(self, nr, Color(c_acc, 0.28 if nh else 0.10), Color(c_acc, 0.88 if nh else 0.42), 7.0, 1.3)
-		txt(Vector2(nr.position.x, nr.position.y + 27), "◀" if dir < 0 else "▶", 16, Display.TEXT if nh else c_acc, nr.size.x)
+	# 左侧极简留白标题区
+	draw_rect(Rect2(92, 152, 36, 3), Display.MINT)
+	draw_rect(Rect2(134, 152, 14, 3), Display.IRIS)
+	txt(Vector2(158, 157), "v6.3", 12, Color("6B8299"))
+	txt(Vector2(96, 232), "过载回路", 64, Color(Display.CYAN, 0.22))
+	txt(Vector2(92, 228), "过载回路", 64, Display.TEXT)
+	txt(Vector2(95, 264), "O V E R L O A D    C I R C U I T", 14, Color(Display.IRIS, 0.86))
 
-	# 左侧编辑级主标题与指令区
-	draw_rect(Rect2(74, 108, 46, 4), Display.MINT)
-	draw_rect(Rect2(126, 108, 18, 4), Display.IRIS)
-	txt(Vector2(154, 114), "PROJECT ECHO  //  v6.2", 12, Display.MINT)
-	txt(Vector2(78, 198), "过载回路", 64, Color(c_acc, 0.22))
-	txt(Vector2(74, 194), "过载回路", 64, Display.TEXT)
-	txt(Vector2(76, 232), "O V E R L O A D    C I R C U I T", 16, Display.IRIS)
-	txt(Vector2(74, 272), "可视化弹道编程  ·  AI 微指令沙盒  ·  肉鸽突围", 15, Color("C2D6EA"))
-	var loop_pills := [["① 编排电路", Display.MINT], ["② 回路共振", Display.GOLD], ["③ 护甲博弈", Display.CYAN]]
-	for pi in loop_pills.size():
-		var pr := Rect2(74 + pi * 124, 292, 114, 24)
-		var pcol: Color = loop_pills[pi][1]
-		Display.chamfer_box(self, pr, Color(pcol, 0.12), Color(pcol, 0.55), 5.0, 1.0)
-		txt(Vector2(pr.position.x, pr.position.y + 16), loop_pills[pi][0], 11, pcol, pr.size.x)
-
-	# 主按钮 0：大号斜切主 CTA「开始行动」
+	# 主 CTA：开始行动
 	var need_tut := not bool(profile_data.get("tutorial_done", false))
 	var b0 := title_btn(0)
 	var h0 := b0.has_point(mp)
-	Display.chamfer_box(self, b0, Color("145850") if h0 else Color("0E3436", 0.94), Display.MINT, 14.0, 2.0, Display.MINT)
-	Display.diagonal_bg(self, b0.grow(-4), 18.0, Color(Display.MINT, 0.08 if h0 else 0.04))
-	txt(Vector2(b0.position.x + 24, b0.position.y + 32), "▶  开始行动", 23, Display.TEXT)
-	txt(Vector2(b0.position.x + 26, b0.position.y + 54), "首次行动将进入新兵实战引导关" if need_tut else "选择机师与难度 · 7–12 波肉鸽挑战", 12, Display.MINT)
+	Display.chamfer_box(self, b0, Color("145850") if h0 else Color("0D3134", 0.94), Display.MINT, 12.0, 2.0, Display.MINT)
+	Display.diagonal_bg(self, b0.grow(-4), 18.0, Color(Display.MINT, 0.08 if h0 else 0.035))
+	txt(Vector2(b0.position.x + 24, b0.position.y + 37), "▶   开始行动", 22, Display.TEXT)
+	if need_tut:
+		Display.pill(self, Rect2(b0.end.x - 84, b0.position.y + 18, 68, 22), Color(Display.CYAN, 0.18), Color(Display.CYAN, 0.72))
+		txt(Vector2(b0.end.x - 84, b0.position.y + 33), "新兵引导", 11, Display.CYAN, 68)
 
-	# 2×2 赛博机能战术宫格（靶场 / 声画试听 / 游戏设置 / 研发科技树）
-	var shards_n := int(profile_data.get("core_shards", 0))
+	# 2×2 必要功能格（极简无冗余副标）
 	var tech_n: int = profile_data.get("tech_nodes", []).size()
 	var tiles := [
-		[title_btn(1), "🎯  自由靶场", "无限制试枪调试", Display.BLUE],
-		[audio_studio_btn(), "🎧  声画试听", "热重载音效/角色图", Display.CYAN],
-		[title_btn(2), "⚙  游戏设置", "画面/音频/手感/API", Display.MINT],
-		[tech_tree_btn(), "🔬  研发科技树", "✦ %d 晶体 · %d/12" % [shards_n, tech_n], Display.IRIS]
+		[title_btn(1), "自由靶场", Display.BLUE, ""],
+		[tech_tree_btn(), "研发科技树", Display.IRIS, "%d/12" % tech_n],
+		[audio_studio_btn(), "声画试听", Display.CYAN, ""],
+		[title_btn(2), "游戏设置", Display.MINT, ""]
 	]
 	for t in tiles:
 		var r: Rect2 = t[0]
-		var col: Color = t[3]
+		var col: Color = t[2]
+		var badge: String = t[3]
 		var hov := r.has_point(mp)
-		Display.chamfer_box(self, r, Color(col, 0.22 if hov else 0.09), Color(col, 0.92 if hov else 0.45), 9.0, 1.4 if hov else 1.1, col if hov else Color.TRANSPARENT)
-		txt(Vector2(r.position.x + 16, r.position.y + 25), t[1], 15, Display.TEXT)
-		txt(Vector2(r.position.x + 16, r.position.y + 44), t[2], 11, col if hov else Display.DIM)
+		Display.chamfer_box(self, r, Color(col, 0.22 if hov else 0.08), Color(col, 0.92 if hov else 0.42), 8.0, 1.4 if hov else 1.1, col if hov else Color.TRANSPARENT)
+		if badge != "":
+			txt(Vector2(r.position.x + 16, r.position.y + 29), t[1], 15, Display.TEXT)
+			txt(Vector2(r.end.x - 46, r.position.y + 28), badge, 11, col if hov else Display.DIM, 36)
+		else:
+			txt(Vector2(r.position.x, r.position.y + 29), t[1], 15, Display.TEXT, r.size.x)
 
-	# 左下角极简工具条（切新人 / 口令 / 退出）
+	# 底部极简双键（切新人 / 退出）
 	draw_newcomer_button(newcomer_badge_btn(), mp)
-	var cb_r := cheat_badge_btn()
-	var chov := cb_r.has_point(mp)
-	var cheat_on := bool(profile_data.get("cheat_unlocked", false))
-	var ccol := Display.MINT if cheat_on else Display.IRIS
-	Display.chamfer_box(self, cb_r, Color(ccol, 0.22 if chov else 0.09), Color(ccol, 0.82 if chov else 0.42), 7.0, 1.2)
-	txt(Vector2(cb_r.position.x, cb_r.position.y + 24), "🔑 全解锁 ✓" if cheat_on else "🔑 口令", 12, ccol, cb_r.size.x)
 	var b3 := title_btn(3)
 	var h3 := b3.has_point(mp)
-	Display.chamfer_box(self, b3, Color(Display.RED, 0.24 if h3 else 0.07), Color(Display.RED if h3 else Display.DIM, 0.72 if h3 else 0.35), 7.0, 1.2)
-	txt(Vector2(b3.position.x, b3.position.y + 24), "✕  退出游戏", 12, Display.RED if h3 else Display.DIM, b3.size.x)
+	Display.chamfer_box(self, b3, Color(Display.RED, 0.20 if h3 else 0.05), Color(Display.RED if h3 else Display.DIM, 0.70 if h3 else 0.30), 6.0, 1.1)
+	txt(Vector2(b3.position.x, b3.position.y + 23), "退出游戏", 12, Display.RED if h3 else Display.DIM, b3.size.x)
 
-	# 顶部右上极简 4 枚玻璃胶囊（引导关 / 配乐 / 仓库 / 成就）
+	# 顶部右上极简 4 枚工具胶囊
 	var tb := tutorial_badge_btn()
 	var thov := tb.has_point(mp)
-	Display.chamfer_box(self, tb, Color(Display.CYAN, 0.22 if thov else 0.09), Color(Display.CYAN, 0.85 if thov else 0.44), 7.0, 1.2)
-	txt(Vector2(tb.position.x, tb.position.y + 24), "🎓 新兵引导", 13, Display.CYAN, tb.size.x)
+	Display.chamfer_box(self, tb, Color(Display.CYAN, 0.20 if thov else 0.07), Color(Display.CYAN, 0.82 if thov else 0.38), 6.0, 1.1)
+	txt(Vector2(tb.position.x, tb.position.y + 22), "新兵引导", 12, Display.CYAN, tb.size.x)
 	var bgb := bgm_badge_btn()
 	var bghov := bgb.has_point(mp)
 	var bgcol := Display.DIM if Sfx.bgm_muted else Display.MINT
-	Display.chamfer_box(self, bgb, Color(bgcol, 0.18 if bghov else 0.09), Color(bgcol, 0.80 if bghov else 0.44), 7.0, 1.2)
-	var bg_name := "♪ 配乐：静音" if Sfx.bgm_muted else ("♪ %s  ▸" % Sfx.track_label(Sfx.selected_bgm))
-	txt(Vector2(bgb.position.x, bgb.position.y + 24), bg_name, 13, bgcol, bgb.size.x)
+	Display.chamfer_box(self, bgb, Color(bgcol, 0.16 if bghov else 0.07), Color(bgcol, 0.78 if bghov else 0.38), 6.0, 1.1)
+	var bg_name := "♪ 静音" if Sfx.bgm_muted else ("♪ %s ▸" % Sfx.track_label(Sfx.selected_bgm))
+	txt(Vector2(bgb.position.x, bgb.position.y + 22), bg_name, 12, bgcol, bgb.size.x)
 	draw_library_button(mp)
 	var pb := profile_badge_btn()
 	var phov := pb.has_point(mp)
 	var achs_n: int = profile_data.get("achievements", []).size()
-	Display.chamfer_box(self, pb, Color(Display.GOLD, 0.22 if phov else 0.10), Color(Display.GOLD, 0.84 if phov else 0.46), 7.0, 1.2)
-	txt(Vector2(pb.position.x, pb.position.y + 24), "🏆 成就 %d / %d" % [achs_n, Profile.ACHIEVEMENTS.size()], 13, Display.GOLD, pb.size.x)
-
-	txt(Vector2(74, 678), "Enter 开始行动   ·   F7 科技树   ·   F8 试听台   ·   Esc 退出   ·   键盘直输 chara 全解锁", 12, Color("667B91"))
+	Display.chamfer_box(self, pb, Color(Display.GOLD, 0.20 if phov else 0.08), Color(Display.GOLD, 0.82 if phov else 0.40), 6.0, 1.1)
+	txt(Vector2(pb.position.x, pb.position.y + 22), "成就 %d / %d" % [achs_n, Profile.ACHIEVEMENTS.size()], 12, Display.GOLD, pb.size.x)
 
 	if settings_open:
 		_draw_settings(mp)
 		return
 	if toast_timer > 0.0:
 		var tw := clampf(font.get_string_size(toast_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 44.0, 300.0, 740.0)
-		var tr := Rect2(640.0 - tw * 0.5, 84.0, tw, 34.0)
+		var tr := Rect2(640.0 - tw * 0.5, 80.0, tw, 34.0)
 		Display.chamfer_box(self, tr, Color("0A1B2A", 0.96), Color(Display.GOLD, 0.88), 8.0, 1.4)
 		txt(Vector2(tr.position.x, tr.position.y + 22), toast_text, 13, Display.GOLD, tr.size.x)
 	if cheat_open:

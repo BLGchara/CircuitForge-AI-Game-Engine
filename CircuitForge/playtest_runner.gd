@@ -250,6 +250,14 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 		if arena.phase == "defeat":
 			won = false
 			break
+		if arena.phase == "combat" and not arena.exit_gate.is_empty():
+			arena.bot_fire = false
+			if arena.is_near_exit_gate():
+				arena.enter_exit_gate()
+			else:
+				arena.bot_move = arena.pilot.direction_to(Vector2(arena.exit_gate.p))
+				arena._physics_process(dt)
+			continue
 		if arena.phase in ["hub", "shop", "reward"]:
 			wave_splits.append(_wave_split(arena))
 			if int(arena.wave) >= max_waves:

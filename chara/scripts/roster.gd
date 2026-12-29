@@ -234,6 +234,14 @@ const MAP_THEMES := [
 	}
 ]
 
+# 4 枚差异化初始内置试制芯片（灼烧火海 / 寒冰路径 / 延时五向环爆 / 红蓝折射紫光，不计入 20 格自制仓库上限）
+const STARTER_BLUEPRINTS := [
+	{"name":"星环","watts":6,"tag":"灼烧控场","color":Color("FF9C4A"),"desc":"星形主弹/光束，命中、穿透或终结留下持久灼烧的「星焰燃烧区」，重叠融合为超新星火海。","spec":{"name":"星环","watts":6,"steps":[{"op":"star"},{"op":"ammo","cost":2},{"op":"orbit","count":5,"radius":60,"rpm":100,"seconds":1.2,"ratio":0.35}]}},
+	{"name":"霜痕","watts":6,"tag":"寒冰路径","color":Color("64E2FF"),"desc":"沿途铺设寒冰减速带（减速 40% + 易伤 18%），穿透 1 名目标持续封锁敌群走位。","spec":{"name":"霜痕","watts":6,"steps":[{"op":"zone","element":"ice","effect":"slow","trigger":"trail","radius":34,"seconds":2.2,"power":0.40},{"op":"pierce","count":1}]}},
+	{"name":"风铃","watts":7,"tag":"延时环爆","color":Color("6BF0B4"),"desc":"飞抵敌阵后 360° 五向环爆并触发范围溅射；激光末端发射 5 向高速光碎针。","spec":{"name":"风铃","watts":7,"steps":[{"op":"wait"},{"op":"nova","count":5,"ratio":0.38},{"op":"blast"}]}},
+	{"name":"紫晶裂变","watts":10,"tag":"红蓝紫光","color":Color("E678FF"),"desc":"💎单次王牌：射出平行红蓝双光，借墙/镜反弹交叉合成超强高爆紫光（+35%伤）；装「收束」可直融。","spec":{"name":"紫晶裂变","watts":10,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.6,"range_scale":3.5},{"op":"blast"}]}}
+]
+
 const CUSTOM_BLUEPRINTS := [
 	{"name":"棱镜","watts":6,"desc":"三分叉 42° 棱镜，激光支路 1.3× 速射。","spec":{"name":"棱镜","watts":6,"steps":[{"op":"split","count":3,"angle":42,"ratio":0.45}]}},
 	{"name":"星环","watts":6,"desc":"星形主弹/光束 + 命中/终结生成持久灼烧的「星焰燃烧区」（持续 2.6s）。","spec":{"name":"星环","watts":6,"steps":[{"op":"star"},{"op":"ammo","cost":2},{"op":"orbit","count":5,"radius":60,"rpm":100,"seconds":1.2,"ratio":0.35}]}},
@@ -271,6 +279,15 @@ static var _measured_single_use := {}
 
 static func register_measured_rarity(spec: Dictionary) -> void:
 	_measured_single_use[JSON.stringify(spec, "", true, true).sha256_text()] = true
+
+static func starter_blueprints() -> Array:
+	return STARTER_BLUEPRINTS.duplicate(true)
+
+static func starter_blueprint_meta(bp_name: String) -> Dictionary:
+	for bp in STARTER_BLUEPRINTS:
+		if String(bp.name) == bp_name:
+			return bp
+	return {}
 
 static func all_blueprints(include_bonus := false) -> Array:
 	var out: Array = CUSTOM_BLUEPRINTS.duplicate()

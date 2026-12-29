@@ -195,9 +195,9 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 	if is_dual and has_fusion_rule:
 		if is_focused:
 			var base_spd := float(plan.get("speed", 240.0))
-			dual_stages = [{"length": 44.0, "chip": "", "speed": base_spd}]
-			# 满长前束在 44px 内只相交一次。每帧仍检查近靶、边界与光学表面。
-			if budget * maxf(20.0, base_spd * HEAD_SCALE) >= 44.0 and _clear_muzzle(origin, plan.rays):
+			dual_stages = [{"length": 96.0, "chip": "", "speed": base_spd}]
+			# 满长前束在 96px 内只相交一次。每帧仍检查近靶、边界与光学表面。
+			if budget * maxf(20.0, base_spd * HEAD_SCALE * 2.2) >= 96.0 and _clear_muzzle(origin, plan.rays):
 				muzzle_key = [origin, aim, plan.rays, max_paths, base_spd, plan.rule, plan.get("base_reach", 300.0),
 					plan.get("star", false), plan.get("model", -1), plan.get("module_id", "")]
 				if muzzle_key == _muzzle_key:
@@ -212,10 +212,11 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 		else:
 			dual_stages = []
 			var acc_l := 0.0
+			var target_reach := maxf(540.0, field.size.x * 0.84)
 			for st_i in stages.size():
 				var st_d: Dictionary = stages[st_i].duplicate()
 				if st_i == stages.size() - 1 and (st_d.chip is String and st_d.chip == ""):
-					st_d.length = maxf(float(st_d.length), 540.0 - acc_l)
+					st_d.length = maxf(float(st_d.length), target_reach - acc_l)
 				acc_l += float(st_d.length)
 				dual_stages.append(st_d)
 	for ray in plan.rays:
@@ -224,7 +225,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 		var base_dir: Vector2 = aim.rotated(ray.x)
 		if is_dual:
 			pair_seq += 1
-			var meet_p: Vector2 = base_origin + base_dir * meet_dist
+			var meet_p: Vector2 = (base_origin + base_dir * meet_dist).clamp(field.position + Vector2.ONE * 2.0, field.end - Vector2.ONE * 2.0)
 			for side in [-1, 1]:
 				if branches >= max_paths:
 					break
@@ -240,6 +241,9 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 						if not in_ob:
 							break
 						start_p = start_p.lerp(base_origin, 0.5)
+				# 收束模式下避免被掩体夹扁到完全重合导致两条射线平行永不相交
+				if is_focused and start_p.distance_squared_to(base_origin) < 4.0:
+					start_p = (base_origin + base_dir.orthogonal() * (side * 2.5)).clamp(field.position + Vector2.ONE * 1.5, field.end - Vector2.ONE * 1.5)
 				# 默认射出「平行红蓝光」；仅装配「收束」时出膛向心汇聚直接合成紫光
 				var dir: Vector2 = base_dir
 				if is_focused:
@@ -255,7 +259,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 					"seek": seek_level > 0 and not has_fusion_rule, "seek_level": seek_level,
 					"scale": 1.0, "depth": 0, "hue": float(side),
 					"tone": "red" if side < 0 else "blue", "star": plan.get("star", false),
-					"speed_mult": 2.15 if (has_fusion_rule and not is_focused) else 1.0, "time_left": budget, "elapsed": 0.0,
+					"speed_mult": 2.2 if (has_fusion_rule and is_focused) else (2.15 if has_fusion_rule else 1.0), "time_left": budget, "elapsed": 0.0,
 					"branch_id": next_branch_id, "parent_branch": 0, "pair": pair_seq,
 					"root_key": "r%d:%d" % [root_idx, side], "bounce_grace": 0.0,
 					"gun_id": plan.get("model", -1), "module_id": plan.get("module_id", "")
@@ -291,7 +295,7 @@ func _clear_muzzle(origin: Vector2, rays: Array) -> bool:
 	for ray in rays:
 		offset = maxf(offset, absf(ray.y))
 	# 覆盖所有出膛偏移、双光间距和整个前段，另留 1px 浮点余量。
-	var radius := offset + 11.0 + 44.0 + 1.0
+	var radius := offset + 11.0 + 96.0 + 1.0
 	if not field.grow(-radius).has_point(origin):
 		return false
 	var cutoff_sq := (radius + 24.0) * (radius + 24.0)
@@ -979,12 +983,12 @@ static func ray_rect_dist(px: float, py: float, dx: float, dy: float, rect: Rect
 			return -1.0
 	return tmin if hit_axis >= 0 else -1.0
 
-static func seg_contact(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2, mode: String) -> Variant:
+static func seg_contact(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2, mode: String, bounced_grace := false) -> Variant:
 	var cross = Geometry2D.segment_intersects_segment(a0, a1, b0, b1)
 	if cross != null:
 		return cross
-	if mode == "body" or mode == "touch":
-		var threshold := 144.0 if mode == "body" else 81.0
+	if mode == "body" or mode == "touch" or bounced_grace:
+		var threshold := 144.0 if mode == "body" else (81.0 if mode == "touch" else 56.25)
 		var near := Geometry2D.get_closest_point_to_segment(a1, b0, b1)
 		if near.distance_squared_to(a1) <= threshold:
 			return (a1 + near) * 0.5
@@ -1071,29 +1075,30 @@ func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> voi
 		return
 	var used_branches := {}
 	var spawned := []
+	var candidates := []
 	var pair_checks := 0
 	var is_focused_plan := bool(cur_plan.get("focused", false))
 	var rico_lv: int = int(cur_plan.get("ricochet", 0))
-	var pad_seg := 14.0 if rule.contact in ["body", "touch"] else 2.0
+	var pad_seg := 14.0 if rule.contact in ["body", "touch"] else 8.0
 	for i in red_idx:
-		if pair_checks >= 2400:
+		if pair_checks >= 2800:
 			break
 		var ra: Dictionary = raw_paths[i]
-		if ra.dropped or used_branches.has(ra.branch_id):
+		if ra.dropped:
 			continue
 		var ra_box: Rect2 = ra.bbox.grow(14.0)
-		var best_t := INF
-		var best := {}
 		for j in blue_idx:
 			var rb: Dictionary = raw_paths[j]
 			if not is_focused_plan and not ra.has_bounced and not rb.has_bounced:
 				continue
-			if rb.dropped or used_branches.has(rb.branch_id):
+			if rb.dropped:
 				continue
 			if not Fusion.compatible(ra, rb, rule.scope):
 				continue
 			if not ra_box.intersects(rb.bbox):
 				continue
+			var best_pair_t := INF
+			var best_pair := {}
 			for sa in range(ra.points.size() - 1):
 				var a0: Vector2 = ra.points[sa]
 				var a1: Vector2 = ra.points[sa + 1]
@@ -1113,33 +1118,50 @@ func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> voi
 					if maxf(b0.x, b1.x) < ax0 or minf(b0.x, b1.x) > ax1 or maxf(b0.y, b1.y) < ay0 or minf(b0.y, b1.y) > ay1:
 						continue
 					pair_checks += 1
-					if pair_checks >= 2400:
+					if pair_checks >= 2800:
 						break
-					var hit = seg_contact(a0, a1, b0, b1, rule.contact)
+					var hit = seg_contact(a0, a1, b0, b1, rule.contact, bounced_fuse)
 					if hit == null:
 						continue
 					var ta := interp_time(a0, a1, ra.times[sa], ra.times[sa + 1], hit)
 					var tb := interp_time(b0, b1, rb.times[sb], rb.times[sb + 1], hit)
 					var tf := maxf(ta, tb)
-					if tf < best_t:
-						best_t = tf
-						best = {
-							"ri": i, "bi": j, "sa": sa, "sb": sb, "p": hit, "t": tf,
-							"bank_fused": bounced_fuse,
+					if tf < best_pair_t:
+						best_pair_t = tf
+						best_pair = {
+							"ri": i, "bi": j, "sa": sa, "sb": sb, "p": hit, "t": tf, "ta": ta, "tb": tb,
+							"bank_fused": bounced_fuse, "ra_bounced": ra_bounced, "rb_bounced": rb_bounced,
 							"da": (a1 - a0).normalized(), "db": (b1 - b0).normalized()
 						}
-		if best.is_empty():
-			continue
+			if not best_pair.is_empty():
+				candidates.append(best_pair)
+	# 全局按真实融合时间升序结算：防止同一分支较晚的段抢先截断较早的真实交叉！
+	candidates.sort_custom(func(x, y): return float(x.t) < float(y.t))
+	for best in candidates:
 		var ra_win: Dictionary = raw_paths[best.ri]
 		var rb_win: Dictionary = raw_paths[best.bi]
+		if ra_win.dropped or rb_win.dropped or used_branches.has(ra_win.branch_id) or used_branches.has(rb_win.branch_id):
+			continue
 		var is_super: bool = bool(best.bank_fused)
 		used_branches[ra_win.branch_id] = true
 		used_branches[rb_win.branch_id] = true
-		var freed_children := truncate_branch(ra_win.branch_id, best.ri, best.sa, best.p, best.t, is_super) + truncate_branch(rb_win.branch_id, best.bi, best.sb, best.p, best.t, is_super)
+		# 按各自到达交叉点的精确时间 ta / tb 截断，彻底消除截断点之后残留的幽灵命中与幽灵反射光斑！
+		var freed_children := truncate_branch(ra_win.branch_id, best.ri, best.sa, best.p, float(best.ta), is_super) + truncate_branch(rb_win.branch_id, best.bi, best.sb, best.p, float(best.tb), is_super)
 		branches = maxi(0, branches - freed_children - 1)
-		var heading: Vector2 = (best.da + best.db).normalized()
-		if heading.is_zero_approx():
-			heading = best.da
+		var da: Vector2 = best.da
+		var db: Vector2 = best.db
+		var heading: Vector2
+		if is_super and bool(best.ra_bounced) != bool(best.rb_bounced):
+			# 单束先反弹穿过未反弹的平行孪生束：严格沿已反弹束的真实光学反射方向射出，绝不贴墙或贴折射镜侧滑！
+			heading = da if bool(best.ra_bounced) else db
+		else:
+			var sum_d := da + db
+			if sum_d.length_squared() > 0.04:
+				heading = sum_d.normalized()
+			else:
+				# 近乎 180° 正面对撞：选朝向场地中心的方向，避免数值退化随机跳变 90°
+				var to_mid := (field.get_center() - Vector2(best.p)).normalized()
+				heading = da if da.dot(to_mid) >= db.dot(to_mid) else db
 		# 反弹后合成的超强紫光获得 +35%（叠加反弹模块再 +15%/级）威力与 +20% 射程跃升！
 		var bank_mult := (1.35 + 0.15 * float(rico_lv)) if is_super else 1.0
 		var fused_scale: float = (ra_win.scale + rb_win.scale) * float(rule.gain) * bank_mult
@@ -1147,8 +1169,9 @@ func resolve_fusion(budget: float, stages: Array, muzzle_key: Array = []) -> voi
 		var fused_speed: float = clampf(plan_speed * 1.2, 80.0, 600.0)
 		var purple_sm: float = clampf(maxf(2.6, float(rule.range_scale) * 1.15), 2.6, 5.0)
 		var resume_idx: int = 0 if (is_focused_plan and not is_super) else maxi(int(ra_win.stage_idx), int(rb_win.stage_idx))
+		var spawn_p: Vector2 = Vector2(best.p).clamp(field.position + Vector2.ONE * 1.2, field.end - Vector2.ONE * 1.2)
 		spawned.append({
-			"p": best.p, "dir": heading, "scale": fused_scale, "reach": fused_reach,
+			"p": spawn_p, "dir": heading, "scale": fused_scale, "reach": fused_reach,
 			"speed": fused_speed, "speed_mult": purple_sm, "t": best.t, "super_fused": is_super,
 			"depth": maxi(ra_win.depth, rb_win.depth), "pair": int(ra_win.pair),
 			"resume_idx": resume_idx

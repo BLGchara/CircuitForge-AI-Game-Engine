@@ -110,8 +110,8 @@ func _ready() -> void:
 	card.size = Vector2(1000, 644)
 	card.add_theme_stylebox_override("panel", _box(Display.PANEL, Color(Display.IRIS, 0.72), 12))
 	backdrop.add_child(card)
-	library_tab = _button(card, "", Rect2(24, 20, 300, 40), Display.IRIS, show_library)
-	forge_tab = _button(card, "✨ 现场打造试制", Rect2(336, 20, 200, 40), Display.MINT, show_forge)
+	library_tab = _button(card, "", Rect2(24, 20, 316, 40), Display.IRIS, show_library)
+	forge_tab = _button(card, "✨ 现场打造试制", Rect2(350, 20, 188, 40), Display.MINT, show_forge)
 	api_button = _button(card, "○ API 未配置", Rect2(548, 20, 148, 40), Display.DIM, show_api_config)
 	page_title = _label(card, "", Rect2(706, 22, 150, 42), Display.GOLD, 13)
 	page_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -330,7 +330,7 @@ func _turn_page(offset: int) -> void:
 func refresh_library_ui(reload_saved := true) -> void:
 	if reload_saved:
 		saved_library = NlForge.load_library(library_path)
-		library_tab.text = "📦 我的实验制品仓库（%d / %d）" % [saved_library.size(), NlForge.MAX_SAVED]
+		library_tab.text = "📦 自制仓库（%d / %d · +4 初始）" % [saved_library.size(), NlForge.MAX_SAVED]
 		if host.has_method("refresh_blueprints"):
 			host.refresh_blueprints(saved_library)
 	if not lib_row.visible:
@@ -346,7 +346,8 @@ func refresh_library_ui(reload_saved := true) -> void:
 	_button(lib_row, "◀ 上一页", Rect2(670, 496, 132, 44), Display.CYAN, _turn_page.bind(-1)).disabled = page == 0
 	_button(lib_row, "下一页 ▶", Rect2(818, 496, 134, 44), Display.CYAN, _turn_page.bind(1)).disabled = page + 1 >= pages
 	if saved_library.is_empty():
-		_label(lib_row, "仓库尚空 · 前往自由训练靶场打造并保存第一枚试制芯片。", Rect2(146, 206, 750, 68), Display.IRIS, 18)
+		_label(lib_row, "自制仓库尚空（上限 20 枚，不含 4 枚初始试制）", Rect2(146, 108, 660, 36), Display.IRIS, 17)
+		_label(lib_row, "初始 4 枚差异化试制已在自由靶场就绪：星环（灼烧火海）· 霜痕（寒冰路径）· 风铃（延时五向环爆）· 紫晶裂变（红蓝超强紫光）", Rect2(76, 154, 800, 62), Display.DIM, 13)
 	for i in range(page * PAGE_SIZE, mini((page + 1) * PAGE_SIZE, saved_library.size())):
 		_draw_library_item(saved_library[i], i % PAGE_SIZE)
 

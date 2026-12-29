@@ -203,6 +203,9 @@ var special_clears := 0
 var last_special_id := ""
 var special_timer := 0.0
 var grid_lasers: Array = []
+var exit_gate := {}
+const EXIT_GATE_RADIUS := 42.0
+const EXIT_GATE_INTERACT_R := 102.0
 var skip_profile_save := false
 var profile_path := Profile.runtime_path()
 var fullscreen := false
@@ -473,6 +476,7 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	last_special_id = ""
 	special_timer = 0.0
 	grid_lasers.clear()
+	exit_gate.clear()
 	stored.clear()
 	standby_world.clear()
 	mirrors.clear()
@@ -1273,6 +1277,7 @@ func start_wave(w: int) -> void:
 		last_special_id = String(special_stage.id)
 	special_timer = 4.5
 	grid_lasers.clear()
+	exit_gate.clear()
 	build_obstacles(wave)
 	spawn_mirrors(wave)
 	spawn_tactical_props(wave)
@@ -2691,7 +2696,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if phase == "combat":
 			match event.keycode:
 				KEY_R, KEY_F:
-					if event.keycode == KEY_F and tutorial_mode and tutorial_allows_combat_action("open_bench") and TutorialStage.BENCH_RECT.grow(24.0).has_point(pilot):
+					if event.keycode == KEY_F and not exit_gate.is_empty():
+						try_interact_exit_gate()
+					elif event.keycode == KEY_F and tutorial_mode and tutorial_allows_combat_action("open_bench") and TutorialStage.BENCH_RECT.grow(24.0).has_point(pilot):
 						_open_tutorial_bench()
 					elif tutorial_allows_combat_action("reload"):
 						start_reload()
@@ -2793,6 +2800,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			_show_stats(true)
 			return
+		if phase == "combat" and event.button_index == MOUSE_BUTTON_LEFT and not exit_gate.is_empty():
+			if mp.distance_to(Vector2(exit_gate.p)) <= 64.0:
+				latch_fire_release()
+				try_interact_exit_gate()
+				return
 		if phase == "combat" and event.button_index == MOUSE_BUTTON_LEFT and tutorial_mode and tutorial_allows_combat_action("open_bench") and TutorialStage.BENCH_RECT.has_point(mp):
 			if TutorialStage.BENCH_RECT.grow(36.0).has_point(pilot):
 				_open_tutorial_bench()
@@ -3122,43 +3134,142 @@ func _physics_process(dt: float) -> void:
 		total_condensed += 1
 	budget.record_frame(sim_ms, shots.size(), active_beams, beam.condensed_splits)
 	high_fx = budget.high_fx_enabled()
-	# 清场时收齐最后一击的金币与芯片，避免蓝图尚未飞到玩家就被切场清空。
+	# 清场后在场地中央生成可交互「跃迁黑洞」，由玩家走近按 F 或左键主动进入下一阶段，不再突兀瞬切。
 	if tutorial_mode and phase == "combat":
 		tutorial.step(self, dt)
-	elif remaining_enemy_count() == 0 and phase == "combat":
-		stop_beam()
-		var cashback := 0
+	elif not exit_gate.is_empty() and phase == "combat":
+		exit_gate.spawn_t = float(exit_gate.spawn_t) + dt
+		interact_ping_t = maxf(0.0, interact_ping_t - dt)
+		# 清场后自动加速磁吸场上残留金币与芯片，方便顺路收齐再进黑洞
 		for loot in pickups:
-			match loot.type:
-				"coin": credits += int(loot.get("amount", 0))
-				"blueprint": cashback += int(grant_blueprint_or_gold(loot.spec).gold)
-				"part": cashback += int(grant_module_or_gold(loot.kind).gold)
-		pickups.clear()
-		# 单次限定紫晶芯片在完成本波实战后晶体熔毁消耗（元气骑士风单次过载）
-		var burned: Array = consume_single_use_blueprints()
-		if not special_stage.is_empty():
-			special_clears += 1
-			credits += 25
-			spawn_popup(pilot, "★ 奇遇通关 +25G · +12 晶体!", Display.GOLD, 14)
-		if wave >= campaign_max_waves() and not endless_mode:
-			if not skip_profile_save and DisplayServer.get_name() != "headless":
-				Profile.unlock_for_wave(wave, profile_path)
-			build_debrief(true)
-			play_sfx("victory", 1.0, 100)
-			phase = "victory"
-		else:
-			if not skip_profile_save and DisplayServer.get_name() != "headless":
-				var newly_m: Array = Profile.unlock_for_wave(wave, profile_path)
-				for nm in newly_m:
-					_unlock_runtime_module(String(nm))
-				if not newly_m.is_empty():
-					announce("★ 模块库扩容！解锁新模块：" + " / ".join(newly_m), 3.0)
-			enter_hub(wave % 3 == 0, true)
-			if not burned.is_empty():
-				announce("💎 紫晶单次过载芯片「%s」已完成本波使命并熔毁！" % " / ".join(burned), 3.4)
-				play_sfx("blast", 1.18, 60)
-			if cashback > 0:
-				announce("✓ 战场回收重复或满配制品，已自动折算为 +%dG 信用点！" % cashback, 2.5)
+			var lp: Vector2 = loot.p
+			if lp.distance_to(pilot) > 12.0:
+				loot.p = lp + lp.direction_to(pilot) * 420.0 * dt
+	elif remaining_enemy_count() == 0 and phase == "combat":
+		_spawn_exit_gate()
+
+func is_near_exit_gate() -> bool:
+	return not exit_gate.is_empty() and pilot.distance_to(Vector2(exit_gate.p)) <= float(exit_gate.get("interact_r", EXIT_GATE_INTERACT_R))
+
+func _spawn_exit_gate() -> void:
+	stop_beam()
+	enemy_shots.clear()
+	grid_lasers.clear()
+	_clear_boss_effects()
+	_refill_armor()
+	if not special_stage.is_empty():
+		special_clears += 1
+		credits += 25
+		spawn_popup(pilot, "★ 奇遇通关 +25G · +12 晶体!", Display.GOLD, 14)
+	if not skip_profile_save and DisplayServer.get_name() != "headless":
+		var newly_m: Array = Profile.unlock_for_wave(wave, profile_path)
+		for nm in newly_m:
+			_unlock_runtime_module(String(nm))
+		if not newly_m.is_empty():
+			announce("★ 模块库扩容！解锁新模块：" + " / ".join(newly_m), 3.0)
+	var is_win := (wave >= campaign_max_waves() and not endless_mode)
+	var is_shop := (not is_win and wave % 3 == 0)
+	var next_kind := "victory" if is_win else ("shop" if is_shop else "hub")
+	var g_label := "凯旋跃迁黑洞 · 结算胜利" if is_win else ("黑市跃迁黑洞 · 进入黑市安全屋" if is_shop else "维度跃迁黑洞 · 进入整备安全屋")
+	var g_col := Display.GOLD if is_win else (Color("FFB84D") if is_shop else Display.IRIS)
+	var gate_p := push_out_of_obstacles(FIELD.get_center(), 46.0)
+	exit_gate = {
+		"p": gate_p,
+		"radius": EXIT_GATE_RADIUS,
+		"interact_r": EXIT_GATE_INTERACT_R,
+		"next_kind": next_kind,
+		"label": g_label,
+		"color": g_col,
+		"spawn_t": 0.0
+	}
+	if ripples.size() < budget.effective_max_ripples():
+		ripples.append({"p": gate_p, "life": 0.55, "max_life": 0.55, "radius": 118.0, "color": g_col})
+	play_sfx("fusion", 1.12, 60)
+	announce("✦ 第 %d 波清空！走近中央「%s」按 F 或左键进入" % [wave, g_label], 3.2)
+
+func try_interact_exit_gate() -> bool:
+	if exit_gate.is_empty() or phase != "combat":
+		return false
+	if is_near_exit_gate():
+		return enter_exit_gate()
+	var gp: Vector2 = exit_gate.p
+	interact_ping_pos = gp
+	interact_ping_t = 1.1
+	play_sfx("deny", 1.0, 90)
+	spawn_popup(gp, "请走近黑洞交互!", Display.GOLD, 12)
+	announce("距离过远！请走近中央「%s」后按 F 或左键进入" % String(exit_gate.label), 1.8)
+	return false
+
+func enter_exit_gate() -> bool:
+	if exit_gate.is_empty() or phase != "combat":
+		return false
+	stop_beam()
+	var next_k := String(exit_gate.next_kind)
+	exit_gate.clear()
+	var cashback := 0
+	for loot in pickups:
+		match loot.type:
+			"coin": credits += int(loot.get("amount", 0))
+			"blueprint": cashback += int(grant_blueprint_or_gold(loot.spec).gold)
+			"part": cashback += int(grant_module_or_gold(loot.kind).gold)
+	pickups.clear()
+	var burned: Array = consume_single_use_blueprints()
+	if next_k == "victory":
+		build_debrief(true)
+		play_sfx("victory", 1.0, 100)
+		phase = "victory"
+		return true
+	enter_hub(next_k == "shop", true)
+	if not burned.is_empty():
+		announce("💎 紫晶单次过载芯片「%s」已完成本波使命并熔毁！" % " / ".join(burned), 3.4)
+		play_sfx("blast", 1.18, 60)
+	if cashback > 0:
+		announce("✓ 战场回收重复或满配制品，已自动折算为 +%dG 信用点！" % cashback, 2.5)
+	return true
+
+func _draw_exit_gate() -> void:
+	if exit_gate.is_empty():
+		return
+	var gp: Vector2 = exit_gate.p
+	var col: Color = exit_gate.color
+	var near := is_near_exit_gate()
+	var scale_in := clampf(float(exit_gate.spawn_t) / 0.35, 0.25, 1.0)
+	var r_outer := float(exit_gate.radius) * scale_in
+	var r_core := 21.0 * scale_in * (1.0 + 0.06 * sin(elapsed * 6.0))
+	# 引力透镜外晕 + 交互感知圈
+	Display.glow(self, gp, r_outer * 1.9, col)
+	if near:
+		draw_circle(gp, float(exit_gate.interact_r), Color(col, 0.06))
+		draw_arc(gp, float(exit_gate.interact_r), 0.0, TAU, 48, Color(col, 0.52), 1.6, true)
+	else:
+		draw_arc(gp, float(exit_gate.interact_r), elapsed * 0.4, elapsed * 0.4 + TAU * 0.85, 36, Color(col, 0.18), 1.2, true)
+	# 双层反向旋转吸积盘与吸入引力星尘
+	draw_arc(gp, r_outer * 1.18, elapsed * 2.4, elapsed * 2.4 + PI * 1.45, 32, Color(col, 0.72), 2.8, true)
+	draw_arc(gp, r_outer * 0.88, -elapsed * 3.4, -elapsed * 3.4 + PI * 1.35, 28, Color(Display.CYAN, 0.78), 2.2, true)
+	for k in 8:
+		var phase_p := fmod(elapsed * 1.3 + float(k) / 8.0, 1.0)
+		var ang := elapsed * 2.8 + float(k) * TAU / 8.0 + phase_p * 2.4
+		var dist := lerpf(r_outer * 1.55, r_core * 0.9, phase_p)
+		var pt := gp + Vector2.from_angle(ang) * dist
+		draw_circle(pt, lerpf(3.2, 1.2, phase_p), Color(col if k % 2 == 0 else Display.CYAN, (1.0 - phase_p) * 0.85))
+	# 深邃黑洞视界核心与光子环
+	draw_circle(gp, r_core + 4.5, Color(col, 0.32))
+	draw_circle(gp, r_core, Color("03040A", 0.98))
+	draw_arc(gp, r_core + 1.2, 0.0, TAU, 32, Color("F6F2FF", 0.92), 2.0, true)
+	if interact_ping_t > 0.0 and interact_ping_pos.distance_to(gp) < 20.0:
+		var pr := lerpf(r_outer, float(exit_gate.interact_r), 1.0 - clampf(interact_ping_t / 1.1, 0.0, 1.0))
+		draw_arc(gp, pr, 0.0, TAU, 36, Color(Display.GOLD, clampf(interact_ping_t, 0.0, 1.0)), 2.4, true)
+	# 上下悬浮清晰标签
+	var lbl := String(exit_gate.label)
+	var lw := clampf(font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 38.0, 200.0, 320.0)
+	var lr := Rect2(gp.x - lw * 0.5, gp.y - r_outer - 36.0, lw, 24.0)
+	Display.chamfer_box(self, lr, Color("070B16", 0.94), Color(col, 0.85), 6.0, 1.2, col)
+	label(Vector2(lr.position.x + 4.0, lr.position.y + 16.0), lbl, 12, col, lr.size.x - 8.0)
+	var sub_txt := "[F / 左键] 跃迁进入" if near else "走近按 F / 左键进入"
+	var sub_w := 148.0
+	var sr := Rect2(gp.x - sub_w * 0.5, gp.y + r_outer + 12.0, sub_w, 22.0)
+	Display.chamfer_box(self, sr, Color(col, 0.24 if near else 0.08), Color(Display.MINT if near else col, 0.90 if near else 0.45), 6.0, 1.2)
+	label(Vector2(sr.position.x, sr.position.y + 15.0), sub_txt, 11, Color.WHITE if near else Display.DIM, sr.size.x)
 
 # 第一束可能击碎道具并改变数组下标，第二束按对象身份排除已命中的目标。
 func _nearest_pylon_target(origin: Vector2, candidates: Array, previous: Dictionary, reach: float, safe_props_only := false) -> int:
@@ -6602,7 +6713,8 @@ func _draw() -> void:
 	for rip in ripples:
 		var f: float = 1.0 - float(rip.life) / float(rip.max_life)
 		draw_arc(rip.p, lerpf(8.0, float(rip.radius), f), 0, TAU, 24, Color(rip.color, (1.0 - f) * 0.85), 2.0, true)
-	# 敌方跃迁增援传送门预警
+	# 敌方跃迁增援传送门预警 & 波次清空后的中央跃迁黑洞
+	_draw_exit_gate()
 	for sp in spawn_portals:
 		var prog: float = 1.0 - clampf(float(sp.t) / maxf(0.01, float(sp.max_t)), 0.0, 1.0)
 		var r_p: float = lerpf(42.0, 18.0, prog)

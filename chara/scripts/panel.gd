@@ -327,13 +327,15 @@ func _draw_warehouse(hover: String) -> void:
 		var spec: Dictionary = lab.blueprints[index]
 		var box := blueprint_card(index - first)
 		var once := Roster.is_single_use_blueprint(spec)
-		var color := MINT if index == installed else (GOLD if once else Display.IRIS)
+		var meta: Dictionary = Roster.starter_blueprint_meta(String(spec.get("name", "")))
+		var base_col: Color = meta.get("color", GOLD if once else Display.IRIS)
+		var color := MINT if index == installed else base_col
 		chip_rect(box, color, hover == "blueprint:%d" % index or index == installed)
 		draw_rect(Rect2(box.position.x + 6, box.position.y + 2, box.size.x - 12, 2.2), Color(color, 0.90))
 		Display.module_icon(self, lab.board.CUSTOM, Vector2(box.position.x + 14.0, box.position.y + 19.0), 5.6, color)
-		var prefix := "💎" if once else ""
+		var prefix := "💎" if once else ("★" if not meta.is_empty() else "")
 		var suffix := " ✓" if index == installed else ""
-		var fsize := 10 if (once or index == installed or String(spec.name).length() >= 5) else 11
+		var fsize := 10 if (once or not meta.is_empty() or index == installed or String(spec.name).length() >= 5) else 11
 		label(box.position + Vector2(23, 23), "%s%s %dW%s" % [prefix, spec.name, spec.watts, suffix], fsize, color, box.size.x - 26)
 
 # 说明只在内容变化时重新测宽换行，避免逐帧重复排版。
