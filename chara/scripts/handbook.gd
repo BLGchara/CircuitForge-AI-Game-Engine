@@ -2,201 +2,501 @@ extends RefCounted
 
 const Display = preload("res://scripts/instruments.gd")
 
-const PAGES := [
+# 玩家视角三栏机制手册（一级目录 -> 二级目录 -> 右侧详述）
+# 仅收录玩家实战与构筑真正用得到的规则，彻底剔除内部参数与后台机制。
+const CATEGORIES := [
 	{
-		"tab": "生存护甲",
-		"color": Display.CYAN,
-		"cards": [
+		"code": "01", "name": "战斗生存", "color": Display.CYAN,
+		"topics": [
 			{
-				"title": "红血 HP × 青色薄甲双轨制",
-				"badge": "护甲优先承伤",
-				"line1": "受击优先扣除青色护甲；护甲击破瞬间提供 50% 穿透减免与短暂无敌，脱战 3.5 秒自动回充。",
-				"line2": "局内不自动恢复红血，仅靠医疗/纳米汲取/技能或黑市补给回复；安全屋进场满甲不白嫖红血。"
+				"title": "红血与青色护甲", "tag": "双轨生存",
+				"summary": "护甲负责短线容错，红血是稀缺战略资源。",
+				"points": [
+					["护甲优先承伤", "受击优先扣除青色护甲；脱战 3.5 秒未受伤即开始自动回充。"],
+					["破甲缓冲保护", "护甲击破瞬间提供 50% 穿透减免与短暂无敌帧，防止单发直接秒杀。"],
+					["红血珍贵机制", "战斗结束与进出安全屋不会免费回红血，仅能靠医疗、纳米汲取或黑市补给回复。"]
+				],
+				"tip": "掉甲立刻拉扯躲避 3.5 秒即可满甲重来，切忌顶着空甲硬吃伤害损耗红血。"
 			},
 			{
-				"title": "血量博弈增益（稳态 · 血怒 · 血契）",
-				"badge": "高风险高回报",
-				"line1": "满甲稳态：护甲 ≥ 80% 且生命 ≥ 50% 时常驻 +8% 伤害、+5% 移速。",
-				"line2": "泰坦血怒将当前耐久按比例转化为增伤；黑市血契可消耗红血换取强力成长。"
+				"title": "核心判定与冲刺", "tag": "走位技巧",
+				"summary": "仅机身胸口核心受弹扣血，灵活穿梭高密弹幕。",
+				"points": [
+					["胸口核心源", "机师胸口高亮的 7.5 px 光点才是真实受弹判定区，边缘擦过不扣血。"],
+					["相位冲刺", "按 Space 或 Shift 向移动方向冲刺，附带短暂无敌帧，可穿过致命弹幕与光束。"],
+					["连破节奏", "连续击破敌机保持高连击状态，可加快清场节奏并扩大爆发收益。"]
+				],
+				"tip": "面对狙击红线或首领扫射时，看准胸口核心位置斜向冲刺最稳妥。"
 			},
 			{
-				"title": "胸口核心判定与相位冲刺",
-				"badge": "7.5 px 精准核",
-				"line1": "仅机身胸口高亮核心源（7.5 px）受弹才会扣血，便于在高密绯红弹幕中精准擦身穿梭。",
-				"line2": "按 Space / Shift 触发相位冲刺，提供短暂无敌帧与位移拉扯；击杀连破可加速节奏。"
+				"title": "血量博弈增益", "tag": "高风险高回报",
+				"summary": "满状态享稳态加成，献祭血量换取极限爆发。",
+				"points": [
+					["满甲稳态", "护甲 ≥ 80% 且生命 ≥ 50% 时常驻 +8% 全局伤害、+5% 移速。"],
+					["泰坦血怒反应炉", "上限 5 层；每次拾取扣除 30 最大生命上限（至少留 10 上限），每 10 点当前总耐久提供 +5% 伤害！"],
+					["黑市血契", "仅在黑市左下角摊位以 10% 低概率刷新；需 ≥ 25 生命，耗 15 生命换 +14% 伤与 +1W 供电。"]
+				],
+				"tip": "想玩「泰坦血怒」流派，可先堆高生命与护甲上限再连续献祭，中后期爆发极高。"
 			},
 			{
-				"title": "场内战术机关与双向折射镜",
-				"badge": "敌我通用互动",
-				"line1": "红黑炸药桶敌我双伤（可链爆并击退撞墙晕眩）；液氮桶冻结清弹；诱饵柱吸引敌机火力。",
-				"line2": "45° 光学折射镜对敌我双方弹道通用（敌弹最多反射 2 次），配合平行红蓝光反弹合成 +35% 超强紫光。"
+				"title": "脚下仪表与换弹", "tag": "战况直读",
+				"summary": "所有核心战斗状态集中在机师脚下与左下角。",
+				"points": [
+					["脚下双条", "机师脚下上排为实时弹匣/激光燃料条，下排为双格主动技能量条。"],
+					["手动换弹", "按 R 键可在空窗期提前换弹；空弹时自动进入换弹状态。"],
+					["实时属性面板", "随时按 I 键或点右上角「属性 I」查看当前 DPS、射速、技能倍率与全部累计增益。"]
+				],
+				"tip": "战斗中视线无需频繁离开角色，盯紧脚下弹条与胸口核心即可轻松掌控节奏。"
 			}
 		]
 	},
 	{
-		"tab": "技能芯片",
-		"color": Display.GOLD,
-		"cards": [
+		"code": "02", "name": "技能角色", "color": Display.GOLD,
+		"topics": [
 			{
-				"title": "前后双格主动技（1/2 基础 · 2/2 超载）",
-				"badge": "击杀 +1 格充能",
-				"line1": "能量满 1 格即可按 E / 右键释放基础技；蓄满 2 格释放强化超载大招，安全屋与靶场均可自由试放。",
-				"line2": "自然充能加速上限 3×；击杀敌机直接回复 +1 格能量，单纯造成伤害不会充能。"
+				"title": "双格主动技充能", "tag": "1/2 基础 · 2/2 超载",
+				"summary": "前后双格蓄能，基础技保节奏、满能超载打爆发。",
+				"points": [
+					["两档释放", "按 E 或鼠标右键释放：满 1 格触发基础技，蓄满 2 格释放强化超载大招。"],
+					["充能途径", "随时间自然回复（加速上限 3×），每次击杀敌机直接 +1 格能量。"],
+					["纯伤害不充能", "仅造成伤害不会回复技能条，清杂兵是最快的回能手段；安全屋与靶场可自由试放。"]
+				],
+				"tip": "首领战召唤小怪时优先清杂，可快速攒满 2 格超载打出一波高额清屏与爆发。"
 			},
 			{
-				"title": "主动技「纯数值加成 · 零芯片特效」",
-				"badge": "机制严格隔离",
-				"line1": "技能弹幕、闪刃与折光塔仅继承武器数值倍率（伤害/射程/频率/暴击/穿甲/裂变），上限清晰可控。",
-				"line2": "技能攻击绝不触发爆炸、链雷、反弹、减速、偏折、命散、元素异常、黑洞、星环或风铃等芯片特效。"
+				"title": "技能加成边界", "tag": "纯数值 · 零特效",
+				"summary": "主动技吃武器数值强化，但不触发芯片与共振特效。",
+				"points": [
+					["吃到的加成", "技能弹幕、闪刃与折光塔继承武器伤害倍率、射程、频率、暴击、穿甲与额外裂变加成。"],
+					["不触发特效", "技能攻击绝不触发爆炸、链雷、反弹、减速、偏折、命散、冰火异常、黑洞、星环或风铃等特效。"],
+					["实时查看", "在 I 键属性面板底部可实时查看当前武器为技能提供的伤害、射程、频率具体倍率。"]
+				],
+				"tip": "主动技定位是前期清场利器与后期补充爆发，真正毁天灭地的联动仍靠主武器弹道回路。"
 			},
 			{
-				"title": "整枪构筑与弹道芯片上限",
-				"badge": "满配自动折现",
-				"line1": "整枪最多装 5 件配件、每部位限 2 件，且存在「速射/慢射」「扇射/并排」「首击/尾弹」三组互斥。",
-				"line2": "16 种弹道芯片同款最多装 3 枚（满 3 枚激活专属专精质变）；收集满配后再次拾取自动折算为金币。"
+				"title": "三位机师特性", "tag": "流派起点",
+				"summary": "三位机师拥有独立体能、专属武器与主动技。",
+				"points": [
+					["零式 · 霓虹", "均衡实弹突击，血厚甲稳，自带「加速」「速射」；主动技「相位过载」满弹速射并齐射追猎针。"],
+					["星织 · 棱镜", "唯一拥有「角色专属光学激光」的机师，开局 +2W 供电；主动技部署「全息折光塔」增幅友弹并锁敌。"],
+					["绯刃 · 过载", "最高移速与换弹速度、高爆发实弹，自带「重弹」「速射」；主动技「绯红闪刃」突进斩击清弹。"]
+				],
+				"tip": "新手推荐用「零式」稳步熟悉回路，想玩红蓝激光与折射镜反射光学首选「星织」。"
 			},
 			{
-				"title": "两页双层回路羁绊（H 键图鉴）",
-				"badge": "8 基础 + 4 高阶",
-				"line1": "第 1 页含 8 组基础/元素羁绊（如寒霜+灼烧「冰火热震」、折射奇点、焦土余烬、虹吸超频等）。",
-				"line2": "第 2 页含 4 组高阶组合羁绊：同时激活两条指定基础羁绊后自动升华，触发质变协同效果。"
+				"title": "星图科技与分支", "tag": "局外永久成长",
+				"summary": "每局结算获得核心晶体，在主界面 F7 星图解锁永久强化。",
+				"points": [
+					["三线研发树", "涵盖火力供电、护甲生存、黑市经济三条科技线，解锁后对全模式永久生效。"],
+					["A / B 技能分支", "在星图界面可随时免费切换三位机师的 A / B 两种主动技战术形态。"],
+					["核心晶体来源", "推进波次、通关趣味奇遇关卡与无尽深渊跃迁均可获得大量核心晶体。"]
+				],
+				"tip": "前期优先点出开局 +1W 供电与黑市首刷免费，能显著提升前 3 波的发育顺滑度。"
 			}
 		]
 	},
 	{
-		"tab": "持续伤害",
-		"color": Display.HOT,
-		"cards": [
+		"code": "03", "name": "武器改装", "color": Display.MINT,
+		"topics": [
 			{
-				"title": "功能换数值：纯持续伤 > 弱控 > 强控",
-				"badge": "严格梯队分层",
-				"line1": "纯伤害持续最高：火焰场域 28/s · 灼烧 26.7/s · 中毒 22.7/s（单位强度基准）。",
-				"line2": "附带控制/聚怪的持续伤害显著低于纯伤：雷电 12/s · 冰域 8/s · 引力黑洞 4.1/s。"
+				"title": "枪械三种核心模式", "tag": "四维差异化",
+				"summary": "改装台按 C 键或点击切换核心，自由定义枪械基础手感与上限。",
+				"points": [
+					["标准核心（均衡全能）", "18 W 供电 ｜ 伤害 100% ｜ 射速 100% ｜ 换弹 1.5 s。各项均衡，适合大多数双羁绊构筑。"],
+					["增压核心（重炮大回路）", "26 W 供电 ｜ 伤害 +24%（激光 +15%）｜ 射速 -18% ｜ 换弹 2.2 s。超高瓦数，可塞多枚高耗芯片与试制打核爆。"],
+					["轻量核心（极速高频流）", "14 W 供电 ｜ 伤害 -16%（激光 -10%）｜ 射速 +28% ｜ 换弹 0.9 s。超快倾泻与极短换弹，适合高频叠暴击/冰火/星环。"]
+				],
+				"tip": "前期芯片少时切「轻量核心」手感飞起；中后期高耗芯片与试制齐备后切「增压核心」释放满额火力。"
 			},
 			{
-				"title": "同种持续伤害叠加：1 + 0.5 + 0.25",
-				"badge": "上限 3 层 · 1.75×",
-				"line1": "同一目标同时吃到多个同源持续效果（多块同类场域或多层灼烧/中毒）时，取最强 3 份按 1/0.5/0.25 叠加。",
-				"line2": "减速、牵引等控制效果仅取最强单区，避免多层叠出 100% 定身锁死；引力黑洞同屏上限 2 座不挤占火冰域。"
+				"title": "电路串联与供电", "tag": "弹道编程",
+				"summary": "外层弹道板按箭头串联执行，内层整枪板决定基础弹型。",
+				"points": [
+					["串联时序", "子弹从「枪械」出发沿箭头依次执行芯片动作，点击或拖拽装入，按 R 旋转出口方向。"],
+					["供电上限", "全部已装芯片与配件功耗之和不可超过核心上限（超载时无法开火）。"],
+					["Ⅱ 级芯片升级", "选中槽位点「升级」可花费额外功耗将其升至 Ⅱ 级，显著强化单枚效果。"]
+				],
+				"tip": "把「分裂」放在「加速 / 爆炸」前面或后面会产生截然不同的飞行节奏，改装台左上可边改边试射。"
 			},
 			{
-				"title": "不同持续效果完全独立（零衰减）",
-				"badge": "多元素混伤红利",
-				"line1": "灼烧异常、中毒异常、火焰场域、寒冰场域、引力黑洞、雷电场域与星环燃烧区各自独立 100% 结算。",
-				"line2": "异源持续伤害互不衰减，搭配「冰火热震」「焦土余烬」等多元素混伤构筑收益拉满。"
+				"title": "整枪限制与互斥", "tag": "构筑取舍",
+				"summary": "整枪配件最多装 5 件，同部位与互斥件需要策略取舍。",
+				"points": [
+					["数量上限", "整把武器最多装配 5 件枪械配件，且每个部位（枪口/弹匣/顶针/枪管）最多 2 件。"],
+					["三组互斥配件", "「速射 vs 慢射」、「扇射 vs 并排」、「首击 vs 尾弹」不可同时装配，点击互斥件可直接原地替换。"],
+					["成长解锁", "每局开局仅携带角色默认配件，其余强力配件通过战斗掉落与黑市搜集获得。"]
+				],
+				"tip": "「扇射 + 收束」或「并排 + 穿透」是极强的整枪底子，换弹压力大时补一件「快换」非常舒服。"
 			},
 			{
-				"title": "试制「星环」专属吞并机制",
-				"badge": "持平灼烧 · 最高 4 层",
-				"line1": "星环作为试制核心，单环持续输出持平纯灼烧，穿透途经与命中末端均可触发燃烧区。",
-				"line2": "星环不走 1+0.5+0.25 衰减：重叠时物理吞并扩大范围，每吞并 1 个增伤 +60%，最多 4 层（2.8×）。"
+				"title": "同款堆叠与满叠质变", "tag": "×3 专精觉醒",
+				"summary": "16 种弹道芯片同款最多装 3 枚，叠满 3 枚触发专属质变。",
+				"points": [
+					["阶梯强化", "多数弹道芯片叠放 2/3 枚均有额外成长（如反弹 ×2/×3 附带 +10%/+20% 通用增伤）。"],
+					["×3 满叠专精", "同款装满 3 枚自动觉醒专属专精（如索敌 460px 瞬转锁、命散 360° 7 发环爆、偏折回旋震荡等）。"],
+					["满配自动折现", "当某枚芯片收集达到上限（弹道 3 枚 / 整枪 1 枚）后，再次拾取或掉落会自动折算为金币。"]
+				],
+				"tip": "既可以多芯片混搭凑「双层羁绊」，也可以单芯叠满 3 枚走极致专精流。"
+			},
+			{
+				"title": "两页双层回路羁绊", "tag": "H 键随时查阅",
+				"summary": "8 组基础羁绊 + 4 组高阶升华羁绊，改装时亮起金光提示。",
+				"points": [
+					["第 1 页 · 8 基础羁绊", "凑齐指定芯片组合即可激活（如冰火热震、聚焦裂变、动能过载、超导冻雷、焦土余烬、折射奇点、虹吸超频等）。"],
+					["第 2 页 · 4 高阶升华", "同时激活两条指定基础羁绊后自动升华（极寒焚天 / 绝零雷狱 / 奇点星爆 / 永动超频）。"],
+					["羁绊图鉴", "随时按 H 键打开两页羁绊图鉴，实时高亮已拥有的芯片与还差的最后一块拼图。"]
+				],
+				"tip": "改装货架上带金色「✦」标记的芯片表示装上即可立刻点亮一条新羁绊，优先留意！"
+			},
+			{
+				"title": "激光光学融合", "tag": "星织专属进阶",
+				"summary": "红蓝双光束任意交叉重合生紫光，反弹合束额外 +35% 伤。",
+				"points": [
+					["默认红蓝平行光", "装入紫晶裂变等双光束试制时，默认射出平行红蓝双光，不装收束时需借交叉或反射融合。"],
+					["反弹超强紫光", "利用墙面或 45° 折射镜让红蓝光束交叉融合，生成穿透极强的超载紫光（伤害额外 +35%）。"],
+					["收束直融紫光", "在枪口装入「收束」配件，可让红蓝光出膛即汇聚为稳定紫光，上手更简单直接。"]
+				],
+				"tip": "装「反弹 + 折射镜」打折角合成超强紫光，是星织上限最高的爆发技巧。"
+			},
+			{
+				"title": "破盾与绕盾机制", "tag": "克制护盾怪",
+				"summary": "第 4 波起出现高减伤盾卫与强盾精英，善用偏折与穿甲轻松破局。",
+				"points": [
+					["正面护盾", "棱镜护卫正面盾牌可大幅减免正面常规弹幕伤害，强盾精英拥有厚重青色能量盾。"],
+					["偏折绕盾破盾", "「偏折」1 级即可自动绕过正面护盾攻击侧后方，叠 2/3 枚大幅提升通用伤害与破盾倍率（最高 ×2）。"],
+					["穿甲破盾", "「穿甲」额外增加穿透次数并大幅无视正面护盾减伤，满叠 3 枚护卫盾穿透率高达 85%。"]
+				],
+				"tip": "如果第 4 波以后觉得盾卫太硬，装 1–2 枚「偏折」或「穿甲」立刻豁然开朗。"
 			}
 		]
 	},
 	{
-		"tab": "难度地形",
-		"color": Display.MINT,
-		"cards": [
+		"code": "04", "name": "持续伤害", "color": Display.HOT,
+		"topics": [
 			{
-				"title": "五档难度与前 3 波渐进坡度",
-				"badge": "难度 Ⅴ 开局 +10G",
-				"line1": "前 3 波难度增量坡度：Ⅰ 100% · Ⅱ–Ⅲ 45/70/90% · Ⅳ 65/82/95% · Ⅴ 82/92/100%（W4 起全满）。",
-				"line2": "高难前期压迫显著提升（难度 Ⅴ 开局 8–9 怪并赠 10G 军费）；全模式普通/精英/首领血量均已强韧化。"
+				"title": "持续伤害梯队分层", "tag": "功能换数值",
+				"summary": "纯伤害持续效果输出最高，附带强控制/聚怪的持续伤害更低。",
+				"points": [
+					["纯伤害第一梯队", "不带控制的纯持续伤害输出最高：火焰场域 > 灼烧异常 > 中毒异常（中毒更持久）。"],
+					["控制/功能梯队", "附带减速、眩晕或聚怪功能的持续区伤害显著更低：雷电场域 > 寒冰场域 > 引力黑洞。"],
+					["冰火模块掉落波次", "「寒霜」与「灼烧」模块自第 2 回合起才进入战斗掉落、战利品与黑市商店池。"]
+				],
+				"tip": "打输出优先选纯火/灼烧/星环，选冰域和黑洞的核心价值在于控场、易伤与把怪聚成一团。"
 			},
 			{
-				"title": "波次解锁节奏与无尽每 6 层跃迁",
-				"badge": "W4+ 机制怪 · 每 6 层一阶",
-				"line1": "正面减伤的「棱镜护卫」与「强盾精英」严格在 W4 及以后解锁，前期专注走位与基础成型。",
-				"line2": "无尽模式每满 6 层触发「深渊跃迁」：全敌血量再 ×1.18^阶、敌伤/移速/射频与精英率阶梯抬升并附额外奖励。"
+				"title": "同源叠加衰减规则", "tag": "1 + 0.5 + 0.25",
+				"summary": "同类持续效果叠加遵循等比衰减，最多叠加 3 层（封顶 1.75×）。",
+				"points": [
+					["伤害衰减公式", "同一目标同时吃到多块同类场域或多层同类异常（如多层灼烧/中毒）时，按最强 3 份以 1 + 0.5 + 0.25 叠加。"],
+					["最高 1.75 倍", "第 4 份及以上的同源持续伤害不再额外叠加，避免单一效果无限滚雪球。"],
+					["控制不叠加锁死", "减速与黑洞牵引只取最强单区生效，确保控制手感稳定不出现 100% 定身异常。"]
+				],
+				"tip": "单靠一种持续伤害叠满 3 层就会触顶，想进一步抬高持续秒伤需要搭配多种不同元素。"
 			},
 			{
-				"title": "10 种特色地形（战术 × 抽象几何）",
-				"badge": "防连抽重复",
-				"line1": "内置 5 种战术实景（双翼/十字街区/斜向棱镜走廊/环形岛/散柱阵）与 5 种抽象几何地形。",
-				"line2": "太极旋臂、俄罗斯方块断层、回字核心井、琴键韵律、星门菱阵轮换登场，斜向走廊自带额外折射镜。"
+				"title": "异源独立零衰减", "tag": "多元素混伤",
+				"summary": "不同种类的持续伤害各自独立计算，互不稀释衰减。",
+				"points": [
+					["全额并行跳伤", "灼烧异常、中毒异常、火焰场域、寒冰场域、引力黑洞、雷电场域与星环燃烧区彼此独立 100% 结算。"],
+					["羁绊放大收益", "同时挂载寒霜与灼烧不仅两路伤害全额生效，还会触发「冰火热震」融爆与 15% 易伤。"],
+					["易伤乘区联动", "寒霜 ×2、冰域与引力 ×2 施加的易伤可同步放大全部持续伤害。"]
+				],
+				"tip": "黑洞聚怪 + 冰火热震挂易伤 + 火海/星环烧烤，是中后期融化厚血精英与首领的绝配。"
 			},
 			{
-				"title": "构筑防卡手保底（Pity Guard）",
-				"badge": "连续 2 波必出核心",
-				"line1": "若连续 2 波掉落/奖励/商店均未获得核心弹道或共振芯片，下波三选一必保底出现 1 枚核心芯片包。",
-				"line2": "保底优先提供可立刻点亮新共振的芯片（标注「✦ 保底共振」），彻底杜绝非酋卡手坐牢。"
+				"title": "试制「星环」专属叠加", "tag": "持平灼烧 · 最高 4 层",
+				"summary": "星环不走 1+0.5+0.25 衰减，拥有独一无二的物理吞并成长机制。",
+				"points": [
+					["单环持平纯灼烧", "作为试制核心，单座星环燃烧区的持续输出持平纯灼烧，穿透途经与命中末端均可触发。"],
+					["吞并每层 +60%", "重叠的星环会自动吞并融合为更大范围的超级星环，每吞并 1 个增伤 +60%！"],
+					["上限 4 层（2.8×）", "最多吞并至 4 层（1.0× → 1.6× → 2.2× → 2.8×），且完整继承角色与羁绊伤害倍率。"]
+				],
+				"tip": "配合「轻量核心」高频射速或「穿透 / 扇射」，能瞬间把星环叠满 4 层烧穿全场！"
+			},
+			{
+				"title": "引力黑洞规则", "tag": "聚怪控场",
+				"summary": "自动瞄准敌群中心聚怪，同屏上限 2 座且不挤占火冰域。",
+				"points": [
+					["敌群质心吸附", "命中后优先在附近敌群中心展开黑洞，相邻黑洞会自动吞并扩大范围并增强牵引力。"],
+					["独立同屏上限", "场上最多同时存在 2 座引力黑洞，新生成时只替换快消失的黑洞，绝不会顶掉火海与冰域。"],
+					["重型抗性", "黑洞中心留有柔和视界区防敌机抖动；指挥官与首领自带重型抗性，不会被轻易拖走。"]
+				],
+				"tip": "黑洞把散开的小怪聚成一团后，搭配「爆炸」「穿甲」或「星环」可打出成倍清屏效率。"
+			},
+			{
+				"title": "常见异常状态速查", "tag": "状态图标",
+				"summary": "命中附着的各类状态效果一目了然。",
+				"points": [
+					["寒霜 / 易伤", "大幅降低敌机移速，叠加 2 枚或冰域附加 15%–18% 受到伤害提升。"],
+					["灼烧 / 中毒", "持续造成火焰或毒素跳伤；灼烧满叠 3 枚时击杀燃烧敌机会引爆大范围炎浪。"],
+					["感电 / 混乱 / 汲取", "超导冻雷可对寒缓敌机触发麻痹定身；汲取命中按冷却回复生命与护甲。"]
+				],
+				"tip": "敌机血条旁会浮现对应颜色的状态粒子，方便判断何时切入爆发收割。"
 			}
 		]
 	},
 	{
-		"tab": "试制万能",
-		"color": Display.IRIS,
-		"cards": [
+		"code": "05", "name": "黑市试制", "color": Display.IRIS,
+		"topics": [
 			{
-				"title": "默认库 × 自制库双舱分离",
-				"badge": "4 默认 + 20 自制",
-				"line1": "🏛 默认试制库固定收录 4 枚官方试制（星环/霜痕/风铃/紫晶裂变），只读且永不可删除。",
-				"line2": "📦 玩家自制库独立容纳 20 枚自造试制芯片，与默认库零占位冲突，跨局永久保存。"
+				"title": "安全屋与黑市交互", "tag": "靠近按 F / 左键",
+				"summary": "每清场一波进入安全屋，每 3 回合开启黑市商店。",
+				"points": [
+					["严格靠近交互", "地面 3 选 1 战利品、武器改装台、试制制作台、黑市商品与传送门均需走近后按 F 或左键交互。"],
+					["自由试枪试技", "安全屋左上角提供全息沙袋，可随时开火或按 E 放技能实测伤害与全套特效。"],
+					["黑市刷新与推荐", "黑市右下可花金币刷新货架；ECHO 会结合你的当前配装与血量标出实用推荐商品。"]
+				],
+				"tip": "走进右侧传送门前会预览下一波是否是指挥官、首领或趣味奇遇，记得据此微调配装。"
 			},
 			{
-				"title": "实体试制制作台合成经济",
-				"badge": "黑市商摊严禁直售",
-				"line1": "试制芯片不再随机免费掉落，黑市商摊也严禁直接售卖蓝图，仅可前往左下角实体制作台合成。",
-				"line2": "合成按距可购度智能排序，需消耗配方引用的普通模块 + 万能核心 + 信用点，合成后本局永久复用。"
+				"title": "实体试制制作台", "tag": "合成永久复用",
+				"summary": "试制芯片不在黑市直售，须前往左下角实体制作台合成。",
+				"points": [
+					["唯一获取途径", "试制芯片不再随机掉落，黑市货架也不直接售卖；每 3 回合黑市左下角开放实体试制制作台。"],
+					["配方消耗规则", "合成消耗配方引用的普通模块 + 紫色万能核心 + 信用点；合成后本局永久复用，不再单次熔毁。"],
+					["智能可购排序", "制作台列表会自动按离可合成最近的距离排序，一眼看出哪张试制马上能做出来。"]
+				],
+				"tip": "如果瞄准了某张试制蓝图，前几波记得留意并保留它所需的普通弹道模块。"
 			},
 			{
-				"title": "紫色万能核心（上限 6 · 1:1 抵扣）",
-				"badge": "溢出自动 +28G",
-				"line1": "指挥官、首领、高波精英与黑市产出万能核心；携带上限 6 枚，超出上限拾取自动折现 +28G。",
-				"line2": "合成试制时，万能核心除替代非普通独有效果外，余量可自动 1:1 抵扣任意缺失的普通模块。"
+				"title": "紫色万能核心", "tag": "上限 6 · 1:1 抵扣",
+				"summary": "合成强力试制芯片的万能耗材，还能替补任意缺失模块。",
+				"points": [
+					["获取来源", "指挥官、首领、高波精英掉落、第 4 波起战利品及第 3 波起黑市底部中位固定供应。"],
+					["携带上限折现", "最多携带 6 枚万能核心，满 6 枚后再次拾取或获得会自动折算为 +28G 信用点。"],
+					["双重用途", "合成试制时，既用于支付非普通独有效果，多余万能核心还会自动 1:1 抵扣任意缺失的普通模块！"]
+				],
+				"tip": "差 1 枚稀有模块合不出试制时不用硬刷商店，直接用富余的万能核心 1:1 顶上即可。"
 			},
 			{
-				"title": "双审核工坊与通用微虚拟机",
-				"badge": "4 族 19 原语",
-				"line1": "工坊内置 4 族 19 原语安全微虚拟机（场域/状态/轨迹/装置），支持自然语言或外接 API 编译。",
-				"line2": "所有自造配方均经 36 帧无头物理沙盒实射终审定瓦与一键自动调平，兼顾脑洞创意与实战平衡。"
+				"title": "默认库与自制库", "tag": "4 默认 + 20 自制",
+				"summary": "官方试制与玩家自造试制彻底分舱管理，零占位冲突。",
+				"points": [
+					["🏛 默认试制库", "固定收录 4 枚风格迥异的官方试制（星环 / 霜痕 / 风铃 / 紫晶裂变），只读且永不可删除。"],
+					["📦 玩家自制库", "独立容纳 20 枚自造试制芯片，在自由靶场打造保存后即可在战役制作台中合成使用。"],
+					["快捷切换", "改装面板右下仓库与制作台弹窗顶部均提供「默认库 / 自制库」一键切舱按钮。"]
+				],
+				"tip": "在主界面或自由靶场可随时设计自己的专属试制芯片，并在实战中亲手合成爽玩。"
+			}
+		]
+	},
+	{
+		"code": "06", "name": "战场成长", "color": Color("65AEFF"),
+		"topics": [
+			{
+				"title": "战区战术机关", "tag": "借力清屏",
+				"summary": "善用场内红黑炸药桶、液氮桶与电磁诱饵柱，四两拨千斤。",
+				"points": [
+					["敌我双伤炸药桶", "打爆引发大范围高伤爆破、连锁引爆并击退撞墙晕眩；注意敌弹也能点爆，别贴桶站桩！"],
+					["液氮寒霜桶", "引爆瞬间冻结周围敌机并直接清除大范围敌方弹幕，绝境保命神物。"],
+					["诱饵柱与超导球", "打亮电磁诱饵柱可吸引周边敌机火力；奇遇超导球触发 3.5 秒无限弹药狂潮。"]
+				],
+				"tip": "把重装堡垒或精英群拉到炸药桶旁边一枪点爆，前期就能打出瞬间清屏的快感。"
+			},
+			{
+				"title": "双向 45° 折射镜", "tag": "敌我通用",
+				"summary": "场上棱镜可反射激光与子弹，同时对敌方弹幕生效。",
+				"points": [
+					["玩家借镜进攻", "激光与实弹击中 45° 折射镜自动按光学角度反弹，红蓝双光借镜融合可触发 +35% 超强紫光。"],
+					["敌弹同样折射", "敌方子弹撞到折射镜也会发生反射（每发最多反射 2 次），切勿躲在镜子折角盲区吃暗箭。"],
+					["棱镜迷宫与斜廊", "「棱镜迷宫」奇遇自带 6 面折射镜且折射增伤 +40%，「斜向棱镜走廊」地形也自带额外镜面。"]
+				],
+				"tip": "面对躲在柱子后面的狙击手，直接打折射镜拐弯狙杀非常解压。"
+			},
+			{
+				"title": "战区信标规则", "tag": "随机刷新 · 单波限量",
+				"summary": "战场周期出现增益圈与信用信标，有总次数上限不可无限刷钱。",
+				"points": [
+					["过载充能圈", "站入发光青金圈内立刻获得 +25% 伤害与射速加成，每间隔随机时间换位，单波存在上限。"],
+					["信用信标（限量）", "随机间隔（6.5–11.5 秒）在场内刷新产金 +10G，普通波最多触发 3 次、首领波最多 4 次，用完自动消失。"],
+					["清场自动停机", "波次清场出现中央跃迁黑洞后，场上剩余信标立刻停机回收。"]
+				],
+				"tip": "看到信用信标倒计时快满时顺路收金币即可，不用刻意留怪拖时间。"
+			},
+			{
+				"title": "奇遇关卡与特色地形", "tag": "9 奇遇 · 10 地形",
+				"summary": "丰富奇遇玩法与 10 套战术/抽象几何地形轮换登场。",
+				"points": [
+					["9 种趣味奇遇", "含蜂群潮汐（2.5× 轻甲清屏回弹）、精英狂潮（双倍掉率）、极速过载、超导过载场、棱镜迷宫、爆破工坊、赏金追猎、光栅阵与巨像盾阵。"],
+					["10 种特色地形", "5 套战术实景（双翼/十字/斜廊/双核岛/散柱）+ 5 套抽象几何（太极旋臂/俄罗斯方块/回字井/琴键阵/星门菱阵），绝不连续重复。"],
+					["高额奇遇回报", "顺利通关奇遇关卡额外奖励金币与核心晶体，是快速成型的捷径。"]
+				],
+				"tip": "「琴键韵律阵」适合反弹/穿甲，「回字核心井」适合黑洞聚怪炸桶，因地制宜更爽。"
+			},
+			{
+				"title": "难度、波次与无尽", "tag": "五档挑战 · 每 6 层跃迁",
+				"summary": "五档难度递增波数与压迫感，通关后可进入无尽模式冲层。",
+				"points": [
+					["五档战役规模", "Ⅰ 标准（7波）→ Ⅱ 高压（8波）→ Ⅲ 过载（9波）→ Ⅳ 裂变（10波·双首领）→ Ⅴ 深渊（12波·双首领·开局额外军费）。"],
+					["机制怪解锁波次", "正面减伤的「棱镜护卫」与「强盾精英」严格自第 4 波起登场，前 3 波专注建立基础火力。"],
+					["无尽每 6 层深渊跃迁", "进入无尽模式后每满 6 层触发一次「深渊跃迁」：全敌强韧与攻势阶梯跃升，并附赠丰厚额外金币与核心晶体。"]
+				],
+				"tip": "难度 Ⅳ/Ⅴ 分别在第 5/10 波与第 6/12 波迎战两位不同机制的随机首领，记得提前备好保命与破盾手段。"
+			},
+			{
+				"title": "自由靶场与快捷键", "tag": "随时调试与切档",
+				"summary": "熟练运用靶场与快捷键，调枪体验更丝滑。",
+				"points": [
+					["自由靶场全控", "支持顶部 1/2/3 切换三机师、按 E 试放技能、设置 1/2/3/5 靶机、无限血与移动开关，实时查看分靶与总 DPS。"],
+					["常用快捷键", "I 属性面板 · H 羁绊图鉴 · N 试制工坊 · C 切换核心 · R 换弹/旋转 · F 靠近交互 · F7 星图 · F8 声画试听台。"],
+					["切到新人档", "想重温新手教程可在设置或标题页一键切换新人体验档，原存档自动备份随时还原。"]
+				],
+				"tip": "拿不准某套芯片强不强时，先到自由靶场开「3 靶 + 无限血」实测 DPS 再进高难战役。"
 			}
 		]
 	}
 ]
 
-static func tab_rect(stage: Rect2, idx: int) -> Rect2:
-	var pad_x := 18.0
+static func _pane_rects(stage: Rect2) -> Dictionary:
+	var pad := 12.0
+	var gap := 10.0
+	var inner_w := stage.size.x - pad * 2.0 - gap * 2.0
+	var inner_h := stage.size.y - pad * 2.0
+	var w1 := clampf(inner_w * 0.175, 114.0, 148.0)
+	var w2 := clampf(inner_w * 0.255, 166.0, 214.0)
+	var w3 := inner_w - w1 - w2
+	var y0 := stage.position.y + pad
+	var x1 := stage.position.x + pad
+	var x2 := x1 + w1 + gap
+	var x3 := x2 + w2 + gap
+	return {
+		"l1": Rect2(x1, y0, w1, inner_h),
+		"l2": Rect2(x2, y0, w2, inner_h),
+		"detail": Rect2(x3, y0, w3, inner_h)
+	}
+
+static func cat_rect(stage: Rect2, ci: int) -> Rect2:
+	var l1: Rect2 = _pane_rects(stage).l1
+	var count := CATEGORIES.size()
 	var gap := 8.0
-	var count := PAGES.size()
-	var w := (stage.size.x - pad_x * 2.0 - gap * float(count - 1)) / float(count)
-	return Rect2(stage.position.x + pad_x + float(idx) * (w + gap), stage.position.y + 14.0, w, 34.0)
+	var pad_y := 10.0
+	var h := minf(60.0, (l1.size.y - pad_y * 2.0 - gap * float(count - 1)) / float(count))
+	return Rect2(l1.position.x + 6.0, l1.position.y + pad_y + float(ci) * (h + gap), l1.size.x - 12.0, h)
 
-static func hit_tab(stage: Rect2, mp: Vector2) -> int:
-	for i in PAGES.size():
-		if tab_rect(stage, i).has_point(mp):
-			return i
-	return -1
+static func topic_rect(stage: Rect2, cat_idx: int, ti: int) -> Rect2:
+	var l2: Rect2 = _pane_rects(stage).l2
+	var topics: Array = CATEGORIES[clampi(cat_idx, 0, CATEGORIES.size() - 1)].topics
+	var count := maxi(1, topics.size())
+	var top_y := l2.position.y + 42.0
+	var avail_h := l2.end.y - top_y - 10.0
+	var gap := 7.0
+	var h := minf(52.0, (avail_h - gap * float(count - 1)) / float(count))
+	return Rect2(l2.position.x + 8.0, top_y + float(ti) * (h + gap), l2.size.x - 16.0, h)
 
-static func draw_stage(c: CanvasItem, font: Font, stage: Rect2, page_idx: int, mp: Vector2) -> void:
-	var idx := clampi(page_idx, 0, PAGES.size() - 1)
-	var page: Dictionary = PAGES[idx]
-	var accent: Color = page.color
-	# 顶部 5 枚紧凑章节胶囊
-	for i in PAGES.size():
-		var p: Dictionary = PAGES[i]
-		var col: Color = p.color
-		var r := tab_rect(stage, i)
-		var sel := i == idx
+# 返回 {"kind": "cat"/"topic"/"" , "index": int}
+static func hit_test(stage: Rect2, cat_idx: int, mp: Vector2) -> Dictionary:
+	for ci in CATEGORIES.size():
+		if cat_rect(stage, ci).has_point(mp):
+			return {"kind": "cat", "index": ci}
+	var c_i := clampi(cat_idx, 0, CATEGORIES.size() - 1)
+	var topics: Array = CATEGORIES[c_i].topics
+	for ti in topics.size():
+		if topic_rect(stage, c_i, ti).has_point(mp):
+			return {"kind": "topic", "index": ti}
+	return {"kind": "", "index": -1}
+
+static func _wrap_lines(font: Font, text: String, max_w: float, size: int) -> Array[String]:
+	var lines: Array[String] = []
+	var cur := ""
+	for i in text.length():
+		var ch := text.substr(i, 1)
+		if ch == "\n":
+			lines.append(cur)
+			cur = ""
+			continue
+		var cand := cur + ch
+		if cur != "" and font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > max_w:
+			lines.append(cur)
+			cur = ch
+		else:
+			cur = cand
+	if cur != "" or lines.is_empty():
+		lines.append(cur)
+	return lines
+
+static func _draw_wrapped(c: CanvasItem, font: Font, pos: Vector2, max_w: float, text: String, size: int, col: Color, line_h: float) -> float:
+	var lines := _wrap_lines(font, text, max_w, size)
+	var y := pos.y
+	for ln in lines:
+		c.draw_string(font, Vector2(pos.x, y), ln, HORIZONTAL_ALIGNMENT_LEFT, max_w + 4.0, size, col)
+		y += line_h
+	return y
+
+static func draw_stage(c: CanvasItem, font: Font, stage: Rect2, cat_idx: int, topic_idx: int, mp: Vector2) -> void:
+	var ci := clampi(cat_idx, 0, CATEGORIES.size() - 1)
+	var cat: Dictionary = CATEGORIES[ci]
+	var topics: Array = cat.topics
+	var ti := clampi(topic_idx, 0, topics.size() - 1)
+	var topic: Dictionary = topics[ti]
+	var accent: Color = cat.color
+	var panes := _pane_rects(stage)
+	var l1: Rect2 = panes.l1
+	var l2: Rect2 = panes.l2
+	var det: Rect2 = panes.detail
+
+	# 1. 最左：一级目录
+	Display.chamfer_box(c, l1, Color("0B1422", 0.96), Color(Display.GRID, 0.85), 8.0, 1.0)
+	for i in CATEGORIES.size():
+		var item: Dictionary = CATEGORIES[i]
+		var col: Color = item.color
+		var r := cat_rect(stage, i)
+		var sel := i == ci
 		var hov := r.has_point(mp)
-		Display.chamfer_box(c, r, col if sel else Color(col, 0.16 if hov else 0.05), col if (sel or hov) else Color(col, 0.36), 6.0, 1.4 if sel else 1.0)
-		c.draw_string(font, Vector2(r.position.x, r.position.y + 22.0), "%d · %s" % [i + 1, String(p.tab)], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, Display.BASE if sel else (col if hov else Color("B8CCE0")))
-	# 4 张高可读机制说明卡片（留白充足，零小字拥挤）
-	var cards: Array = page.cards
-	var card_x := stage.position.x + 18.0
-	var card_w := stage.size.x - 36.0
-	var card_y0 := stage.position.y + 62.0
-	var card_h := 88.0
-	var card_gap := 10.0
-	for ci in cards.size():
-		var item: Dictionary = cards[ci]
-		var cr := Rect2(card_x, card_y0 + float(ci) * (card_h + card_gap), card_w, card_h)
-		Display.chamfer_box(c, cr, Color("0C1625", 0.96), Color(accent, 0.34), 8.0, 1.1, accent)
-		c.draw_string(font, Vector2(cr.position.x + 18.0, cr.position.y + 26.0), String(item.title), HORIZONTAL_ALIGNMENT_LEFT, card_w - 190.0, 14, Display.TEXT)
-		var btxt := String(item.badge)
-		var bw := clampf(float(btxt.length()) * 11.5 + 24.0, 96.0, 168.0)
-		var br := Rect2(cr.end.x - bw - 14.0, cr.position.y + 10.0, bw, 22.0)
-		Display.pill(c, br, Color(accent, 0.16), Color(accent, 0.72))
-		c.draw_string(font, Vector2(br.position.x, br.position.y + 15.5), btxt, HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 11, accent)
-		c.draw_string(font, Vector2(cr.position.x + 18.0, cr.position.y + 52.0), String(item.line1), HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 12, Color("C8DAEC"))
-		c.draw_string(font, Vector2(cr.position.x + 18.0, cr.position.y + 73.0), String(item.line2), HORIZONTAL_ALIGNMENT_LEFT, card_w - 32.0, 12, Color("8EA5BC"))
+		Display.chamfer_box(c, r, Color(col, 0.24 if sel else (0.11 if hov else 0.03)), Color(col, 0.92 if sel else (0.45 if hov else 0.16)), 6.0, 1.4 if sel else 1.0, col if sel else Color.TRANSPARENT)
+		c.draw_string(font, Vector2(r.position.x + 12.0, r.position.y + r.size.y * 0.42), String(item.code), HORIZONTAL_ALIGNMENT_LEFT, 30.0, 10, col if (sel or hov) else Display.DIM)
+		c.draw_string(font, Vector2(r.position.x + 12.0, r.position.y + r.size.y * 0.78), String(item.name), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 18.0, 13, Display.TEXT if sel else (col if hov else Color("B4C8DC")))
+
+	# 2. 中间：二级目录
+	Display.chamfer_box(c, l2, Color("0B1524", 0.96), Color(accent, 0.34), 8.0, 1.0)
+	c.draw_string(font, Vector2(l2.position.x + 12.0, l2.position.y + 25.0), "%s · %d 项" % [String(cat.name), topics.size()], HORIZONTAL_ALIGNMENT_LEFT, l2.size.x - 24.0, 12, accent)
+	c.draw_line(Vector2(l2.position.x + 10.0, l2.position.y + 34.0), Vector2(l2.end.x - 10.0, l2.position.y + 34.0), Color(accent, 0.25), 1.0)
+	for i in topics.size():
+		var tp: Dictionary = topics[i]
+		var r := topic_rect(stage, ci, i)
+		var sel := i == ti
+		var hov := r.has_point(mp)
+		Display.chamfer_box(c, r, Color(accent, 0.22 if sel else (0.10 if hov else 0.03)), Color(accent, 0.88 if sel else (0.42 if hov else 0.14)), 6.0, 1.3 if sel else 1.0, accent if sel else Color.TRANSPARENT)
+		var ty := r.position.y + r.size.y * 0.5 + 4.5
+		if sel:
+			c.draw_circle(Vector2(r.position.x + 12.0, r.get_center().y), 3.0, accent)
+		var tx := r.position.x + (21.0 if sel else 12.0)
+		var tw := r.size.x - (34.0 if sel else 20.0)
+		c.draw_string(font, Vector2(tx, ty), String(tp.title), HORIZONTAL_ALIGNMENT_LEFT, tw, 12, Display.TEXT if sel else (accent if hov else Color("B8CCE0")))
+		if sel:
+			c.draw_string(font, Vector2(r.end.x - 16.0, ty), "›", HORIZONTAL_ALIGNMENT_CENTER, 12.0, 14, accent)
+
+	# 3. 右侧大块：详细机制说明
+	Display.chamfer_box(c, det, Color("0C1626", 0.98), Color(accent, 0.48), 10.0, 1.2, accent)
+	var pad_d := 18.0
+	var dx := det.position.x + pad_d
+	var dw := det.size.x - pad_d * 2.0
+	# 顶部标题与定位标签
+	var tag_txt := String(topic.tag)
+	var tag_w := clampf(font.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 22.0, 82.0, 160.0)
+	c.draw_string(font, Vector2(dx, det.position.y + 32.0), String(topic.title), HORIZONTAL_ALIGNMENT_LEFT, dw - tag_w - 10.0, 17, Display.TEXT)
+	var tag_r := Rect2(det.end.x - pad_d - tag_w, det.position.y + 14.0, tag_w, 24.0)
+	Display.pill(c, tag_r, Color(accent, 0.18), Color(accent, 0.78))
+	c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 16.5), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 11, accent)
+	var y_cur := _draw_wrapped(c, font, Vector2(dx, det.position.y + 56.0), dw, String(topic.summary), 12, Color(accent, 0.92), 18.0)
+	c.draw_line(Vector2(dx, y_cur - 4.0), Vector2(det.end.x - pad_d, y_cur - 4.0), Color(accent, 0.28), 1.0)
+	y_cur += 14.0
+
+	# 核心规则要点列表（自动换行，零裁切）
+	var points: Array = topic.points
+	for pt in points:
+		var head := String(pt[0])
+		var body := String(pt[1])
+		c.draw_circle(Vector2(dx + 4.0, y_cur - 4.5), 3.0, accent)
+		c.draw_string(font, Vector2(dx + 14.0, y_cur), head, HORIZONTAL_ALIGNMENT_LEFT, dw - 14.0, 13, Display.TEXT)
+		y_cur += 19.0
+		y_cur = _draw_wrapped(c, font, Vector2(dx + 14.0, y_cur), dw - 14.0, body, 12, Color("B8CCE0"), 17.5)
+		y_cur += 10.0
+
+	# 底部实战建议卡
+	var tip_txt := String(topic.get("tip", ""))
+	if tip_txt != "":
+		var tip_lines := _wrap_lines(font, "💡 实战建议：" + tip_txt, dw - 24.0, 12)
+		var tip_h := 16.0 + float(tip_lines.size()) * 17.5
+		var tip_r := Rect2(dx, det.end.y - pad_d - tip_h, dw, tip_h)
+		Display.chamfer_box(c, tip_r, Color(accent, 0.10), Color(accent, 0.42), 7.0, 1.0)
+		_draw_wrapped(c, font, Vector2(tip_r.position.x + 12.0, tip_r.position.y + 20.0), dw - 24.0, "💡 实战建议：" + tip_txt, 12, Color("E2EFFB"), 17.5)

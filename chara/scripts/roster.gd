@@ -368,13 +368,23 @@ static func reward_cap_notice(board, blueprints: Array, choice: Dictionary, wild
 
 enum ModuleSource { DROP, REWARD, SHOP }
 
-# 掉落和奖励在本阶段全满时可折现，商店则改售属性强化。仅奖励限已解锁件。
-static func module_pool(board, parts: Array, max_tier: int, source: ModuleSource) -> Array:
+const WAVE_MIN_MODULE := {"寒霜": 2, "灼烧": 2}
+const TITAN_MAX_STACKS := 5
+const TITAN_MAX_HP_COST := 30.0
+const TITAN_MIN_MAX_HP_AFTER := 10.0
+
+static func is_module_allowed_for_wave(part: String, wave: int) -> bool:
+	return wave < 0 or wave >= int(WAVE_MIN_MODULE.get(part, 1))
+
+# 掉落和奖励在本阶段全满时可折现，商店则改售属性强化。仅奖励限已解锁件；冰火模块第 2 回合起掉落。
+static func module_pool(board, parts: Array, max_tier: int, source: ModuleSource, wave := -1) -> Array:
 	const CircuitRef = preload("res://scripts/circuit.gd")
 	var available: Array = []
 	var capped: Array = []
 	for part in parts:
 		if int(CircuitRef.MODULE_TIER[part]) > max_tier:
+			continue
+		if wave >= 0 and not is_module_allowed_for_wave(part, wave):
 			continue
 		if source == ModuleSource.REWARD and not board.is_unlocked(part):
 			continue
@@ -392,14 +402,15 @@ static func theme_for_wave(wave: int, boss := false) -> Dictionary:
 		return MAP_THEMES[1]
 	return MAP_THEMES[0]
 
-# 奖励与黑市共用遗物数值，供电、伤害等加成按小数比例存储。
+# 奖励与黑市共用遗物数值：泰坦血怒上限 5 层，每枚献祭 30 最大生命换取高额耐久转伤。
 static func titan_reactor() -> Dictionary:
 	return {
 		"kind": "hp_to_dmg", "rarity": "紫色遗物", "color": Color("B38CFF"),
-		"title": "泰坦血怒反应炉", "max_hp": 8.0, "max_armor": 4.0, "hp_dmg_per_10": 0.02,
-		"subtitle": "最大生命 +8 · 最大护甲 +4 · 每 10 耐久 +2% 伤害",
-		"short_subtitle": "生命 +8 · 甲 +4 · 耐久转伤",
-		"desc": "最大生命 +8，最大护甲 +4。每 10 点当前总耐久（生命 + 护甲）提供 2% 全局伤害，可叠加。"
+		"title": "泰坦血怒反应炉", "max_hp": -TITAN_MAX_HP_COST, "max_armor": 0.0,
+		"hp_dmg_per_10": 0.05, "max_stacks": TITAN_MAX_STACKS, "min_max_hp_after": TITAN_MIN_MAX_HP_AFTER,
+		"subtitle": "最大生命 -30 · 每 10 耐久 +5% 伤害（限 5 层）",
+		"short_subtitle": "上限 -30 HP · 每10耐久+5%伤",
+		"desc": "以生命上限献祭换取极限出力：最大生命 -30（至少保留 10 上限），每 10 点当前总耐久提供 +5% 全局伤害，本局上限 5 个。"
 	}
 
 static func _flight_resonance(board, part: String) -> String:
@@ -454,12 +465,12 @@ static func _pity_pick(board, rng: RandomNumberGenerator, candidates: Array, max
 		return {"part":pick_weighted_module(rng, advanced if not advanced.is_empty() else pool), "resonance":false, "capped":true}
 	return {"part":pick_weighted_module(rng, pool), "resonance":not resonant.is_empty()}
 
-static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7, pity_guarantee := false) -> Array:
+static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7, pity_guarantee := false, titan_count := 0, cur_max_hp := 999.0) -> Array:
 	const CircuitRef = preload("res://scripts/circuit.gd")
 	var max_tier: int = max_module_tier_for_wave(wave)
 	var pool := []
 	# 1. 弹道芯片组合包（按波次渐进，优先发尚未达上限的模块；若已有满配则拾取时自动转化为金币！）
-	var flight_picks: Array = module_pool(board, CircuitRef.FLIGHT_PARTS, max_tier, ModuleSource.REWARD)
+	var flight_picks: Array = module_pool(board, CircuitRef.FLIGHT_PARTS, max_tier, ModuleSource.REWARD, wave)
 	if not flight_picks.is_empty():
 		var pity := _pity_pick(board, rng, flight_picks, max_tier) if pity_guarantee else {}
 		var f1: String = pity.part if not pity.is_empty() else pick_weighted_module(rng, flight_picks)
@@ -484,7 +495,7 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 				badge += "折现"
 			pack.subtitle = badge + " · %s + %s" % [f1, f2]
 	# 2. 枪械组件 + 修复（按波次渐进，绝不掉落已移除的激光模块）
-	var gun_picks: Array = module_pool(board, CircuitRef.GUN_PARTS, max_tier, ModuleSource.REWARD)
+	var gun_picks: Array = module_pool(board, CircuitRef.GUN_PARTS, max_tier, ModuleSource.REWARD, wave)
 	if not gun_picks.is_empty():
 		var g1 := pick_weighted_module(rng, gun_picks)
 		pool.append({
@@ -547,9 +558,10 @@ static func build_rewards(board, rng: RandomNumberGenerator, wave: int, include_
 			"wildcards": 1,
 			"bonus_gold": 10
 		})
-	# 6. 紫色遗物：纳米汲取核心（第 4 波起随紫色阶位同步开放，避免前期越级）
+	# 6. 紫色遗物：泰坦血怒（上限 5 层且需当前生命上限 ≥ 40）与纳米汲取核心（第 4 波起开放）
 	if wave >= 4:
-		pool.append(titan_reactor())
+		if titan_count < TITAN_MAX_STACKS and cur_max_hp >= TITAN_MAX_HP_COST + TITAN_MIN_MAX_HP_AFTER:
+			pool.append(titan_reactor())
 		pool.append({
 			"kind": "vamp_relic",
 			"rarity": "紫色遗物",

@@ -46,7 +46,7 @@
 | OS 级 Windows Job 沙盒 & 攻防拦截 | `python CircuitForge/benchmark_suite.py` | 10 类注入 / 穿越 / 未鉴权 / 并发 / OS 内存与进程配额 **`10 / 10 (100%)` 拦截**（峰值 `116.3 MB / 512 MB`） |
 | 8 阶段实时 MCP + 热更新现场演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B / 优化 / 进化 / AI 试玩 / **Live 热更与回滚**全通过 |
 | 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：**16/16 弹道模块全 `OK`**，8 蓝图瓦效健康，双人格曲线均衡 |
-| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`5574 + 206 + 8 + 13 + 4 = 5805` 全部 `0` 失败** |
+| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`5588 + 206 + 8 + 13 + 4 = 5819` 全部 `0` 失败** |
 
 ---
 
@@ -67,7 +67,7 @@ python .\CircuitForge\balance_auditor.py --write-report
 ```
 
 更多技术文档：
-- 完整演进开发日志（v0.8 → v8.3）：[DEVLOG.md](DEVLOG.md)
+- 完整演进开发日志（v0.8 → v8.4）：[DEVLOG.md](DEVLOG.md)
 - 自定义音效剪辑与 ComfyUI 角色素材替换手册：[chara/AUDIO_AND_ASSET_GUIDE.md](chara/AUDIO_AND_ASSET_GUIDE.md)
 - 系统架构图与 6 层 + OS 级安全沙盒详述：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 3 分钟面试实机讲解与追问速答：[INTERVIEW_DEMO.md](INTERVIEW_DEMO.md)

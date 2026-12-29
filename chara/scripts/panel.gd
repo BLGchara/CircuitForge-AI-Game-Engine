@@ -1039,11 +1039,11 @@ func draw_specs() -> void:
 		var active: bool = lab.board.core==i
 		var c := MINT if active else DIM
 		chip_rect(box,c,active,7)
-		label(box.position+Vector2(0,25),"%s   %d W" % [lab.board.CORE_NAMES[i],lab.board.WATTS[i]],16,c,178)
-		label(box.position+Vector2(0,44),"基础换弹 %.1f s" % lab.board.RELOAD[i],13,TEXT,178)
+		label(box.position+Vector2(0,22),"%s   %d W" % [lab.board.CORE_NAMES[i],lab.board.WATTS[i]],15,c,178)
+		label(box.position+Vector2(0,41),lab.board.CORE_SHORT[i],11,TEXT if active else Color("9AB0C4"),178)
 		var bar := Rect2(box.position+Vector2(18,54),Vector2(142,4))
 		draw_rect(bar,Display.GRID)
-		draw_rect(Rect2(bar.position,Vector2(bar.size.x*(lab.board.WATTS[i]/24.0),bar.size.y)),MINT if active else Color("486076"))
+		draw_rect(Rect2(bar.position,Vector2(bar.size.x*(lab.board.WATTS[i]/26.0),bar.size.y)),MINT if active else Color("486076"))
 
 func draw_gun() -> void:
 	draw_specs()

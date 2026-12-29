@@ -235,7 +235,8 @@ var overlay_draw := Node2D.new()
 var motes: Array = []
 var settings_open := false
 var settings_page := 0 # 0 = 极简一级暂停菜单，1 = 分类偏好设置二级页，2 = 游戏机制手册
-var handbook_page := 0
+var handbook_cat := 0
+var handbook_topic := 0
 var vortex_rebound_cd := 0.0
 var siphon_oc_cd := 0.0
 var leech_mod_cd := 0.0
@@ -764,13 +765,13 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	shop_dummy_total = 0.0
 	shop_dummy_hits.clear()
 	if spawn_rewards:
-		reward_choices = Roster.build_rewards(board, rng, wave, bonus_bps_unlocked, campaign_max_waves(), build_pity_waves >= 2)
+		reward_choices = Roster.build_rewards(board, rng, wave, bonus_bps_unlocked, campaign_max_waves(), build_pity_waves >= 2, titan_stack_count(), player_max_hp)
 		reward_claimed = false
 	elif reward_choices.is_empty():
 		reward_claimed = true
 	if with_shop:
 		shop_refresh_cost = 0 if tech_free_shop_refresh else 15
-		shop_stock = ShopRoom.build_stock(board, rng, wave, bonus_bps_unlocked, campaign_max_waves())
+		shop_stock = ShopRoom.build_stock(board, rng, wave, bonus_bps_unlocked, campaign_max_waves(), titan_stack_count(), player_max_hp)
 		refresh_shop_advisor()
 		shop_speech = "欢迎光临黑市！走近战利品、商品、改装台或试制制作台按 F 交互，按 E 可试放技能~"
 		if is_instance_valid(sfx):
@@ -1048,6 +1049,9 @@ func _advance_armor_regen(dt: float) -> void:
 func is_steady_state() -> bool:
 	return player_armor >= player_max_armor * 0.80 - 0.001 and player_hp >= player_max_hp * 0.50 - 0.001
 
+func titan_stack_count() -> int:
+	return int(acquired_buffs.get("hp_to_dmg", {}).get("count", 0))
+
 func hp_to_dmg_bonus() -> float:
 	return ((player_hp + player_armor) / 10.0) * hp_dmg_per_10
 
@@ -1129,11 +1133,11 @@ func _apply_buff(item: Dictionary) -> void:
 	move_speed_mult += move
 	lifesteal_on_kill += steal
 	hp_dmg_per_10 += conversion
-	player_max_hp += hp
-	player_max_armor += armor
+	player_max_hp = maxf(10.0, player_max_hp + hp)
+	player_max_armor = maxf(0.0, player_max_armor + armor)
 	armor_regen_delay_bonus -= delay_delta
 	var eff_heal := roundf(heal * tech_heal_mult) if heal > 0.0 else 0.0
-	player_hp = minf(player_max_hp, player_hp - cost + eff_heal)
+	player_hp = clampf(player_hp - cost + eff_heal, 1.0, player_max_hp)
 	var title := String(item.get("title", item.get("name", kind)))
 	var rarity := String(item.get("rarity", item.get("tag", "黑市强化")))
 	if kind == "gun_and_heal":
@@ -1161,6 +1165,18 @@ func buy_shop_item(index: int) -> bool:
 		spawn_popup(Vector2(it.pos), "需 ≥ %d HP" % ceili(min_hp), Display.RED, 12)
 		return false
 	var k: String = String(it.kind)
+	if k == "hp_to_dmg":
+		if titan_stack_count() >= Roster.TITAN_MAX_STACKS:
+			shop_speech = "「泰坦血怒」已达本局上限（%d/%d），无法继续叠加。" % [Roster.TITAN_MAX_STACKS, Roster.TITAN_MAX_STACKS]
+			play_sfx("deny", 1.0, 90)
+			spawn_popup(Vector2(it.pos), "血怒上限 5/5!", Display.RED, 12)
+			return false
+		var req_max := ShopRoom.required_max_hp(it)
+		if player_max_hp < req_max:
+			shop_speech = "生命上限不足（需 ≥ %d，献祭 30 上限后须保留至少 10 上限）。" % ceili(req_max)
+			play_sfx("deny", 1.0, 90)
+			spawn_popup(Vector2(it.pos), "需上限 ≥ %d" % ceili(req_max), Display.RED, 12)
+			return false
 	if k == "blueprint":
 		# v8.0：黑市商摊严禁售卖试制芯片，仅左下「✦ 试制制作台」开放合成！
 		shop_speech = "试制芯片仅在左下「✦ 试制制作台」合成，黑市货架不直接售卖哦~"
@@ -1207,7 +1223,7 @@ func refresh_shop_stock() -> bool:
 		return false
 	credits -= shop_refresh_cost
 	shop_refresh_cost = 15 if shop_refresh_cost == 0 else shop_refresh_cost + 5
-	shop_stock = ShopRoom.build_stock(board, rng, wave, bonus_bps_unlocked, campaign_max_waves())
+	shop_stock = ShopRoom.build_stock(board, rng, wave, bonus_bps_unlocked, campaign_max_waves(), titan_stack_count(), player_max_hp)
 	refresh_shop_advisor()
 	shop_speech = "刚从星港调来一批新货，快看看有没有合眼缘的！"
 	play_sfx("buy", 1.16, 70)
@@ -1484,7 +1500,7 @@ func start_wave(w: int) -> void:
 	if _is_milestone():
 		announce("⚠ 深渊跃迁 · 第 %d 阶！全敌强韧提升，战利品与晶体加倍" % endless_tier() + terrain_tag, 3.6)
 	else:
-		announce(wave_head + terrain_tag + "   ·   " + theme.name + ev_tag, 2.8)
+		announce(wave_head + terrain_tag + ev_tag, 2.8)
 	warden_blocks = 0
 	combo_count = 0
 	combo_timer = 0.0
@@ -1590,9 +1606,15 @@ func setup_sector_event(w: int) -> void:
 	var kind := "overcharge" if (w % 2 == 1 or is_boss_wave(w)) else "bounty_beacon"
 	var pos := free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 86.0 if kind == "overcharge" else 56.0)
 	if kind == "overcharge":
-		sector_event = {"kind": "overcharge", "name": "过载充能圈 (+25% 伤/速)", "p": pos, "radius": 82.0, "timer": 14.0}
+		var oc_dur := rng.randf_range(11.0, 16.0)
+		var oc_cap := 6 if is_boss_wave(w) else 4
+		sector_event = {"kind": "overcharge", "name": "过载充能圈", "p": pos, "radius": 82.0,
+			"timer": oc_dur, "duration": oc_dur, "triggers_left": oc_cap, "max_triggers": oc_cap}
 	else:
-		sector_event = {"kind": "bounty_beacon", "name": "信用信标 · 周期产金", "p": pos, "radius": 44.0, "timer": 9.0}
+		var bc_dur := rng.randf_range(6.5, 11.5)
+		var bc_cap := 4 if (is_midboss_wave(w) or is_boss_wave(w)) else 3
+		sector_event = {"kind": "bounty_beacon", "name": "信用信标×%d" % bc_cap, "p": pos, "radius": 44.0,
+			"timer": bc_dur, "duration": bc_dur, "triggers_left": bc_cap, "max_triggers": bc_cap}
 
 const TERRAIN_NAMES := [
 	"双翼掩体堡", "十字断墙街区", "斜向棱镜走廊", "双核环形岛", "残垣散柱阵",
@@ -2136,7 +2158,7 @@ func modify(action: String) -> void:
 				return
 			"core":
 				board.core = (board.core + 1) % board.CORE_NAMES.size()
-				tip = "%s核心  %d W  基础换弹 %.1f 秒" % [board.CORE_NAMES[board.core], board.limit(), board.RELOAD[board.core]]
+				tip = board.CORE_DESCS[board.core]
 			"upgrade":
 				if board.upgrade(inside, slot):
 					tip = "已升级为 Ⅱ 级。" if board.upgraded(inside, slot) else "已还原为 Ⅰ 级。"
@@ -2582,7 +2604,7 @@ func settings_handbook_btn() -> Rect2:
 	return Rect2(646, 304, 166, 42)
 
 func settings_handbook_stage() -> Rect2:
-	return Rect2(264, 122, 752, 464)
+	return Rect2(180, 122, 920, 464)
 
 func settings_handbook_back_btn() -> Rect2:
 	return Rect2(490, 598, 300, 38)
@@ -2635,7 +2657,19 @@ func claim_reward(index: int) -> void:
 	var conv_gold := 0
 	var converted_parts := PackedStringArray()
 	match choice.kind:
-		"overclock", "power_cell", "armor_kit", "vamp_relic", "capacitor", "hp_to_dmg", "endless_core", "endless_reactor":
+		"hp_to_dmg":
+			var req_max_r := ShopRoom.required_max_hp(choice)
+			if titan_stack_count() >= Roster.TITAN_MAX_STACKS:
+				credits += 40
+				conv_gold = 40
+				announce("✓ 「泰坦血怒」已达上限（5/5），已自动折算为 +40G！", 2.4)
+			elif player_max_hp < req_max_r:
+				announce("生命上限不足（需 ≥ %d），无法承受泰坦血怒献祭！" % ceili(req_max_r), 2.4)
+				play_sfx("deny", 1.0, 90)
+				return
+			else:
+				_apply_buff(choice)
+		"overclock", "power_cell", "armor_kit", "vamp_relic", "capacitor", "endless_core", "endless_reactor":
 			_apply_buff(choice)
 		"flight_pack", "gun_and_heal":
 			for p in choice.parts:
@@ -2955,11 +2989,23 @@ func _unhandled_input(event: InputEvent) -> void:
 	if settings_open:
 		if settings_page == 2 and event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode in [KEY_LEFT, KEY_A]:
-				handbook_page = posmod(handbook_page - 1, Handbook.PAGES.size())
+				handbook_cat = posmod(handbook_cat - 1, Handbook.CATEGORIES.size())
+				handbook_topic = 0
 				play_sfx("ui")
 				return
 			elif event.keycode in [KEY_RIGHT, KEY_D]:
-				handbook_page = posmod(handbook_page + 1, Handbook.PAGES.size())
+				handbook_cat = posmod(handbook_cat + 1, Handbook.CATEGORIES.size())
+				handbook_topic = 0
+				play_sfx("ui")
+				return
+			elif event.keycode in [KEY_UP, KEY_W]:
+				var tcnt: int = Handbook.CATEGORIES[handbook_cat].topics.size()
+				handbook_topic = posmod(handbook_topic - 1, tcnt)
+				play_sfx("ui")
+				return
+			elif event.keycode in [KEY_DOWN, KEY_S]:
+				var tcnt: int = Handbook.CATEGORIES[handbook_cat].topics.size()
+				handbook_topic = posmod(handbook_topic + 1, tcnt)
 				play_sfx("ui")
 				return
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -2990,9 +3036,13 @@ func _unhandled_input(event: InputEvent) -> void:
 					settings_page = 0
 					play_sfx("ui")
 				else:
-					var hp := Handbook.hit_tab(settings_handbook_stage(), mp)
-					if hp >= 0:
-						handbook_page = hp
+					var hit := Handbook.hit_test(settings_handbook_stage(), handbook_cat, mp)
+					if hit.kind == "cat":
+						handbook_cat = int(hit.index)
+						handbook_topic = 0
+						play_sfx("ui")
+					elif hit.kind == "topic":
+						handbook_topic = int(hit.index)
 						play_sfx("ui")
 			else:
 				if settings_pref_back_btn().has_point(mp):
@@ -3751,15 +3801,32 @@ func advance_sector_event(dt: float) -> void:
 	if kind == "overcharge":
 		in_overcharge_zone = pilot.distance_to(sector_event.p) <= float(sector_event.radius) + 12.0
 		if float(sector_event.timer) <= 0.0:
-			sector_event.timer = 14.0
+			var rem_oc := int(sector_event.get("triggers_left", 1)) - 1
+			if rem_oc <= 0:
+				sector_event = {}
+				in_overcharge_zone = false
+				return
+			sector_event.triggers_left = rem_oc
+			var next_oc := rng.randf_range(11.0, 16.0)
+			sector_event.timer = next_oc
+			sector_event.duration = next_oc
 			sector_event.p = free_spawn_pos(FIELD.position.x + 190.0, FIELD.end.x - 240.0, 86.0)
 			if ripples.size() < budget.effective_max_ripples():
 				ripples.append({"p": sector_event.p, "life": 0.35, "max_life": 0.35, "radius": 84.0, "color": Display.GOLD})
 	elif kind == "bounty_beacon":
 		in_overcharge_zone = false
 		if float(sector_event.timer) <= 0.000001:
-			sector_event.timer += 9.0
 			_drop_coin(sector_event.p, 10)
+			var rem_bc := int(sector_event.get("triggers_left", 1)) - 1
+			if rem_bc <= 0:
+				if ripples.size() < budget.effective_max_ripples():
+					ripples.append({"p": sector_event.p, "life": 0.35, "max_life": 0.35, "radius": 52.0, "color": Display.GOLD})
+				sector_event = {}
+				return
+			sector_event.triggers_left = rem_bc
+			var next_bc := rng.randf_range(6.5, 11.5)
+			sector_event.timer = next_bc
+			sector_event.duration = next_bc
 			sector_event.p = free_spawn_pos(FIELD.position.x + 220.0, FIELD.end.x - 220.0, 48.0)
 
 func advance_spawns(dt: float) -> void:
@@ -4813,7 +4880,7 @@ func maybe_drop(e: Dictionary) -> void:
 			pickups.append({"p": Vector2(e.p), "v": Vector2(0, -45), "life": 0.25, "type": "wildcard", "amount": 1, "label": "✦ 万能核心", "color": Display.IRIS})
 		return
 	if e.kind == "courier":
-		var pool_c: Array = Roster.module_pool(board, Circuit.FLIGHT_PARTS, Roster.max_module_tier_for_wave(wave), Roster.ModuleSource.DROP)
+		var pool_c: Array = Roster.module_pool(board, Circuit.FLIGHT_PARTS, Roster.max_module_tier_for_wave(wave), Roster.ModuleSource.DROP, wave)
 		if not pool_c.is_empty():
 			var part_c := Roster.pick_weighted_module(rng, pool_c)
 			pickups.append({"p": Vector2(e.p) + Vector2(14, 0), "v": Vector2(40, -30), "life": 0.25, "type": "part", "kind": part_c, "label": "★ " + part_c, "color": Display.GOLD})
@@ -4847,7 +4914,7 @@ func maybe_drop(e: Dictionary) -> void:
 
 func _drop_module(pos: Vector2, gun_part: bool, max_tier: int) -> void:
 	var parts: Array = Circuit.GUN_PARTS if gun_part else Circuit.FLIGHT_PARTS
-	var pool: Array = Roster.module_pool(board, parts, max_tier, Roster.ModuleSource.DROP)
+	var pool: Array = Roster.module_pool(board, parts, max_tier, Roster.ModuleSource.DROP, wave)
 	if pool.is_empty():
 		return
 	var part := Roster.pick_weighted_module(rng, pool)
@@ -7282,15 +7349,15 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		c.draw_string(font, Vector2(hbr.position.x, hbr.position.y + 27), "📖  机制手册 →", HORIZONTAL_ALIGNMENT_CENTER, hbr.size.x, 14, Display.GOLD if hbh else Display.TEXT)
 		return
 	if settings_page == 2:
-		var card_h := Rect2(240, 68, 800, 584)
+		var card_h := Rect2(160, 68, 960, 584)
 		Display.chamfer_box(c, card_h, Color("09121F", 0.98), Display.GOLD, 14.0, 1.8, Display.GOLD)
 		Display.diagonal_bg(c, Rect2(card_h.position.x + 8, card_h.position.y + 8, card_h.size.x - 16, 46), 22.0, Color(Display.GOLD, 0.05))
 		Display.brackets(c, card_h, Display.GOLD, 12.0, 1.8)
 		c.draw_string(font, Vector2(card_h.position.x, 105), "📖  游戏机制手册", HORIZONTAL_ALIGNMENT_CENTER, card_h.size.x, 21, Display.GOLD)
-		c.draw_line(Vector2(268, 118), Vector2(1012, 118), Color(Display.GOLD, 0.25), 1.0)
+		c.draw_line(Vector2(188, 118), Vector2(1092, 118), Color(Display.GOLD, 0.25), 1.0)
 		var hstage := settings_handbook_stage()
 		Display.chamfer_box(c, hstage, Color("0A1220", 0.94), Color(Display.GOLD, 0.30), 10.0, 1.1)
-		Handbook.draw_stage(c, font, hstage, handbook_page, mp)
+		Handbook.draw_stage(c, font, hstage, handbook_cat, handbook_topic, mp)
 		var hb_back := settings_handbook_back_btn()
 		var hb_bh := hb_back.has_point(mp)
 		Display.chamfer_box(c, hb_back, Display.GOLD if hb_bh else Color(Display.GOLD, 0.14), Display.GOLD, 8.0, 1.4)
@@ -7492,11 +7559,12 @@ func _draw() -> void:
 			if in_overcharge_zone:
 				label(ep + Vector2(-28, 4), "⚡+25%", 11, Display.GOLD, 56)
 		elif sector_event.kind == "bounty_beacon":
-			var b_prog := clampf(1.0 - float(sector_event.timer) / 9.0, 0.0, 1.0)
+			var bc_dur := maxf(1.0, float(sector_event.get("duration", 9.0)))
+			var b_prog := clampf(1.0 - float(sector_event.timer) / bc_dur, 0.0, 1.0)
 			draw_circle(ep, er_z, Color(Display.GOLD, 0.08))
 			draw_arc(ep, er_z, 0.0, TAU, 28, Color(Display.GOLD, 0.25), 1.4, true)
 			draw_arc(ep, er_z, -PI * 0.5, -PI * 0.5 + TAU * b_prog, 28, Color(Display.GOLD, 0.88), 2.4, true)
-			label(ep + Vector2(-26, 4), "+10G", 12, Display.GOLD, 52)
+			label(ep + Vector2(-28, 4), "+10G ×%d" % int(sector_event.get("triggers_left", 1)), 11, Display.GOLD, 56)
 	_draw_boss_hazards()
 	Display.draw_events(self, events, elapsed)
 	# 趣味奇遇「过载光栅阵」扫描光栅预警带与激光

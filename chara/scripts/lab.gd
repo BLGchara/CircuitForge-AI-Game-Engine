@@ -657,7 +657,7 @@ func modify(action: String) -> void:
 				tip = "AI 智能预测【%s】%s：评分 %.1f，功耗 %d/%dW（再按 G 切换下一目标 / Ctrl+Z 撤销）" % [res.goal_label, extra_c, res.score, res.power, res.limit]
 			"core":
 				board.core = (board.core+1)%board.CORE_NAMES.size()
-				tip = "%s核心  %d W   基础换弹 %.1f 秒" % [board.CORE_NAMES[board.core],board.limit(),board.RELOAD[board.core]]
+				tip = board.CORE_DESCS[board.core]
 			"upgrade":
 				if board.upgrade(inside,slot):
 					tip = "已升级为 Ⅱ 级。" if board.upgraded(inside,slot) else "已还原为 Ⅰ 级。"

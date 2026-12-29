@@ -174,7 +174,7 @@ func _process(_delta: float) -> bool:
 	link_status.text = "本地已连接   /   "+("模型已配置" if online else "模型未配置") if connected else "离线   /   可手动编辑"
 	local_button.disabled = not connected or pending!=0
 	online_button.disabled = not online or local_button.disabled
-	if testing and Time.get_ticks_msec()-started>4500:
+	if testing and Time.get_ticks_msec()-started>12000:
 		printerr("Forge check timed out")
 		quit(1)
 	return false

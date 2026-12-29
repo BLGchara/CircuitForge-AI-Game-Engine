@@ -155,7 +155,21 @@ const SEEK_RANGE_T2 := 340.0
 const SEEK_RANGE_T3 := 460.0
 const NO_HOMING_TARGET := {"found": false, "pos": Vector2.ZERO, "dist": INF, "dir": Vector2.ZERO}
 const CORE_NAMES := ["标准","增压","轻量"]
-const WATTS := [18,24,14]
+const WATTS := [18, 26, 14]
+const RELOAD := [1.5, 2.2, 0.9]
+const CORE_DMG_MULT := [1.00, 1.24, 0.84]
+const CORE_INTERVAL_MULT := [1.00, 1.22, 0.78]
+const CORE_LASER_DPS_MULT := [1.00, 1.15, 0.90]
+const CORE_DESCS := [
+	"标准核心 · 18W · 伤害 100% · 射速 100% · 换弹 1.5s",
+	"增压核心 · 26W · 伤害 +24% · 射速 -18% · 换弹 2.2s（重炮大回路）",
+	"轻量核心 · 14W · 伤害 -16% · 射速 +28% · 换弹 0.9s（高频连射）"
+]
+const CORE_SHORT := [
+	"均衡 · 换弹 1.5s",
+	"伤+24% 慢射 · 2.2s",
+	"伤-16% 速射 · 0.9s"
+]
 const GUN_NAMES := ["星弧", "星弧"]
 const BEAM_SCALE := 0.75
 const HEAD_SCALE := 1.25
@@ -164,7 +178,6 @@ const SECONDS_PER_ROUND := 0.65
 const MAX_SAME_MODULE := 3
 var model := 0
 var innate_laser := false
-const RELOAD := [1.5,2.1,1.0]
 # 每个部位使用三个连续槽位，保留原枪口的 0..2 编号。激光已移除出模块池，改为「星织·棱镜」角色专属光学武器！
 const SECTIONS := ["枪口","弹匣","顶针","枪管"]
 const GUN_PARTS := ["扇射","并排","收束","扩容","快换","尾弹","速射","慢射","首击","高速","穿透","暴击"]
@@ -1610,13 +1623,14 @@ func compile_plan() -> Dictionary:
 		ray_scale = 0.28
 	elif rays.size() >= 3:
 		ray_scale = 0.40
+	var c_idx := clampi(core, 0, CORE_NAMES.size() - 1)
 	var heavy_mode := gun.has("慢射")
 	var rapid_mode := gun.has("速射")
 	var slow_bonus := 6 if model == 1 else 8
-	var eff_damage: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * ray_scale
+	var eff_damage: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * ray_scale * float(CORE_DMG_MULT[c_idx])
 	var base_interval := 0.35 if model == 1 else 0.43
-	var interval: float = base_interval * (0.80 if rapid_mode else (1.30 if heavy_mode else 1.0))
-	var dps: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * 2.0 * (1.20 if rapid_mode else (0.92 if heavy_mode else 1.0)) * ray_scale
+	var interval: float = base_interval * (0.80 if rapid_mode else (1.30 if heavy_mode else 1.0)) * float(CORE_INTERVAL_MULT[c_idx])
+	var dps: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * 2.0 * (1.20 if rapid_mode else (0.92 if heavy_mode else 1.0)) * ray_scale * float(CORE_LASER_DPS_MULT[c_idx])
 	if laser:
 		dps *= turn_base_damage_mult(turn_level, turn_boosted) * ricochet_base_damage_mult(ricochet_stacks)
 	var split_count := 0
@@ -1646,8 +1660,8 @@ func compile_plan() -> Dictionary:
 		"gravity_level":gravity_level, "gravity_boosted":gravity_boosted,
 		"laser":laser, "speed":muzzle_speed, "pierce":pierce, "nova":nova,
 		"zone":events.zone, "status":events.status, "motion":events.motion, "utility":events.utility,
-		"capacity":capacity, "reload":RELOAD[core]*(0.75 if gun.has("快换") else 1.0),
-		"interval":interval,
+		"capacity":capacity, "reload":RELOAD[c_idx]*(0.75 if gun.has("快换") else 1.0),
+		"interval":interval, "core":c_idx,
 		"damage":eff_damage, "first":gun.has("首击"), "last":gun.has("尾弹"),
 		"idle":grid.size()-grid.count("")-path.size()}
 

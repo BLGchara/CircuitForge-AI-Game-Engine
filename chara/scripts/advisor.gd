@@ -305,6 +305,8 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 			continue
 		if current_hp < ShopRoom.required_hp(it):
 			continue
+		if max_hp < ShopRoom.required_max_hp(it):
+			continue
 		var price: int = int(it.get("price", 999))
 		var can_afford := credits >= price
 		var k: String = String(it.get("kind", ""))
@@ -323,8 +325,9 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 				score = 84.0 if wildcard_cores < 3 else (58.0 if wildcard_cores < 6 else 10.0)
 				reason = "紫色万能核心可替代 1–2 个独有效果，或 1:1 抵扣任意缺失普通模块（上限 6 枚）。"
 			"hp_to_dmg":
-				score = 91.0 if hp_ratio >= 0.8 else 64.0
-				reason = "最大生命 +8，最大护甲 +4。每 10 总耐久 +2%% 伤害，当前可增伤 %.1f%%。" % ((current_hp + current_armor) * 0.2)
+				var after_dur := maxf(10.0, minf(current_hp, max_hp - 30.0)) + current_armor
+				score = 90.0 if max_hp >= 75.0 else 58.0
+				reason = "献祭 30 最大生命，每 10 总耐久 +5%% 伤害（上限 5 层），拿后预计增伤 %.1f%%。" % (after_dur * 0.5)
 			"blood_pact":
 				var remaining := current_hp - float(it.hp_cost)
 				score = 74.0 if hp_ratio >= 0.85 and remaining >= max_hp * 0.5 else 18.0

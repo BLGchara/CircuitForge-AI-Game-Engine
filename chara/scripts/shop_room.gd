@@ -75,16 +75,16 @@ static func is_near_refresh(pilot: Vector2) -> bool:
 static func item_cap_notice(board, blueprints: Array, item: Dictionary, wildcard_cores := 0) -> Dictionary:
 	return Roster.reward_cap_notice(board, blueprints, item, wildcard_cores)
 
-static func build_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7) -> Array:
-	return generate_stock(board, rng, wave, include_bonus_bps, max_waves)
+static func build_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7, titan_count := 0, cur_max_hp := 999.0) -> Array:
+	return generate_stock(board, rng, wave, include_bonus_bps, max_waves, titan_count, cur_max_hp)
 
-static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7) -> Array:
+static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7, titan_count := 0, cur_max_hp := 999.0) -> Array:
 	var items: Array = []
 	var scale := 1.0 + maxf(0.0, float(wave - 2) * 0.12)
 
-	# 本阶段可售模块全满时，分别提供射速和伤害强化。
+	# 本阶段可售模块全满时，分别提供射速和伤害强化（冰火模块第 2 回合起才进入商店/掉落池）。
 	var max_t: int = Roster.max_module_tier_for_wave(wave, true)
-	var fpool: Array = Roster.module_pool(board, Circuit.FLIGHT_PARTS, max_t, Roster.ModuleSource.SHOP)
+	var fpool: Array = Roster.module_pool(board, Circuit.FLIGHT_PARTS, max_t, Roster.ModuleSource.SHOP, wave)
 	if not fpool.is_empty():
 		var fp := Roster.pick_weighted_module(rng, fpool)
 		var fp_new: String = "【新解锁】" if not board.is_unlocked(fp) else ""
@@ -115,7 +115,7 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		})
 
 	# 2. 枪械核心配件（不含激光；仅刷尚未拥有的配件，若全齐则自动转为过载强化件，绝不浪费货位）
-	var gpool: Array = Roster.module_pool(board, Circuit.GUN_PARTS, max_t, Roster.ModuleSource.SHOP)
+	var gpool: Array = Roster.module_pool(board, Circuit.GUN_PARTS, max_t, Roster.ModuleSource.SHOP, wave)
 	if not gpool.is_empty():
 		var gp := Roster.pick_weighted_module(rng, gpool)
 		var gp_new: String = "【新解锁】" if not board.is_unlocked(gp) else ""
@@ -161,38 +161,39 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		"sold": false
 	})
 
-	# 4. 永久强化芯片（常规波用青蓝边框，避免与金色稀缺品混淆；无尽核心保留金色）
-	var boost_roll: int = rng.randi_range(0, 5 if wave >= 3 and wave <= max_waves else 3)
+	# 4. 固定左下角摊位（ITEM_SPOTS[3]）：10% 低概率刷新「🩸 黑市血契」，其余 90% 正常售卖强化与遗物
 	var b_item := {"id": "boost", "pos": ITEM_SPOTS[3], "sold": false, "tag": "机体强化", "color": Display.GOLD if wave > max_waves else Display.CYAN}
-	if wave > max_waves:
+	if rng.randf() < 0.10:
+		b_item.merge({
+			"kind": "blood_pact", "name": "血契超频", "tag": "稀有血契", "color": Color("FF637D"),
+			"price": 0, "hp_cost": 15.0, "min_hp_after": 10.0, "dmg_add": 0.14, "watts": 1,
+			"desc": "需 ≥25 HP。消耗 15 生命，永久获得全局伤害 +14% 和供电 +1W，至少保留 10 HP。"
+		}, true)
+	elif wave > max_waves:
 		b_item.merge({"kind":"endless_core", "name":"无尽过载微核", "price":90,
 			"desc":"伤害 +9%（超过 2 倍后 +5%），最大生命 +18，回复 48 生命。"})
 	elif wave >= 3 and rng.randf() < 0.08:
-		# 仅战役黑市第 4 格有 8% 概率替换常规强化，无尽保留固定微核。
 		b_item.merge({
 			"kind": "shield_cap", "name": "相位护盾电容", "price": roundi(rng.randi_range(44, 58) * scale),
 			"max_armor": 6.0, "armor_delay_delta": -0.45,
 			"desc": "最大护甲 +6，回甲等待 -0.45 秒（最短 1.6 秒）。"
 		})
-	elif boost_roll == 4:
-		b_item.merge(Roster.titan_reactor(), true)
-		b_item.name = b_item.title
-		b_item.tag = b_item.rarity
-		b_item.price = roundi(rng.randi_range(44, 58) * scale)
-	elif boost_roll == 5:
-		b_item.merge({
-			"kind": "blood_pact", "name": "血契超频", "tag": "黑市交易", "color": Color("FF637D"),
-			"price": 0, "hp_cost": 15.0, "min_hp_after": 10.0, "dmg_add": 0.14, "watts": 1,
-			"desc": "需 ≥25 HP。消耗 15 生命，永久获得全局伤害 +14% 和供电 +1W，至少保留 10 HP。"
-		}, true)
-	elif boost_roll == 0:
-		b_item.merge({"kind": "watts", "watts": 2, "name": "高能增压电池", "desc": "星弧核心供电上限永久 +2 W。", "price": roundi(rng.randi_range(34, 46) * scale)})
-	elif boost_roll == 1:
-		b_item.merge({"kind": "dmg", "dmg_add": 0.12, "name": "过载增幅核心", "desc": "星弧与主动技基础伤害永久 +12%。", "price": roundi(rng.randi_range(36, 48) * scale)})
-	elif boost_roll == 2:
-		b_item.merge({"kind": "rate", "rate_mult": 1.14, "name": "超导射控电容", "desc": "星弧射速与激光蓄能速度永久 +14%。", "price": roundi(rng.randi_range(34, 46) * scale)})
 	else:
-		b_item.merge({"kind": "cd", "cd_mult": 0.85, "name": "相位冷却线圈", "desc": "相位冲刺与专属主动技冷却永久缩短 15%。", "price": roundi(rng.randi_range(32, 44) * scale)})
+		var can_titan := wave >= 4 and titan_count < Roster.TITAN_MAX_STACKS and cur_max_hp >= Roster.TITAN_MAX_HP_COST + Roster.TITAN_MIN_MAX_HP_AFTER
+		var boost_roll: int = rng.randi_range(0, 4 if can_titan else 3)
+		if boost_roll == 4:
+			b_item.merge(Roster.titan_reactor(), true)
+			b_item.name = b_item.title
+			b_item.tag = b_item.rarity
+			b_item.price = roundi(rng.randi_range(44, 58) * scale)
+		elif boost_roll == 0:
+			b_item.merge({"kind": "watts", "watts": 2, "name": "高能增压电池", "desc": "星弧核心供电上限永久 +2 W。", "price": roundi(rng.randi_range(34, 46) * scale)})
+		elif boost_roll == 1:
+			b_item.merge({"kind": "dmg", "dmg_add": 0.12, "name": "过载增幅核心", "desc": "星弧与主动技基础伤害永久 +12%。", "price": roundi(rng.randi_range(36, 48) * scale)})
+		elif boost_roll == 2:
+			b_item.merge({"kind": "rate", "rate_mult": 1.14, "name": "超导射控电容", "desc": "星弧射速与激光蓄能速度永久 +14%。", "price": roundi(rng.randi_range(34, 46) * scale)})
+		else:
+			b_item.merge({"kind": "cd", "cd_mult": 0.85, "name": "相位冷却线圈", "desc": "相位冲刺与专属主动技冷却永久缩短 15%。", "price": roundi(rng.randi_range(32, 44) * scale)})
 	items.append(b_item)
 
 	# 5. 黑市商店严禁直接售卖试制芯片（试制芯片仅限左侧实体「试制制作台」合成！）
@@ -225,6 +226,12 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 static func required_hp(item: Dictionary) -> float:
 	var cost := float(item.get("hp_cost", 0.0))
 	return cost + float(item.get("min_hp_after", 0.0)) if cost > 0.0 else 0.0
+
+static func required_max_hp(item: Dictionary) -> float:
+	var hp_delta := float(item.get("max_hp", 0.0))
+	if hp_delta >= 0.0:
+		return 0.0
+	return absf(hp_delta) + float(item.get("min_max_hp_after", Roster.TITAN_MIN_MAX_HP_AFTER))
 
 static func price_label(item: Dictionary) -> String:
 	var cost := float(item.get("hp_cost", 0.0))
@@ -618,12 +625,15 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			var hov := (not sold and mp.distance_to(ip) < 52.0)
 			var hp_trade := required_hp(it) > 0.0
 			var short_hp: bool = hp_trade and float(arena.player_hp) < required_hp(it)
+			var req_max_hp := required_max_hp(it)
+			var short_max_hp: bool = req_max_hp > 0.0 and float(arena.player_max_hp) < req_max_hp
+			var titan_full: bool = String(it.kind) == "hp_to_dmg" and arena.titan_stack_count() >= Roster.TITAN_MAX_STACKS
 			var is_bp := String(it.kind) == "blueprint"
 			var craft_st: Dictionary = arena.blueprint_craft_status(it.spec) if is_bp else {}
-			var can_buy: bool = bool(craft_st.ok) if is_bp else (not short_hp and credits >= int(it.price))
+			var can_buy: bool = bool(craft_st.ok) if is_bp else (not short_hp and not short_max_hp and not titan_full and credits >= int(it.price))
 			var price_text := price_label(it)
 			var price_color: Color = (Color("E07A92") if short_hp else Display.RED) if hp_trade else ((Display.IRIS if can_buy else Display.RED) if is_bp else (Display.GOLD if can_buy else Display.RED))
-			var shortage := ("缺 " + String(craft_st.reason)) if is_bp else ("需 ≥ %d HP" % ceili(required_hp(it)) if short_hp else "信用点不足")
+			var shortage := ("缺 " + String(craft_st.reason)) if is_bp else ("已达上限 5/5" if titan_full else ("需上限 ≥ %d" % ceili(req_max_hp) if short_max_hp else ("需 ≥ %d HP" % ceili(required_hp(it)) if short_hp else "信用点不足")))
 			if in_r or (hov and not bool(focus_card.get("in_range", false))):
 				var head_tag := "🤖 ECHO 推荐 · " if is_rec else ""
 				var cta := ("[F / 点击] 合成" if is_bp else "[F / 点击] 购买") if in_r else ("需走近合成" if is_bp else "需走近购买")

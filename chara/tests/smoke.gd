@@ -1553,9 +1553,9 @@ func test_gun() -> void:
 	var panel = lab.get_node("CircuitPanel")
 	lab.modify("open")
 	lab.modify(panel.action_at(panel.core_box(1).get_center()))
-	check(lab.board.limit()==24 and is_equal_approx(lab.plan.reload,2.1),"增压核心")
+	check(lab.board.limit()==26 and is_equal_approx(lab.plan.reload,2.2),"增压核心")
 	lab.modify("core")
-	check(lab.board.limit()==14 and lab.plan.reload==1.0,"轻量核心")
+	check(lab.board.limit()==14 and is_equal_approx(lab.plan.reload,0.9),"轻量核心")
 	lab.modify("core")
 	lab.modify("slot:3")
 	lab.modify("part:扩容")
@@ -5995,12 +5995,14 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 	a.setup_run(0, 1, 5804)
 	a.start_wave(2)
 	a.player_hp = 40.0
-	a.advance_sector_event(8.99)
-	check(a.sector_event.kind == "bounty_beacon" and a.pickups.is_empty(), "偶数波信用信标首轮满 9 秒才产金")
-	a.advance_sector_event(0.01)
-	a.advance_sector_event(9.0)
+	var b_dur1: float = float(a.sector_event.duration)
+	a.advance_sector_event(b_dur1 - 0.01)
+	check(a.sector_event.kind == "bounty_beacon" and a.pickups.is_empty(), "偶数波信用信标首轮随机间隔满才产金")
+	a.advance_sector_event(0.02)
+	var b_dur2: float = float(a.sector_event.duration)
+	a.advance_sector_event(b_dur2 + 0.01)
 	var gold: int = a.credits
-	check(a.pickups.size() == 2 and a.pickups.all(func(it): return it.type == "coin" and it.amount == 10), "信用信标每 9 秒一枚 10G")
+	check(a.pickups.size() == 2 and a.pickups.all(func(it): return it.type == "coin" and it.amount == 10), "信用信标每次随机间隔产一枚 10G")
 	a.collect_drops(3.0)
 	check(a.credits == gold + 20 and a.player_hp == 40.0, "信用信标金币实收且不回血")
 	var cap_hits := 0
@@ -6025,7 +6027,11 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 				cards.shop[item.kind] = item
 				if item.kind == "shield_cap":
 					cap_hits += 1
-				if item.kind in ["blood_pact", "hp_to_dmg", "shield_cap"]:
+				if item.kind == "blood_pact":
+					valid = valid and i == 3
+				elif item.kind == "hp_to_dmg":
+					valid = valid and i == 3 and w >= 4 and w <= 7
+				elif item.kind == "shield_cap":
 					valid = valid and i == 3 and w >= 3 and w <= 7
 				if w < 3:
 					valid = valid and item.color not in [Color("B38CFF"), Color("FFC262")]
@@ -6034,7 +6040,7 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 			shop_kinds[stock[3].kind] = true
 		check(valid, "W%d 奖励与五件货架稀有度、血契来源和货位" % w)
 		check(reward_kinds.has("hp_to_dmg") == (w >= 4) and reward_kinds.has("vamp_relic") == (w >= 4) and reward_kinds.has("power_cell") == (w <= 6), "W%d 紫色遗物及电芯刷新边界" % w)
-		check(shop_kinds.has("blood_pact") == (w >= 3 and w <= 7) and shop_kinds.has("hp_to_dmg") == (w >= 3 and w <= 7) and shop_kinds.has("endless_core") == (w == 8), "W%d 黑市第 4 格强化边界" % w)
+		check(shop_kinds.has("blood_pact") and shop_kinds.has("hp_to_dmg") == (w >= 4 and w <= 7) and shop_kinds.has("endless_core") == (w == 8), "W%d 黑市第 4 格强化边界" % w)
 	check(cap_hits > 0 and cap_hits < 75, "固定种子 500 次战役 W3+ 黑市仅第 4 格低概率出现相位护盾电容")
 	var r: Dictionary = cards.reward
 	var items: Dictionary = cards.shop
@@ -6052,42 +6058,45 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 	a.enter_hub(false, false)
 	_v58_claim(a, r.hp_to_dmg)
 	var st: Dictionary = a.get_player_stats_snapshot()
-	check(a.player_max_hp == 73 and a.player_max_armor == 41 and a.player_hp == 65 and a.player_armor == 37 and is_equal_approx(st.hp_dmg_bonus_pct, 20.4) and st.damage_mult_pct == 143, "泰坦只扩上限 8 生命与 4 甲，当前总耐久 102 增伤 20.4%")
-	check("现 +20.4%" in st.buff_entries[0].summary and is_equal_approx(st.hp_dmg_per_10, 0.02) and st.eff_dps > low.eff_dps, "快照与明细实时显示泰坦增伤")
+	check(a.player_max_hp == 35 and a.player_max_armor == 37 and a.player_hp == 35 and a.player_armor == 37 and is_equal_approx(st.hp_dmg_bonus_pct, 36.0) and st.damage_mult_pct == 159, "泰坦献祭 30 最大生命上限，当前总耐久 72 每10耐久+5%增伤 36%")
+	check("现 +36%" in st.buff_entries[0].summary and is_equal_approx(st.hp_dmg_per_10, 0.05) and st.eff_dps > low.eff_dps, "快照与明细实时显示泰坦增伤")
 	a.fire()
 	check(a.shots.size() > 0 and is_equal_approx(a.shots[0].damage, a.plan.damage * a.effective_damage_mult()), "泰坦与稳态共同作用于发射伤害")
 	var strong: float = a.weapon_skill_profile().skill_summary.basic.damage
 	a.player_armor = 15.0
-	check(is_equal_approx(a.effective_damage_mult(), 1.31) and is_equal_approx(a.weapon_skill_profile().skill_summary.basic.damage / strong, 1.31 / 1.434), "失甲失去稳态，主动技同步按当前总耐久转伤")
+	check(is_equal_approx(a.effective_damage_mult(), 1.40) and is_equal_approx(a.weapon_skill_profile().skill_summary.basic.damage / strong, 1.40 / 1.59), "失甲失去稳态，主动技同步按当前总耐久转伤")
 	a.player_hp = 25
-	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.08), "只损失生命也会降低泰坦增伤")
+	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.20), "只损失生命也会降低泰坦增伤")
 	a.enter_shop()
 	a.credits = 999
 	a.shop_stock = [items.hp_to_dmg.duplicate(true), items.medkit.duplicate(true)]
+	check(not a.buy_shop_item(0) and a.acquired_buffs.hp_to_dmg.count == 1, "生命上限不足 40 时拒绝再买泰坦防止自爆")
+	a.player_max_hp = 80.0
 	a.refresh_shop_advisor()
-	check(a.shop_advisor.index == 1 and "58%" in a.shop_advisor.reason, "满甲但生命低时按总耐久提示并推荐急救")
-	check(a.buy_shop_item(0) and a.player_max_hp == 81 and a.player_max_armor == 45 and a.acquired_buffs.hp_to_dmg.count == 2, "跨奖励与黑市合并两层泰坦")
-	check(a.buy_shop_item(1) and a.player_hp == 47 and a.player_max_hp == 81 and a.player_max_armor == 49 and is_equal_approx(a.damage_mult, 1.19), "黑市试剂回复 22 生命、护甲上限 +4、伤害 +4%")
-	a.player_hp = 68
-	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.436) and "现 +43.6%" in a.get_buff_entries()[0].summary, "两层泰坦当前耐久 109 转伤 +43.6%")
+	check(a.shop_advisor.index == 1 and "53%" in a.shop_advisor.reason, "满甲但生命低时按总耐久提示并推荐急救")
+	check(a.buy_shop_item(0) and a.player_max_hp == 50 and a.player_max_armor == 37 and a.acquired_buffs.hp_to_dmg.count == 2, "跨奖励与黑市合并两层泰坦（每次 -30 上限）")
+	check(a.buy_shop_item(1) and a.player_hp == 47 and a.player_max_hp == 50 and a.player_max_armor == 41 and is_equal_approx(a.damage_mult, 1.19), "黑市试剂回复 22 生命、护甲上限 +4、伤害 +4%")
+	a.player_hp = 48
+	check(is_equal_approx(a.hp_to_dmg_bonus(), 0.85) and "现 +85%" in a.get_buff_entries()[0].summary, "两层泰坦当前耐久 85 转伤 +85%")
 	a.player_hp = 15
 	_v58_claim(a, r.armor_kit)
-	check(a.player_max_hp == 91 and a.player_max_armor == 53 and a.player_hp == 37 and is_equal_approx(a.effective_move_speed(), 265.0 * 1.04), "纳米生命修复 +10 生命上限、+4 护甲上限、回血 22 和移动 +4%")
+	check(a.player_max_hp == 60 and a.player_max_armor == 45 and a.player_hp == 37 and is_equal_approx(a.effective_move_speed(), 265.0 * 1.04 * 1.05), "纳米生命修复 +10 生命上限、+4 护甲上限、回血 22 和移动 +4%（且触发稳态 +5%）")
 	var watts: int = a.bonus_watts
 	_v58_claim(a, r.power_cell)
 	check(a.player_hp == 51 and a.board.bonus_watts == watts + 1, "电芯恢复 14 生命并供电")
 	_v58_claim(a, r.gun_and_heal)
-	check(a.player_hp == 63 and r.gun_and_heal.parts.size() == 1, "配件维护回血 12")
+	check(a.player_hp == 60 and r.gun_and_heal.parts.size() == 1, "配件维护回血 12 且不超过上限")
 	_v58_claim(a, r.vamp_relic)
 	a.start_wave(4)
+	a.player_hp = 55.0
 	a.player_armor = 12.0
 	a.enemies = [a.make_enemy("scout", a.pilot)]
 	a.damage_enemy(0, 1000.0, a.pilot)
-	check(a.player_hp == 66 and a.player_armor == 12 and is_equal_approx(a.dash_cd_mult, 0.85) and a.skill_cd_mult == 1.0, "汲取核心击杀回复 3 生命，仅冲刺冷却 ×0.85")
-	a.player_hp = 90.0
+	check(a.player_hp == 58 and a.player_armor == 12 and is_equal_approx(a.dash_cd_mult, 0.85) and a.skill_cd_mult == 1.0, "汲取核心击杀回复 3 生命，仅冲刺冷却 ×0.85")
+	a.player_hp = 59.0
 	a.enemies = [a.make_enemy("scout", a.pilot)]
 	a.damage_enemy(0, 1000.0, a.pilot)
-	check(a.player_hp == 91 and a.player_armor == 12, "击杀回血封顶，溢出不转化为护甲")
+	check(a.player_hp == 60 and a.player_armor == 12, "击杀回血封顶，溢出不转化为护甲")
 	a.setup_run(0, 1, 5806)
 	a.wave = 3
 	a.enter_shop()
@@ -6132,9 +6141,9 @@ func _test_v58_stats_buff_ledger_and_buttons(a: Node2D, cards: Dictionary) -> vo
 		a.shop_stock = [cards.shop[kind].duplicate(true)]
 		check(a.buy_shop_item(0) and a.acquired_buffs.has(kind), "黑市强化入账 " + kind)
 	snapshot = a.get_player_stats_snapshot()
-	check(snapshot.buff_entries.size() == 17 and snapshot.buff_total_picks == 21 and snapshot.buff_totals.hp_spent == 15 and snapshot.buff_totals.max_hp == 62 and snapshot.buff_totals.max_armor == 27, "跨来源合计 17 种 21 次并准确汇总双轨上限与血耗")
+	check(snapshot.buff_entries.size() == 17 and snapshot.buff_total_picks == 21 and snapshot.buff_totals.hp_spent == 15 and snapshot.buff_totals.max_hp == -14 and snapshot.buff_totals.max_armor == 19, "跨来源合计 17 种 21 次并准确汇总双轨上限与血耗")
 	check(snapshot.buff_totals.armor_delay_delta == -0.45 and is_equal_approx(snapshot.armor_regen_delay, 3.05) and "护甲上限 +6" in snapshot.buff_entries[-1].summary and "回甲等待 -0.45s" in snapshot.buff_entries[-1].summary, "护甲电容账本与回甲延迟")
-	check(snapshot.buff_totals.heal_total == 166 and snapshot.buff_totals.move_pct == 4 and snapshot.buff_totals.lifesteal == 3 and is_equal_approx(snapshot.buff_totals.hp_dmg_per_10, 0.04), "卡面回血、速度、汲取、转伤系数累计")
+	check(snapshot.buff_totals.heal_total == 166 and snapshot.buff_totals.move_pct == 4 and snapshot.buff_totals.lifesteal == 3 and is_equal_approx(snapshot.buff_totals.hp_dmg_per_10, 0.10), "卡面回血、速度、汲取、转伤系数累计")
 	check(is_equal_approx(snapshot.buff_totals.dash_cd_pct, -35) and is_equal_approx(snapshot.buff_totals.skill_cd_pct, -20) and is_equal_approx(snapshot.buff_totals.rate_pct, 35), "冲刺、技能冷却与射速卡面百分点累计")
 	check(a.hud_stats_pill_btn().position.x > 1006 and a.hud_stats_pill_btn().end.x < 1116 and a.intermission_stats_btn().end.x < a.intermission_forge_btn().position.x, "属性鼠标入口与金币、右上难度及制作台互不覆盖")
 	for mode in ["combat", "hub", "shop", "intermission"]:
@@ -7175,41 +7184,129 @@ func _v83_pity(a: Node2D) -> void:
 		and V57Roster.reward_cap_notice(bare, [], full_pack).gold > 0, "v8.3 满配核心包明确标注折现")
 	a.setup_run(0, 1, 8331)
 	check(a.build_pity_waves == 0 and a.milestone_shards == 0, "v8.3 新局重置保底与里程碑")
-	# v8.3 机制手册 UI 回归（主设置 Tab 05 + 局内暂停菜单二级页 + 5 章节切换 + 分层 Esc）
-	const V83Handbook = preload("res://scripts/handbook.gd")
-	check(V83Handbook.PAGES.size() == 5, "v8.3 机制手册共 5 大章节")
-	for pi in V83Handbook.PAGES.size():
-		check(V83Handbook.PAGES[pi].cards.size() == 4, "v8.3 机制手册第 %d 章包含 4 张结构化速查卡" % (pi + 1))
+	# v8.4 综合回归：三核心四维差异化 + 泰坦上限5扣30上限 + 血契固定左下10% + 冰火W2掉落 + 信标总量随机防赖皮 + 三栏机制手册
+	var cb := Circuit.new(0, 0)
+	cb.clear_layer(false); cb.clear_layer(true)
+	cb.core = 0; var p_std := cb.compile_plan()
+	cb.core = 1; var p_hv := cb.compile_plan()
+	cb.core = 2; var p_lt := cb.compile_plan()
+	check(cb.WATTS == [18, 26, 14] and p_hv.damage > p_std.damage and p_std.damage > p_lt.damage
+		and p_hv.interval > p_std.interval and p_std.interval > p_lt.interval
+		and p_hv.reload > p_std.reload and p_std.reload > p_lt.reload, "v8.4 枪械三核心在供电/伤害/射速/换弹四维均有显著差异")
+	var cb_l := Circuit.new(1, 1)
+	cb_l.clear_layer(false); cb_l.clear_layer(true)
+	cb_l.core = 0; var lp_std := cb_l.compile_plan()
+	cb_l.core = 1; var lp_hv := cb_l.compile_plan()
+	cb_l.core = 2; var lp_lt := cb_l.compile_plan()
+	check(lp_hv.dps > lp_std.dps and lp_std.dps > lp_lt.dps, "v8.4 激光同样完整响应三核心出力差异")
+
+	# 冰火模块（寒霜/灼烧）第 2 回合起才掉落与进池
+	var w1_board := Circuit.new(0, 0)
+	for part in Circuit.FLIGHT_PARTS:
+		w1_board.owned[part] = 0
+	var w1_drop := V57Roster.module_pool(w1_board, Circuit.FLIGHT_PARTS, 1, V57Roster.ModuleSource.DROP, 1)
+	var w1_rew := V57Roster.module_pool(w1_board, Circuit.FLIGHT_PARTS, 1, V57Roster.ModuleSource.REWARD, 1)
+	var w1_shop := V57Roster.module_pool(w1_board, Circuit.FLIGHT_PARTS, 1, V57Roster.ModuleSource.SHOP, 1)
+	var w2_drop := V57Roster.module_pool(w1_board, Circuit.FLIGHT_PARTS, 1, V57Roster.ModuleSource.DROP, 2)
+	check(not ("寒霜" in w1_drop) and not ("灼烧" in w1_drop) and not ("寒霜" in w1_rew) and not ("灼烧" in w1_rew)
+		and not ("寒霜" in w1_shop) and not ("灼烧" in w1_shop)
+		and ("寒霜" in w2_drop) and ("灼烧" in w2_drop), "v8.4 寒霜与灼烧严格从第 2 回合起掉落与进商店/战利品池")
+
+	# 泰坦血怒上限 5 层，每枚扣 30 最大生命上限
+	a.setup_run(0, 1, 8401)
+	a.player_max_hp = 200.0
+	a.player_hp = 200.0
+	a.enter_shop()
+	a.credits = 9999
+	for tk in 5:
+		var t_it := V57Roster.titan_reactor()
+		t_it.name = t_it.title; t_it.tag = t_it.rarity; t_it.price = 10; t_it.pos = a.pilot; t_it.sold = false
+		a.shop_stock = [t_it]
+		check(a.buy_shop_item(0) and a.titan_stack_count() == tk + 1 and is_equal_approx(a.player_max_hp, 200.0 - 30.0 * float(tk + 1)), "v8.4 泰坦血怒第 %d 层扣 30 最大生命上限" % (tk + 1))
+	var t_extra := V57Roster.titan_reactor()
+	t_extra.name = t_extra.title; t_extra.tag = t_extra.rarity; t_extra.price = 10; t_extra.pos = a.pilot; t_extra.sold = false
+	a.shop_stock = [t_extra]
+	check(not a.buy_shop_item(0) and a.titan_stack_count() == 5, "v8.4 泰坦血怒达到 5 层上限后拒绝继续购买")
+	var rew_capped := V57Roster.build_rewards(a.board, a.rng, 5, false, 7, false, 5, 200.0)
+	check(not rew_capped.any(func(c): return c.kind == "hp_to_dmg"), "v8.4 满 5 层泰坦血怒后战利品池不再刷新")
+
+	# 黑市血契固定左下角摊位（ITEM_SPOTS[3]）且 10% 低概率刷新，否则正常售卖
+	var pact_rng := RandomNumberGenerator.new()
+	pact_rng.seed = 8402
+	var pact_hits := 0
+	var wrong_slot := false
+	for sample in 1000:
+		var st_s := V57Shop.build_stock(a.board, pact_rng, 3, false, 7, 0, 100.0)
+		for si in st_s.size():
+			if String(st_s[si].kind) == "blood_pact":
+				if si != 3 or Vector2(st_s[si].pos) != V57Shop.ITEM_SPOTS[3]:
+					wrong_slot = true
+				pact_hits += 1
+	check(not wrong_slot and pact_hits >= 65 and pact_hits <= 135, "v8.4 黑市血契固定左下角摊位且实测约 10%% 概率刷新（%d/1000）" % pact_hits)
+
+	# 战斗信标总次数上限 + 随机出现时间（杜绝留怪无限刷钱）
+	a.setup_run(0, 1, 8403)
+	a.start_wave(2)
+	check(a.sector_event.kind == "bounty_beacon" and int(a.sector_event.triggers_left) == 3
+		and float(a.sector_event.duration) >= 6.5 and float(a.sector_event.duration) <= 11.5, "v8.4 常规波信用信标上限 3 次且间隔随机")
+	a.pickups.clear()
+	for _step in 200:
+		a.advance_sector_event(0.5)
+	check(a.sector_event.is_empty() and a.pickups.size() == 3, "v8.4 信用信标产满 3 次后自动下线，彻底杜绝无限刷钱")
+	a.start_wave(6)
+	a.setup_sector_event(6)
+	check(a.sector_event.kind == "bounty_beacon" and int(a.sector_event.triggers_left) == 4, "v8.4 指挥官波次信用信标上限 4 次")
+
+	# v8.4 三栏玩家机制手册（左一级 -> 中二级 -> 右大块详述；移除 5.5 保底与内部坡度参数）
+	const V84Handbook = preload("res://scripts/handbook.gd")
+	check(V84Handbook.CATEGORIES.size() == 6, "v8.4 三栏机制手册共 6 大一级分类")
+	var has_internal_jargon := false
+	var has_three_cores := false
+	for cat in V84Handbook.CATEGORIES:
+		for tp in cat.topics:
+			var dump := String(tp.title) + String(tp.summary) + String(tp.tip) + str(tp.points)
+			if "防卡手" in dump or "45/70/90" in dump or "微虚拟机" in dump:
+				has_internal_jargon = true
+			if "三种核心模式" in String(tp.title):
+				has_three_cores = true
+	check(not has_internal_jargon and has_three_cores, "v8.4 手册剔除 5.5 与内部术语，且详述枪械三种核心模式")
 	a.settings_open = false
 	a.settings_page = 0
-	a.handbook_page = 0
+	a.handbook_cat = 0
+	a.handbook_topic = 0
 	_v53_key(a, KEY_ESCAPE)
-	check(a.settings_open and a.settings_page == 0, "v8.3 局内按 Esc 打开暂停菜单")
-	check(not a.settings_menu_btn(1).intersects(a.settings_handbook_btn()), "v8.3 偏好设置与机制手册按钮左右并列零重叠")
+	check(a.settings_open and a.settings_page == 0, "v8.4 局内按 Esc 打开暂停菜单")
+	check(not a.settings_menu_btn(1).intersects(a.settings_handbook_btn()), "v8.4 偏好设置与机制手册按钮左右并列零重叠")
 	_v53_click(a, a.settings_handbook_btn().get_center())
-	check(a.settings_open and a.settings_page == 2, "v8.3 局内点击机制手册进入手册页")
-	_v53_click(a, V83Handbook.tab_rect(a.settings_handbook_stage(), 2).get_center())
-	check(a.handbook_page == 2, "v8.3 局内机制手册点击切换至「持续伤害」章节")
+	check(a.settings_open and a.settings_page == 2, "v8.4 局内点击机制手册进入三栏手册页")
+	_v53_click(a, V84Handbook.cat_rect(a.settings_handbook_stage(), 2).get_center())
+	check(a.handbook_cat == 2 and a.handbook_topic == 0, "v8.4 局内手册点击一级目录切换至「武器改装」")
+	_v53_click(a, V84Handbook.topic_rect(a.settings_handbook_stage(), 2, 1).get_center())
+	check(a.handbook_topic == 1, "v8.4 局内手册点击二级目录切换具体条目")
+	_v53_key(a, KEY_DOWN)
+	check(a.handbook_topic == 2, "v8.4 局内手册下方向键切换下一二级条目")
 	_v53_key(a, KEY_RIGHT)
-	check(a.handbook_page == 3, "v8.3 局内机制手册方向键右键翻至「难度地形」章节")
+	check(a.handbook_cat == 3 and a.handbook_topic == 0, "v8.4 局内手册右方向键切换下一一级目录")
 	_v53_key(a, KEY_ESCAPE)
-	check(a.settings_open and a.settings_page == 0, "v8.3 局内机制手册按 Esc 返回暂停菜单")
+	check(a.settings_open and a.settings_page == 0, "v8.4 局内机制手册按 Esc 返回暂停菜单")
 	_v53_key(a, KEY_ESCAPE)
-	check(not a.settings_open, "v8.3 暂停菜单按 Esc 关闭")
+	check(not a.settings_open, "v8.4 暂停菜单按 Esc 关闭")
 	var hg: Node2D = preload("res://scenes/main.tscn").instantiate()
-	hg.profile_path = "user://v83_handbook_test.json"
+	hg.profile_path = "user://v84_handbook_test.json"
 	root.add_child(hg)
 	hg.set_process(false)
 	hg.settings_open = true
-	check(hg.SETTINGS_TABS.size() == 5 and hg.SETTINGS_NAV_RECT.encloses(hg.settings_tab_rect(4)) and not hg.settings_tab_rect(4).intersects(hg.settings_item_rect("studio")), "v8.3 主设置新增第 5 栏机制手册且与试听台零重叠")
+	check(hg.SETTINGS_TABS.size() == 5 and hg.SETTINGS_NAV_RECT.encloses(hg.settings_tab_rect(4)) and not hg.settings_tab_rect(4).intersects(hg.settings_item_rect("studio")), "v8.4 主设置新增第 5 栏机制手册且与试听台零重叠")
 	_v53_click(hg, hg.settings_tab_rect(4).get_center())
-	check(hg.settings_tab == 4, "v8.3 主设置点击切至第 5 栏机制手册")
-	_v53_click(hg, V83Handbook.tab_rect(hg.SETTINGS_STAGE_RECT, 4).get_center())
-	check(hg.handbook_page == 4, "v8.3 主设置机制手册点击切换至「试制万能」章节")
-	_v53_key(hg, KEY_LEFT)
-	check(hg.handbook_page == 3, "v8.3 主设置机制手册左键切换至上一章节")
+	check(hg.settings_tab == 4, "v8.4 主设置点击切至第 5 栏机制手册")
+	_v53_click(hg, V84Handbook.cat_rect(hg.SETTINGS_STAGE_RECT, 3).get_center())
+	check(hg.handbook_cat == 3 and hg.handbook_topic == 0, "v8.4 主设置机制手册点击一级目录切换至「持续伤害」")
+	_v53_click(hg, V84Handbook.topic_rect(hg.SETTINGS_STAGE_RECT, 3, 3).get_center())
+	check(hg.handbook_topic == 3, "v8.4 主设置机制手册点击二级目录切换至「试制星环专属叠加」")
+	_v53_key(hg, KEY_UP)
+	check(hg.handbook_topic == 2, "v8.4 主设置机制手册上方向键切至上一二级条目")
 	_v53_key(hg, KEY_ESCAPE)
-	check(not hg.settings_open, "v8.3 主设置机制手册按 Esc 关闭设置")
+	check(not hg.settings_open, "v8.4 主设置机制手册按 Esc 关闭设置")
 	hg.queue_free()
 
 func _test_v81_milestone() -> void:

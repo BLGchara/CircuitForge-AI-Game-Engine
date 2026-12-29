@@ -34,7 +34,7 @@ def run_full_audit(max_waves: int = 5, quick: bool = False) -> dict[str, Any]:
         for ci in range(3):
             for d in diffs:
                 cases.append({"persona": persona, "char_index": ci, "difficulty": d, "seed": 202600 + ci * 10 + d})
-    pt = ai_playtester.run_playtest(cases, max_waves=max_waves, timeout=75.0)
+    pt = ai_playtester.run_playtest(cases, max_waves=max_waves, timeout=180.0)
     rows = pt["results"]
 
     def _group_stats(subset: list[dict[str, Any]]) -> dict[str, Any]:

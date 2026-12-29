@@ -75,7 +75,8 @@ var quit_prompt := false
 var profile_open := false
 var settings_open := false
 var settings_tab := 0
-var handbook_page := 0
+var handbook_cat := 0
+var handbook_topic := 0
 var cheat_open := false
 var cheat_input := ""
 var secret_buffer := ""
@@ -391,9 +392,13 @@ func _settings_click(pos: Vector2) -> void:
 			title_sfx.play("ui")
 			return
 	if settings_tab == 4:
-		var hp := Handbook.hit_tab(SETTINGS_STAGE_RECT, pos)
-		if hp >= 0:
-			handbook_page = hp
+		var hit := Handbook.hit_test(SETTINGS_STAGE_RECT, handbook_cat, pos)
+		if hit.kind == "cat":
+			handbook_cat = int(hit.index)
+			handbook_topic = 0
+			title_sfx.play("ui")
+		elif hit.kind == "topic":
+			handbook_topic = int(hit.index)
 			title_sfx.play("ui")
 		return
 	# 2. Tab 1 支持直接点击 5 档音量可视化波段条
@@ -462,10 +467,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.keycode == KEY_ESCAPE:
 				settings_open = false
 			elif settings_tab == 4 and event.keycode in [KEY_LEFT, KEY_A]:
-				handbook_page = posmod(handbook_page - 1, Handbook.PAGES.size())
+				handbook_cat = posmod(handbook_cat - 1, Handbook.CATEGORIES.size())
+				handbook_topic = 0
 				title_sfx.play("ui")
 			elif settings_tab == 4 and event.keycode in [KEY_RIGHT, KEY_D]:
-				handbook_page = posmod(handbook_page + 1, Handbook.PAGES.size())
+				handbook_cat = posmod(handbook_cat + 1, Handbook.CATEGORIES.size())
+				handbook_topic = 0
+				title_sfx.play("ui")
+			elif settings_tab == 4 and event.keycode in [KEY_UP, KEY_W]:
+				var tcnt: int = Handbook.CATEGORIES[handbook_cat].topics.size()
+				handbook_topic = posmod(handbook_topic - 1, tcnt)
+				title_sfx.play("ui")
+			elif settings_tab == 4 and event.keycode in [KEY_DOWN, KEY_S]:
+				var tcnt: int = Handbook.CATEGORIES[handbook_cat].topics.size()
+				handbook_topic = posmod(handbook_topic + 1, tcnt)
 				title_sfx.play("ui")
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			_settings_click(event.position)
@@ -939,7 +954,7 @@ func _draw_settings(mp: Vector2) -> void:
 		_settings_card("cheat", "开发口令 / 作弊码", "输入 chara 一键解锁全部 28 模块、传说蓝图、成就与智能预测", "✓ 已全解锁" if p.cheat_unlocked else "输入口令", Display.IRIS, mp)
 		_settings_card("reset", "恢复默认设置", "仅重置以上 12 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 12 项", Display.GOLD, mp)
 	else:
-		Handbook.draw_stage(self, font, SETTINGS_STAGE_RECT, handbook_page, mp)
+		Handbook.draw_stage(self, font, SETTINGS_STAGE_RECT, handbook_cat, handbook_topic, mp)
 
 	if toast_timer > 0.0:
 		txt(Vector2(154, 632), toast_text, 13, Display.GOLD, 740)
