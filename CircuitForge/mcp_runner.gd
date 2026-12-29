@@ -278,12 +278,17 @@ func handle_audit_modules(req: Dictionary) -> Dictionary:
 		var watts: int = int(Circuit.COST.get(fp, 1))
 		var p_pct := snappedf((float(rp.damage) - bp_dmg) / bp_dmg * 100.0, 0.1)
 		var l_pct := snappedf((float(rl.damage) - bl_dmg) / bl_dmg * 100.0, 0.1)
-		# 命散为命中后扇形穿透破片模块：在标准纵深靶阵（patrol=true 纵深分布）额外核验破片命中表现
+		# 命散为命中后扇形穿透破片模块：在标准纵深阵型（前排肉盾 + 后排输出）核验破片穿透收益
 		if fp == "命散":
-			var base_sp: Dictionary = bench.run(bench.baseline(model, false), false, true)
-			var rp_sp: Dictionary = bench.run(b_p, false, true)
+			var depth_targets := [Vector2(420, 361), Vector2(545, 361), Vector2(530, 255)]
+			var base_sp: Dictionary = bench.run(bench.baseline(model, false), false, false, Vector2.RIGHT, depth_targets)
+			var rp_sp: Dictionary = bench.run(b_p, false, false, Vector2.RIGHT, depth_targets)
 			if float(base_sp.damage) > 0.5:
 				p_pct = maxf(p_pct, snappedf((float(rp_sp.damage) - float(base_sp.damage)) / float(base_sp.damage) * 100.0, 0.1))
+			var base_sl: Dictionary = bench.run(bench.baseline(model, true), false, false, Vector2.RIGHT, depth_targets)
+			var rl_sp: Dictionary = bench.run(b_l, false, false, Vector2.RIGHT, depth_targets)
+			if float(base_sl.damage) > 0.5:
+				l_pct = maxf(l_pct, snappedf((float(rl_sp.damage) - float(base_sl.damage)) / float(base_sl.damage) * 100.0, 0.1))
 		var best_pct := maxf(p_pct, l_pct)
 		var flag := "OK"
 		var op_cap := 85.0 if fp in ["爆炸", "命散"] else 55.0

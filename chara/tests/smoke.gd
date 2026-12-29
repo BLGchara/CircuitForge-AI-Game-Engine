@@ -2417,6 +2417,7 @@ func test_campaign() -> void:
 	check(arena.enemies.size()==1 and arena.enemies[0].kind=="boss","最终回合 Boss 经传送门降临")
 	# 测试裂变子母弹空中分裂
 	arena.enemy_shots.clear()
+	arena.props.clear()
 	arena.spawn_enemy_bullet(Vector2(600, 360), Vector2.LEFT * 120.0, 12.0, Color.GOLD, 10.0, {"split_t": 0.1, "split_n": 8, "style": "cluster"})
 	for _f in 10:
 		arena.advance_enemy_shots(1.0/60.0)

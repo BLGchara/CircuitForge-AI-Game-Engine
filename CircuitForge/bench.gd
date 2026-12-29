@@ -36,12 +36,12 @@ static func record_frame(sim, sample: Dictionary) -> void:
 		"bursts":sim.bursts.duplicate(true),"count":sim.shots.size()+(sim.beam.branches if sim.beam_time>0 else 0)})
 
 # 复用真正的武器、碰撞与伤害代码。在场景树外运行独立实例，不读取输入。
-static func run(board, record: bool, patrol:=false, aim:=Vector2.RIGHT) -> Dictionary:
+static func run(board, record: bool, patrol:=false, aim:=Vector2.RIGHT, custom_targets: Array = []) -> Dictionary:
 	var sim = Lab.instantiate()
 	sim.board = board
 	sim.plan = board.compile_plan()
 	sim.reset_lab()
-	sim.targets = sim.TARGETS.duplicate() if patrol else TARGETS.duplicate()
+	sim.targets = custom_targets.duplicate() if not custom_targets.is_empty() else (sim.TARGETS.duplicate() if patrol else TARGETS.duplicate())
 	sim.simulation = true
 	sim.aim = aim
 	var laser: bool = sim.plan.laser

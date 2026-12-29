@@ -318,7 +318,7 @@ func setup_intermission_test_bay() -> void:
 	var md_b := Vector2.from_angle(PI * 0.20)
 	mirrors = [{"a": mc_b - md_b * 34.0, "b": mc_b + md_b * 34.0, "n": md_b.orthogonal().normalized()}]
 	enemies.clear()
-	var d_pts := [Vector2(478, 174), Vector2(624, 122), Vector2(624, 252)]
+	var d_pts := [Vector2(478, 178), Vector2(624, 138), Vector2(624, 254)]
 	for di in d_pts.size():
 		enemies.append({
 			"id": 9000 + di,
@@ -6003,20 +6003,20 @@ func draw_intermission_left() -> void:
 		var fhov := fb.has_point(mp)
 		var opened := can_use_forge()
 		var accent := Display.IRIS if opened else Display.DIM
-		Display.rounded_box(self, fb, Color(accent, 0.28 if fhov else 0.12), accent, 7, 1.2)
+		Display.chamfer_box(self, fb, Color(accent, 0.26 if fhov else 0.11), accent, 6.0, 1.3, accent if opened else Color.TRANSPARENT)
 		label(fb.position + Vector2(0, 22), "✨ 商店制作台 N" if opened else "🔒 商店开放制作台", 12, accent, fb.size.x)
 	if inside:
 		return
 	# 核心区 1：超大「即时试射调试舱」——右侧刚改完芯片/枪械，左侧按住左键当场开火试手感、看反弹/分裂/链雷/DPS！
-	Display.rounded_box(self, TEST_BAY, Color("08111D"), Display.MINT if TEST_BAY.has_point(mp) else Display.BORDER, 10, 1.5, true)
+	Display.chamfer_box(self, TEST_BAY, Color("07101C", 0.98), Display.MINT if TEST_BAY.has_point(mp) else Display.BORDER, 12.0, 1.6, Display.MINT)
 	Display.grid(self, TEST_BAY.grow(-2), 32)
-	Display.brackets(self, TEST_BAY, Color(Display.MINT, 0.70), 12.0, 1.8)
+	Display.brackets(self, TEST_BAY, Color(Display.MINT, 0.72), 12.0, 1.8)
 	# 试射舱顶部状态胶囊
-	Display.pill(self, Rect2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 10, 264, 24), Color("0D1E2E", 0.92), Color(Display.CYAN, 0.60))
-	label(Vector2(TEST_BAY.position.x + 22, TEST_BAY.position.y + 26), "🎯 即时试射调试舱 · 按住左键当场验枪", 11, Display.CYAN)
+	Display.chamfer_box(self, Rect2(TEST_BAY.position.x + 12, TEST_BAY.position.y + 10, 250, 24), Color("0B1B2B", 0.94), Color(Display.CYAN, 0.65), 6.0, 1.2, Display.CYAN)
+	label(Vector2(TEST_BAY.position.x + 22, TEST_BAY.position.y + 26), "🎯 即时试射舱 · 按住左键验枪", 11, Display.CYAN)
 	var dps_col := Display.GOLD if bench_dps > 1.0 else Display.DIM
-	Display.pill(self, Rect2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 10, 154, 24), Color("16151C", 0.92), Color(dps_col, 0.65))
-	label(Vector2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 26), "实时 DPS: %.1f" % bench_dps, 12, dps_col, 154)
+	Display.chamfer_box(self, Rect2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 10, 154, 24), Color("14131E", 0.94), Color(dps_col, 0.70), 6.0, 1.2, dps_col)
+	label(Vector2(TEST_BAY.end.x - 166, TEST_BAY.position.y + 26), "实时 DPS  %.1f" % bench_dps, 12, dps_col, 154)
 	# 试射舱内迷你战术掩体柱 + 45° 折射镜（方便立刻测试反弹/偏折/索敌绕柱与平行红蓝光反弹合成超强紫光！）
 	for ob in obstacles:
 		var obr: Rect2 = ob
@@ -6074,16 +6074,16 @@ func draw_intermission_left() -> void:
 		draw_circle(mp, 1.8, Color.WHITE)
 	if return_to_tutorial:
 		var tip_r := Rect2(TEST_BAY.position.x + 14, TEST_BAY.end.y - 30, TEST_BAY.size.x - 28, 22)
-		Display.pill(self, tip_r, Color("20180C", 0.92), Color(Display.GOLD, 0.75))
+		Display.chamfer_box(self, tip_r, Color("20180C", 0.94), Color(Display.GOLD, 0.80), 6.0, 1.2, Display.GOLD)
 		label(Vector2(tip_r.position.x, tip_r.position.y + 15), "① 点右侧闪金芯片装入电路 → ② 按住左键在这里当场试射！ → ③ 点底部绿色按钮返回清场！", 11, Display.GOLD, tip_r.size.x)
 	else:
-		label(Vector2(TEST_BAY.position.x + 14, TEST_BAY.end.y - 10), "已装 %s · %s · 点右上方「整枪改装 Q」可一键配置弹型/暴击/核心" % [char_data.name, ("专属光束" if plan.laser else "实弹构型")], 11, Display.DIM)
+		label(Vector2(TEST_BAY.position.x + 14, TEST_BAY.end.y - 10), "%s · %s · 按 Q 切换整枪改装" % [char_data.name, ("专属光束" if plan.laser else "突击实弹")], 11, Display.DIM)
 
-	# 核心区 2：极简 4 目标智能预测 + 当前共振 + 撤销（ECHO 推荐直接标在最匹配目标卡上，砍掉重复按钮与公式墙）
+	# 核心区 2：极简 4 目标智能预测 + 当前共振 + 撤销（斜切卡片统一风格）
 	if advisor_brief.is_empty():
 		refresh_advisor()
 	var acard := Rect2(46, 340, 716, 144)
-	Display.rounded_box(self, acard, Display.PANEL, Color(Display.IRIS, 0.50), 10, 1.3, true)
+	Display.chamfer_box(self, acard, Color("0A1220", 0.96), Color(Display.IRIS, 0.55), 10.0, 1.4, Display.IRIS)
 	var res_list: Array = plan.get("resonances", [])
 	if res_list.is_empty():
 		var alm_hint := "点右侧闪青「✦触发共振」或点右边看全部配方"
@@ -6105,12 +6105,12 @@ func draw_intermission_left() -> void:
 			rx += rw + 6.0
 	var rgbtn := res_guide_btn()
 	var rghov := rgbtn.has_point(mp)
-	Display.rounded_box(self, rgbtn, Display.CYAN if rghov else Color(Display.CYAN, 0.14), Display.CYAN, 6, 1.2)
+	Display.chamfer_box(self, rgbtn, Display.CYAN if rghov else Color(Display.CYAN, 0.14), Display.CYAN, 6.0, 1.2)
 	label(Vector2(rgbtn.position.x, rgbtn.position.y + 18), "📖 羁绊 %d/7" % res_list.size(), 11, Display.BASE if rghov else Display.CYAN, rgbtn.size.x)
 	var ubtn := undo_btn()
 	var has_undo := not undo_snapshot.is_empty()
 	var uhov := has_undo and ubtn.has_point(mp)
-	Display.rounded_box(self, ubtn, Color(Display.GOLD, 0.24 if uhov else (0.12 if has_undo else 0.04)), Display.GOLD if has_undo else Display.BORDER, 6, 1.1)
+	Display.chamfer_box(self, ubtn, Color(Display.GOLD, 0.24 if uhov else (0.12 if has_undo else 0.04)), Display.GOLD if has_undo else Display.BORDER, 6.0, 1.1)
 	label(Vector2(ubtn.position.x, ubtn.position.y + 18), "↩ 撤销", 12, Display.GOLD if has_undo else Display.DIM, ubtn.size.x)
 	# 4 种策略目标智能预测按钮（用「★推荐」贴标替代多余的第 5 个按钮）
 	var adv_open := is_predict_unlocked()
@@ -6123,7 +6123,7 @@ func draw_intermission_left() -> void:
 		var gh := gr.has_point(mp) and adv_open
 		var gcol: Color = g_cols[gi] if adv_open else Display.BORDER
 		var gsel := adv_open and (gi == predict_goal_idx)
-		Display.rounded_box(self, gr, Color(gcol, 0.24 if gh else (0.14 if gsel else 0.07)) if adv_open else Color("111A26"), gcol if (gh or gsel) else Color(gcol, 0.45), 7, 1.6 if (gh or gsel) else 1.0)
+		Display.chamfer_box(self, gr, Color(gcol, 0.24 if gh else (0.14 if gsel else 0.07)) if adv_open else Color("111A26"), gcol if (gh or gsel) else Color(gcol, 0.45), 7.0, 1.6 if (gh or gsel) else 1.0, gcol if (gh or gsel) else Color.TRANSPARENT)
 		if adv_open and gi == rec_gi:
 			var rtag := Rect2(gr.end.x - 46, gr.position.y - 8, 44, 15)
 			Display.pill(self, rtag, Color("0A2430", 0.96), Display.MINT)
@@ -6137,19 +6137,20 @@ func draw_intermission_left() -> void:
 
 	# 实验制品集中在右栏，左栏只保留试射操作与制作台状态。
 	var tip_card := Rect2(46, 514, 716, 48)
-	Display.rounded_box(self, tip_card, Color("0C1624", 0.90), Color(Display.MINT, 0.35), 9, 1.0)
-	var guide := "右侧仓库点按装入 · 拖动指定槽位 · 左上按住左键试射 · 试射不消耗单次紫晶"
+	Display.chamfer_box(self, tip_card, Color("0A1422", 0.94), Color(Display.MINT, 0.36), 8.0, 1.1)
+	var guide := "右侧点按或拖拽装入 · 左上按住左键试射 · 试射不消耗单次紫晶"
 	if not can_use_forge() and (intermission_forge_btn().has_point(mp) or tip.begins_with("实验制品制作台")):
 		guide = "实验制品制作台仅在黑市商店（每3波）出现时开放购买使用"
 	elif banner_timer > 0.0 and banner_text == tip:
 		guide = tip
-	label(tip_card.position + Vector2(0, 29), guide, 13, Display.IRIS, tip_card.size.x)
+	label(tip_card.position + Vector2(0, 29), guide, 12, Display.IRIS, tip_card.size.x)
 	# 底部主出击按钮
 	var nb := next_wave_button()
 	var can_go: bool = board.can_fire()
 	var nhov := nb.has_point(mp) and can_go
 	var tut_ready_go := return_to_tutorial and tutorial.modified_weapon and can_go
-	Display.rounded_box(self, nb, Display.MINT if (nhov or (tut_ready_go and int(elapsed * 4.0) % 2 == 0)) else (Color("185A51") if can_go else Color("2A1B20")), Display.GOLD if tut_ready_go else (Display.MINT if can_go else Display.RED), 10, 2.2 if tut_ready_go else 1.6, true)
+	var nb_col := Display.GOLD if tut_ready_go else (Display.MINT if can_go else Display.RED)
+	Display.chamfer_box(self, nb, Display.MINT if (nhov or (tut_ready_go and int(elapsed * 4.0) % 2 == 0)) else (Color("134842") if can_go else Color("2A1B20")), nb_col, 10.0, 2.2 if tut_ready_go else 1.6, nb_col)
 	var go_lbl := "返回黑市安全屋  ←" if return_to_shop else ("返回整备安全屋  ←" if return_to_hub else (("★ 改装完成！返回引导战区试射  ←" if tut_ready_go else "返回引导战区  ←") if return_to_tutorial else ("进入第 %d 回合  →" % (wave + 1))))
 	label(Vector2(nb.position.x, nb.position.y + 33), go_lbl if can_go else "电力过载 · 请先减负", 15 if tut_ready_go else 17, Display.BASE if (nhov or (tut_ready_go and int(elapsed * 4.0) % 2 == 0)) else Display.TEXT, nb.size.x)
 
@@ -6542,12 +6543,13 @@ func draw_tutorial_spotlight(c: CanvasItem) -> void:
 			c.draw_string(font, Vector2(sx - 12.0, plan_bar.position.y + 26.0), "→", HORIZONTAL_ALIGNMENT_LEFT, 14.0, 12, Display.DIM)
 
 func draw_settings_overlay(c: CanvasItem) -> void:
-	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.80))
+	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.84))
 	var card := Rect2(416, 102, 448, 514)
-	Display.rounded_box(c, card, Display.PANEL, Color(Display.MINT, 0.65), 14, 1.8, true)
-	Display.brackets(c, card, Display.MINT, 14.0, 2.0)
-	c.draw_string(font, Vector2(card.position.x, 140), "游戏设置  /  已暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 22, Display.MINT)
-	c.draw_line(Vector2(446, 158), Vector2(834, 158), Display.GRID, 1.0)
+	Display.chamfer_box(c, card, Color("09121F", 0.98), Display.MINT, 14.0, 1.8, Display.MINT)
+	Display.diagonal_bg(c, Rect2(card.position.x + 8, card.position.y + 8, card.size.x - 16, 48), 22.0, Color(Display.MINT, 0.05))
+	Display.brackets(c, card, Display.MINT, 12.0, 1.8)
+	c.draw_string(font, Vector2(card.position.x, 140), "系统暂停  //  游戏设置", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 20, Display.MINT)
+	c.draw_line(Vector2(446, 158), Vector2(834, 158), Color(Display.MINT, 0.25), 1.0)
 	var cur_t: Dictionary = budget.current_tier()
 	var items := [
 		["继续游戏  (Esc)", Display.MINT, true],
@@ -6569,18 +6571,18 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		var col: Color = items[i][1]
 		var primary: bool = items[i][2]
 		var bg := col if (primary and hov) else (Color(col, 0.22 if hov else (0.14 if primary else 0.06)))
-		Display.rounded_box(c, r, bg, col if (hov or primary) else Display.BORDER, 8, 1.5 if (hov or primary) else 1.0)
+		Display.chamfer_box(c, r, bg, col if (hov or primary) else Display.BORDER, 7.0, 1.5 if (hov or primary) else 1.0, col if primary else Color.TRANSPARENT)
 		c.draw_string(font, Vector2(r.position.x, r.position.y + 23), items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
 	var bgr := settings_bgm_btn()
 	var bgh := bgr.has_point(mp)
 	var bg_col := Display.IRIS if not Sfx.bgm_muted else Display.DIM
-	Display.rounded_box(c, bgr, Color(bg_col, 0.22 if bgh else 0.08), bg_col if bgh else Display.BORDER, 8, 1.2 if bgh else 1.0)
+	Display.chamfer_box(c, bgr, Color(bg_col, 0.22 if bgh else 0.08), bg_col if bgh else Display.BORDER, 7.0, 1.2 if bgh else 1.0)
 	var bg_lbl := "配乐：静音" if Sfx.bgm_muted else ("♪ " + Sfx.track_label(Sfx.selected_bgm))
 	c.draw_string(font, Vector2(bgr.position.x, bgr.position.y + 23), bg_lbl, HORIZONTAL_ALIGNMENT_CENTER, bgr.size.x, 13, bg_col if bgh else Display.TEXT)
 	var bsr := settings_blast_shake_btn()
 	var bsh := bsr.has_point(mp)
 	var bs_col := Display.GOLD if (shake_enabled and blast_shake_enabled) else Display.DIM
-	Display.rounded_box(c, bsr, Color(bs_col, 0.22 if bsh else 0.08), bs_col if bsh else Display.BORDER, 8, 1.2 if bsh else 1.0)
+	Display.chamfer_box(c, bsr, Color(bs_col, 0.22 if bsh else 0.08), bs_col if bsh else Display.BORDER, 7.0, 1.2 if bsh else 1.0)
 	c.draw_string(font, Vector2(bsr.position.x, bsr.position.y + 23), "爆炸抖动：" + ("开" if blast_shake_enabled else "关"), HORIZONTAL_ALIGNMENT_CENTER, bsr.size.x, 13, bs_col if bsh else Display.TEXT)
 
 func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:

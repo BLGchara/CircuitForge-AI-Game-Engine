@@ -651,7 +651,7 @@ func draw_title_screen() -> void:
 	# 左侧极简留白标题区
 	draw_rect(Rect2(92, 152, 36, 3), Display.MINT)
 	draw_rect(Rect2(134, 152, 14, 3), Display.IRIS)
-	txt(Vector2(158, 157), "v6.6", 12, Color("6B8299"))
+	txt(Vector2(158, 157), "v6.7", 12, Color("6B8299"))
 	txt(Vector2(96, 232), "过载回路", 64, Color(Display.CYAN, 0.22))
 	txt(Vector2(92, 228), "过载回路", 64, Display.TEXT)
 	txt(Vector2(95, 264), "O V E R L O A D    C I R C U I T", 14, Color(Display.IRIS, 0.86))

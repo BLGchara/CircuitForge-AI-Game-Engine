@@ -85,15 +85,20 @@ func _choose_shop(arena) -> void:
 
 func _choose_target(arena) -> Vector2:
 	var pilot: Vector2 = arena.pilot
-	# 1. Opportunistically detonate crystals when an enemy is within blast radius
+	# 1. Opportunistically detonate crystals / TNT barrels when an enemy is within blast radius, or grab energy orbs
 	for pr in arena.props:
-		if String(pr.kind) == "crystal":
-			var pp: Vector2 = pr.p
-			for e in arena.enemies:
-				if float(e.hp) > 0.0 and Vector2(e.p).distance_to(pp) <= 165.0:
-					return pp
-		elif String(pr.kind) == "capacitor" and (float(arena.dash_cd) > 0.5 or float(arena.skill_energy) <= float(arena.SKILL_ENERGY_MAX) - 1.0):
-			return Vector2(pr.p)
+		var pk: String = String(pr.get("kind", ""))
+		var pp: Vector2 = pr.p
+		if pk == "crystal" or (pk == "barrel_tnt" and not bool(pr.get("primed", false))):
+			var br: float = float(pr.get("blast_r", 165.0))
+			if pilot.distance_to(pp) > br + 12.0:
+				for e in arena.enemies:
+					if float(e.hp) > 0.0 and Vector2(e.p).distance_to(pp) <= br:
+						return pp
+		elif pk == "energy_orb" and float(arena.surge_free_ammo_t) <= 0.5:
+			return pp
+		elif pk == "capacitor" and (float(arena.dash_cd) > 0.5 or float(arena.skill_energy) <= float(arena.SKILL_ENERGY_MAX) - 1.0):
+			return pp
 	# 2. Target highest-priority living enemy (closer + commander/boss/sniper bonus)
 	var best_p := Vector2.ZERO
 	var best_score := -INF
@@ -194,6 +199,31 @@ func _compute_move_and_dash(arena, target_p: Vector2, human_like := false) -> Di
 	if pilot.y < field.position.y + margin: desired.y += 1.4
 	if pilot.y > field.end.y - margin: desired.y -= 1.4
 
+	# Avoid primed TNT barrels & active laser-grid beams
+	for pr in arena.props:
+		if String(pr.get("kind", "")) == "barrel_tnt" and bool(pr.get("primed", false)):
+			var bp: Vector2 = pr.p
+			var br: float = float(pr.get("blast_r", 155.0)) + 18.0
+			if pilot.distance_to(bp) < br:
+				var away_t := (pilot - bp).normalized()
+				if away_t.is_zero_approx():
+					away_t = Vector2.UP
+				desired += away_t * 3.4
+				if pilot.distance_to(bp) < br * 0.78:
+					urgent_dash = true
+					dash_v = away_t
+	for gl in arena.grid_lasers:
+		if String(gl.get("state", "")) in ["warn", "fire"]:
+			var cl_g := Geometry2D.get_closest_point_to_segment(pilot, Vector2(gl.a), Vector2(gl.b))
+			if pilot.distance_to(cl_g) < 42.0:
+				var away_g := (pilot - cl_g).normalized()
+				if away_g.is_zero_approx():
+					away_g = (Vector2(gl.b) - Vector2(gl.a)).orthogonal().normalized()
+				desired += away_g * 3.2
+				if String(gl.get("state", "")) == "fire":
+					urgent_dash = true
+					dash_v = away_g
+
 	# Avoid getting stuck on obstacles
 	for ob in arena.obstacles:
 		var r: Rect2 = ob
@@ -204,6 +234,50 @@ func _compute_move_and_dash(arena, target_p: Vector2, human_like := false) -> Di
 	if target_p != Vector2.ZERO and desired.length_squared() < 0.01:
 		desired = (target_p - pilot).orthogonal()
 	return {"move": desired.normalized() if desired.length_squared() > 0.01 else Vector2.ZERO, "dash": urgent_dash, "dash_dir": dash_v}
+
+func _steer_to_point(arena, goal: Vector2) -> Vector2:
+	var pilot: Vector2 = arena.pilot
+	var to_g: Vector2 = goal - pilot
+	var dist := to_g.length()
+	if dist <= 1.0:
+		return Vector2.ZERO
+	var dir := to_g / dist
+	# Check if any obstacle blocks the segment pilot -> goal; if so, steer around its nearer corner.
+	var best_block := Rect2()
+	var best_d := INF
+	for ob in arena.obstacles:
+		var r: Rect2 = Rect2(ob).grow(22.0)
+		var blocked := false
+		for s in range(1, 9):
+			var sample_p := pilot.lerp(goal, float(s) / 9.0)
+			if r.has_point(sample_p):
+				blocked = true
+				break
+		if blocked:
+			var d_ob := pilot.distance_to(r.get_center())
+			if d_ob < best_d:
+				best_d = d_ob
+				best_block = r
+	if best_d < INF:
+		var corners := [
+			Vector2(best_block.position.x - 10.0, best_block.position.y - 10.0),
+			Vector2(best_block.end.x + 10.0, best_block.position.y - 10.0),
+			Vector2(best_block.position.x - 10.0, best_block.end.y + 10.0),
+			Vector2(best_block.end.x + 10.0, best_block.end.y + 10.0),
+		]
+		var best_c: Vector2 = corners[0]
+		var best_score := INF
+		for c in corners:
+			var cv: Vector2 = c
+			var c_clamped: Vector2 = cv.clamp(arena.FIELD.position + Vector2(28, 28), arena.FIELD.end - Vector2(28, 28))
+			# Prefer corners not directly across the obstacle from pilot
+			var mid_clear := not best_block.grow(-6.0).has_point(pilot.lerp(c_clamped, 0.5))
+			var sc := pilot.distance_to(c_clamped) + c_clamped.distance_to(goal) + (0.0 if mid_clear else 240.0)
+			if sc < best_score:
+				best_score = sc
+				best_c = c_clamped
+		return pilot.direction_to(best_c)
+	return dir
 
 # 旧报告按 hp_left/hp_max 展示总耐久，另保留两轨原值便于复盘。
 func _durability(arena) -> Dictionary:
@@ -243,6 +317,7 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 	var bot_rng := RandomNumberGenerator.new()
 	bot_rng.seed = seed_val + 991
 
+	var gate_walk_t := 0.0
 	for _step in 18000:
 		if arena.phase == "victory":
 			won = true
@@ -252,12 +327,15 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 			break
 		if arena.phase == "combat" and not arena.exit_gate.is_empty():
 			arena.bot_fire = false
-			if arena.is_near_exit_gate():
+			gate_walk_t += dt
+			if arena.is_near_exit_gate() or gate_walk_t >= 6.0:
+				gate_walk_t = 0.0
 				arena.enter_exit_gate()
 			else:
-				arena.bot_move = arena.pilot.direction_to(Vector2(arena.exit_gate.p))
+				arena.bot_move = _steer_to_point(arena, Vector2(arena.exit_gate.p))
 				arena._physics_process(dt)
 			continue
+		gate_walk_t = 0.0
 		if arena.phase in ["hub", "shop", "reward"]:
 			wave_splits.append(_wave_split(arena))
 			if int(arena.wave) >= max_waves:
@@ -295,8 +373,8 @@ func run_single_case(char_index: int, diff_level: int, seed_val: int, max_waves:
 				aim_d = aim_d.rotated(bot_rng.randf_range(-0.11, 0.11))
 			arena.aim = aim_d
 			arena.bot_fire = true
-			if float(arena.skill_cd) <= 0.01 and not arena.enemies.is_empty():
-				if not human_like or bot_rng.randf() < 0.08:
+			if float(arena.skill_energy) >= float(arena.SKILL_COST_BASIC) - 0.01 and not arena.enemies.is_empty():
+				if not human_like or bot_rng.randf() < 0.14:
 					arena.trigger_skill()
 		else:
 			arena.bot_fire = false
