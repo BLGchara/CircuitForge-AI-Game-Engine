@@ -26,7 +26,11 @@ const SPECIAL_STAGES := {
 	"powder_keg": {"id": "powder_keg", "name": "爆破工坊", "desc": "连锁炸药桶/液氮桶 · 敌我通伤慎防点爆", "color": Display.HOT},
 	"bounty_blitz": {"id": "bounty_blitz", "name": "赏金追猎", "desc": "击破逃窜黄金运输机夺取巨额金币与芯片", "color": Display.GOLD},
 	"laser_grid": {"id": "laser_grid", "name": "过载光栅阵", "desc": "躲避扫描光栅（伤敌亦伤己）· 技能充能 ×2", "color": Display.IRIS},
-	"overclock_arena": {"id": "overclock_arena", "name": "超导过载场", "desc": "击破/触碰金色超导球触发 3.5s 无限弹药狂潮", "color": Display.MINT}
+	"overclock_arena": {"id": "overclock_arena", "name": "超导过载场", "desc": "击破/触碰金色超导球触发 3.5s 无限弹药狂潮", "color": Display.MINT},
+	"swarm_tide": {"id": "swarm_tide", "name": "蜂群潮汐", "desc": "2.5× 密集轻甲蜂群 · 击破爆裂+回弹清屏爽局", "color": Color("58F6B8")},
+	"elite_frenzy": {"id": "elite_frenzy", "name": "精英狂潮", "desc": "高密度精英小队突袭 · 模块掉率 ×2 且上限 4", "color": Display.GOLD},
+	"hyper_rush": {"id": "hyper_rush", "name": "极速过载", "desc": "疾速乱战 · 冲刺冷却减半 · 技能充能 ×1.8", "color": Display.CYAN},
+	"titan_phalanx": {"id": "titan_phalanx", "name": "巨像盾阵", "desc": "重装堡垒与棱镜盾阵 · 额外投放炸药桶/液氮桶", "color": Color("FF8C4A")}
 }
 const PanelScript = preload("res://scripts/panel.gd")
 
@@ -223,6 +227,10 @@ var overlay_layer := CanvasLayer.new()
 var overlay_draw := Node2D.new()
 var motes: Array = []
 var settings_open := false
+var settings_page := 0 # 0 = 极简一级暂停菜单，1 = 分类偏好设置二级页
+var vortex_rebound_cd := 0.0
+var siphon_oc_cd := 0.0
+var leech_mod_cd := 0.0
 var stats_open := false
 var stats_tab: int = 0
 var stats_buff_page: int = 0
@@ -423,6 +431,10 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	vanguard_boss_id = "overmind"
 	last_boss_id = ""
 	_reserved_boss_wave = -1
+	settings_page = 0
+	vortex_rebound_cd = 0.0
+	siphon_oc_cd = 0.0
+	leech_mod_cd = 0.0
 	stats_open = false
 	stats_tab = 0
 	stats_buff_page = 0
@@ -723,6 +735,10 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	sector_event = {}
 	in_overcharge_zone = false
 	overdrive_t = 0.0
+	pylons.clear()
+	pylon_beams.clear()
+	slash_trails.clear()
+	skill_energy = maxf(skill_energy, SKILL_COST_BASIC)
 	pilot = Vector2(342, 420)
 	aim = Vector2.RIGHT
 	dash_t = 0.0
@@ -742,7 +758,7 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 		shop_refresh_cost = 0 if tech_free_shop_refresh else 15
 		shop_stock = ShopRoom.build_stock(board, rng, wave, bonus_bps_unlocked, campaign_max_waves())
 		refresh_shop_advisor()
-		shop_speech = "欢迎光临黑市安全屋！走近掉落物、商品或改装台，按 F 或点击交互~"
+		shop_speech = "欢迎光临黑市！走近战利品、商品、改装台或试制制作台按 F 交互，按 E 可试放技能~"
 		if is_instance_valid(sfx):
 			sfx.set_bgm("shop")
 	else:
@@ -791,7 +807,27 @@ func grant_blueprint_or_gold(spec: Dictionary, popup_pos := Vector2.ZERO) -> Dic
 	return {"converted": false, "gold": 0, "name": bp_name}
 
 func custom_cap_notice(spec: Dictionary) -> Dictionary:
-	return Roster.reward_cap_notice(board, blueprints, {"spec": spec})
+	return Roster.reward_cap_notice(board, blueprints, {"spec": spec}, wildcard_cores)
+
+func grant_wildcard_or_gold(amount := 1, popup_pos := Vector2.ZERO, show_toast := true) -> Dictionary:
+	var cap: int = NlForge.WILDCARD_CORE_CAP
+	var ppos := popup_pos if popup_pos != Vector2.ZERO else pilot
+	var added := mini(maxi(0, amount), maxi(0, cap - wildcard_cores))
+	var overflow := maxi(0, amount - added)
+	wildcard_cores += added
+	var gold := overflow * NlForge.WILDCARD_OVERFLOW_GOLD
+	if gold > 0:
+		credits += gold
+		spawn_popup(ppos + Vector2(0, -14), "万能核心满额 +%dG" % gold, Display.GOLD, 12)
+		if show_toast:
+			announce("✓ ✦ 万能核心已满上限（%d/%d），溢出已自动折现 +%dG！" % [wildcard_cores, cap, gold], 2.4)
+		play_sfx("coin", 1.12, 50)
+	elif added > 0:
+		spawn_popup(ppos + Vector2(0, -14), "+%d ✦万能核心 (%d/%d)" % [added, wildcard_cores, cap], Display.IRIS, 12)
+		if show_toast:
+			announce("✦ 获得万能核心 ×%d（%d/%d · 合成试制时可抵扣独有效果或任意缺失模块）" % [added, wildcard_cores, cap], 2.2)
+		play_sfx("buy", 1.15, 55)
+	return {"added": added, "overflow": overflow, "gold": gold, "converted": overflow > 0 and added == 0}
 
 func can_use_forge() -> bool:
 	if tutorial_mode:
@@ -820,33 +856,68 @@ func blueprint_craft_status(spec: Dictionary, wave_override := -1) -> Dictionary
 	var w: int = maxi(3, wave_override if wave_override > 0 else wave)
 	var bal := NlForge.evaluate_balance(spec, w)
 	var recipe: Dictionary = bal.get("recipe", NlForge.crafting_recipe(spec, w))
+	var p_audit: Dictionary = bal.get("purchase_audit", NlForge.audit_purchase_conditions(recipe, int(bal.get("watts", spec.get("watts", 6))), w))
 	var bp_name := String(spec.get("name", ""))
 	var owned_bp := false
 	for bp in blueprints:
 		if String(bp.get("name", "")) == bp_name:
 			owned_bp = true
 			break
+	var need_wc_unique := int(recipe.get("wildcards", 0))
+	var spare_wc := maxi(0, wildcard_cores - need_wc_unique)
+	var consume_modules := {}
+	var substituted_mods := {}
+	var wildcards_for_mods := 0
 	var missing := PackedStringArray()
+	var missing_count := 0
 	for mod_k in Circuit.FLIGHT_PARTS:
 		var need := int(recipe.get("modules", {}).get(mod_k, 0))
 		if need > 0:
 			var have := int(board.owned.get(mod_k, 0))
-			if have < need:
-				missing.append("%s×%d" % [mod_k, need - have])
-	var need_wc := int(recipe.get("wildcards", 0))
-	if wildcard_cores < need_wc:
-		missing.append("✦万能核心×%d" % (need_wc - wildcard_cores))
+			var direct := mini(have, need)
+			if direct > 0:
+				consume_modules[mod_k] = direct
+			var short := need - direct
+			if short > 0 and spare_wc > 0:
+				var sub := mini(spare_wc, short)
+				spare_wc -= sub
+				short -= sub
+				wildcards_for_mods += sub
+				substituted_mods[mod_k] = sub
+			if short > 0:
+				missing.append("%s×%d" % [mod_k, short])
+				missing_count += short
+	if wildcard_cores < need_wc_unique:
+		var wc_short := need_wc_unique - wildcard_cores
+		missing.append("✦万能核心×%d" % wc_short)
+		missing_count += wc_short
 	var price := int(recipe.get("price", 0))
-	if credits < price:
-		missing.append("%dG" % (price - credits))
-	var ok := (not owned_bp) and missing.is_empty() and not bal.has("error")
+	var gold_gap := maxi(0, price - credits)
+	if gold_gap > 0:
+		missing.append("%dG" % gold_gap)
+	var cond_ok := bool(p_audit.get("ok", true))
+	if not cond_ok:
+		missing.append(String(p_audit.get("reason", "购买条件未通过")))
+		missing_count += 3
+	var ok := (not owned_bp) and missing.is_empty() and cond_ok and not bal.has("error")
 	var reason := "已持有" if owned_bp else (" · ".join(missing) if not missing.is_empty() else "")
-	return {"ok": ok, "recipe": recipe, "missing": missing, "already_owned": owned_bp, "reason": reason, "watts": int(bal.get("watts", spec.get("watts", 6))), "price": price}
+	return {
+		"ok": ok, "recipe": recipe, "missing": missing, "missing_count": missing_count,
+		"gold_gap": gold_gap, "already_owned": owned_bp, "reason": reason,
+		"watts": int(bal.get("watts", spec.get("watts", 6))), "price": price,
+		"consume_modules": consume_modules, "substituted_mods": substituted_mods,
+		"wildcards_unique": need_wc_unique, "wildcards_for_mods": wildcards_for_mods,
+		"wildcards_total": need_wc_unique + wildcards_for_mods,
+		"purchase_audit": p_audit
+	}
 
-func _consume_crafting_recipe(recipe: Dictionary) -> void:
-	credits = maxi(0, credits - int(recipe.get("price", 0)))
-	wildcard_cores = maxi(0, wildcard_cores - int(recipe.get("wildcards", 0)))
-	var mods: Dictionary = recipe.get("modules", {})
+func _consume_crafting_recipe(cs_or_recipe: Dictionary) -> void:
+	var has_cs := cs_or_recipe.has("consume_modules")
+	var price := int(cs_or_recipe.get("price", 0))
+	var wc_use := int(cs_or_recipe.get("wildcards_total", cs_or_recipe.get("wildcards", 0)))
+	credits = maxi(0, credits - price)
+	wildcard_cores = maxi(0, wildcard_cores - wc_use)
+	var mods: Dictionary = cs_or_recipe.get("consume_modules", cs_or_recipe.get("modules", {})) if has_cs else cs_or_recipe.get("modules", {})
 	var board_changed := false
 	for mod_k in mods:
 		var need := int(mods[mod_k])
@@ -872,7 +943,7 @@ func _consume_crafting_recipe(recipe: Dictionary) -> void:
 func purchase_custom_blueprint(spec: Dictionary, price: int) -> bool:
 	if not can_use_forge() or Pattern.validate(spec) != "":
 		return false
-	# 交易端重新计算，验证引用普通模块 + 紫色万能核心 + 信用点全部齐备，拒绝伪造功耗或重复订单。
+	# 交易端重新计算，验证引用普通模块 + 紫色万能核心（含 1:1 缺件抵扣） + 信用点 + AI 购买条件校验全部齐备。
 	var w := maxi(3, wave)
 	var balance := NlForge.audit_spec(spec, w)
 	if not balance.ok or price != balance.price or int(spec.watts) != balance.watts:
@@ -883,12 +954,13 @@ func purchase_custom_blueprint(spec: Dictionary, price: int) -> bool:
 		announce(tip, 2.4)
 		play_sfx("deny", 1.0, 90)
 		return false
-	_consume_crafting_recipe(cs.recipe)
+	_consume_crafting_recipe(cs)
 	shop_buys += 1
 	var result := grant_blueprint_or_gold(balance.spec)
 	play_sfx("buy")
 	if not result.converted:
-		announce("✓ 已合成常驻试制「%s」（消耗 %s）· 在改装台右侧仓库随时装卸" % [balance.spec.name, String(cs.recipe.summary)], 3.0)
+		var sub_note := ("（✦万能核心抵扣 %d 芯）" % int(cs.wildcards_for_mods)) if int(cs.wildcards_for_mods) > 0 else ""
+		announce("✓ 已合成常驻试制「%s」（消耗 %s）%s · 在改装台右侧仓库随时装卸" % [balance.spec.name, String(cs.recipe.summary), sub_note], 3.0)
 	tip = banner_text
 	if tutorial_mode:
 		tutorial.forged_blueprint = true
@@ -952,7 +1024,8 @@ func effective_damage_mult() -> float:
 	return damage_mult + (0.08 if is_steady_state() else 0.0) + hp_to_dmg_bonus()
 
 func effective_move_speed() -> float:
-	return float(char_data.move_speed) * move_speed_mult * (1.05 if is_steady_state() else 1.0)
+	var hyper := 1.15 if (phase == "combat" and String(special_stage.get("id", "")) == "hyper_rush") else 1.0
+	return float(char_data.move_speed) * move_speed_mult * (1.05 if is_steady_state() else 1.0) * hyper
 
 # 每种强化只记录一次来源。百分数字段记卡面百分点，耐久转伤保留小数系数。
 func record_buff(id: String, title: String, rarity: String, color: Color, deltas: Dictionary) -> void:
@@ -1058,23 +1131,11 @@ func buy_shop_item(index: int) -> bool:
 		return false
 	var k: String = String(it.kind)
 	if k == "blueprint":
-		var cs := blueprint_craft_status(it.spec)
-		if not cs.ok:
-			shop_speech = "「%s」你已经持有啦，可永久复用无需再造~" % String(it.name) if cs.already_owned else "合成「%s」还缺：%s" % [String(it.name), String(cs.reason)]
-			play_sfx("deny", 1.0, 90)
-			spawn_popup(Vector2(it.pos), "已持有!" if cs.already_owned else ("缺 " + String(cs.reason)), Display.RED, 11)
-			return false
-		_consume_crafting_recipe(cs.recipe)
-		it.sold = true
-		shop_buys += 1
-		grant_blueprint_or_gold(it.spec, Vector2(it.pos))
-		play_sfx("buy", 1.0, 70)
-		refresh_shop_advisor()
-		shop_speech = "合成完成！「%s」已永久入库，快去左侧改装台装入体验~" % String(it.name)
-		spawn_popup(Vector2(it.pos), "合成 %s!" % String(it.name), Display.IRIS, 13)
-		if ripples.size() < budget.effective_max_ripples():
-			ripples.append({"p": Vector2(it.pos), "life": 0.32, "max_life": 0.32, "radius": 52.0, "color": Display.IRIS})
-		return true
+		# v8.0：黑市商摊严禁售卖试制芯片，仅左下「✦ 试制制作台」开放合成！
+		shop_speech = "试制芯片仅在左下「✦ 试制制作台」合成，黑市货架不直接售卖哦~"
+		play_sfx("deny", 1.0, 90)
+		spawn_popup(Vector2(it.pos), "请至左侧试制制作台!", Display.IRIS, 12)
+		return false
 	if credits < price:
 		shop_speech = "信用点还差 %d G 呢，多击破精英机能拿双倍赏金哦~" % (price - credits)
 		play_sfx("deny", 1.0, 90)
@@ -1088,7 +1149,8 @@ func buy_shop_item(index: int) -> bool:
 		"medkit", "armor_dmg", "shield_cap", "watts", "dmg", "rate", "cd", "hp_to_dmg", "blood_pact", "endless_core", "endless_reactor":
 			_apply_buff(it)
 		"wildcard_core":
-			wildcard_cores += int(it.get("wildcards", 1))
+			var wres: Dictionary = grant_wildcard_or_gold(int(it.get("wildcards", 1)), Vector2(it.pos), false)
+			conv_gold = int(wres.gold)
 		"flight_part", "gun_part":
 			var p_name: String = String(it.part)
 			var gres: Dictionary = grant_module_or_gold(p_name, Vector2(it.pos), false)
@@ -1131,6 +1193,8 @@ func execute_room_target(target: Dictionary) -> bool:
 			return_to_hub = not is_shop_room
 			enter_intermission()
 			return true
+		"forge_station":
+			return open_shop_forge()
 		"portal":
 			if not board.can_fire():
 				shop_speech = "你的武器当前电力过载了，先去左侧改装台调一下再出发吧！"
@@ -1155,9 +1219,6 @@ func execute_room_target(target: Dictionary) -> bool:
 
 func try_room_click(mp: Vector2) -> bool:
 	var is_shop_room := (phase == "shop")
-	if is_shop_room and ShopRoom.FORGE_BUTTON.has_point(mp):
-		open_shop_forge()
-		return true
 	# 修复商店 Bug：点击底部说明卡（含「[F / 点击] 购买 / 拾取此项 / 刷新」按钮）直接执行当前最近可交互目标，绝不走火！
 	if ShopRoom.FOCUS_CARD_RECT.has_point(mp):
 		var near_t: Dictionary = ShopRoom.nearest_interactable(pilot, shop_stock, shop_refresh_cost, is_shop_room, reward_choices, reward_claimed)
@@ -1277,8 +1338,6 @@ func _pick_special_stage(w: int) -> Dictionary:
 		return SPECIAL_STAGES[_forced_special_id].duplicate()
 	if tutorial_mode or w < 2 or is_boss_wave(w) or is_midboss_wave(w):
 		return {}
-	if w % 2 != 0 and w != 5:
-		return {}
 	var ids := SPECIAL_STAGES.keys()
 	ids.erase(last_special_id)
 	var chosen: String = ids[rng.randi_range(0, ids.size() - 1)]
@@ -1309,6 +1368,9 @@ func start_wave(w: int) -> void:
 	skill_ready_tier = 0
 	last_skill_overcharged = false
 	overdrive_t = 0.0
+	vortex_rebound_cd = 0.0
+	siphon_oc_cd = 0.0
+	leech_mod_cd = 0.0
 	pylons.clear()
 	pylon_beams.clear()
 	slash_trails.clear()
@@ -1437,10 +1499,15 @@ func _make_prop(kind: String, pos: Vector2, idx_seed: int) -> Dictionary:
 func spawn_tactical_props(w: int) -> void:
 	props.clear()
 	var kinds: Array = []
-	if String(special_stage.get("id", "")) == "powder_keg":
+	var sid := String(special_stage.get("id", ""))
+	if sid == "powder_keg":
 		kinds = ["barrel_tnt", "barrel_tnt", "barrel_tnt", "barrel_cryo", "barrel_tnt", "barrel_cryo", "barrel_tnt"]
-	elif String(special_stage.get("id", "")) == "overclock_arena":
+	elif sid == "overclock_arena":
 		kinds = ["energy_orb", "energy_orb", "energy_orb", "barrel_cryo"]
+	elif sid == "titan_phalanx":
+		kinds = ["barrel_tnt", "barrel_cryo", "barrel_tnt", "barrel_cryo", "barrel_tnt"]
+	elif sid == "swarm_tide":
+		kinds = ["barrel_tnt", "barrel_cryo", "capacitor"]
 	elif w == 1:
 		kinds = ["barrel_tnt", "barrel_tnt"]
 	elif w == 2:
@@ -1584,6 +1651,12 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		if elite_mod == "swift":
 			speed *= 1.35
 			fire_cd *= 0.78
+	var sid_e := String(special_stage.get("id", ""))
+	if sid_e == "swarm_tide" and kind in ["scout", "sniper"]:
+		hp_mult *= 0.44
+		speed *= 1.12
+	elif sid_e == "hyper_rush" and kind not in ["boss", "commander"]:
+		speed *= 1.18
 	var max_h := roundf(base_hp * hp_mult)
 	var sh_max := roundf(max_h * 0.38) if elite_mod == "shielded" else 0.0
 	if kind == "commander":
@@ -1667,7 +1740,35 @@ func spawn_wave_enemies(w: int) -> void:
 			else:
 				pending_spawns.append({"kind": ek, "elite": "swift" if i == esc_n - 1 else "", "at": 4.2 + float(i - 2) * 3.4})
 		return
-	var total := mini(12, 3 + mini(w, 6) + extra)
+	var sid := String(special_stage.get("id", ""))
+	if sid == "swarm_tide":
+		var base_n := 5 + mini(w, 6) + extra
+		var swarm_total := clampi(roundi(float(base_n) * 2.5), 14, 24)
+		var vg_s := mini(swarm_total, 6)
+		for i in swarm_total:
+			var sk := "sniper" if (w >= 2 and i % 6 == 5) else "scout"
+			var emod_s := "swift" if (i == swarm_total - 1) else ""
+			if i < vg_s:
+				var sp_p := free_spawn_pos(FIELD.get_center().x - 60, FIELD.end.x - 56, 22.0)
+				queue_portal(sk, sp_p, 0.35 + float(i) * 0.10, emod_s)
+			else:
+				var batch_s := (i - vg_s) / 4
+				pending_spawns.append({"kind": sk, "elite": emod_s, "at": 3.8 + float(batch_s) * 3.8 + float(i % 4) * 0.22})
+		return
+	if sid == "titan_phalanx":
+		var ph_total := mini(11, 5 + mini(w, 4) + extra)
+		var ph_pool := ["bastion", "warden", "bastion", "sniper", "warden"]
+		var vg_p := mini(ph_total, 4)
+		for i in ph_total:
+			var pk: String = ph_pool[i % ph_pool.size()]
+			var emod_p := "shielded" if (i >= ph_total - 2) else ""
+			if i < vg_p:
+				queue_portal(pk, free_spawn_pos(FIELD.get_center().x - 20, FIELD.end.x - 68, 28.0), 0.50 + float(i) * 0.16, emod_p)
+			else:
+				var batch_p := (i - vg_p) / 3
+				pending_spawns.append({"kind": pk, "elite": emod_p, "at": 4.8 + float(batch_p) * 4.8 + float(i % 3) * 0.35})
+		return
+	var total := mini(14, 5 + mini(w, 6) + extra)
 	var kinds := ["scout", "bastion"]
 	var elite_mods := ["swift", "splitter"]
 	if w >= 2:
@@ -1687,18 +1788,18 @@ func spawn_wave_enemies(w: int) -> void:
 			list.append("warden")
 		else:
 			list.append(kinds[rng.randi() % kinds.size()])
-	var elite_slots := clampi(w - 1, 0, 2)
-	var vanguard := mini(list.size(), 2 if w == 1 else 3)
+	var elite_slots := clampi(roundi(float(total) * 0.65), 3, total - 1) if sid == "elite_frenzy" else clampi(w - 1, 0, 2)
+	var vanguard := mini(list.size(), 3 if w == 1 else 4)
 	for i in list.size():
 		var emod := ""
 		if elite_slots > 0 and i >= list.size() - elite_slots:
 			emod = elite_mods[rng.randi() % elite_mods.size()]
 		if i < vanguard:
 			var pos := free_spawn_pos(FIELD.get_center().x - 40, FIELD.end.x - 64, 28.0)
-			queue_portal(list[i], pos, 0.55 + i * 0.18, emod)
+			queue_portal(list[i], pos, 0.45 + i * 0.16, emod)
 		else:
-			var sub_wave := (i - vanguard) / 2
-			pending_spawns.append({"kind": list[i], "elite": emod, "at": 3.4 + sub_wave * 3.8 + float(i % 2) * 0.45})
+			var batch := (i - vanguard) / 3
+			pending_spawns.append({"kind": list[i], "elite": emod, "at": 4.6 + float(batch) * 5.0 + float((i - vanguard) % 3) * 0.35})
 
 func remaining_enemy_count() -> int:
 	return enemies.size() + spawn_portals.size() + pending_spawns.size()
@@ -2035,7 +2136,8 @@ func build_debrief(won: bool) -> void:
 
 func dash_cooldown_max() -> float:
 	var base := 1.20 if String(char_data.get("id", "")) == "striker" else 1.55
-	return maxf(0.65, base * dash_cd_mult)
+	var hyper := 0.50 if (phase == "combat" and String(special_stage.get("id", "")) == "hyper_rush") else 1.0
+	return maxf(0.45, base * dash_cd_mult * hyper)
 
 func add_shake(amount: float) -> void:
 	if shake_enabled:
@@ -2224,7 +2326,7 @@ func _notify_skill_ready(tier := 2) -> void:
 	if ripples.size() < budget.effective_max_ripples():
 		var life := 0.44 if tier >= 2 else 0.32
 		ripples.append({"p": pilot, "life": life, "max_life": life, "radius": 58.0 if tier >= 2 else 42.0, "color": color})
-	var pop_txt: String = "★ 满能超载 [E] (4/4)!" if tier >= 2 else "⚡ 技能可用 [E] (2/4)"
+	var pop_txt: String = "★ 满能超载 [E] (2/2)!" if tier >= 2 else "⚡ 技能可用 [E] (1/2)"
 	spawn_popup(pilot + Vector2(0, -34), pop_txt, color, 13 if tier >= 2 else 12)
 
 func add_skill_energy(delta: float, allow_notify := true) -> void:
@@ -2241,7 +2343,8 @@ func add_skill_energy(delta: float, allow_notify := true) -> void:
 		_notify_skill_ready(1)
 
 func trigger_skill() -> bool:
-	if phase != "combat" or not tutorial_allows_combat_action("skill") or skill_energy < SKILL_COST_BASIC - SKILL_EPSILON:
+	var in_safe := phase in ["hub", "shop"]
+	if not (phase == "combat" or in_safe) or (phase == "combat" and not tutorial_allows_combat_action("skill")) or skill_energy < SKILL_COST_BASIC - SKILL_EPSILON:
 		return false
 	var is_overcharged: bool = skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
 	var cost: float = SKILL_COST_OVERCHARGE if is_overcharged else SKILL_COST_BASIC
@@ -2249,9 +2352,10 @@ func trigger_skill() -> bool:
 	skill_ready_flash = 0.0
 	skill_ready_tier = 0
 	last_skill_overcharged = is_overcharged
-	skills_used += 1
-	if is_overcharged:
-		skill_overcharge_count += 1
+	if phase == "combat":
+		skills_used += 1
+		if is_overcharged:
+			skill_overcharge_count += 1
 
 	var cid: String = String(char_data.get("id", "vanguard"))
 	var sp: Dictionary = weapon_skill_profile()
@@ -2287,9 +2391,9 @@ func trigger_skill() -> bool:
 		if is_b_van:
 			announce("✦ 相位分裂·弹幕风暴！%d 发裂变追猎针齐射！" % total_needles, 1.7)
 		elif is_overcharged:
-			announce("★ 超载·相位风暴 [4/4]！%.1fs 极限爆发 · %d 发追猎针 ×%.2f 伤！" % [overdrive_t, total_needles, s_dmg], 1.7)
+			announce("★ 超载·相位风暴 [2/2]！%.1fs 极限爆发 · %d 发追猎针 ×%.2f 伤！" % [overdrive_t, total_needles, s_dmg], 1.7)
 		else:
-			announce("✦ 相位过载 [2/4]！%.1fs 速射爆发 · 武器赋能 ×%.2f 伤" % [overdrive_t, s_dmg], 1.7)
+			announce("✦ 相位过载 [1/2]！%.1fs 速射爆发 · 武器赋能 ×%.2f 伤" % [overdrive_t, s_dmg], 1.7)
 	elif cid == "prism":
 		# 星织 · A 全息折光塔 / B 科技分支「棱镜寒光塔」
 		var is_b_prism := String(tech_skill_branch.get("prism", "a")) == "b"
@@ -2307,9 +2411,9 @@ func trigger_skill() -> bool:
 		if is_b_prism:
 			announce("❄ 棱镜寒光塔部署！光束 +35% 破盾与寒霜减速！", 1.7)
 		elif is_overcharged:
-			announce("★ 超载·双束折光圣塔 [4/4]！双目标锁射 · 武器赋能 ×%.2f 伤！" % s_dmg, 1.7)
+			announce("★ 超载·双束折光圣塔 [2/2]！双目标锁射 · 武器赋能 ×%.2f 伤！" % s_dmg, 1.7)
 		else:
-			announce("✦ 全息折光塔 [2/4]！武器赋能 ×%.2f 伤 · ×%.2f 频！" % [s_dmg, float(sp.rate_scale)], 1.7)
+			announce("✦ 全息折光塔 [1/2]！武器赋能 ×%.2f 伤 · ×%.2f 频！" % [s_dmg, float(sp.rate_scale)], 1.7)
 	else:
 		# 绯刃 · A 绯红闪刃 / B 科技分支「疾风连斩」
 		var is_b_striker := String(tech_skill_branch.get("striker", "a")) == "b"
@@ -2326,6 +2430,10 @@ func trigger_skill() -> bool:
 		var slash_dmg: float = tier.damage
 		var corridor := 48.0 if is_overcharged else 38.0
 		var kills_before := kills
+		if in_safe:
+			var cl_d := Geometry2D.get_closest_point_to_segment(ShopRoom.DUMMY_POS, start_p, pilot)
+			if ShopRoom.DUMMY_POS.distance_to(cl_d) <= ShopRoom.DUMMY_RADIUS + corridor:
+				record_shop_dummy_hit(slash_dmg, ShopRoom.DUMMY_POS, false)
 		for ei in range(enemies.size() - 1, -1, -1):
 			var ep: Vector2 = enemies[ei].p
 			var closest := Geometry2D.get_closest_point_to_segment(ep, start_p, pilot)
@@ -2352,41 +2460,69 @@ func trigger_skill() -> bool:
 		if is_overcharged:
 			if ripples.size() < budget.effective_max_ripples():
 				ripples.append({"p": pilot, "life": 0.32, "max_life": 0.32, "radius": 86.0, "color": Display.GOLD})
-			announce("★ 超载·绯红极意闪刃 [4/4]！高伤长距斩击 ×%.2f 伤！" % s_dmg, 1.5)
+			announce("★ 超载·绯红极意闪刃 [2/2]！高伤长距斩击 ×%.2f 伤！" % s_dmg, 1.5)
 		else:
-			announce("✦ %s [2/4]！武器赋能 ×%.2f 伤！" % ["疾风连斩" if is_b_striker else "绯红闪刃", s_dmg], 1.5)
+			announce("✦ %s [1/2]！武器赋能 ×%.2f 伤！" % ["疾风连斩" if is_b_striker else "绯红闪刃", s_dmg], 1.5)
 	return true
 
+func settings_menu_btn(i: int) -> Rect2:
+	return Rect2(468, 250 + i * 54, 344, 42)
+
+func settings_pref_back_btn() -> Rect2:
+	return Rect2(490, 548, 300, 38)
+
 func settings_btn(i: int) -> Rect2:
-	if i == 5:
-		return Rect2(460, 174 + 5 * 41, 175, 34)
-	if i == 6:
-		return Rect2(460, 174 + 6 * 41, 175, 34)
-	if i == 8:
-		return Rect2(460, 174 + 8 * 41, 175, 34)
-	if i == 9:
-		return Rect2(645, 174 + 8 * 41, 175, 34)
-	if i == 10:
-		return Rect2(460, 174 + 9 * 41, 360, 34)
-	return Rect2(460, 174 + i * 41, 360, 34)
+	if settings_page == 0:
+		match i:
+			0: return settings_menu_btn(0)
+			8: return settings_menu_btn(2)
+			9: return settings_menu_btn(3)
+			10: return settings_menu_btn(4)
+	# 二级偏好设置页（分类清晰：画面与性能 / 音频与手感 / 辅助提示）
+	match i:
+		0: return settings_pref_back_btn()
+		1: return Rect2(392, 206, 242, 36)
+		3: return Rect2(646, 206, 242, 36)
+		4: return Rect2(392, 252, 496, 36)
+		5: return Rect2(392, 330, 242, 36)
+		6: return Rect2(392, 376, 242, 36)
+		2: return Rect2(392, 454, 242, 36)
+		7: return Rect2(646, 454, 242, 36)
+		8: return settings_menu_btn(2)
+		9: return settings_menu_btn(3)
+		10: return settings_menu_btn(4)
+	return settings_menu_btn(0)
 
 func settings_bgm_btn() -> Rect2:
-	return Rect2(645, 174 + 5 * 41, 175, 34)
+	return Rect2(646, 330, 242, 36)
 
 func settings_blast_shake_btn() -> Rect2:
-	return Rect2(645, 174 + 6 * 41, 175, 34)
+	return Rect2(646, 376, 242, 36)
 
 func resonance_mods() -> Dictionary:
 	var dmg := 1.0
 	var chg := 1.0
 	var rld := 1.0
 	var bst := 1.0
+	var chain_bonus := 0
+	var cryo_stun := false
+	var vortex_rebound := false
+	var scorch_earth := false
+	var siphon_overcharge := false
 	for r in plan.get("resonances", []):
 		dmg += float(r.get("dmg_bonus", 0.0))
 		chg *= float(r.get("charge_mult", 1.0))
 		rld *= float(r.get("reload_mult", 1.0))
 		bst *= float(r.get("blast_mult", 1.0))
-	return {"dmg": dmg, "charge": chg, "reload": rld, "blast": bst}
+		chain_bonus += int(r.get("chain_bonus", 0))
+		if bool(r.get("cryo_stun", false)): cryo_stun = true
+		if bool(r.get("vortex_rebound", false)): vortex_rebound = true
+		if bool(r.get("scorch_earth", false)): scorch_earth = true
+		if bool(r.get("siphon_overcharge", false)): siphon_overcharge = true
+	return {"dmg": dmg, "charge": chg, "reload": rld, "blast": bst,
+		"chain_bonus": chain_bonus, "cryo_stun": cryo_stun,
+		"vortex_rebound": vortex_rebound, "scorch_earth": scorch_earth,
+		"siphon_overcharge": siphon_overcharge}
 
 func claim_reward(index: int) -> void:
 	if not (phase in ["hub", "shop", "reward"]) or reward_claimed or index < 0 or index >= reward_choices.size():
@@ -2412,7 +2548,8 @@ func claim_reward(index: int) -> void:
 			if choice.kind == "gun_and_heal":
 				_apply_buff(choice)
 		"wildcard_core":
-			wildcard_cores += int(choice.get("wildcards", 1))
+			var w_res := grant_wildcard_or_gold(int(choice.get("wildcards", 1)), drop_pos, false)
+			conv_gold += int(w_res.gold)
 			credits += int(choice.get("bonus_gold", 10))
 		"blueprint":
 			var bres: Dictionary = grant_blueprint_or_gold(choice.spec, drop_pos)
@@ -2441,6 +2578,10 @@ func enter_intermission() -> void:
 	inside = false
 	editing = true
 	undo_snapshot = {}
+	pylons.clear()
+	pylon_beams.clear()
+	slash_trails.clear()
+	overdrive_t = 0.0
 	latch_fire_release()
 	if is_instance_valid(sfx):
 		sfx.set_bgm("")
@@ -2626,8 +2767,11 @@ func _handle_escape() -> void:
 	elif stats_open:
 		_show_stats(false)
 	elif settings_open:
-		settings_open = false
-		latch_fire_release()
+		if settings_page == 1:
+			settings_page = 0
+		else:
+			settings_open = false
+			latch_fire_release()
 	elif phase == "intermission":
 		if is_instance_valid(panel_node) and panel_node.is_dragging():
 			panel_node.cancel_drag()
@@ -2643,11 +2787,14 @@ func _handle_escape() -> void:
 				play_sfx("deny", 1.0, 90)
 			else:
 				overload_esc_warned = false
+				settings_page = 0
 				settings_open = true
 		else:
+			settings_page = 0
 			settings_open = true
 	elif phase in ["combat", "hub", "shop", "reward", "victory", "defeat"]:
 		stop_beam()
+		settings_page = 0
 		settings_open = true
 	else:
 		return
@@ -2698,64 +2845,72 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if settings_open:
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			if settings_btn(0).has_point(mp):
-				settings_open = false
-				latch_fire_release()
-			elif settings_btn(1).has_point(mp):
-				fullscreen = not fullscreen
-				Profile.apply_display_mode(fullscreen)
-				_save_settings({"fullscreen": fullscreen})
-			elif settings_btn(2).has_point(mp):
-				show_aim_guide = not show_aim_guide
-				_save_settings({"show_aim_guide": show_aim_guide})
-			elif settings_btn(3).has_point(mp):
-				budget.cycle_tier()
-				high_fx = budget.high_fx_enabled()
-				beam.max_paths = budget.effective_max_paths()
-				_save_settings({"perf_tier": budget.tier_index})
-			elif settings_btn(4).has_point(mp):
-				_toggle_telemetry()
-				play_sfx("ui")
-			elif settings_btn(5).has_point(mp):
-				Sfx.muted = not Sfx.muted
-				_save_settings({"sfx_muted": Sfx.muted})
-				if not Sfx.muted:
+			if settings_page == 0:
+				if settings_menu_btn(0).has_point(mp):
+					settings_open = false
+					latch_fire_release()
+				elif settings_menu_btn(1).has_point(mp):
+					settings_page = 1
 					play_sfx("ui")
-			elif settings_bgm_btn().has_point(mp):
-				_save_settings(Sfx.cycle_bgm())
-				if is_instance_valid(sfx):
-					sfx.sync_bgm()
-				play_sfx("ui")
-			elif settings_btn(6).has_point(mp):
-				shake_enabled = not shake_enabled
-				if not shake_enabled:
-					shake_trauma = 0.0
-					hitstop_t = 0.0
-				_save_settings({"shake_enabled": shake_enabled})
-				play_sfx("ui")
-			elif settings_blast_shake_btn().has_point(mp):
-				blast_shake_enabled = not blast_shake_enabled
-				_save_settings({"blast_shake_enabled": blast_shake_enabled})
-				play_sfx("ui")
-			elif settings_btn(7).has_point(mp) and not tutorial_mode:
-				guide_enabled = not guide_enabled
-				_save_settings({"guide_enabled": guide_enabled})
-				if guide_enabled:
-					guide_done = {"combat": false, "intermission": false, "gun": false}
-					combat_guide_t = 0.0
-				play_sfx("ui")
-			elif settings_btn(8).has_point(mp):
-				settings_open = false
-				if tutorial_mode:
-					setup_tutorial()
-				else:
-					setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
-			elif settings_btn(9).has_point(mp) and not tutorial_mode:
-				settings_open = false
-				return_to_setup.emit()
-			elif settings_btn(10).has_point(mp):
-				settings_open = false
-				return_to_title.emit()
+				elif settings_menu_btn(2).has_point(mp):
+					settings_open = false
+					if tutorial_mode:
+						setup_tutorial()
+					else:
+						setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
+				elif settings_menu_btn(3).has_point(mp) and not tutorial_mode:
+					settings_open = false
+					return_to_setup.emit()
+				elif settings_menu_btn(4).has_point(mp):
+					settings_open = false
+					return_to_title.emit()
+			else:
+				if settings_pref_back_btn().has_point(mp):
+					settings_page = 0
+					play_sfx("ui")
+				elif settings_btn(1).has_point(mp):
+					fullscreen = not fullscreen
+					Profile.apply_display_mode(fullscreen)
+					_save_settings({"fullscreen": fullscreen})
+				elif settings_btn(2).has_point(mp):
+					show_aim_guide = not show_aim_guide
+					_save_settings({"show_aim_guide": show_aim_guide})
+				elif settings_btn(3).has_point(mp):
+					budget.cycle_tier()
+					high_fx = budget.high_fx_enabled()
+					beam.max_paths = budget.effective_max_paths()
+					_save_settings({"perf_tier": budget.tier_index})
+				elif settings_btn(4).has_point(mp):
+					_toggle_telemetry()
+					play_sfx("ui")
+				elif settings_btn(5).has_point(mp):
+					Sfx.muted = not Sfx.muted
+					_save_settings({"sfx_muted": Sfx.muted})
+					if not Sfx.muted:
+						play_sfx("ui")
+				elif settings_bgm_btn().has_point(mp):
+					_save_settings(Sfx.cycle_bgm())
+					if is_instance_valid(sfx):
+						sfx.sync_bgm()
+					play_sfx("ui")
+				elif settings_btn(6).has_point(mp):
+					shake_enabled = not shake_enabled
+					if not shake_enabled:
+						shake_trauma = 0.0
+						hitstop_t = 0.0
+					_save_settings({"shake_enabled": shake_enabled})
+					play_sfx("ui")
+				elif settings_blast_shake_btn().has_point(mp):
+					blast_shake_enabled = not blast_shake_enabled
+					_save_settings({"blast_shake_enabled": blast_shake_enabled})
+					play_sfx("ui")
+				elif settings_btn(7).has_point(mp) and not tutorial_mode:
+					guide_enabled = not guide_enabled
+					_save_settings({"guide_enabled": guide_enabled})
+					if guide_enabled:
+						guide_done = {"combat": false, "intermission": false, "gun": false}
+						combat_guide_t = 0.0
+					play_sfx("ui")
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F3:
@@ -2791,7 +2946,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			match event.keycode:
 				KEY_N: open_shop_forge()
 				KEY_R: start_reload()
-				KEY_F, KEY_E: interact_shop()
+				KEY_F: interact_shop()
+				KEY_E: trigger_skill()
 				KEY_TAB, KEY_Q:
 					if ShopRoom.is_near_workbench(pilot):
 						return_to_shop = (phase == "shop")
@@ -2885,6 +3041,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if phase in ["hub", "shop"] and event.button_index == MOUSE_BUTTON_LEFT:
 			if try_room_click(mp):
 				return
+			return
+		if phase in ["hub", "shop"] and event.button_index == MOUSE_BUTTON_RIGHT and FIELD.has_point(mp) and not ShopRoom.FOCUS_CARD_RECT.has_point(mp):
+			trigger_skill()
 			return
 		if phase == "combat" and event.button_index == MOUSE_BUTTON_RIGHT and FIELD.has_point(mp):
 			trigger_skill()
@@ -3002,6 +3161,18 @@ func _physics_process(dt: float) -> void:
 	if phase in ["hub", "shop"]:
 		dash_cd = maxf(0.0, dash_cd - dt)
 		shop_dummy_flash = maxf(0.0, shop_dummy_flash - dt)
+		skill_ready_flash = maxf(0.0, skill_ready_flash - dt)
+		overdrive_t = maxf(0.0, overdrive_t - dt)
+		vortex_rebound_cd = maxf(0.0, vortex_rebound_cd - dt)
+		siphon_oc_cd = maxf(0.0, siphon_oc_cd - dt)
+		leech_mod_cd = maxf(0.0, leech_mod_cd - dt)
+		# 整备安全屋与黑市允许随时按 E / 右键试放技能，并提供快速充能方便体验两档爆发
+		skill_energy = minf(SKILL_ENERGY_MAX, skill_energy + 1.65 * dt)
+		for i in range(slash_trails.size() - 1, -1, -1):
+			slash_trails[i].life = float(slash_trails[i].life) - dt
+			if float(slash_trails[i].life) <= 0.0:
+				slash_trails.remove_at(i)
+		advance_pylons(dt)
 		var smove := Vector2(
 			int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
 			int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))
@@ -3121,9 +3292,13 @@ func _physics_process(dt: float) -> void:
 	skill_ready_flash = maxf(0.0, skill_ready_flash - dt)
 	if skill_ready_flash <= 0.0:
 		skill_ready_tier = 0
-	var skill_rate_mult := 2.0 if String(special_stage.get("id", "")) == "laser_grid" else 1.0
+	var sid_p := String(special_stage.get("id", ""))
+	var skill_rate_mult := 2.0 if sid_p == "laser_grid" else (1.8 if sid_p == "hyper_rush" else 1.0)
 	add_skill_energy((SKILL_ENERGY_MAX / skill_cooldown_max()) * dt * skill_rate_mult, true)
 	overdrive_t = maxf(0.0, overdrive_t - dt)
+	vortex_rebound_cd = maxf(0.0, vortex_rebound_cd - dt)
+	siphon_oc_cd = maxf(0.0, siphon_oc_cd - dt)
+	leech_mod_cd = maxf(0.0, leech_mod_cd - dt)
 	surge_free_ammo_t = maxf(0.0, surge_free_ammo_t - dt)
 	if combo_timer > 0.0:
 		combo_timer = maxf(0.0, combo_timer - dt)
@@ -3239,8 +3414,8 @@ func _spawn_exit_gate() -> void:
 	_refill_armor()
 	if not special_stage.is_empty():
 		special_clears += 1
-		credits += 25
-		spawn_popup(pilot, "★ 奇遇通关 +25G · +12 晶体!", Display.GOLD, 14)
+		credits += 15
+		spawn_popup(pilot, "★ 奇遇通关 +15G · +12 晶体!", Display.GOLD, 14)
 	if not skip_profile_save and DisplayServer.get_name() != "headless":
 		var newly_m: Array = Profile.unlock_for_wave(wave, profile_path)
 		for nm in newly_m:
@@ -3290,7 +3465,7 @@ func enter_exit_gate() -> bool:
 	for loot in pickups:
 		match loot.type:
 			"coin": credits += int(loot.get("amount", 0))
-			"wildcard": wildcard_cores += int(loot.get("amount", 1))
+			"wildcard": cashback += int(grant_wildcard_or_gold(int(loot.get("amount", 1)), pilot, false).gold)
 			"blueprint": cashback += int(grant_blueprint_or_gold(loot.spec).gold)
 			"part": cashback += int(grant_module_or_gold(loot.kind).gold)
 	pickups.clear()
@@ -3387,6 +3562,13 @@ func advance_pylons(dt: float) -> void:
 				b.damage = float(b.damage) * ally_boost
 				b.effect = 0.22
 		py.fire_cd = float(py.fire_cd) - dt
+		if phase in ["hub", "shop"]:
+			if float(py.fire_cd) <= 0.0 and py_p.distance_to(ShopRoom.DUMMY_POS) <= tier.range_px:
+				pylon_beams.append({"a": py_p, "b": ShopRoom.DUMMY_POS, "life": 0.16, "max_life": 0.16, "overcharged": py_oc})
+				record_shop_dummy_hit(tier.damage * (1.2 if py_oc else 1.0), ShopRoom.DUMMY_POS, true)
+				py.fire_cd = (0.62 if py_oc else 0.72) / s_rate
+				play_sfx("laser_hit_full", 1.18, 95)
+			continue
 		if float(py.fire_cd) > 0.0 or (props.is_empty() and enemies.is_empty()):
 			continue
 		var max_targets := 2 if py_oc else 1
@@ -3437,14 +3619,17 @@ func advance_sector_event(dt: float) -> void:
 			sector_event.p = free_spawn_pos(FIELD.position.x + 220.0, FIELD.end.x - 220.0, 48.0)
 
 func advance_spawns(dt: float) -> void:
-	# 场上敌人数降至 1 台以下时自动提前拉入下一批增援，避免空场等待
-	var force_next := (enemies.size() + spawn_portals.size() <= 1 and not pending_spawns.is_empty())
+	# 场上敌人数降至阈值以下时自动提前拉入下一批增援，避免空场冷场
+	var is_swarm := String(special_stage.get("id", "")) == "swarm_tide"
+	var low_water := 4 if is_swarm else 2
+	var pull_cap := 4 if is_swarm else 3
+	var force_next := (enemies.size() + spawn_portals.size() <= low_water and not pending_spawns.is_empty())
 	var pulled := 0
 	for i in range(pending_spawns.size() - 1, -1, -1):
 		var item: Dictionary = pending_spawns[i]
-		if wave_timer >= float(item.at) or (force_next and pulled < 2):
+		if wave_timer >= float(item.at) or (force_next and pulled < pull_cap):
 			var pos := free_spawn_pos(FIELD.get_center().x - 80, FIELD.end.x - 64, 28.0)
-			queue_portal(item.kind, pos, 0.95, String(item.get("elite", "")))
+			queue_portal(item.kind, pos, 0.78 if is_swarm else 0.90, String(item.get("elite", "")))
 			pending_spawns.remove_at(i)
 			pulled += 1
 	for i in range(spawn_portals.size() - 1, -1, -1):
@@ -3516,6 +3701,8 @@ func fire() -> void:
 	shot_clock = 0.0
 	var cur_f := active_field()
 	var shots_before: int = shots.size()
+	var fire_spec: Dictionary = plan.duplicate()
+	fire_spec["origin_mult"] = eff_mult
 	for ray in plan.rays:
 		var origin: Vector2 = pilot + aim * 24.0 + aim.orthogonal() * ray.y
 		var direction := aim.rotated(ray.x)
@@ -3523,7 +3710,7 @@ func fire() -> void:
 			pair_id += 1
 			var spread := 13.0 if plan.get("focused", false) else 24.0
 			for side in [-1, 1]:
-				var spec: Dictionary = plan.duplicate()
+				var spec: Dictionary = fire_spec.duplicate()
 				spec.tone = "red" if side < 0 else "blue"
 				spec.pair = pair_id
 				var muzzle: Vector2 = origin + direction.orthogonal() * side * spread
@@ -3531,7 +3718,7 @@ func fire() -> void:
 					var v: Vector2 = (direction * 104.0 - direction.orthogonal() * side * 26.0).normalized()
 					launch(muzzle, v * plan.speed, spec, damage)
 		elif cur_f.has_point(origin):
-			launch(origin, direction * plan.speed, plan, damage)
+			launch(origin, direction * plan.speed, fire_spec, damage)
 	if phase == "intermission" and return_to_tutorial and shots.size() > shots_before:
 		tutorial_test_fired = true
 	play_sfx("shoot_heavy" if board.model == 0 else "shoot", rng.randf_range(0.95, 1.08), 45)
@@ -3649,7 +3836,7 @@ func sustain_beam(dt: float) -> void:
 		if not points.is_empty():
 			beam_orbit_wait = maxf(float(op.seconds) * 1.4, 1.2)
 			for point in points:
-				spawn_orbit_ring(point.p, dps * 0.72 * point.scale * beam_power * op.ratio, op)
+				spawn_orbit_ring(point.p, dps * 0.72 * point.scale * beam_power * op.ratio, op, eff_mult)
 	if surge_free_ammo_t <= 0.0:
 		fuel_used += used * rate
 		while fuel_used >= Circuit.SECONDS_PER_ROUND - 0.000001 and ammo > 0:
@@ -3679,6 +3866,11 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 		"turn_scaled":spec.get("turn_scaled", false),
 		"ricochet": int(spec.get("ricochet", 0)), "armor_pierce": int(spec.get("armor_pierce", 0)),
 		"chain_lightning": int(spec.get("chain_lightning", 0)), "crit_chance": float(spec.get("crit_chance", 0.0)),
+		"frost_level": int(spec.get("frost_level", 0)), "frost_boosted": int(spec.get("frost_boosted", 0)),
+		"burn_level": int(spec.get("burn_level", 0)), "burn_boosted": int(spec.get("burn_boosted", 0)),
+		"leech_level": int(spec.get("leech_level", 0)),
+		"gravity_level": int(spec.get("gravity_level", 0)), "gravity_boosted": int(spec.get("gravity_boosted", 0)),
+		"origin_mult": float(spec.get("origin_mult", 1.0)),
 		"life": spec.get("life", Circuit.LIFETIME), "remaining": spec.get("distance", Circuit.SPEED * Circuit.LIFETIME),
 		"homing_active": false, "homing_target_pos": Vector2.ZERO, "homing_strength": 0.0,
 		"trail": [], "effect": 0.0, "pierce": spec.get("pierce", 0), "seen": [], "tracking": sk_lv >= 2, "split_depth": 0
@@ -3688,11 +3880,24 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 		shot_d.seen.append(source)
 	shots.append(shot_d)
 
-func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
+func burn_zone_live_mult() -> float:
+	var rmod: Dictionary = resonance_mods()
+	return effective_damage_mult() * float(rmod.dmg) * (1.25 if in_overcharge_zone else 1.0) * (1.15 if overdrive_t > 0.0 else 1.0)
+
+func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary, origin_mult := -1.0) -> void:
 	if advancing_shots:
-		pending_burns.append({"p": center_p, "damage": star_damage, "op": op})
+		pending_burns.append({"p": center_p, "damage": star_damage, "op": op, "origin_mult": origin_mult})
 		return
+	var before_n := shots.size()
 	Circuit.spawn_burn_zone(shots, budget.effective_max_shots(), center_p, star_damage, op)
+	if origin_mult > 0.0:
+		var live_m := burn_zone_live_mult()
+		if shots.size() > before_n:
+			shots[-1]["burn_live_mult"] = origin_mult
+		else:
+			for sz in shots:
+				if sz.get("burn_zone", false) and Vector2(sz.center).distance_to(center_p) <= float(sz.radius) + float(op.radius):
+					sz["burn_live_mult"] = live_m
 
 func split_shot(b: Dictionary, angles: Array = [0.0, -0.25, 0.25]) -> void:
 	var ordered := angles.duplicate()
@@ -4168,6 +4373,55 @@ func _cryo_hit(e: Dictionary, dealt: float) -> void:
 			e.vuln_t = 3.2
 			spawn_popup(e.p, "✦ 冰冠打断 · 易伤 +25%!", Display.GOLD, 14)
 
+func _trigger_vortex_rebound(pos: Vector2) -> void:
+	var rmod: Dictionary = resonance_mods()
+	if not bool(rmod.vortex_rebound):
+		return
+	events.spawn_zone(pos, {"element": "void", "effect": "pull", "radius": 58.0, "seconds": 0.85, "power": 0.95})
+	if vortex_rebound_cd <= 0.0:
+		vortex_rebound_cd = 0.35
+		ammo = mini(plan.capacity, ammo + 1)
+		spawn_popup(pos + Vector2(0, -14), "✦ 奇点回弹 +1", Color("C29BFF"), 11)
+
+func _apply_elemental_modules(e: Dictionary, hit_pt: Vector2, spec: Dictionary, src: String, is_kill := false) -> void:
+	var fl := int(spec.get("frost_level", 0))
+	if fl > 0:
+		var fb := int(spec.get("frost_boosted", 0))
+		var sm := 0.56 if fl >= 2 else (0.66 if fb > 0 else 0.72)
+		var fd := 2.6 if fl >= 2 else (2.4 if fb > 0 else 2.0)
+		apply_slow(e, fd, sm)
+		events.inflict(self, e, {"kind": "chill", "strength": 1.0 - sm, "seconds": fd})
+		if fl >= 2:
+			events.inflict(self, e, {"kind": "vuln", "strength": 0.15, "seconds": 2.4})
+		if fl >= 3:
+			events.spawn_zone(hit_pt, {"element": "ice", "effect": "slow", "radius": 68.0, "seconds": 2.4, "power": 0.45})
+	var bl := int(spec.get("burn_level", 0))
+	if bl > 0:
+		var bb := int(spec.get("burn_boosted", 0))
+		var sb := (0.42 + 0.16 * float(bl - 1)) * (1.40 if bb > 0 else 1.0)
+		events.inflict(self, e, {"kind": "burn", "strength": sb, "seconds": 2.4 + 0.35 * float(bl - 1)})
+	var ll := int(spec.get("leech_level", 0))
+	if ll > 0 and phase == "combat" and src != "element":
+		if leech_mod_cd <= 0.0:
+			leech_mod_cd = 0.85
+			leech_health(1.5 + 0.5 * float(ll - 1))
+			if ll >= 2:
+				player_armor = minf(player_max_armor, player_armor + 2.5)
+		if ll >= 3 and is_kill:
+			leech_health(2.0)
+			add_skill_energy(0.35, true)
+	var gl := int(spec.get("gravity_level", 0))
+	if gl > 0:
+		var gb := int(spec.get("gravity_boosted", 0))
+		var gr := 88.0 if gb > 0 else 68.0
+		events.spawn_zone(hit_pt, {"element": "void", "effect": "pull", "radius": gr, "seconds": 1.25 + 0.25 * float(gl - 1), "power": 0.90 + 0.25 * float(gl - 1)})
+		if gl >= 2:
+			events.inflict(self, e, {"kind": "vuln", "strength": 0.14, "seconds": 2.0})
+		if gl >= 3 and float(proc_wait.get(int(e.get("id", 0)) + 700000, 0.0)) <= 0.0:
+			proc_wait[int(e.get("id", 0)) + 700000] = 0.45
+			if ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": hit_pt, "life": 0.26, "max_life": 0.26, "radius": 64.0, "color": Color("C29BFF")})
+
 func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", armor_pierce := 0,
 		crit_chance := 0.0, spec: Dictionary = {}) -> void:
 	if index < 0 or index >= enemies.size():
@@ -4207,6 +4461,7 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		is_crit = true
 	if String(e.kind) == "dummy":
 		events.inflict(self, e, spec.get("status", {}))
+		_apply_elemental_modules(e, hit_pt, spec, src, false)
 		e.flash = 0.08
 		bench_hits.append({"t": elapsed, "d": eff_amt})
 		if eff_amt >= (4.0 if src == "laser" else 2.0):
@@ -4234,6 +4489,16 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 				announce("🤖 ECHO：棱镜护卫正面减伤 60%！试试射 45° 折射镜、穿甲弹或绕后侧击！", 2.8)
 		else:
 			eff_amt *= Circuit.turn_flank_damage_mult(turn_lv)
+			if flanked:
+				_trigger_vortex_rebound(hit_pt)
+	var rmod_hit: Dictionary = resonance_mods()
+	if bool(rmod_hit.siphon_overcharge) and phase == "combat" and src != "element" and siphon_oc_cd <= 0.0 and (armor_pierce > 0 or int(spec.get("pierce", 0)) > 0 or float(e.get("shield_hp", 0.0)) > 0.0):
+		siphon_oc_cd = 0.60
+		add_skill_energy(0.25, true)
+		player_armor = minf(player_max_armor, player_armor + 2.0)
+		spawn_popup(pilot + Vector2(0, -16), "⚡ 虹吸回能+甲", Color("FF7298"), 11)
+	if bool(rmod_hit.scorch_earth) and (bool(spec.get("heavy", false)) or int(spec.get("blast", 0)) > 0) and (e.get("ailments", {}).has("burn") or int(spec.get("burn_level", 0)) > 0):
+		events.spawn_zone(e.p, {"element": "fire", "effect": "dot", "radius": 70.0, "seconds": 2.2, "power": 1.15})
 	var pulse := false
 	# 护盾溢出时按同一倍率换回未被吸收的原始伤害。
 	if float(e.get("shield_hp", 0.0)) > 0.0:
@@ -4274,6 +4539,8 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 	var dealt := previous_hp - float(e.hp)
 	if dealt > 0.0 and not spec.get("status", {}).is_empty():
 		events.inflict(self, e, spec.status)
+	if dealt > 0.0:
+		_apply_elemental_modules(e, hit_pt, spec, src, e.hp <= 0.0001)
 	if boss_id == "cryo_arbiter":
 		_cryo_hit(e, dealt)
 	e.flash = 0.08
@@ -4313,6 +4580,23 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 			play_sfx("combo", minf(1.38, 0.94 + combo_count * 0.04), 75)
 		if lifesteal_on_kill > 0.0:
 			leech_health(lifesteal_on_kill)
+		# 灼烧 ×3 专精：击杀燃烧敌机触发烈焰爆燃
+		if int(spec.get("burn_level", plan.get("burn_level", 0))) >= 3 and e.get("ailments", {}).has("burn"):
+			if bursts.size() < MAX_BURSTS:
+				bursts.append({"p": e.p, "time": 0.22})
+			for bi in enemies.size():
+				if bi != index and float(enemies[bi].hp) > 0.0 and Vector2(enemies[bi].p).distance_to(Vector2(e.p)) <= 84.0 + float(enemies[bi].radius):
+					events.inflict(self, enemies[bi], {"kind": "burn", "strength": 0.9, "seconds": 2.5})
+					damage_enemy(bi, 24.0 * effective_damage_mult(), enemies[bi].p, "element")
+		# 趣味奇遇「蜂群潮汐」：击破触发小范围连锁爆裂 + 回复弹药，清屏爽感拉满
+		if String(special_stage.get("id", "")) == "swarm_tide" and src != "element":
+			ammo = mini(plan.capacity, ammo + 1)
+			fuel_used = maxf(0.0, fuel_used - 0.35)
+			if ripples.size() < budget.effective_max_ripples():
+				ripples.append({"p": e.p, "life": 0.22, "max_life": 0.22, "radius": 56.0, "color": Color("58F6B8")})
+			for si in enemies.size():
+				if si != index and float(enemies[si].hp) > 0.0 and Vector2(enemies[si].p).distance_to(Vector2(e.p)) <= 56.0 + float(enemies[si].radius):
+					damage_enemy(si, 14.0 * effective_damage_mult(), enemies[si].p, "element")
 		add_shake(0.45 if e.kind == "boss" else 0.18)
 		if shake_enabled:
 			hitstop_t = maxf(hitstop_t, 0.06 if e.kind == "boss" else 0.026)
@@ -4333,18 +4617,21 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		_shield_pulse(e.p, src)
 
 func spawn_coin_drop(e: Dictionary) -> void:
-	var lo := 3
-	var hi := 7
+	var lo := 2
+	var hi := 5
 	match String(e.kind):
-		"courier": lo = 42; hi = 52
-		"sniper": lo = 5; hi = 9
-		"warden": lo = 6; hi = 11
-		"bastion": lo = 7; hi = 13
-		"commander": lo = 24; hi = 38
-		"boss": lo = 55; hi = 80
+		"courier": lo = 36; hi = 46
+		"sniper": lo = 4; hi = 7
+		"warden": lo = 5; hi = 8
+		"bastion": lo = 6; hi = 10
+		"commander": lo = 18; hi = 28
+		"boss": lo = 48; hi = 68
+	if String(special_stage.get("id", "")) == "swarm_tide" and String(e.kind) in ["scout", "sniper"]:
+		lo = 1
+		hi = 2
 	if String(e.get("elite", "")) != "":
-		lo += 4
-		hi += 9
+		lo += 3
+		hi += 6
 	var total_val: int = rng.randi_range(lo, hi)
 	var pieces: int = 3 if total_val >= 35 else (2 if total_val >= 14 else 1)
 	var left_v := total_val
@@ -4376,15 +4663,19 @@ func maybe_drop(e: Dictionary) -> void:
 			pickups.append({"p": Vector2(e.p) + Vector2(0, -18), "v": Vector2(0, -55), "life": 0.28, "type": "wildcard", "amount": 1, "label": "✦ 万能核心", "color": Display.IRIS})
 		return
 	var is_elite := String(e.get("elite", "")) != ""
+	var is_frenzy := String(special_stage.get("id", "")) == "elite_frenzy"
 	var chance: float = 0.45 if is_elite else float(diff_data.drop_chance)
+	if is_frenzy:
+		chance = minf(0.90, chance * 2.0)
 	if rng.randf() > chance:
 		return
 	var roll := rng.randf()
+	var drop_cap := 4 if is_frenzy else 3
 	# 小额金币不占模块配额，指挥官仍保底一件模块与万能核心。
-	if roll < 0.24 or wave_part_drops >= 2:
+	if roll < 0.20 or wave_part_drops >= drop_cap:
 		_drop_coin(e.p, rng.randi_range(4, 7))
 		return
-	# v7.0：试制芯片不再免费掉落，第 4 波起普通/精英敌机改掉紫色「万能核心」用于黑市/制作台合成试制芯片！
+	# v7.0+：试制芯片不再免费掉落，第 4 波起普通/精英敌机改掉紫色「万能核心」用于制作台合成试制芯片！
 	if wave >= 4 and roll >= (0.72 if is_elite else 0.88):
 		wave_part_drops += 1
 		pickups.append({"p": Vector2(e.p), "life": 0.32, "type": "wildcard", "amount": 1, "label": "✦ 万能核心", "color": Display.IRIS})
@@ -4435,17 +4726,21 @@ func _apply_splash_and_chain(j: int, damage: float, blast: int, chain_n: int, sr
 			bursts.append({"p": ep, "time": 0.25})
 		add_blast_shake(0.08)
 		play_sfx("blast", rng.randf_range(0.92, 1.08), 80)
+		if bool(rmod.scorch_earth) and (enemies[j].get("ailments", {}).has("burn") or int(plan.get("burn_level", 0)) > 0):
+			events.spawn_zone(ep, {"element": "fire", "effect": "dot", "radius": 70.0, "seconds": 2.2, "power": 1.15})
 		for i in enemies.size():
 			if enemies[i].hp > 0 and enemies[i].p.distance_to(ep) <= br + float(enemies[i].radius):
 				var splash_ratio := 0.14 if i == j else 0.22
 				damage_enemy(i, damage * splash_ratio * blast, enemies[i].p, src)
 	if chain_n > 0:
+		var rmod_c: Dictionary = resonance_mods()
 		if stack_counts.is_empty() and chain_n >= 3:
 			stack_counts = plan.get("stack_counts", {})
 		var electrified: bool = int(stack_counts.get("链雷", 0)) >= 3
 		var cur_p: Vector2 = ep
 		var visited := [eid]
-		for _hop in mini(chain_n, 3):
+		var total_hops := mini(chain_n + int(rmod_c.chain_bonus), 4)
+		for _hop in total_hops:
 			var best_idx := -1
 			var best_d: float = 205.0 if electrified else 165.0
 			for ei in enemies.size():
@@ -4459,9 +4754,13 @@ func _apply_splash_and_chain(j: int, damage: float, blast: int, chain_n: int, sr
 			var nxt_p: Vector2 = Vector2(enemies[best_idx].p)
 			visited.append(int(enemies[best_idx].id))
 			pylon_beams.append({"a": cur_p, "b": nxt_p, "life": 0.16, "max_life": 0.16})
+			var was_chilled: bool = float(enemies[best_idx].get("slow_t", 0.0)) > 0.0 or enemies[best_idx].get("ailments", {}).has("chill")
 			damage_enemy(best_idx, damage * 0.55, nxt_p, src)
-			if electrified:
+			if electrified and best_idx < enemies.size() and float(enemies[best_idx].hp) > 0.0:
 				apply_slow(enemies[best_idx], 0.6, 0.55)
+			if bool(rmod_c.cryo_stun) and was_chilled and best_idx < enemies.size() and float(enemies[best_idx].hp) > 0.0:
+				enemies[best_idx]["stun_t"] = maxf(float(enemies[best_idx].get("stun_t", 0.0)), 0.55)
+				spawn_popup(nxt_p + Vector2(0, -14), "❄⚡ 冻晕!", Color("7CE8FF"), 12)
 			cur_p = nxt_p
 		if visited.size() > 1:
 			play_sfx("split", 1.38, 80)
@@ -4474,13 +4773,14 @@ func refund_bounce_ammo(b: Dictionary) -> void:
 func end_shot(index: int, impact := -1.0, source_id := -1) -> void:
 	var b: Dictionary = shots[index]
 	shots.remove_at(index)
+	var eff_impact: float = impact if impact >= 0.0 else Circuit.shot_impact_damage(b)
 	if not b.get("nova", {}).is_empty() and not b.get("nova_child", false) and ripples.size() < budget.effective_max_ripples():
 		ripples.append({"p": b.p, "life": 0.24, "max_life": 0.24, "radius": 44.0, "color": Display.GOLD})
-	Circuit.launch_nova(launch, b.p, b, impact if impact >= 0 else float(b.damage), false, source_id, active_field())
-	events.impact(self, b, "end", impact if impact >= 0.0 else b.damage)
+	Circuit.launch_nova(launch, b.p, b, eff_impact, false, source_id, active_field())
+	events.impact(self, b, "end", eff_impact)
 	var op: Dictionary = b.orbit
 	if not op.is_empty():
-		spawn_orbit_ring(b.p, b.damage * op.ratio, op)
+		spawn_orbit_ring(b.p, eff_impact * float(op.ratio), op, float(b.get("origin_mult", 1.0)))
 
 func _pierce_hit(b: Dictionary, impact: float) -> bool:
 	events.impact(self, b, "hit", impact)
@@ -4489,7 +4789,7 @@ func _pierce_hit(b: Dictionary, impact: float) -> bool:
 			return false
 		b.pierce -= 1
 	if not b.orbit.is_empty():
-		spawn_orbit_ring(b.p, impact * float(b.orbit.ratio), b.orbit)
+		spawn_orbit_ring(b.p, impact * float(b.orbit.ratio), b.orbit, float(b.get("origin_mult", 1.0)))
 	return true
 
 func device_target(origin: Vector2) -> Variant:
@@ -4545,17 +4845,18 @@ func advance_shots(dt: float) -> void:
 			for _tick in Circuit.advance_burn_zone(b, dt):
 				var zc: Vector2 = b.center
 				var zr: float = float(b.radius)
+				var tick_d: float = float(b.damage) * (burn_zone_live_mult() / maxf(0.01, float(b.burn_live_mult)) if b.has("burn_live_mult") else 1.0)
 				if phase in ["hub", "shop"]:
 					if ShopRoom.DUMMY_POS.distance_to(zc) <= zr + ShopRoom.DUMMY_RADIUS:
-						record_shop_dummy_hit(float(b.damage), ShopRoom.DUMMY_POS)
+						record_shop_dummy_hit(tick_d, ShopRoom.DUMMY_POS)
 				else:
 					for pi in range(props.size() - 1, -1, -1):
 						if Vector2(props[pi].p).distance_to(zc) <= zr + float(props[pi].radius):
-							damage_prop(pi, float(b.damage), Vector2(props[pi].p))
+							damage_prop(pi, tick_d, Vector2(props[pi].p))
 					for j in enemies.size():
 						var e: Dictionary = enemies[j]
 						if e.hp > 0 and Vector2(e.p).distance_to(zc) <= zr + float(e.radius):
-							damage_enemy(j, float(b.damage), e.p, "proj")
+							damage_enemy(j, tick_d, e.p, "proj")
 				if sparks.size() < budget.effective_max_sparks():
 					var sa_f := rng.randf() * TAU
 					sparks.append({"p": zc + Vector2.from_angle(sa_f) * rng.randf_range(0.0, zr * 0.8), "v": Vector2(rng.randf_range(-18, 18), rng.randf_range(-95, -45)), "life": 0.24})
@@ -4622,6 +4923,7 @@ func advance_shots(dt: float) -> void:
 						b["ricochet"] = int(b.get("ricochet", 0)) - 1
 						b.damage = float(b.damage) * 1.15
 						b.effect = 0.18
+						_trigger_vortex_rebound(b.p)
 						spawn_popup(b.p, "✦ 弹射 +15%", Display.CYAN, 11)
 						play_sfx("split", 1.22, 65)
 				else:
@@ -4650,6 +4952,7 @@ func advance_shots(dt: float) -> void:
 			b["ricochet"] = int(b.get("ricochet", 0)) - 1
 			b.damage = float(b.damage) * 1.15
 			b.effect = 0.18
+			_trigger_vortex_rebound(b.p)
 			spawn_popup(b.p, "✦ 弹射 +15%", Display.CYAN, 11)
 			play_sfx("split", 1.22, 65)
 		if not cur_f.has_point(b.p):
@@ -4739,7 +5042,7 @@ func advance_shots(dt: float) -> void:
 			end_shot(i)
 	advancing_shots = false
 	for pending in pending_burns:
-		spawn_orbit_ring(pending.p, pending.damage, pending.op)
+		spawn_orbit_ring(pending.p, pending.damage, pending.op, float(pending.get("origin_mult", 1.0)))
 	pending_burns.clear()
 	Fusion.resolve(self)
 	_advance_events(dt)
@@ -5483,11 +5786,7 @@ func collect_drops(dt: float) -> void:
 				spawn_popup(pilot + Vector2(0, -10), "+%dG" % amt, Display.GOLD, 12)
 				play_sfx("coin", rng.randf_range(0.95, 1.18), 45)
 			elif loot.type == "wildcard":
-				var wc_amt: int = int(loot.get("amount", 1))
-				wildcard_cores += wc_amt
-				spawn_popup(pilot + Vector2(0, -14), "+%d ✦万能核心" % wc_amt, Display.IRIS, 12)
-				announce("✦ 获得紫色万能核心 ×%d（合成试制芯片时替代 1–2 个独有效果）" % wc_amt, 2.2)
-				play_sfx("buy", 1.15, 55)
+				grant_wildcard_or_gold(int(loot.get("amount", 1)), pilot, true)
 			elif loot.type == "blueprint":
 				var grant := grant_blueprint_or_gold(loot.spec, pilot)
 				if not grant.converted:
@@ -5892,7 +6191,7 @@ func draw_combat_hud() -> void:
 		if not special_stage.is_empty():
 			var sid := String(special_stage.get("id", ""))
 			var ss_col: Color = special_stage.color
-			var ss_ico := "⚡" if sid == "overclock_arena" else ("👑" if sid == "bounty_blitz" else ("◈" if sid == "mirror_labyrinth" else ("💣" if sid == "powder_keg" else "⚠")))
+			var ss_ico := "⚡" if sid in ["overclock_arena", "hyper_rush"] else ("👑" if sid in ["bounty_blitz", "elite_frenzy"] else ("◈" if sid == "mirror_labyrinth" else ("💣" if sid == "powder_keg" else ("🐝" if sid == "swarm_tide" else ("🛡" if sid == "titan_phalanx" else "⚠")))))
 			var ss_meta := ""
 			if sid == "bounty_blitz":
 				var rem_c := 0
@@ -5906,8 +6205,16 @@ func draw_combat_hud() -> void:
 				ss_meta = " · 充能×2"
 			elif sid == "overclock_arena":
 				ss_meta = " · 充能球无限弹"
+			elif sid == "swarm_tide":
+				ss_meta = " · 2.5×清屏回弹"
+			elif sid == "elite_frenzy":
+				ss_meta = " · 掉率×2"
+			elif sid == "hyper_rush":
+				ss_meta = " · 疾速充能×1.8"
+			elif sid == "titan_phalanx":
+				ss_meta = " · 盾阵破爆"
 			var ss_txt := "%s %s%s" % [ss_ico, String(special_stage.name), ss_meta]
-			var ss_w := clampf(font.get_string_size(ss_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 28.0, 152.0, 250.0)
+			var ss_w := clampf(font.get_string_size(ss_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 28.0, 152.0, 260.0)
 			var ss_y := FIELD.position.y + (60.0 if (combo_count >= 2 and combo_timer > 0.0) else 12.0)
 			var ss_r := Rect2(FIELD.end.x - ss_w - 14.0, ss_y, ss_w, 26.0)
 			Display.chamfer_box(self, ss_r, Color("091322", 0.92), Color(ss_col, 0.85), 6.0, 1.3, ss_col)
@@ -5917,19 +6224,19 @@ func draw_combat_hud() -> void:
 	Display.chamfer_box(self, Rect2(492, 8, 256, 40), Color("101D2E"), Color(w_accent, 0.68), 9.0, 1.3)
 	var wave_lbl := "黑市安全屋 · 第 %d 波后" % wave if phase == "shop" else ("整备安全屋 · 第 %d 波后" % wave if phase == "hub" else ("🎓 新兵实战引导" if tutorial_mode else (("无尽 WAVE %d · 敌%d" % [wave, remaining_enemy_count()]) if endless_mode else ("WAVE %d/%d · 余敌 %d" % [wave, campaign_max_waves(), remaining_enemy_count()]))))
 	label(Vector2(492, 33), wave_lbl, 14, Display.GOLD if (endless_mode or phase == "shop") else (Display.MINT if phase == "hub" else Display.TEXT), 256)
-	# 紫色万能核心计数（有库存或黑市时显示）+ 信用点计数器
+	# 紫色万能核心计数（上限 6 枚，超出自动折现）+ 信用点计数器
 	if wildcard_cores > 0 or phase == "shop":
-		Display.chamfer_box(self, Rect2(786, 10, 82, 36), Color("1B122C"), Color(Display.IRIS, 0.72), 7.0, 1.2)
-		label(Vector2(786, 33), "✦ %d" % wildcard_cores, 13, Display.IRIS, 82)
+		Display.chamfer_box(self, Rect2(780, 10, 88, 36), Color("1B122C"), Color(Display.IRIS, 0.72), 7.0, 1.2)
+		label(Vector2(780, 33), "✦ %d/%d" % [wildcard_cores, NlForge.WILDCARD_CORE_CAP], 13, Display.IRIS, 88)
 	Display.chamfer_box(self, Rect2(878, 10, 128, 36), Color("1A1610"), Color(Display.GOLD, 0.62), 7.0, 1.2)
 	label(Vector2(878, 33), "🪙 %d G" % credits, 13, Display.GOLD, 128)
 	# 属性入口（去图标）+ 最右上角难度等级
 	_draw_stats_button(hud_stats_pill_btn())
 	Display.chamfer_box(self, Rect2(1116, 10, 144, 36), Color("0E1824"), Color(diff_data.color, 0.65), 7.0, 1.2, diff_data.color)
 	label(Vector2(1116, 33), diff_data.name, 12, diff_data.color, 144)
-	# 左下角极简前后双格主动技充能条（前格基础技 · 后格超载大招 · 零底行文字噪音）
-	if phase == "combat":
-		var sk_r := Rect2(36, FIELD.end.y - 58, 316, 48)
+	# 前后双格主动技充能条（战斗位于左下角，安全屋/黑市位于右下角避开制作台与说明卡）
+	if phase in ["combat", "hub", "shop"]:
+		var sk_r := Rect2(36, FIELD.end.y - 58, 316, 48) if phase == "combat" else Rect2(968, FIELD.end.y - 58, 276, 48)
 		var sk_full := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
 		var sk_basic := skill_energy >= SKILL_COST_BASIC - SKILL_EPSILON
 		var sk_active := overdrive_t > 0.0 or not pylons.is_empty()
@@ -5964,9 +6271,9 @@ func draw_combat_hud() -> void:
 		# 前后两格充能条：前格 = 基础技（角色色），后格 = 超载大招（流金色）
 		var bar_x := sk_r.position.x + 50.0
 		var bar_y := sk_r.position.y + 28.0
-		var cell_w := 124.0
-		var cell_h := 12.0
 		var gap_mid := 8.0
+		var cell_w := (sk_r.size.x - 60.0 - gap_mid) * 0.5
+		var cell_h := 12.0
 		for ci in 2:
 			var cx := bar_x + float(ci) * (cell_w + gap_mid)
 			var cr := Rect2(cx, bar_y, cell_w, cell_h)
@@ -5985,8 +6292,8 @@ func draw_combat_hud() -> void:
 			draw_rect(Rect2(sweep_x, bar_y + 1.0, 20.0, cell_h - 2.0), Color(1.0, 1.0, 1.0, 0.42))
 		var mid_x := bar_x + cell_w + gap_mid * 0.5
 		draw_line(Vector2(mid_x, bar_y - 2.0), Vector2(mid_x, bar_y + cell_h + 2.0), Color.WHITE if sk_basic else Display.DIM, 1.8)
-		# 右上角连破计数脉冲条（≥2 连破出现，≥4 连破激活 +12% 射速/蓄能飙升）
-		if combo_count >= 2 and combo_timer > 0.0:
+		# 右上角连破计数脉冲条（仅战斗中生效：≥2 连破出现，≥4 连破激活 +12% 射速/蓄能飙升）
+		if phase == "combat" and combo_count >= 2 and combo_timer > 0.0:
 			var cb_r := Rect2(FIELD.end.x - 196, FIELD.position.y + 12, 182, 42)
 			var hot := combo_count >= 4
 			var cb_col := Display.GOLD if hot else Display.CYAN
@@ -6061,7 +6368,7 @@ func draw_reward_overlay() -> void:
 		label(Vector2(r.position.x + 20, r.position.y + 118), item.subtitle, 15, col)
 		draw_line(Vector2(r.position.x + 20, r.position.y + 138), Vector2(r.end.x - 20, r.position.y + 138), Display.GRID, 1.0)
 		# 自动分行描述
-		var notice := Roster.reward_cap_notice(board, blueprints, item)
+		var notice := Roster.reward_cap_notice(board, blueprints, item, wildcard_cores)
 		if notice.badge != "":
 			label(Vector2(r.position.x + 98, r.position.y + 38), notice.badge, 11, Display.GOLD)
 		var desc: String = notice.detail if notice.detail != "" else item.desc
@@ -6194,7 +6501,7 @@ func draw_intermission_left() -> void:
 	var rgbtn := res_guide_btn()
 	var rghov := rgbtn.has_point(mp)
 	Display.chamfer_box(self, rgbtn, Display.CYAN if rghov else Color(Display.CYAN, 0.14), Display.CYAN, 6.0, 1.2)
-	label(Vector2(rgbtn.position.x, rgbtn.position.y + 18), "📖 羁绊 %d/7" % res_list.size(), 11, Display.BASE if rghov else Display.CYAN, rgbtn.size.x)
+	label(Vector2(rgbtn.position.x, rgbtn.position.y + 18), "📖 羁绊 %d/%d" % [res_list.size(), Circuit.RESONANCE_RECIPES.size()], 11, Display.BASE if rghov else Display.CYAN, rgbtn.size.x)
 	var ubtn := undo_btn()
 	var has_undo := not undo_snapshot.is_empty()
 	var uhov := has_undo and ubtn.has_point(mp)
@@ -6376,7 +6683,7 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 		Display.chamfer_box(c, tab, Color(col, 0.20 if active else 0.06), col if highlight else Display.BORDER, 7.0, 1.5 if active else 1.0, col if active else Color.TRANSPARENT)
 		c.draw_string(font, tab.position + Vector2(0, 22), ("🔒 " if locked else "") + tabs[i], HORIZONTAL_ALIGNMENT_CENTER, tab.size.x, 15, col)
 	var wave_desc := ("无尽第 %d 波" % int(st.wave)) if endless_mode else ("第 %d / %d 波" % [int(st.wave), int(st.max_waves)])
-	c.draw_string(font, Vector2(card.position.x, 126), "%s  ·  %s  ·  %s  ·  🪙 %d G  ·  ✦ 万能核心 ×%d" % [st.char_name, st.diff_name, wave_desc, int(st.credits), int(st.get("wildcard_cores", 0))], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 12, Display.DIM)
+	c.draw_string(font, Vector2(card.position.x, 126), "%s  ·  %s  ·  %s  ·  🪙 %d G  ·  ✦ 万能核心 ×%d/%d" % [st.char_name, st.diff_name, wave_desc, int(st.credits), int(st.get("wildcard_cores", 0)), NlForge.WILDCARD_CORE_CAP], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 12, Display.DIM)
 	c.draw_line(Vector2(244, 140), Vector2(1036, 140), Display.GRID, 1.0)
 	var cb := stats_close_btn()
 	var chov := cb.has_point(mp)
@@ -6633,46 +6940,64 @@ func draw_tutorial_spotlight(c: CanvasItem) -> void:
 
 func draw_settings_overlay(c: CanvasItem) -> void:
 	c.draw_rect(Rect2(0, 0, 1280, 720), Color("040810", 0.84))
-	var card := Rect2(416, 102, 448, 514)
-	Display.chamfer_box(c, card, Color("09121F", 0.98), Display.MINT, 14.0, 1.8, Display.MINT)
-	Display.diagonal_bg(c, Rect2(card.position.x + 8, card.position.y + 8, card.size.x - 16, 48), 22.0, Color(Display.MINT, 0.05))
-	Display.brackets(c, card, Display.MINT, 12.0, 1.8)
-	c.draw_string(font, Vector2(card.position.x, 140), "游戏设置", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 20, Display.MINT)
-	c.draw_line(Vector2(446, 158), Vector2(834, 158), Color(Display.MINT, 0.25), 1.0)
-	var cur_t: Dictionary = budget.current_tier()
-	var items := [
-		["继续游戏  (Esc)", Display.MINT, true],
-		["显示模式： " + ("全屏" if fullscreen else "窗口"), Display.BLUE, false],
-		["瞄准引导线： " + ("开启" if show_aim_guide else "关闭"), Display.BLUE, false],
-		["性能预算： %s (%s)" % [cur_t.name, cur_t.desc], Display.CYAN, false],
-		["沙盒性能遥测 (F3)： " + ("开启" if show_telemetry else "关闭"), Display.CYAN, false],
-		["程序化音效：" + ("静音" if Sfx.muted else "开"), Display.MINT, false],
-		["总震屏顿帧：" + ("开" if shake_enabled else "关"), Display.BLUE, false],
-		["局内操作提示条： " + ("新手关使用专属引导" if tutorial_mode else ("开启（可选）" if guide_enabled else "关闭（仅新手关）")), Display.DIM if tutorial_mode else Display.BLUE, false],
-		["重新开始新手引导" if tutorial_mode else "重新开始本局", Display.GOLD, false],
-		["角色与难度(引导后)" if tutorial_mode else "角色与难度", Color("48596B") if tutorial_mode else Display.DIM, false],
-		["返回主标题界面", Display.RED, false]
-	]
 	var mp := get_global_mouse_position()
-	for i in items.size():
-		var r := settings_btn(i)
+	if settings_page == 0:
+		# 一级极简暂停菜单（仅 5 枚高辨识度按钮，告别满屏堆叠）
+		var card := Rect2(436, 174, 408, 366)
+		Display.chamfer_box(c, card, Color("09121F", 0.98), Display.MINT, 14.0, 1.8, Display.MINT)
+		Display.diagonal_bg(c, Rect2(card.position.x + 8, card.position.y + 8, card.size.x - 16, 52), 22.0, Color(Display.MINT, 0.05))
+		Display.brackets(c, card, Display.MINT, 12.0, 1.8)
+		c.draw_string(font, Vector2(card.position.x, 214), "行动暂停", HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 22, Display.MINT)
+		c.draw_line(Vector2(468, 232), Vector2(812, 232), Color(Display.MINT, 0.25), 1.0)
+		var menu_items := [
+			["▶   继续游戏  (Esc)", Display.MINT, true],
+			["⚙   偏好设置  →", Display.CYAN, false],
+			["↺   重新开始新手引导" if tutorial_mode else "↺   重新开始本局", Display.GOLD, false],
+			["◈   角色与难度(引导后)" if tutorial_mode else "◈   角色与难度", Color("48596B") if tutorial_mode else Display.BLUE, false],
+			["⏻   返回主标题", Display.RED, false]
+		]
+		for i in menu_items.size():
+			var r := settings_menu_btn(i)
+			var hov := r.has_point(mp) and not (i == 3 and tutorial_mode)
+			var col: Color = menu_items[i][1]
+			var primary: bool = menu_items[i][2]
+			var bg := col if (primary and hov) else Color(col, 0.24 if hov else (0.14 if primary else 0.07))
+			Display.chamfer_box(c, r, bg, col if (hov or primary) else Color(col, 0.42), 8.0, 1.5 if (hov or primary) else 1.1, col if primary else Color.TRANSPARENT)
+			c.draw_string(font, Vector2(r.position.x, r.position.y + 27), menu_items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
+		return
+	# 二级偏好设置页（按画面与性能 / 音频与手感 / 辅助提示分三区整洁排列）
+	var card2 := Rect2(360, 114, 560, 492)
+	Display.chamfer_box(c, card2, Color("09121F", 0.98), Display.CYAN, 14.0, 1.8, Display.CYAN)
+	Display.diagonal_bg(c, Rect2(card2.position.x + 8, card2.position.y + 8, card2.size.x - 16, 48), 22.0, Color(Display.CYAN, 0.05))
+	Display.brackets(c, card2, Display.CYAN, 12.0, 1.8)
+	c.draw_string(font, Vector2(card2.position.x, 152), "偏好设置", HORIZONTAL_ALIGNMENT_CENTER, card2.size.x, 21, Display.CYAN)
+	c.draw_line(Vector2(392, 168), Vector2(888, 168), Color(Display.CYAN, 0.25), 1.0)
+	var cur_t: Dictionary = budget.current_tier()
+	# 分区标题
+	c.draw_string(font, Vector2(394, 196), "画面与性能", HORIZONTAL_ALIGNMENT_LEFT, 240, 12, Display.CYAN)
+	c.draw_string(font, Vector2(394, 320), "音频与手感", HORIZONTAL_ALIGNMENT_LEFT, 240, 12, Display.MINT)
+	c.draw_string(font, Vector2(394, 444), "辅助提示", HORIZONTAL_ALIGNMENT_LEFT, 240, 12, Display.BLUE)
+	var pref_btns := [
+		[settings_btn(1), "显示：" + ("全屏" if fullscreen else "窗口"), Display.BLUE],
+		[settings_btn(3), "性能：" + String(cur_t.name), Display.CYAN],
+		[settings_btn(4), "沙盒性能遥测 (F3)：" + ("开" if show_telemetry else "关"), Display.CYAN],
+		[settings_btn(5), "程序化音效：" + ("静音" if Sfx.muted else "开"), Display.MINT],
+		[settings_bgm_btn(), "配乐：静音" if Sfx.bgm_muted else ("♪ " + Sfx.track_label(Sfx.selected_bgm)), Display.IRIS if not Sfx.bgm_muted else Display.DIM],
+		[settings_btn(6), "总震屏顿帧：" + ("开" if shake_enabled else "关"), Display.BLUE],
+		[settings_blast_shake_btn(), "爆炸抖动：" + ("开" if blast_shake_enabled else "关"), Display.GOLD if (shake_enabled and blast_shake_enabled) else Display.DIM],
+		[settings_btn(2), "瞄准引导线：" + ("开" if show_aim_guide else "关"), Display.BLUE],
+		[settings_btn(7), "提示条：" + ("引导关专属" if tutorial_mode else ("开" if guide_enabled else "关")), Display.DIM if tutorial_mode else Display.BLUE]
+	]
+	for pb in pref_btns:
+		var r: Rect2 = pb[0]
+		var col: Color = pb[2]
 		var hov := r.has_point(mp)
-		var col: Color = items[i][1]
-		var primary: bool = items[i][2]
-		var bg := col if (primary and hov) else (Color(col, 0.22 if hov else (0.14 if primary else 0.06)))
-		Display.chamfer_box(c, r, bg, col if (hov or primary) else Display.BORDER, 7.0, 1.5 if (hov or primary) else 1.0, col if primary else Color.TRANSPARENT)
-		c.draw_string(font, Vector2(r.position.x, r.position.y + 23), items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Display.BASE if (primary and hov) else (col if hov else Display.TEXT))
-	var bgr := settings_bgm_btn()
-	var bgh := bgr.has_point(mp)
-	var bg_col := Display.IRIS if not Sfx.bgm_muted else Display.DIM
-	Display.chamfer_box(c, bgr, Color(bg_col, 0.22 if bgh else 0.08), bg_col if bgh else Display.BORDER, 7.0, 1.2 if bgh else 1.0)
-	var bg_lbl := "配乐：静音" if Sfx.bgm_muted else ("♪ " + Sfx.track_label(Sfx.selected_bgm))
-	c.draw_string(font, Vector2(bgr.position.x, bgr.position.y + 23), bg_lbl, HORIZONTAL_ALIGNMENT_CENTER, bgr.size.x, 13, bg_col if bgh else Display.TEXT)
-	var bsr := settings_blast_shake_btn()
-	var bsh := bsr.has_point(mp)
-	var bs_col := Display.GOLD if (shake_enabled and blast_shake_enabled) else Display.DIM
-	Display.chamfer_box(c, bsr, Color(bs_col, 0.22 if bsh else 0.08), bs_col if bsh else Display.BORDER, 7.0, 1.2 if bsh else 1.0)
-	c.draw_string(font, Vector2(bsr.position.x, bsr.position.y + 23), "爆炸抖动：" + ("开" if blast_shake_enabled else "关"), HORIZONTAL_ALIGNMENT_CENTER, bsr.size.x, 13, bs_col if bsh else Display.TEXT)
+		Display.chamfer_box(c, r, Color(col, 0.22 if hov else 0.08), col if hov else Display.BORDER, 7.0, 1.3 if hov else 1.0)
+		c.draw_string(font, Vector2(r.position.x, r.position.y + 23), pb[1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, col if hov else Display.TEXT)
+	var back_r := settings_pref_back_btn()
+	var back_h := back_r.has_point(mp)
+	Display.chamfer_box(c, back_r, Display.CYAN if back_h else Color(Display.CYAN, 0.14), Display.CYAN, 8.0, 1.4)
+	c.draw_string(font, Vector2(back_r.position.x, back_r.position.y + 24), "←  返回暂停菜单  (Esc)", HORIZONTAL_ALIGNMENT_CENTER, back_r.size.x, 14, Display.BASE if back_h else Display.CYAN)
 
 func _draw_player_shots(bounds_rect: Rect2, allow_lod: bool) -> void:
 	Display.draw_events(self, events, elapsed)
@@ -6754,14 +7079,47 @@ func _draw() -> void:
 			var bt: float = float(burst.time) / 0.25
 			draw_circle(burst.p, BLAST_RADIUS, Color(Display.GOLD, bt * 0.14))
 			draw_arc(burst.p, BLAST_RADIUS * (1.0 - bt * bt), 0, TAU, 36, Color(Display.GOLD, bt * 0.85), 2.4, true)
+		for py in pylons:
+			var pp: Vector2 = py.p
+			var py_oc: bool = bool(py.get("overcharged", false))
+			var p_ratio: float = clampf(float(py.life) / maxf(0.01, float(py.max_life)), 0.0, 1.0)
+			var py_rad := float(py.get("buff_radius", 62.0 if py_oc else 46.0))
+			var py_col: Color = Display.GOLD if py_oc else Display.CYAN
+			draw_circle(pp, py_rad, Color(Display.GOLD if py_oc else Display.IRIS, 0.11 if py_oc else 0.08))
+			draw_arc(pp, py_rad, elapsed * 1.8, elapsed * 1.8 + TAU * p_ratio, 32, Color(py_col, 0.78 if py_oc else 0.55), 2.2 if py_oc else 1.6, true)
+			var cry_s := 20.0 if py_oc else 16.0
+			var cry := PackedVector2Array([pp + Vector2(0, -cry_s), pp + Vector2(cry_s * 0.75, 0), pp + Vector2(0, cry_s), pp + Vector2(-cry_s * 0.75, 0)])
+			draw_colored_polygon(cry, Color("38214F") if py_oc else Color("291848"))
+			var cry_o := cry.duplicate(); cry_o.append(cry[0])
+			draw_polyline(cry_o, py_col, 2.4 if py_oc else 2.0, true)
+			draw_circle(pp, 5.0, Color.WHITE)
 		_draw_pylon_beams()
+		for sl in slash_trails:
+			var sa: float = clampf(float(sl.life) / maxf(0.01, float(sl.max_life)), 0.0, 1.0)
+			var sl_oc: bool = bool(sl.get("overcharged", false))
+			draw_line(sl.a, sl.b, Color(Display.GOLD if sl_oc else Display.RED, sa * 0.36), (34.0 if sl_oc else 24.0) * sa, true)
+			draw_line(sl.a, sl.b, Color(Display.RED if sl_oc else Display.GOLD, sa * 0.90), (12.0 if sl_oc else 7.0) * sa, true)
+			draw_line(sl.a, sl.b, Color(1, 1, 1, sa), 3.0 * sa, true)
 		_draw_player_shots(FIELD, true)
 		_draw_sparks()
 		for rip in ripples:
 			var f: float = 1.0 - float(rip.life) / float(rip.max_life)
 			draw_arc(rip.p, lerpf(8.0, float(rip.radius), f), 0, TAU, 24, Color(rip.color, (1.0 - f) * 0.85), 2.0, true)
+		if overdrive_t > 0.0:
+			draw_arc(pilot, 36.0 + sin(elapsed * 14.0) * 2.5, elapsed * 3.0, elapsed * 3.0 + TAU * 0.8, 28, Color(Display.MINT, 0.72), 2.2, true)
 		Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown, pilot_moving, Color.WHITE, false)
 		_draw_pilot_ammo_bar()
+		var p_bar_x_s := pilot.x - 24.0
+		var p_bar_y_s := pilot.y + 34.5
+		var sk_full_s := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
+		draw_rect(Rect2(p_bar_x_s - 1.5, p_bar_y_s - 1.0, 51.0, 6.8), Color("050C14", 0.88))
+		for pci in 2:
+			var pcx := p_bar_x_s + float(pci) * 26.0
+			var pfill: float = clampf((skill_energy - float(pci) * 2.0) * 0.5, 0.0, 1.0)
+			var pcol: Color = Display.GOLD if (pci == 1 or sk_full_s) else char_data.accent
+			draw_rect(Rect2(pcx, p_bar_y_s, 22.0, 4.6), Color("142233"))
+			if pfill > 0.01:
+				draw_rect(Rect2(pcx, p_bar_y_s, 22.0 * pfill, 4.6), pcol)
 		for pop in popups:
 			var pa := clampf(float(pop.life) / maxf(0.01, float(pop.max_life)), 0.0, 1.0)
 			draw_string(font, pop.p, String(pop.text), HORIZONTAL_ALIGNMENT_LEFT, -1, int(pop.get("size", 12)), Color(pop.color, pa))

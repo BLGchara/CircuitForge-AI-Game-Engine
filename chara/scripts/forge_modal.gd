@@ -265,7 +265,7 @@ func show_forge() -> void:
 	auto_save.visible = mode == "shop"
 	save_btn.visible = not _teaching()
 	install_btn.visible = mode != "library"
-	page_title.text = "🪙 %dG  ·  ✦×%d" % [host.credits, host.wildcard_cores] if mode == "shop" else "自由靶场 · 免费试射"
+	page_title.text = "🪙 %dG · ✦%d/6" % [host.credits, host.wildcard_cores] if mode == "shop" else "自由靶场 · 免费试射"
 	refresh_parse()
 	input.grab_focus()
 
@@ -327,6 +327,47 @@ func _turn_page(offset: int) -> void:
 	page += offset
 	show_library()
 
+func _sorted_library_view() -> Array:
+	if mode != "shop":
+		return saved_library
+	var ranked: Array = []
+	for idx in saved_library.size():
+		var item: Dictionary = saved_library[idx]
+		var usable := NlForge.is_entry_usable(item)
+		var tier := 3
+		var miss_n := 999
+		var gold_gap := 99999
+		var wc_used := 99
+		var price := 9999
+		if usable:
+			var cs: Dictionary = host.blueprint_craft_status(item.spec)
+			price = int(cs.get("price", 0))
+			wc_used = int(cs.get("wildcards_total", 0))
+			if bool(cs.get("already_owned", false)):
+				tier = 2
+				miss_n = 0
+			elif bool(cs.get("ok", false)):
+				tier = 0
+				miss_n = 0
+				gold_gap = 0
+			else:
+				tier = 1
+				miss_n = int(cs.get("missing_count", 99))
+				gold_gap = maxi(0, price - int(host.credits))
+		ranked.append({"item": item, "tier": tier, "miss": miss_n, "gap": gold_gap, "wc": wc_used, "price": price, "idx": idx})
+	ranked.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.tier != b.tier: return a.tier < b.tier
+		if a.miss != b.miss: return a.miss < b.miss
+		if a.gap != b.gap: return a.gap < b.gap
+		if a.wc != b.wc: return a.wc < b.wc
+		if a.price != b.price: return a.price < b.price
+		return a.idx < b.idx
+	)
+	var out: Array = []
+	for r in ranked:
+		out.append(r.item)
+	return out
+
 func refresh_library_ui(reload_saved := true) -> void:
 	if reload_saved:
 		saved_library = NlForge.load_library(library_path)
@@ -338,18 +379,17 @@ func refresh_library_ui(reload_saved := true) -> void:
 	for ch in lib_row.get_children():
 		lib_row.remove_child(ch)
 		ch.queue_free()
-	var pages := maxi(1, ceili(float(saved_library.size()) / PAGE_SIZE))
+	var view_list := _sorted_library_view()
+	var pages := maxi(1, ceili(float(view_list.size()) / PAGE_SIZE))
 	page = clampi(page, 0, pages - 1)
-	page_title.text = "%d / %d 页" % [page + 1, pages]
-	if mode == "shop":
-		page_title.text += "  ·  🪙 %d G  ·  ✦×%d" % [host.credits, host.wildcard_cores]
+	page_title.text = ("%d/%d页 · %dG · ✦%d/6" % [page + 1, pages, host.credits, host.wildcard_cores]) if mode == "shop" else ("%d / %d 页" % [page + 1, pages])
 	_button(lib_row, "◀ 上一页", Rect2(670, 496, 132, 44), Display.CYAN, _turn_page.bind(-1)).disabled = page == 0
 	_button(lib_row, "下一页 ▶", Rect2(818, 496, 134, 44), Display.CYAN, _turn_page.bind(1)).disabled = page + 1 >= pages
-	if saved_library.is_empty():
+	if view_list.is_empty():
 		_label(lib_row, "自制仓库尚空（上限 20 枚，不含 4 枚初始试制）", Rect2(146, 108, 660, 36), Display.IRIS, 17)
 		_label(lib_row, "初始 4 枚差异化试制已在自由靶场就绪：星环（灼烧火海）· 霜痕（寒冰路径）· 风铃（延时五向环爆）· 紫晶裂变（红蓝超强紫光）", Rect2(76, 154, 800, 62), Display.DIM, 13)
-	for i in range(page * PAGE_SIZE, mini((page + 1) * PAGE_SIZE, saved_library.size())):
-		_draw_library_item(saved_library[i], i % PAGE_SIZE)
+	for i in range(page * PAGE_SIZE, mini((page + 1) * PAGE_SIZE, view_list.size())):
+		_draw_library_item(view_list[i], i % PAGE_SIZE)
 
 func _badge(item: Dictionary) -> String:
 	if item.audit_status == "unaudited":
@@ -392,7 +432,8 @@ func _draw_library_item(item: Dictionary, index: int) -> void:
 				caption = "✓ 已持有（本局常驻）"
 				blocked = true
 			elif bool(cs.ok):
-				caption = "⚙ 合成 %dG" % d.price
+				var sub_n := int(cs.get("wildcards_for_mods", 0))
+				caption = ("⚙ 合成（✦抵%d芯·%dG）" % [sub_n, d.price]) if sub_n > 0 else ("⚙ 合成 %dG" % d.price)
 				blocked = false
 			else:
 				caption = "缺：" + String(cs.reason)
@@ -445,6 +486,9 @@ func _report(item: Dictionary) -> String:
 	lines.append("动作链　" + d.chain_text)
 	lines.append("效果　" + d.effect_text)
 	lines.append("合成材料　" + String(d.get("recipe_text", "🪙 %dG" % d.price)))
+	var pa_sum := String(d.get("purchase_audit", {}).get("summary", ""))
+	if pa_sum != "":
+		lines.append(pa_sum)
 	lines.append("\n36 帧实射　单体 ×%.2f　群伤 ×%.2f　峰值 %d 颗　耗时 %.2f ms" % [r.single_ratio, r.aoe_ratio, r.peak_shots, r.sim_ms])
 	lines.append("裸枪 → 试制　主靶 %.1f → %.1f　　三靶合计 %.1f → %.1f" % [r.base_single_dmg, r.mod_single_dmg, r.base_total_dmg, r.mod_total_dmg])
 	lines.append(NlForge.balance_summary(d))
@@ -566,7 +610,10 @@ func _render_review() -> void:
 				install_btn.text = "✓ 已持有（本局常驻）"
 			elif bool(cs.ok):
 				install_btn.disabled = false
-				install_btn.text = "⚙ 合成并入库（%d G）" % review.price
+				var sub_w := int(cs.get("wildcards_for_mods", 0))
+				install_btn.text = ("⚙ 合成（✦抵%d芯·%dG）" % [sub_w, review.price]) if sub_w > 0 else ("⚙ 合成并入库（%d G）" % review.price)
+				if sub_w > 0:
+					status_lbl.text = "✦ 将自动使用 %d 枚万能核心抵扣缺失模块！" % sub_w
 			else:
 				install_btn.disabled = true
 				install_btn.text = "缺：" + String(cs.reason)

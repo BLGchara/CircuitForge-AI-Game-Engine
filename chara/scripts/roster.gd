@@ -87,14 +87,14 @@ const DIFFICULTIES := [
 		"max_waves": 7,
 		"name": "Ⅰ · 标准演习",
 		"tag": "入门 · 7波",
-		"pros": ["开局额外生命 +10 / 护甲 +5", "脱战自动回甲 · 生命靠补给恢复", "普通敌机掉落率 12%"],
+		"pros": ["开局额外生命 +10 / 护甲 +5", "脱战自动回甲 · 生命靠补给恢复", "普通敌机掉落率 18%"],
 		"cons": ["总计 7 回合（第 3/6 波指挥官+黑市 / 第 7 波主脑）", "敌方维持基础血量与弹速，盾卫第4波登场"],
 		"player_hp_bonus": 10.0,
 		"player_armor_bonus": 5.0,
 		"player_watts_bonus": 0,
 		"player_dmg_mult": 1.0,
 		"wave_heal": 0.0,
-		"drop_chance": 0.12,
+		"drop_chance": 0.18,
 		"enemy_hp_mult": 1.0,
 		"enemy_speed_mult": 1.0,
 		"enemy_fire_mult": 1.0,
@@ -109,14 +109,14 @@ const DIFFICULTIES := [
 		"max_waves": 8,
 		"name": "Ⅱ · 高压协议",
 		"tag": "进阶 · 8波",
-		"pros": ["供电上限 +2 W", "开局金币 +12 · 脱战自动回甲", "普通敌机掉落率 14%"],
+		"pros": ["供电上限 +2 W", "开局金币 +12 · 脱战自动回甲", "普通敌机掉落率 20%"],
 		"cons": ["关卡扩容至 8 波（第 3/6 波指挥官+黑市 / 第 8 波主脑）", "敌方耐久 +22%，弹速与射频 +12%", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": 0.0,
 		"player_armor_bonus": 0.0,
 		"player_watts_bonus": 2,
 		"player_dmg_mult": 1.04,
 		"wave_heal": 0.0,
-		"drop_chance": 0.14,
+		"drop_chance": 0.20,
 		"enemy_hp_mult": 1.22,
 		"enemy_speed_mult": 1.12,
 		"enemy_fire_mult": 1.12,
@@ -131,14 +131,14 @@ const DIFFICULTIES := [
 		"max_waves": 9,
 		"name": "Ⅲ · 过载频段",
 		"tag": "高压 · 9波",
-		"pros": ["供电上限 +3 W，武器伤害 +10%", "开局金币 +14 · 脱战自动回甲", "普通敌机掉落率 16%"],
+		"pros": ["供电上限 +3 W，武器伤害 +10%", "开局金币 +14 · 脱战自动回甲", "普通敌机掉落率 22%"],
 		"cons": ["关卡扩容至 9 波（第 3/6 波指挥官+黑市 / 第 9 波主脑）", "敌方耐久 +45%，伤害 +20%", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": 0.0,
 		"player_armor_bonus": 0.0,
 		"player_watts_bonus": 3,
 		"player_dmg_mult": 1.10,
 		"wave_heal": 0.0,
-		"drop_chance": 0.16,
+		"drop_chance": 0.22,
 		"enemy_hp_mult": 1.45,
 		"enemy_speed_mult": 1.20,
 		"enemy_fire_mult": 1.24,
@@ -153,14 +153,14 @@ const DIFFICULTIES := [
 		"max_waves": 10,
 		"name": "Ⅳ · 裂变灾域",
 		"tag": "高危 · 10波",
-		"pros": ["供电上限 +4 W，武器伤害 +18%", "开局金币 +18 · 脱战自动回甲", "普通敌机掉落率 19%"],
+		"pros": ["供电上限 +4 W，武器伤害 +18%", "开局金币 +18 · 脱战自动回甲", "普通敌机掉落率 25%"],
 		"cons": ["10 波 · 第 5、10 波迎战两位不同的随机首领", "敌方耐久 +78%，伤害 +40%，射频 +45%", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": -5.0,
 		"player_armor_bonus": 0.0,
 		"player_watts_bonus": 4,
 		"player_dmg_mult": 1.18,
 		"wave_heal": 0.0,
-		"drop_chance": 0.19,
+		"drop_chance": 0.25,
 		"enemy_hp_mult": 1.78,
 		"enemy_speed_mult": 1.32,
 		"enemy_fire_mult": 1.45,
@@ -175,14 +175,14 @@ const DIFFICULTIES := [
 		"max_waves": 12,
 		"name": "Ⅴ · 深渊过载",
 		"tag": "深渊 · 12波",
-		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +24 · 脱战自动回甲", "普通敌机掉落率 22%"],
+		"pros": ["供电上限 +6 W，武器伤害 +26%", "开局金币 +24 · 脱战自动回甲", "普通敌机掉落率 28%"],
 		"cons": ["12 波 · 第 6、12 波迎战两位不同的随机首领", "敌方耐久 +128%，伤害 +66%，首领机制随机", "前3波倍率渐增，第4波起出现盾卫与强盾精英"],
 		"player_hp_bonus": -5.0,
 		"player_armor_bonus": 0.0,
 		"player_watts_bonus": 6,
 		"player_dmg_mult": 1.26,
 		"wave_heal": 0.0,
-		"drop_chance": 0.22,
+		"drop_chance": 0.28,
 		"enemy_hp_mult": 2.28,
 		"enemy_speed_mult": 1.46,
 		"enemy_fire_mult": 1.72,
@@ -326,9 +326,14 @@ static func pick_weighted_module(rng: RandomNumberGenerator, pool: Array) -> Str
 static func pick_weighted_blueprint(rng: RandomNumberGenerator, pool: Array) -> Dictionary:
 	return {} if pool.is_empty() else pool[_weighted_index(rng, pool, true)]
 
-static func reward_cap_notice(board, blueprints: Array, choice: Dictionary) -> Dictionary:
+static func reward_cap_notice(board, blueprints: Array, choice: Dictionary, wildcard_cores := 0) -> Dictionary:
 	const CircuitRef = preload("res://scripts/circuit.gd")
 	var notice := {"warn": false, "badge": "", "detail": "", "gold": 0}
+	if String(choice.get("kind", "")) == "wildcard_core":
+		if wildcard_cores >= 6:
+			return {"warn": true, "badge": "已满上限·折现+28G", "gold": 28,
+				"detail": "「✦ 万能核心」已达携带上限（6/6），再次获得将自动折算为 +28G"}
+		return notice
 	if choice.has("spec"):
 		var spec: Dictionary = choice.spec
 		var count := 0
@@ -624,6 +629,29 @@ static func get_merchant_sprite() -> Texture2D:
 
 static func get_workbench_sprite() -> Texture2D:
 	return _load_tex("res://assets/props/workbench.png")
+
+static func get_forge_station_sprite() -> Texture2D:
+	return _load_tex("res://assets/props/forge_station.png")
+
+static func draw_forge_station(c: CanvasItem, center: Vector2, sz: float, elapsed: float, highlight := false) -> void:
+	var pulse := 0.5 + 0.5 * sin(elapsed * 4.8)
+	var bob := sin(elapsed * 3.0) * 1.6
+	c.draw_set_transform(center + Vector2(0.0, sz * 0.28), 0.0, Vector2(1.0, 0.38))
+	c.draw_circle(Vector2.ZERO, sz * 0.44, Color("060412", 0.62))
+	c.draw_arc(Vector2.ZERO, sz * 0.46, 0.0, TAU, 28, Color("B38CFF", (0.65 if highlight else 0.30) + 0.18 * pulse), 2.2 if highlight else 1.4, true)
+	c.draw_set_transform(Vector2.ZERO)
+	c.draw_circle(center + Vector2(0.0, -sz * 0.08), sz * 0.36, Color("C97BFF", (0.16 if highlight else 0.09) + 0.06 * pulse))
+	var tex := get_forge_station_sprite()
+	if tex != null:
+		var draw_c := center + Vector2(0.0, bob * 0.4)
+		var rect := Rect2(draw_c - Vector2(sz * 0.5, sz * 0.5), Vector2(sz, sz))
+		var tint := Color(1.10, 1.06, 1.16, 1.0) if highlight else Color.WHITE
+		c.draw_texture_rect(tex, rect, false, tint)
+		return
+	var base := Rect2(center + Vector2(-sz * 0.36, -sz * 0.06), Vector2(sz * 0.72, sz * 0.34))
+	c.draw_rect(base, Color("1E1432"))
+	c.draw_rect(base, Color("B38CFF"), false, 2.0)
+	c.draw_arc(center + Vector2(0.0, -sz * 0.18 + bob), sz * 0.18, 0.0, TAU, 24, Color("E0A8FF", 0.85), 2.0, true)
 
 static func draw_workbench(c: CanvasItem, center: Vector2, sz: float, elapsed: float, highlight := false) -> void:
 	var pulse := 0.5 + 0.5 * sin(elapsed * 4.5)

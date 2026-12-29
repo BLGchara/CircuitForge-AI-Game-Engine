@@ -934,6 +934,40 @@ static func module_icon(c: CanvasItem, part: String, center: Vector2, sz: float,
 			])
 			c.draw_colored_polygon(bolt, pc)
 			_pip(c, center, s * 0.16, hi, aa)
+		"寒霜":
+			for k in 3:
+				var a_f := float(k) * PI / 3.0
+				var dv := Vector2.from_angle(a_f) * (s * 0.82)
+				c.draw_line(center - dv, center + dv, pc, w, aa)
+			_pip(c, center, s * 0.22, hi, aa)
+		"灼烧":
+			var flame := PackedVector2Array([
+				center + Vector2(0.0, -s * 0.90),
+				center + Vector2(s * 0.62, s * 0.10),
+				center + Vector2(s * 0.36, s * 0.82),
+				center + Vector2(0.0, s * 0.56),
+				center + Vector2(-s * 0.36, s * 0.82),
+				center + Vector2(-s * 0.62, s * 0.10)
+			])
+			c.draw_colored_polygon(flame, pc)
+			_pip(c, center + Vector2(0.0, s * 0.14), s * 0.22, hi, aa)
+		"汲取":
+			var drop := PackedVector2Array([
+				center + Vector2(0.0, -s * 0.88),
+				center + Vector2(s * 0.56, s * 0.18),
+				center + Vector2(0.0, s * 0.86),
+				center + Vector2(-s * 0.56, s * 0.18)
+			])
+			c.draw_colored_polygon(drop, fill)
+			var dr := drop.duplicate(); dr.append(drop[0])
+			c.draw_polyline(dr, pc, w * 1.1, aa)
+			c.draw_line(center + Vector2(-s * 0.26, s * 0.16), center + Vector2(s * 0.26, s * 0.16), hi, w, aa)
+			c.draw_line(center + Vector2(0.0, -s * 0.10), center + Vector2(0.0, s * 0.42), hi, w, aa)
+		"引力":
+			c.draw_arc(center, s * 0.78, 0.2, 2.7, 10, pc, w * 1.05, aa)
+			c.draw_arc(center, s * 0.78, PI + 0.2, PI + 2.7, 10, pc, w * 1.05, aa)
+			c.draw_arc(center, s * 0.42, 0.8, 3.3, 8, hi, w * 0.9, aa)
+			_pip(c, center, s * 0.20, pc, aa)
 		"扩容":
 			var mr := Rect2(center + Vector2(-s * 0.66, -s * 0.66), Vector2(s * 0.88, s * 1.32))
 			c.draw_rect(mr, fill)

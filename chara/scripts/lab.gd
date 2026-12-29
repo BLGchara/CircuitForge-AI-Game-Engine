@@ -18,6 +18,10 @@ const MAX_POPUPS := 18
 const TARGETS := [Vector2(548,361), Vector2(606,292), Vector2(664,470)]
 const MAX_HP := 75.0
 const BLAST_RADIUS := 92.0
+const SKILL_ENERGY_MAX := 4.0
+const SKILL_COST_BASIC := 2.0
+const SKILL_COST_OVERCHARGE := 4.0
+const SKILL_EPSILON := 0.0001
 const Beam = preload("res://scripts/beam.gd")
 const SandboxBudget = preload("res://scripts/sandbox_budget.gd")
 const Roster = preload("res://scripts/roster.gd")
@@ -49,6 +53,18 @@ var dash_t := 0.0
 var dash_dir := Vector2.RIGHT
 var dash_ghosts: Array = []
 var pilot_moving := false
+var char_index := 0
+var char_data: Dictionary = Roster.CHARACTERS[0]
+var skill_energy := 4.0:
+	set(v):
+		skill_energy = clampf(v, 0.0, SKILL_ENERGY_MAX)
+var skill_ready_flash := 0.0
+var last_skill_overcharged := false
+var overdrive_t := 0.0
+var pylons: Array = []
+var pylon_beams: Array = []
+var slash_trails: Array = []
+var vortex_rebound_cd := 0.0
 var beam_time := 0.0
 var fuel_used := 0.0
 var beam_ratio := 0.0
@@ -112,8 +128,115 @@ var elapsed := 0.0
 var status := "准备就绪"
 var font := SystemFont.new()
 
+func pilot_button(index: int) -> Rect2:
+	return Rect2(37 + 124 * index, 76, 118, 32)
+
 func weapon_button(index: int) -> Rect2:
-	return Rect2(37+168*index,76,158,34)
+	return pilot_button(clampi(index, 0, Roster.CHARACTERS.size() - 1))
+
+func resonance_mods() -> Dictionary:
+	var dmg := 1.0
+	var chg := 1.0
+	var rld := 1.0
+	var bst := 1.0
+	var chain_bonus := 0
+	var cryo_stun := false
+	var vortex_rebound := false
+	var scorch_earth := false
+	var siphon_overcharge := false
+	for r in plan.get("resonances", []):
+		dmg += float(r.get("dmg_bonus", 0.0))
+		chg *= float(r.get("charge_mult", 1.0))
+		rld *= float(r.get("reload_mult", 1.0))
+		bst *= float(r.get("blast_mult", 1.0))
+		chain_bonus += int(r.get("chain_bonus", 0))
+		if bool(r.get("cryo_stun", false)): cryo_stun = true
+		if bool(r.get("vortex_rebound", false)): vortex_rebound = true
+		if bool(r.get("scorch_earth", false)): scorch_earth = true
+		if bool(r.get("siphon_overcharge", false)): siphon_overcharge = true
+	return {"dmg": dmg, "charge": chg, "reload": rld, "blast": bst,
+		"chain_bonus": chain_bonus, "cryo_stun": cryo_stun,
+		"vortex_rebound": vortex_rebound, "scorch_earth": scorch_earth,
+		"siphon_overcharge": siphon_overcharge}
+
+func burn_zone_live_mult() -> float:
+	return 1.15 if overdrive_t > 0.0 else 1.0
+
+func select_character(idx: int) -> void:
+	var clamped := clampi(idx, 0, Roster.CHARACTERS.size() - 1)
+	char_index = clamped
+	char_data = Roster.CHARACTERS[char_index]
+	var target_model := 1 if bool(char_data.get("laser_exclusive", false)) else 0
+	_switch_model_internal(target_model)
+	pylons.clear()
+	pylon_beams.clear()
+	slash_trails.clear()
+	overdrive_t = 0.0
+	skill_energy = SKILL_ENERGY_MAX
+	tip = "已切换机师「%s」（星弧·%s · 主动技：%s）" % [char_data.name, "专属激光" if plan.laser else "突击实弹", char_data.skill_name]
+	status = char_data.name
+	play_sfx("ui", 1.08, 40)
+
+func trigger_skill() -> bool:
+	if skill_energy < SKILL_COST_BASIC - SKILL_EPSILON:
+		return false
+	var is_oc := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
+	skill_energy = maxf(0.0, skill_energy - (SKILL_COST_OVERCHARGE if is_oc else SKILL_COST_BASIC))
+	last_skill_overcharged = is_oc
+	skill_ready_flash = 0.0
+	var cid: String = String(char_data.get("id", "vanguard"))
+	var rmod: Dictionary = resonance_mods()
+	var scale: float = float(char_data.damage_mult) * float(rmod.dmg)
+	var dir := aim.normalized()
+	if dir.is_zero_approx():
+		dir = Vector2.RIGHT
+	if cid == "vanguard":
+		ammo = plan.capacity
+		reload_left = 0.0
+		fuel_used = 0.0
+		overdrive_t = 3.2 if is_oc else 2.2
+		var n_cnt := 8 if is_oc else 5
+		var nd_dmg := (13.0 if is_oc else 10.0) * scale
+		var spec := {"shard": true, "seek": 2, "blast": mini(2, int(plan.blast)), "chain_lightning": mini(2, int(plan.get("chain_lightning", 0))), "life": 0.9, "distance": 440.0}
+		for k in n_cnt:
+			var nd := dir.rotated((float(k) - float(n_cnt - 1) * 0.5) * 0.18)
+			launch(pilot + nd * 20.0, nd * 465.0, spec, nd_dmg)
+		if not simulation and ripples.size() < budget.effective_max_ripples():
+			ripples.append({"p": pilot, "life": 0.34, "max_life": 0.34, "radius": 82.0 if is_oc else 56.0, "color": GOLD if is_oc else MINT})
+		status = "★ 超载·相位风暴" if is_oc else "✦ 相位过载"
+	elif cid == "prism":
+		var deploy_p := (pilot + dir * 100.0).clamp(FIELD.position + Vector2.ONE * 26, FIELD.end - Vector2.ONE * 26)
+		var py_life := 5.2 if is_oc else 4.0
+		pylons.append({"p": deploy_p, "life": py_life, "max_life": py_life, "range": 380.0, "buff_radius": 62.0 if is_oc else 46.0, "fire_cd": 0.10, "overcharged": is_oc, "dmg": (12.0 if is_oc else 9.0) * scale})
+		if pylons.size() > 1:
+			pylons.pop_front()
+		if not simulation and ripples.size() < budget.effective_max_ripples():
+			ripples.append({"p": deploy_p, "life": 0.32, "max_life": 0.32, "radius": 68.0 if is_oc else 50.0, "color": GOLD if is_oc else Display.IRIS})
+		status = "★ 超载·双束折光塔" if is_oc else "✦ 全息折光塔"
+	else:
+		var start_p := pilot
+		var dist := 220.0 if is_oc else 170.0
+		var dest := (pilot + dir * dist).clamp(FIELD.position + Vector2.ONE * 20, FIELD.end - Vector2.ONE * 20)
+		for st_i in 4:
+			dash_ghosts.append({"p": start_p.lerp(dest, float(st_i) / 4.0), "angle": dir.angle(), "life": 0.24, "max_life": 0.24})
+		pilot = dest
+		slash_trails.append({"a": start_p, "b": pilot, "life": 0.32, "max_life": 0.32, "overcharged": is_oc})
+		var sl_dmg := (52.0 if is_oc else 34.0) * scale
+		var corr := 48.0 if is_oc else 38.0
+		for j in targets.size():
+			if hp[j] > 0.0:
+				var cl := Geometry2D.get_closest_point_to_segment(targets[j], start_p, pilot)
+				if Vector2(targets[j]).distance_to(cl) <= 24.0 + corr:
+					strike(j, targets[j], dir, sl_dmg, false, mini(2, int(plan.blast)))
+		var sp_cnt := 7 if is_oc else 4
+		var sp_dmg := (10.0 if is_oc else 8.0) * scale
+		var sp_spec := {"shard": true, "blast": maxi(1, mini(2, int(plan.blast))), "life": 0.65, "distance": 190.0}
+		for k in sp_cnt:
+			var ang := dir.angle() + TAU * float(k) / float(sp_cnt)
+			launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.4), sp_spec, sp_dmg)
+		status = "★ 超载·绯红闪刃" if is_oc else "✦ 绯红闪刃"
+	play_sfx("skill_cast", 1.12 if is_oc else 1.0, 60)
+	return true
 
 func grant_lab_stock() -> void:
 	# 自由训练靶场慷慨提供每个弹道模块 3 枚（满上限）与每个枪械配件 2 枚（两种模式可独立装配），畅快测试任意叠加组合！
@@ -228,8 +351,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
-			KEY_1: switch_weapon(0)
-			KEY_2: switch_weapon(1)
+			KEY_1: select_character(0)
+			KEY_2: select_character(1)
+			KEY_3: select_character(2)
+			KEY_E: trigger_skill()
 			KEY_H:
 				res_guide_open = not res_guide_open
 				blocked_click = true
@@ -238,15 +363,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				if is_instance_valid(nl_modal):
 					$CircuitPanel.cancel_drag()
 					nl_modal.open_modal("lab")
-			KEY_TAB: modify("pause")
+			KEY_TAB:
+				# v8.0：靶场不需要按 Tab 暂停，保留实时试射
+				pass
 			KEY_ESCAPE:
 				if has_node("CircuitPanel") and $CircuitPanel.is_dragging():
 					$CircuitPanel.cancel_drag()
 					blocked_click = true
 				elif inside:
 					modify("back")
-				elif editing:
-					modify("play")
 				else:
 					return
 				if get_viewport() != null:
@@ -299,6 +424,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			blocked_click = not FIELD.has_point(get_canvas_transform().affine_inverse() * event.position)
 		if event.pressed and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
 			var mp_lab: Vector2 = get_canvas_transform().affine_inverse() * event.position
+			if event.button_index == MOUSE_BUTTON_RIGHT and FIELD.has_point(mp_lab):
+				trigger_skill()
+				return
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				for pi in Roster.CHARACTERS.size():
+					if pilot_button(pi).has_point(mp_lab):
+						select_character(pi)
+						blocked_click = true
+						return
 			if event.button_index == MOUSE_BUTTON_LEFT and lab_codex_button_rect().has_point(mp_lab):
 				$CircuitPanel.cancel_drag()
 				res_guide_open = true
@@ -350,6 +484,15 @@ func shortcut(action: String, mouse: Vector2) -> void:
 	modify(action)
 
 func switch_weapon(index: int) -> void:
+	if index == 1:
+		char_index = 1
+		char_data = Roster.CHARACTERS[1]
+	elif char_index == 1:
+		char_index = 0
+		char_data = Roster.CHARACTERS[0]
+	_switch_model_internal(index)
+
+func _switch_model_internal(index: int) -> void:
 	if index==board.model:
 		return
 	if has_node("CircuitPanel"):
@@ -379,7 +522,11 @@ func switch_weapon(index: int) -> void:
 
 func modify(action: String) -> void:
 	if action.begins_with("weapon:"):
-		switch_weapon(int(action.get_slice(":",1)))
+		var wi := int(action.get_slice(":", 1))
+		if wi >= 2:
+			select_character(wi)
+		else:
+			switch_weapon(wi)
 		return
 	if is_instance_valid($CircuitPanel):
 		$CircuitPanel.cancel_drag()
@@ -445,14 +592,11 @@ func modify(action: String) -> void:
 		match action:
 			"open", "tab:inner":
 				inside = true
-				editing = true
-			"back", "tab:outer": inside = false
-			"play":
+			"back", "tab:outer":
+				inside = false
+			"play", "pause":
 				inside = false
 				editing = false
-			"pause":
-				inside = false
-				editing = not editing
 			"roll":
 				undo_snapshot = board.snapshot()
 				board.random_build(inside)
@@ -562,6 +706,12 @@ func reset_lab() -> void:
 	popups.clear()
 	pilot = Vector2(199,361)
 	cooldown = 0.0
+	overdrive_t = 0.0
+	skill_energy = SKILL_ENERGY_MAX
+	pylons.clear()
+	pylon_beams.clear()
+	slash_trails.clear()
+	vortex_rebound_cd = 0.0
 	status = "实验区已重置"
 
 func patrol_targets() -> void:
@@ -577,11 +727,60 @@ func patrol_targets() -> void:
 func _physics_process(dt: float) -> void:
 	if blocked_click and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		blocked_click = false
-	if editing or res_guide_open:
+	if res_guide_open:
 		return
 	var sim_t0 := Time.get_ticks_usec()
 	beam.max_paths = budget.effective_max_paths()
 	elapsed += dt
+	skill_energy = minf(SKILL_ENERGY_MAX, skill_energy + 1.45 * dt)
+	skill_ready_flash = maxf(0.0, skill_ready_flash - dt)
+	overdrive_t = maxf(0.0, overdrive_t - dt)
+	vortex_rebound_cd = maxf(0.0, vortex_rebound_cd - dt)
+	for i in range(pylon_beams.size() - 1, -1, -1):
+		pylon_beams[i].life = float(pylon_beams[i].life) - dt
+		if float(pylon_beams[i].life) <= 0.0:
+			pylon_beams.remove_at(i)
+	for i in range(slash_trails.size() - 1, -1, -1):
+		slash_trails[i].life = float(slash_trails[i].life) - dt
+		if float(slash_trails[i].life) <= 0.0:
+			slash_trails.remove_at(i)
+	for i in range(pylons.size() - 1, -1, -1):
+		var py: Dictionary = pylons[i]
+		py.life = float(py.life) - dt
+		if float(py.life) <= 0.0:
+			pylons.remove_at(i)
+			continue
+		var py_p: Vector2 = py.p
+		var py_oc: bool = bool(py.get("overcharged", false))
+		var b_rad := float(py.get("buff_radius", 46.0))
+		for b in shots:
+			if not b.get("pylon_buffed", false) and not b.get("burn_zone", false) and Vector2(b.p).distance_to(py_p) <= b_rad:
+				b["pylon_buffed"] = true
+				b.damage = float(b.damage) * (1.28 if py_oc else 1.20)
+				b.effect = 0.22
+		py.fire_cd = float(py.fire_cd) - dt
+		if float(py.fire_cd) <= 0.0:
+			var fired_n := 0
+			var max_t := 2 if py_oc else 1
+			var used_t := []
+			for _k in max_t:
+				var best_j := -1
+				var best_d := float(py.get("range", 380.0))
+				for j in targets.size():
+					if hp[j] > 0.0 and j not in used_t:
+						var dj := py_p.distance_to(targets[j])
+						if dj <= best_d:
+							best_d = dj
+							best_j = j
+				if best_j < 0:
+					break
+				used_t.append(best_j)
+				pylon_beams.append({"a": py_p, "b": targets[best_j], "life": 0.16, "max_life": 0.16, "overcharged": py_oc})
+				apply_damage(best_j, float(py.get("dmg", 10.0)))
+				fired_n += 1
+			if fired_n > 0:
+				py.fire_cd = 0.56 if py_oc else 0.66
+				play_sfx("laser_hit_full", 1.18, 95)
 	if shot_clock >= 0:
 		shot_clock += dt
 	drop_timer = maxf(0,drop_timer-dt)
@@ -680,12 +879,13 @@ func advance_weapon(dt: float) -> void:
 			bursts.remove_at(i)
 
 func fire() -> void:
-	if plan.laser or editing or not board.can_fire() or cooldown>0 or reload_left>0:
+	if plan.laser or not board.can_fire() or cooldown>0 or reload_left>0:
 		return
 	if ammo<plan.cost:
 		start_reload()
 		return
-	var damage: float = plan.damage
+	var eff_mult: float = 1.15 if overdrive_t > 0.0 else 1.0
+	var damage: float = float(plan.damage) * eff_mult
 	if plan.first and ammo==plan.capacity:
 		damage *= 1.25
 	if plan.last and ammo<2*plan.cost:
@@ -694,8 +894,10 @@ func fire() -> void:
 	fuel_used = 0
 	if ammo<plan.cost:
 		start_reload()
-	cooldown = plan.interval
+	cooldown = float(plan.interval) / (1.22 if overdrive_t > 0.0 else 1.0)
 	shot_clock = 0.0
+	var fire_spec: Dictionary = plan.duplicate()
+	fire_spec["origin_mult"] = eff_mult
 	for ray in plan.rays:
 		var origin: Vector2 = pilot + aim*26 + aim.orthogonal()*ray.y
 		var direction := aim.rotated(ray.x)
@@ -703,7 +905,7 @@ func fire() -> void:
 			pair_id += 1
 			var spread := 13.0 if plan.get("focused", false) else 26.0
 			for side in [-1,1]:
-				var spec: Dictionary = plan.duplicate()
+				var spec: Dictionary = fire_spec.duplicate()
 				spec.tone = "red" if side<0 else "blue"
 				spec.pair = pair_id
 				var muzzle: Vector2 = origin+direction.orthogonal()*side*spread
@@ -711,7 +913,7 @@ func fire() -> void:
 					var v: Vector2 = (direction*104-direction.orthogonal()*side*26).normalized()
 					launch(muzzle,v*plan.speed,spec,damage)
 		elif FIELD.has_point(origin):
-			launch(origin,direction*plan.speed,plan,damage)
+			launch(origin,direction*plan.speed,fire_spec,damage)
 	status = "出膛 × %d" % (plan.rays.size()*(2 if plan.tone=="dual" else 1))
 	if not simulation:
 		play_sfx("shoot_heavy" if board.model == 0 else "shoot", randf_range(0.95, 1.08), 45)
@@ -766,14 +968,15 @@ static func beam_orbit_points(trace, prop_count := 0) -> Array:
 	return points
 
 func sustain_beam(dt: float) -> void:
-	if editing or not plan.laser or not board.can_fire() or reload_left>0 or ammo<=0:
+	if not plan.laser or not board.can_fire() or reload_left>0 or ammo<=0:
 		stop_beam()
 		return
 	var rate: float = float(maxi(1,plan.cost))
 	var used := minf(dt,(ammo*Circuit.SECONDS_PER_ROUND-fuel_used)/rate)
 	beam_time += used
+	var eff_charge: float = maxf(0.2, float(plan.charge) / (1.22 if overdrive_t > 0.0 else 1.0))
 	# 蓄能平滑拉升束宽与伤害倍率；光头沿各段实际速度实时推进，遇分裂支路以 1.3× 速射。
-	beam_ratio = minf(1.0,(beam_time+0.0000001)/plan.charge)
+	beam_ratio = minf(1.0,(beam_time+0.0000001)/eff_charge)
 	beam_width = lerpf(1.5,10.0,beam_ratio)
 	beam_power = lerpf(0.25,1.0,beam_ratio)
 	beam.trace(plan,pilot,aim,beam_time,targets,hp,FIELD,false,used,[],[],0,target_shields)
@@ -787,7 +990,8 @@ func sustain_beam(dt: float) -> void:
 				any_super = true
 				break
 		play_sfx("fusion", 1.18 if any_super else 1.0, 120)
-	var dps: float = Circuit.beam_dps(plan, beam_ratio)
+	var eff_mult: float = 1.15 if overdrive_t > 0.0 else 1.0
+	var dps: float = Circuit.beam_dps(plan, beam_ratio) * eff_mult
 	if plan.first and ammo==plan.capacity:
 		dps *= 1.25
 	if plan.last and ammo==1:
@@ -800,6 +1004,7 @@ func sustain_beam(dt: float) -> void:
 		var amount: float = dps*contact.scale*beam_power*used
 		apply_damage(j, _shield_hit(j, contact.point, amount, plan, contact.get("flanked_shield", false)))
 		_inflict(j, plan)
+		_apply_elemental_modules(j, contact.point, plan)
 		any_beam_hit = true
 		if beam_ratio>=1.0 and proc_wait[j]<=0.000001:
 			proc_wait[j] = 0.45
@@ -816,7 +1021,7 @@ func sustain_beam(dt: float) -> void:
 		if not points.is_empty():
 			beam_orbit_wait = maxf(float(op.seconds) * 1.4, 1.2)
 			for point in points:
-				spawn_orbit_ring(point.p, dps * 0.72 * point.scale * beam_power * op.ratio, op)
+				spawn_orbit_ring(point.p, dps * 0.72 * point.scale * beam_power * op.ratio, op, eff_mult)
 	if not beam.fused_events.is_empty():
 		var is_bank := false
 		for fev in beam.fused_events:
@@ -855,6 +1060,11 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"stack_counts": spec.get("stack_counts", {}), "seek_damage_level": sk_lv,
 		"boomerang_done": false, "turned": false, "flight_time": 0.0,
 		"chain_lightning": int(spec.get("chain_lightning", 0)),
+		"frost_level": int(spec.get("frost_level", 0)), "frost_boosted": int(spec.get("frost_boosted", 0)),
+		"burn_level": int(spec.get("burn_level", 0)), "burn_boosted": int(spec.get("burn_boosted", 0)),
+		"leech_level": int(spec.get("leech_level", 0)),
+		"gravity_level": int(spec.get("gravity_level", 0)), "gravity_boosted": int(spec.get("gravity_boosted", 0)),
+		"origin_mult": float(spec.get("origin_mult", 1.0)),
 		"life":spec.get("life",Circuit.LIFETIME),"remaining":spec.get("distance",Circuit.SPEED*Circuit.LIFETIME),
 		"homing_active": false, "homing_target_pos": Vector2.ZERO, "homing_strength": 0.0,
 		"trail":[],"effect":0.0,"pierce":spec.get("pierce",0),"seen":[],"tracking":sk_lv >= 2,"split_depth":0}
@@ -964,19 +1174,54 @@ func apply_damage(j: int, damage: float) -> void:
 		hp[j] = 0
 		defeat(j)
 
+func _apply_elemental_modules(j: int, hit_pt: Vector2, spec: Dictionary) -> void:
+	var fl := int(spec.get("frost_level", 0))
+	if fl > 0:
+		var fb := int(spec.get("frost_boosted", 0))
+		var sm := 0.56 if fl >= 2 else (0.66 if fb > 0 else 0.72)
+		var fd := 2.6 if fl >= 2 else (2.4 if fb > 0 else 2.0)
+		var st := _target_state(j)
+		st.slow_t = maxf(float(st.slow_t), fd)
+		st.slow_mult = minf(float(st.slow_mult), sm)
+		events.inflict(self, st, {"kind": "chill", "strength": 1.0 - sm, "seconds": fd})
+		if fl >= 2:
+			events.inflict(self, st, {"kind": "vuln", "strength": 0.15, "seconds": 2.4})
+		if fl >= 3:
+			events.spawn_zone(hit_pt, {"element": "ice", "effect": "slow", "radius": 68.0, "seconds": 2.4, "power": 0.45})
+	var bl := int(spec.get("burn_level", 0))
+	if bl > 0:
+		var bb := int(spec.get("burn_boosted", 0))
+		var sb := (0.42 + 0.16 * float(bl - 1)) * (1.40 if bb > 0 else 1.0)
+		events.inflict(self, _target_state(j), {"kind": "burn", "strength": sb, "seconds": 2.4 + 0.35 * float(bl - 1)})
+	var gl := int(spec.get("gravity_level", 0))
+	if gl > 0:
+		var gb := int(spec.get("gravity_boosted", 0))
+		var gr := 88.0 if gb > 0 else 68.0
+		events.spawn_zone(hit_pt, {"element": "void", "effect": "pull", "radius": gr, "seconds": 1.25 + 0.25 * float(gl - 1), "power": 0.90 + 0.25 * float(gl - 1)})
+		if gl >= 2:
+			events.inflict(self, _target_state(j), {"kind": "vuln", "strength": 0.14, "seconds": 2.0})
+	var rmod := resonance_mods()
+	if bool(rmod.siphon_overcharge) and (int(spec.get("armor_pierce", 0)) > 0 or int(spec.get("pierce", 0)) > 0):
+		skill_energy = minf(SKILL_ENERGY_MAX, skill_energy + 0.25)
+	if bool(rmod.scorch_earth) and (bool(spec.get("heavy", false)) or int(spec.get("blast", 0)) > 0) and (_target_state(j).get("ailments", {}).has("burn") or bl > 0):
+		events.spawn_zone(targets[j], {"element": "fire", "effect": "dot", "radius": 70.0, "seconds": 2.2, "power": 1.15})
+
 func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, from_laser := false,
 		armed_lv := 0, inherit_seek := 0, inherit_chain := 0, stack_counts: Dictionary = {}) -> void:
+	var rmod := resonance_mods()
 	if blast>0:
-		var br: float = BLAST_RADIUS * (1.25 if blast >= 3 else 1.0)
+		var br: float = BLAST_RADIUS * float(rmod.blast) * (1.25 if blast >= 3 else 1.0)
 		if bursts.size() < MAX_BURSTS:
 			bursts.append({"p":targets[j],"time":0.25})
+		if bool(rmod.scorch_earth) and (_target_state(j).get("ailments", {}).has("burn") or int(plan.get("burn_level", 0)) > 0):
+			events.spawn_zone(targets[j], {"element": "fire", "effect": "dot", "radius": 70.0, "seconds": 2.2, "power": 1.15})
 		for i in targets.size():
 			if targets[i].distance_to(targets[j]) <= br:
 				apply_damage(i,damage*0.22*blast)
 	if inherit_chain > 0:
 		var visited: Array = [j]
 		var reach: float = 205.0 if int(stack_counts.get("链雷", 0)) >= 3 else 165.0
-		for _hop in mini(inherit_chain, 3):
+		for _hop in mini(inherit_chain + int(rmod.chain_bonus), 4):
 			var nearest: int = -1
 			var best_dist: float = reach
 			for i in targets.size():
@@ -988,7 +1233,9 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, 
 					best_dist = dist
 			if nearest < 0:
 				break
+			var prev_j: int = visited[-1]
 			visited.append(nearest)
+			pylon_beams.append({"a": targets[prev_j], "b": targets[nearest], "life": 0.16, "max_life": 0.16})
 			apply_damage(nearest, damage * 0.55)
 	if armed or armed_lv > 0:
 		Circuit.launch_shards(launch, targets[j], j, direction, damage, from_laser,
@@ -1021,6 +1268,7 @@ func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bo
 	damage = _shield_hit(j, point, damage, shot, bool(shot.get("flanked_shield", false)) and int(shot.get("flank_id", -1)) == j)
 	apply_damage(j,damage)
 	_inflict(j, shot)
+	_apply_elemental_modules(j, point, shot)
 	hits += 1
 	if not simulation:
 		play_sfx("kill" if hp[j]==0 else "hit", randf_range(0.94, 1.12), 55)
@@ -1064,34 +1312,39 @@ func collect_drops(dt: float) -> void:
 			drop_timer = 2.4
 			pickups.remove_at(i)
 
-# 实弹与激光的途经、末端共用「星焰燃烧区」生成逻辑：原星环位置化为持久灼烧火海，总伤平衡且持续更久！
-func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary) -> void:
+# 实弹与激光的途经、末端共用「星焰燃烧区」生成逻辑：吃角色与模块倍率，持续更久！
+func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary, origin_mult := -1.0) -> void:
 	if advancing_shots:
-		pending_burns.append({"p": center_p, "damage": star_damage, "op": op})
+		pending_burns.append({"p": center_p, "damage": star_damage, "op": op, "origin_mult": origin_mult})
 		return
 	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
+	var before_n := shots.size()
 	Circuit.spawn_burn_zone(shots, shot_cap, center_p, star_damage, op)
+	if origin_mult > 0.0 and shots.size() > before_n:
+		shots[-1]["burn_live_mult"] = origin_mult
 
 func end_shot(index: int, impact := -1.0, source_idx := -1) -> void:
 	var b := shots[index]
 	shots.remove_at(index)
+	var eff_impact: float = impact if impact >= 0.0 else Circuit.shot_impact_damage(b)
 	if not b.get("nova", {}).is_empty() and not b.get("nova_child", false) and not simulation and ripples.size() < budget.effective_max_ripples():
 		ripples.append({"p": b.p, "life": 0.24, "max_life": 0.24, "radius": 44.0, "color": GOLD})
-	Circuit.launch_nova(launch, b.p, b, impact if impact >= 0 else float(b.damage), false, source_idx, FIELD)
-	events.impact(self, b, "end", impact if impact >= 0.0 else b.damage)
+	Circuit.launch_nova(launch, b.p, b, eff_impact, false, source_idx, FIELD)
+	events.impact(self, b, "end", eff_impact)
 	var op: Dictionary = b.orbit
 	if op.is_empty():
 		return
-	spawn_orbit_ring(b.p,b.damage*op.ratio,op)
+	spawn_orbit_ring(b.p, eff_impact * float(op.ratio), op, float(b.get("origin_mult", 1.0)))
 
 func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
 	if b.get("burn_zone", false):
 		for _tick in Circuit.advance_burn_zone(b, dt):
 			var zc: Vector2 = b.center
 			var zr: float = float(b.radius)
+			var tick_d: float = float(b.damage) * (burn_zone_live_mult() / maxf(0.01, float(b.burn_live_mult)) if b.has("burn_live_mult") else 1.0)
 			for j in targets.size():
 				if hp[j]>0 and zc.distance_to(targets[j])<=zr+26.0:
-					strike(j,targets[j],Vector2.UP,float(b.damage),false,0)
+					strike(j,targets[j],Vector2.UP,tick_d,false,0)
 			if not simulation and sparks.size() < budget.effective_max_sparks():
 				var sa_f := randf() * TAU
 				sparks.append({"p": zc + Vector2.from_angle(sa_f) * randf_range(0.0, zr * 0.8), "v": Vector2(randf_range(-18, 18), randf_range(-95, -45)), "life": 0.24})
@@ -1180,6 +1433,11 @@ func advance_shots(dt: float) -> void:
 			b.ricochet -= 1
 			b.damage *= 1.15
 			b.effect = 0.18
+			if bool(resonance_mods().vortex_rebound):
+				events.spawn_zone(b.p, {"element": "void", "effect": "pull", "radius": 58.0, "seconds": 0.85, "power": 0.95})
+				if vortex_rebound_cd <= 0.0:
+					vortex_rebound_cd = 0.35
+					ammo = mini(plan.capacity, ammo + 1)
 		if not FIELD.has_point(b.p):
 			b.p = b.p.clamp(FIELD.position, FIELD.end)
 			end_shot(i)
@@ -1207,7 +1465,7 @@ func advance_shots(dt: float) -> void:
 			events.impact(self, b, "hit", impact)
 			if b.tone != "" or b.pierce > 0 or Circuit.returning_shot(b):
 				if not b.orbit.is_empty():
-					spawn_orbit_ring(b.p, impact * float(b.orbit.ratio), b.orbit)
+					spawn_orbit_ring(b.p, impact * float(b.orbit.ratio), b.orbit, float(b.get("origin_mult", 1.0)))
 				if b.tone == "" and b.pierce > 0:
 					b.pierce -= 1
 				if Circuit.shot_seek_level(b) >= 3:
@@ -1220,7 +1478,7 @@ func advance_shots(dt: float) -> void:
 			end_shot(i)
 	advancing_shots = false
 	for pending in pending_burns:
-		spawn_orbit_ring(pending.p, pending.damage, pending.op)
+		spawn_orbit_ring(pending.p, pending.damage, pending.op, float(pending.get("origin_mult", 1.0)))
 	pending_burns.clear()
 	Fusion.resolve(self)
 	_advance_events(dt)
@@ -1282,28 +1540,24 @@ func _draw() -> void:
 		draw_rect(Rect2(0,0,808,68),Color("0C1420"))
 		Display.chamfer_box(self,FIELD.grow(11),Color("08101C"),Display.BORDER,10.0,1.2,Display.MINT)
 		Display.grid(self,FIELD,36)
-	# 电力仪表卡片（斜切赛博风格）
+	# 电力仪表卡片 + 实时 DPS + 击破遥测卡（子弹条与技能条统一至角色脚下与底栏）
 	var pwr_ok: bool = board.can_fire()
 	var pwr_col := MINT if pwr_ok else RED
-	Display.chamfer_box(self,Rect2(204,13,162,42),Color("0C1624"),Color(pwr_col,0.48 if pwr_ok else 0.85),8.0,1.1,pwr_col)
+	Display.chamfer_box(self,Rect2(204,13,220,42),Color("0C1624"),Color(pwr_col,0.48 if pwr_ok else 0.85),8.0,1.1,pwr_col)
 	label(Vector2(216,33),"电力 %d / %s W" % [board.power(),"∞" if board.unlimited else str(board.limit())],13,pwr_col)
 	var pwr_fill := 1.0 if board.unlimited else clampf(float(board.power())/maxf(1.0,float(board.limit())),0.0,1.0)
-	Display.segmented_bar(self,Rect2(216,41,138,7),pwr_fill,GOLD if board.unlimited else pwr_col,Color("142030"),8)
-	# 弹匣仪表卡片
-	Display.chamfer_box(self,Rect2(378,13,180,42),Color("0C1624"),Color(GOLD,0.45),8.0,1.1,GOLD)
-	var mag := "弹匣 %02d / %02d" % [ammo,plan.capacity]
-	if reload_left>0:
-		mag = "装填 %.1f s" % reload_left
-	label(Vector2(390,33),mag,13,GOLD)
-	var progress: float = 1.0-reload_left/reload_duration if reload_left>0 else (ammo-fuel_used/Circuit.SECONDS_PER_ROUND)/plan.capacity
-	Display.segmented_bar(self,Rect2(390,41,156,7),progress,Display.CYAN if reload_left>0 else GOLD,Color("142030"),mini(12,maxi(4,int(plan.capacity))))
+	Display.segmented_bar(self,Rect2(216,41,196,7),pwr_fill,GOLD if board.unlimited else pwr_col,Color("142030"),10)
 	# 实时 DPS + 击破遥测卡
-	Display.chamfer_box(self,Rect2(570,13,210,42),Color("0C1624"),Color(Display.CYAN if lab_dps < 60.0 else GOLD,0.50),8.0,1.1,Display.CYAN if lab_dps < 60.0 else GOLD)
-	label(Vector2(582,39),"DPS",11,DIM)
-	label(Vector2(610,40),"%5.1f" % lab_dps,17,GOLD if lab_dps >= 60.0 else Display.CYAN)
-	draw_line(Vector2(680,22),Vector2(680,46),Display.GRID,1.0)
-	label(Vector2(692,39),"击破",11,DIM)
-	label(Vector2(726,40),"%02d" % destroyed,17,GOLD if destroyed>0 else PAPER)
+	Display.chamfer_box(self,Rect2(438,13,342,42),Color("0C1624"),Color(Display.CYAN if lab_dps < 60.0 else GOLD,0.50),8.0,1.1,Display.CYAN if lab_dps < 60.0 else GOLD)
+	label(Vector2(452,39),"DPS",11,DIM)
+	label(Vector2(484,40),"%6.1f" % lab_dps,17,GOLD if lab_dps >= 60.0 else Display.CYAN)
+	draw_line(Vector2(574,22),Vector2(574,46),Display.GRID,1.0)
+	label(Vector2(588,39),"击破",11,DIM)
+	label(Vector2(624,40),"%02d" % destroyed,17,GOLD if destroyed>0 else PAPER)
+	draw_line(Vector2(666,22),Vector2(666,46),Display.GRID,1.0)
+	label(Vector2(678,39),"共振",11,DIM)
+	var res_n: int = plan.get("resonances", []).size()
+	label(Vector2(714,40),"%d/%d" % [res_n, Circuit.RESONANCE_RECIPES.size()],15,MINT if res_n > 0 else DIM)
 
 	# 靶机动态范围环与可选沙盒预算遥测（按 F3 显隐）
 	for j in targets.size():
@@ -1424,43 +1678,61 @@ func _draw() -> void:
 			sp_pts.append(s.p)
 			sp_pts.append(s.p - s.v * 0.038)
 		draw_multiline(sp_pts, Color(Display.HOT, 0.82), 2.0)
+	for py in pylons:
+		var pp: Vector2 = py.p
+		var py_oc: bool = bool(py.get("overcharged", false))
+		var p_ratio: float = clampf(float(py.life) / maxf(0.01, float(py.max_life)), 0.0, 1.0)
+		var py_rad := float(py.get("buff_radius", 46.0))
+		var py_col: Color = GOLD if py_oc else Display.CYAN
+		draw_circle(pp, py_rad, Color(GOLD if py_oc else Display.IRIS, 0.10))
+		draw_arc(pp, py_rad, elapsed * 1.8, elapsed * 1.8 + TAU * p_ratio, 28, Color(py_col, 0.72), 2.0, true)
+		var cry_s := 18.0 if py_oc else 15.0
+		var cry := PackedVector2Array([pp + Vector2(0, -cry_s), pp + Vector2(cry_s * 0.75, 0), pp + Vector2(0, cry_s), pp + Vector2(-cry_s * 0.75, 0)])
+		draw_colored_polygon(cry, Color("38214F") if py_oc else Color("291848"))
+		var cry_o := cry.duplicate(); cry_o.append(cry[0])
+		draw_polyline(cry_o, py_col, 2.2, true)
+		draw_circle(pp, 4.5, Color.WHITE)
+	for pb in pylon_beams:
+		var ba: float = clampf(float(pb.life) / maxf(0.01, float(pb.max_life)), 0.0, 1.0)
+		var pb_oc: bool = bool(pb.get("overcharged", false))
+		draw_line(pb.a, pb.b, Color(GOLD if pb_oc else Display.IRIS, ba * 0.40), 10.0 if pb_oc else 8.0, true)
+		draw_line(pb.a, pb.b, Color(Display.HOT if pb_oc else Display.CYAN, ba * 0.92), 3.4 if pb_oc else 2.6, true)
+		draw_line(pb.a, pb.b, Color(1, 1, 1, ba), 1.4, true)
+	for sl in slash_trails:
+		var sa: float = clampf(float(sl.life) / maxf(0.01, float(sl.max_life)), 0.0, 1.0)
+		var sl_oc: bool = bool(sl.get("overcharged", false))
+		draw_line(sl.a, sl.b, Color(GOLD if sl_oc else RED, sa * 0.36), (34.0 if sl_oc else 24.0) * sa, true)
+		draw_line(sl.a, sl.b, Color(RED if sl_oc else GOLD, sa * 0.90), (12.0 if sl_oc else 7.0) * sa, true)
+		draw_line(sl.a, sl.b, Color(1, 1, 1, sa), 3.0 * sa, true)
 	for pop in popups:
 		var pa: float = clampf(float(pop.life) / float(pop.max_life), 0.0, 1.0)
 		draw_string(font, pop.p, pop.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(pop.color, pa))
-	var lab_char: Dictionary = Roster.CHARACTERS[1 if board.model == 1 else 0]
 	for gh in dash_ghosts:
 		var ga := clampf(float(gh.life) / maxf(0.01, float(gh.max_life)), 0.0, 1.0)
-		Roster.draw_character(self, lab_char, gh.p, float(gh.get("angle", aim.angle())), plan.laser, elapsed, 0.94, 0.0, false, Color(lab_char.accent, ga * 0.45), false)
+		Roster.draw_character(self, char_data, gh.p, float(gh.get("angle", aim.angle())), plan.laser, elapsed, 0.94, 0.0, false, Color(char_data.accent, ga * 0.45), false)
+	if overdrive_t > 0.0:
+		draw_arc(pilot, 35.0 + sin(elapsed * 14.0) * 2.5, elapsed * 3.0, elapsed * 3.0 + TAU * 0.8, 28, Color(MINT, 0.72), 2.2, true)
 	draw_pilot()
 
-	# 靶场底部状态与掉落胶囊
-	var status_w := clampf(font.get_string_size("状态  "+status,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+30.0,138.0,320.0)
-	Display.pill(self,Rect2(64,558,status_w,26),Color("0B1623",0.88),Display.BORDER)
-	label(Vector2(77,576),"状态  "+status,14,DIM)
 	if drop_timer>0:
 		var drop_txt := "回收  "+last_drop+" ×1  已入库"
-		var dw := font.get_string_size(drop_txt,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x+32.0
-		Display.pill(self,Rect2(FIELD.end.x-dw-16,558,dw,26),Color("221B0D",0.92),Color(GOLD,0.75))
-		label(Vector2(FIELD.end.x-dw-2,576),drop_txt,14,GOLD)
+		var dw := font.get_string_size(drop_txt,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x+28.0
+		Display.chamfer_box(self,Rect2(FIELD.end.x-dw-12,FIELD.position.y+12,dw,24),Color("221B0D",0.92),Color(GOLD,0.75),5.0,1.1)
+		label(Vector2(FIELD.end.x-dw+2,FIELD.position.y+28),drop_txt,13,GOLD)
 
-	if editing:
-		draw_rect(FIELD,Color(INK,0.68))
-		if not inside:
-			var pause_box := Rect2(266,326,290,66)
-			Display.chamfer_box(self,pause_box,Color("0D1927",0.96),Color(MINT,0.72),10.0,1.6,MINT)
-			draw_string(font,Vector2(pause_box.position.x,357),"已暂停",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,20,MINT)
-			draw_string(font,Vector2(pause_box.position.x,380),"Tab 继续",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,13,DIM)
-
-	# 星弧试射模式与当前配置概要（统一斜切赛博风格）
-	for index in 2:
-		var box := weapon_button(index)
-		var active: bool = index==board.model
-		Display.chamfer_box(self,box,Color("113034") if active else Color("0A1220"),MINT if active else Display.BORDER,7.0,1.4 if active else 1.0,MINT if active else Color.TRANSPARENT)
-		label(box.position+Vector2(14,23),"%d  %s · %s" % [index+1,Circuit.GUN_NAMES[index],"实弹模式" if index==0 else "激光模式"],14,MINT if active else DIM)
-	var mode := ("实体弹 %d发/次" % plan.cost) if not plan.laser else "激光 %.1fs/匣" % (plan.capacity*Circuit.SECONDS_PER_ROUND/maxf(1.0,float(plan.cost)))
-	var dmg_txt := ("%.1f/s" % plan.dps) if plan.laser else "%d 基伤" % plan.damage
-	Display.chamfer_box(self,Rect2(378,78,168,30),Color("0C1624"),Display.GRID,6.0,1.0)
-	label(Vector2(388,97),mode+" · "+dmg_txt,12,Display.TEXT)
+	# 顶部 3 位机师一键切换栏（自动绑定实弹/专属激光与对应主动技）
+	for index in Roster.CHARACTERS.size():
+		var cd: Dictionary = Roster.CHARACTERS[index]
+		var box := pilot_button(index)
+		var active: bool = index == char_index
+		var hov := box.has_point(mouse)
+		var col: Color = cd.accent
+		Display.chamfer_box(self, box, Color(col, 0.24 if active else (0.14 if hov else 0.06)), col if (active or hov) else Display.BORDER, 7.0, 1.5 if active else 1.0, col if active else Color.TRANSPARENT)
+		var tag := "激光" if bool(cd.get("laser_exclusive", false)) else "实弹"
+		draw_string(font, box.position + Vector2(0, 21), "%d %s·%s" % [index + 1, String(cd.name).get_slice("·", 0), tag], HORIZONTAL_ALIGNMENT_CENTER, box.size.x, 12, Display.TEXT if active else (col if hov else DIM))
+	var mode_s := ("%.1f/s" % plan.dps) if plan.laser else ("%d伤 ×%d" % [roundi(plan.damage), plan.rays.size()])
+	Display.chamfer_box(self, Rect2(414, 76, 132, 32), Color("0C1624"), Display.GRID, 6.0, 1.0)
+	draw_string(font, Vector2(414, 97), mode_s, HORIZONTAL_ALIGNMENT_CENTER, 132, 12, Display.TEXT)
 	var cb_r := lab_codex_button_rect()
 	var chov := cb_r.has_point(mouse)
 	Display.chamfer_box(self,cb_r,Color(Display.CYAN,0.24 if chov else 0.10),Display.CYAN,7.0,1.2)
@@ -1469,6 +1741,49 @@ func _draw() -> void:
 	var fhov := fb.has_point(mouse)
 	Display.chamfer_box(self,fb,Color(Display.IRIS,0.24 if fhov else 0.10),Display.IRIS,7.0,1.3,Display.IRIS if fhov else Color.TRANSPARENT)
 	draw_string(font,fb.position+Vector2(0,20),"✨ 试制工坊 N",HORIZONTAL_ALIGNMENT_CENTER,fb.size.x,13,Display.TEXT if fhov else Display.IRIS)
+
+	# 靶场底部战术条（左侧 2 格主动技充能栏 + 右侧当前激活共振）
+	var sk_r := Rect2(48, 616, 316, 48)
+	var sk_full := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
+	var sk_basic := skill_energy >= SKILL_COST_BASIC - SKILL_EPSILON
+	var sk_col: Color = GOLD if sk_full else (char_data.accent if sk_basic else Color("58748D"))
+	Display.chamfer_box(self, sk_r, Color("0A1524", 0.96), Color(sk_col, 0.92 if (sk_full or sk_basic) else 0.45), 9.0, 1.5 if sk_full else 1.2)
+	var med_c := Vector2(sk_r.position.x + 25.0, sk_r.position.y + 24.0)
+	draw_circle(med_c, 17.5, Color("0E1E2E"))
+	draw_arc(med_c, 17.0, 0.0, TAU, 24, Display.GRID, 2.0, true)
+	Display.skill_icon(self, String(char_data.get("id", "vanguard")), med_c, 9.5, sk_col, elapsed)
+	var kcap := Rect2(sk_r.position.x + 50.0, sk_r.position.y + 6.0, 20.0, 17.0)
+	Display.chamfer_box(self, kcap, Color(sk_col, 0.24), sk_col, 4.0, 1.1)
+	draw_string(font, Vector2(kcap.position.x, kcap.position.y + 12.5), "E", HORIZONTAL_ALIGNMENT_CENTER, kcap.size.x, 10, Display.TEXT)
+	label(Vector2(sk_r.position.x + 76.0, sk_r.position.y + 19.0), String(char_data.get("skill_name", "主动技")), 13, Display.TEXT)
+	var st_pill := Rect2(sk_r.end.x - 78.0, sk_r.position.y + 5.0, 68.0, 18.0)
+	var st_str := "★ 超载 2/2" if sk_full else ("⚡ 可放 1/2" if sk_basic else "%.0f%%" % (skill_energy / SKILL_ENERGY_MAX * 100.0))
+	Display.pill(self, st_pill, Color(sk_col, 0.26 if (sk_full or sk_basic) else 0.10), Color(sk_col, 0.88 if (sk_full or sk_basic) else 0.45))
+	draw_string(font, Vector2(st_pill.position.x, st_pill.position.y + 13.0), st_str, HORIZONTAL_ALIGNMENT_CENTER, st_pill.size.x, 10, Display.TEXT if (sk_full or sk_basic) else DIM)
+	var bar_x := sk_r.position.x + 50.0
+	var bar_y := sk_r.position.y + 28.0
+	for ci in 2:
+		var cx := bar_x + float(ci) * 132.0
+		var cfill: float = clampf((skill_energy - float(ci) * 2.0) * 0.5, 0.0, 1.0)
+		var ccol: Color = GOLD if (ci == 1 or sk_full) else char_data.accent
+		Display.chamfer_box(self, Rect2(cx, bar_y, 124.0, 12.0), Color("0F1D2B"), Color(ccol, 0.82 if cfill >= 0.999 else 0.35), 3.0, 1.1)
+		if cfill > 0.01:
+			draw_rect(Rect2(cx + 1.0, bar_y + 1.0, 122.0 * cfill, 10.0), Color(ccol, 0.92))
+	var rcard := Rect2(378, 616, 396, 48)
+	Display.chamfer_box(self, rcard, Color("0A1422", 0.94), Display.BORDER, 8.0, 1.1)
+	var res_list: Array = plan.get("resonances", [])
+	if res_list.is_empty():
+		draw_string(font, Vector2(rcard.position.x, rcard.position.y + 29), "1/2/3 切角色 · E/右键放技 · R 换弹 · T 重置靶机", HORIZONTAL_ALIGNMENT_CENTER, rcard.size.x, 12, DIM)
+	else:
+		var rx := rcard.position.x + 12.0
+		for r in res_list.slice(0, 3):
+			var rtxt := "✦ " + String(r.name)
+			var rw := font.get_string_size(rtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 16.0
+			if rx + rw > rcard.end.x - 10.0:
+				break
+			Display.pill(self, Rect2(rx, rcard.position.y + 13.0, rw, 22.0), Color(r.color, 0.16), r.color)
+			draw_string(font, Vector2(rx, rcard.position.y + 28.0), rtxt, HORIZONTAL_ALIGNMENT_CENTER, rw, 12, r.color)
+			rx += rw + 6.0
 
 func draw_target(i: int) -> void:
 	var p: Vector2 = targets[i]
@@ -1482,5 +1797,23 @@ func draw_target(i: int) -> void:
 	Display.status_particles(self, p, 24.0, target_effects.get(i, {}).get("ailments", {}), elapsed)
 
 func draw_pilot() -> void:
-	var lab_char: Dictionary = Roster.CHARACTERS[1 if board.model == 1 else 0]
-	Roster.draw_character(self, lab_char, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown, pilot_moving)
+	Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown, pilot_moving)
+	# 人物脚下统一分段弹匣/激光燃料条 + 2 格技能微条（与战役安全屋一致）
+	var ax := pilot.x - 24.0
+	var ay := pilot.y + 26.5
+	var reloading := reload_left > 0.0
+	var m_prog: float = 1.0 - reload_left / maxf(0.01, reload_duration) if reloading else (ammo - fuel_used / Circuit.SECONDS_PER_ROUND) / maxf(1.0, float(plan.capacity))
+	m_prog = clampf(m_prog, 0.0, 1.0)
+	var col := Display.CYAN if reloading else (Color("A78BFA") if plan.laser else GOLD)
+	draw_rect(Rect2(ax - 1.5, ay - 1.0, 51.0, 7.5), Color("050C14", 0.90))
+	Display.segmented_bar(self, Rect2(ax, ay, 48.0, 5.5), m_prog, col, Color("142233"), 1 if (reloading or plan.laser) else mini(10, maxi(4, int(plan.capacity))))
+	var sy := ay + 8.0
+	var sk_full := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
+	draw_rect(Rect2(ax - 1.5, sy - 1.0, 51.0, 6.6), Color("050C14", 0.88))
+	for pci in 2:
+		var pcx := ax + float(pci) * 26.0
+		var pfill: float = clampf((skill_energy - float(pci) * 2.0) * 0.5, 0.0, 1.0)
+		var pcol: Color = GOLD if (pci == 1 or sk_full) else char_data.accent
+		draw_rect(Rect2(pcx, sy, 22.0, 4.4), Color("142233"))
+		if pfill > 0.01:
+			draw_rect(Rect2(pcx, sy, 22.0 * pfill, 4.4), pcol)

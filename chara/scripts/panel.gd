@@ -290,8 +290,11 @@ func cell_box(i: int) -> Rect2:
 	return Rect2(cell(i)-half,half*2)
 
 func shelf(i: int) -> Rect2:
-	# 弹道电路与整枪改装统一采用清晰 6 列 × 2 行货架，12 枚模块全量同屏直选，无需来回翻找部位！
-	return Rect2(831 + (i % 6) * 72, 372 + (i / 6) * 50, 68, 46)
+	if lab.inside:
+		# 整枪 12 配件保持 6 列 × 2 行宽卡
+		return Rect2(831 + (i % 6) * 72, 372 + (i / 6) * 50, 68, 46)
+	# 弹道 16 模块采用紧凑 6 列 × 3 行（底边 462 < 471，与下方实验制品仓库零重叠）
+	return Rect2(831 + (i % 6) * 72, 354 + (i / 6) * 37, 68, 34)
 
 func blueprint_pages() -> int:
 	return maxi(1, ceili(float(lab.blueprints.size()) / WAREHOUSE_SIZE))
@@ -357,7 +360,8 @@ func _description_lines(value: String, size_px: int) -> PackedStringArray:
 const UPGRADE_EFFECT := {
 	"加速": "速度 ×2", "偏折": "伤害 +10% · 破盾 +20%", "分裂": "每支伤害 47%",
 	"索敌": "牵引提高一阶", "扩容": "弹匣 +12", "反弹": "弹射 2 次",
-	"穿甲": "额外穿透 2 个目标", "链雷": "链跃 2 跳"
+	"穿甲": "额外穿透 2 个目标", "链雷": "链跃 2 跳",
+	"寒霜": "寒缓延长至 3.2s", "灼烧": "灼伤 +40%", "引力": "漩涡半径 88px"
 }
 
 func inspect_card_rect() -> Rect2:
@@ -598,15 +602,16 @@ func actions() -> Dictionary:
 		var cnt: int = int(lab.unlocked_module_count()) if lab.has_method("unlocked_module_count") else 0
 		pred_lbl = "🔒 预测 (%d/14)" % cnt
 	if lab.inside:
-		return {"remove":"X   快拆","predict":pred_lbl,"back":"Q   返回弹道板","play":"Tab   继续试射"}
-	return {"remove":"X 快拆","rotate":"R 旋转","predict":"G 预测" if predict_is_open() else "🔒 G 预测","pause":"Tab 继续" if lab.editing else "Tab 暂停"}
+		return {"remove":"X   快拆","predict":pred_lbl,"back":"Q   返回弹道板","clear":"清空整枪"}
+	return {"remove":"X 快拆","rotate":"R 旋转","predict":"G 预测" if predict_is_open() else "🔒 G 预测","clear":"清空重搭"}
 
 func _single_weapon_mode() -> bool:
 	return lab.has_method("single_weapon_mode") and bool(lab.single_weapon_mode())
 
 func action_at(p: Vector2) -> String:
 	if not _single_weapon_mode():
-		for index in 2:
+		var w_count := 3 if lab.has_method("pilot_button") else 2
+		for index in w_count:
 			if lab.weapon_button(index).has_point(p):
 				return "weapon:"+str(index)
 	if layer_tab(false).has_point(p):
@@ -1030,10 +1035,10 @@ func _draw() -> void:
 		draw_gun()
 	else:
 		draw_grid()
-	var title := "弹道模块（限 %d 枚 · 点击或拖拽）" % lab.board.MAX_SAME_MODULE
+	var title := "弹道模块（16枚 · 限 %d 枚 · 点击或拖拽）" % lab.board.MAX_SAME_MODULE
 	if lab.inside:
 		title = "枪械配件（点击或拖拽）"
-	label(Vector2(835,361),title,12,DIM)
+	label(Vector2(835, 361 if lab.inside else 349), title, 11 if not lab.inside else 12, DIM)
 	_refresh_res_hints()
 	var in_tut_bench: bool = (lab.get("return_to_tutorial") == true) and not lab.inside
 	var tut_pick := ""
@@ -1060,20 +1065,22 @@ func _draw() -> void:
 		var color := cat_col if (usable or (lab.inside and unlocked and left > 0)) else Color("495C6E")
 		if tut_dimmed:
 			Display.rounded_box(self, box, Color("0A111B", 0.55), Color("203042", 0.36), 6, 1.0, false)
-			Display.module_icon(self, part, box.position + Vector2(14.0, 16.0), 5.6, Color("485C70"), 0.38)
-			label(box.position + Vector2(24.0, 20.0), part, 11, Color("46586A"))
-			label(box.position + Vector2(0.0, 38.0), "正式局获取", 9, Color("38495B"), box.size.x)
+			Display.module_icon(self, part, box.position + Vector2(12.0, 12.0), 4.6, Color("485C70"), 0.38)
+			label(box.position + Vector2(21.0, 15.5), part, 10, Color("46586A"))
+			label(box.position + Vector2(0.0, 29.5), "正式局", 9, Color("38495B"), box.size.x)
 			continue
 		var pulse_border := is_tut_hi or (res_new != "" and left > 0 and not at_cap and unlocked)
 		var is_hov: bool = (hover == ("gpart:" if lab.inside else "fpart:") + part)
 		chip_rect(box, GOLD if is_tut_hi else (Display.CYAN if (res_new != "" and not at_cap and unlocked and left > 0) else color), is_hov or is_tut_hi or (lab.inside and at_cap), 6)
 		if unlocked and (usable or left > 0):
-			draw_rect(Rect2(box.position.x + 5, box.position.y + 2, box.size.x - 10, 2.2), Color(GOLD if pulse_border else cat_col, 0.85 if pulse_border else 0.72))
+			draw_rect(Rect2(box.position.x + 5, box.position.y + 2, box.size.x - 10, 2.0), Color(GOLD if pulse_border else cat_col, 0.85 if pulse_border else 0.72))
 		var icon_col := GOLD if (is_tut_hi or (lab.inside and at_cap)) else color
-		Display.module_icon(self, part, box.position + Vector2(12.0, 16.5), 5.4, icon_col, 0.38 if not unlocked else (1.0 if (usable or left > 0 or at_cap) else 0.50))
+		var icon_y := 16.5 if lab.inside else 12.5
+		var icon_s := 5.4 if lab.inside else 4.6
+		Display.module_icon(self, part, box.position + Vector2(11.5, icon_y), icon_s, icon_col, 0.38 if not unlocked else (1.0 if (usable or left > 0 or at_cap) else 0.50))
 		if not unlocked:
-			label(box.position + Vector2(22.0, 21.0), part, 11, Color("5B6E82"))
-			label(box.position + Vector2(0.0, 38.0), "🔒 待解锁", 10, Color("4C5D6F"), box.size.x)
+			label(box.position + Vector2(20.5, 21.0 if lab.inside else 16.0), part, 11 if lab.inside else 10, Color("5B6E82"))
+			label(box.position + Vector2(0.0, 38.0 if lab.inside else 30.0), "🔒 待解锁", 10 if lab.inside else 9, Color("4C5D6F"), box.size.x)
 		elif lab.inside:
 			var sec_tags := ["口", "匣", "顶", "管"]
 			label(box.position + Vector2(22.0, 21.0), part, 11, GOLD if at_cap else color)
@@ -1083,9 +1090,9 @@ func _draw() -> void:
 			var gsub_col := GOLD if at_cap else (Display.CYAN if (res_new != "" and left > 0) else (DIM if left > 0 else Color("495A6B")))
 			label(box.position + Vector2(0.0, 39.0), gsub, 10, gsub_col, box.size.x)
 		else:
-			label(box.position + Vector2(22.0, 21.0), part, 11, GOLD if is_tut_hi else color)
+			label(box.position + Vector2(20.0, 16.0), part, 10, GOLD if is_tut_hi else color)
 			if left > 0:
-				label(box.position + Vector2(50.0, 20.0), "×%d" % left, 9, GOLD if is_tut_hi else Color(TEXT, 0.82))
+				label(box.position + Vector2(48.0, 15.5), "×%d" % left, 9, GOLD if is_tut_hi else Color(TEXT, 0.82))
 			var sub_txt := "%dW" % lab.board.COST[part]
 			var sub_col := DIM if usable else Color("495A6B")
 			if is_tut_hi:
@@ -1103,12 +1110,15 @@ func _draw() -> void:
 			elif usable and part == "偏折" and equipped == 1:
 				sub_txt = "破盾 +55%"
 				sub_col = Display.CYAN
-			elif usable and equipped == 1 and part in ["索敌", "命散", "减速"]:
+			elif usable and part == "反弹" and equipped == 1:
+				sub_txt = "通伤 +10%"
+				sub_col = Display.CYAN
+			elif usable and equipped == 1 and part in ["索敌", "命散", "减速", "寒霜", "灼烧", "汲取", "引力"]:
 				sub_txt = "✦ 叠2强化"
 				sub_col = Display.CYAN
 			elif left <= 0:
 				sub_txt = "无库存"
-			label(box.position + Vector2(0.0, 39.0), sub_txt, 10, sub_col, box.size.x)
+			label(box.position + Vector2(0.0, 30.0), sub_txt, 9, sub_col, box.size.x)
 	# 右上角电力指示：战役整备显示清爽功耗进度条（无死按钮），自由靶场保留 P 无限电力切换！
 	var toggle := power_box()
 	var in_camp := is_campaign_bench()
@@ -1247,8 +1257,11 @@ static func draw_resonance_codex(c: CanvasItem, font: Font, board, mp: Vector2) 
 	for it in list:
 		if bool(it.active):
 			act_n += 1
-	c.draw_string(font, Vector2(card.position.x, 112), "✦ 回路羁绊图鉴（%d / %d）" % [act_n, list.size()], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 21, Display.CYAN)
-	c.draw_line(Vector2(224, 136), Vector2(1056, 136), Display.GRID, 1.0)
+	c.draw_string(font, Vector2(card.position.x, 104), "✦ 回路羁绊图鉴（%d / %d）" % [act_n, list.size()], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 20, Display.CYAN)
+	c.draw_line(Vector2(224, 122), Vector2(1056, 122), Display.GRID, 1.0)
+	var rows_total := ceili(float(list.size()) / 2.0)
+	var row_h := minf(76.0, 456.0 / maxf(1.0, float(rows_total)))
+	var card_h := row_h - 7.0
 	for i in list.size():
 		var item: Dictionary = list[i]
 		var col: Color = item.color
@@ -1258,23 +1271,19 @@ static func draw_resonance_codex(c: CanvasItem, font: Font, board, mp: Vector2) 
 		var row_i := i / 2
 		var rw := 832.0 if (i == list.size() - 1 and list.size() % 2 == 1) else 408.0
 		var rx := 224.0 + (0.0 if rw > 500.0 else float(col_i) * 424.0)
-		var ry := 162.0 + float(row_i) * 106.0
-		var r := Rect2(rx, ry, rw, 94.0)
+		var ry := 134.0 + float(row_i) * row_h
+		var r := Rect2(rx, ry, rw, card_h)
 		var bg := Color(col, 0.14) if is_act else (Color("0F1E2E") if is_alm else Color("0B131E"))
 		var bd := col if is_act else (Display.CYAN if is_alm else Display.BORDER)
-		Display.rounded_box(c, r, bg, bd, 9, 1.8 if is_act else (1.4 if is_alm else 1.0), is_act or is_alm)
-		# 状态角标
-		var st_r := Rect2(r.end.x - 86, r.position.y + 10, 74, 20)
+		Display.rounded_box(c, r, bg, bd, 8, 1.6 if is_act else (1.3 if is_alm else 1.0), is_act or is_alm)
+		var st_r := Rect2(r.end.x - 76, r.position.y + 7, 66, 18)
 		var st_col := MINT if is_act else (Display.CYAN if is_alm else Display.DIM)
 		Display.pill(c, st_r, Color(st_col, 0.18), st_col)
-		c.draw_string(font, Vector2(st_r.position.x, st_r.position.y + 14), "✓ 已激活" if is_act else ("⚡ 差1枚" if is_alm else "未激活"), HORIZONTAL_ALIGNMENT_CENTER, st_r.size.x, 10, st_col)
-		# 标题与效果加成
-		c.draw_string(font, Vector2(r.position.x + 14, r.position.y + 26), "✦ %s   ·   %s" % [String(item.name), String(item.bonus)], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 108, 14, col if (is_act or is_alm) else Display.TEXT)
-		# 配方公式
-		c.draw_string(font, Vector2(r.position.x + 14, r.position.y + 52), "配方：" + String(item.recipe), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 28, 12, Display.TEXT if (is_act or is_alm) else Display.DIM)
-		# 实时凑法提示
-		var guide_s := "✓ 当前武装已享受此羁绊全部增益！" if is_act else ("→ " + String(item.need))
-		c.draw_string(font, Vector2(r.position.x + 14, r.position.y + 76), guide_s, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 28, 11, MINT if is_act else (GOLD if is_alm else Color("6B8096")))
+		c.draw_string(font, Vector2(st_r.position.x, st_r.position.y + 13), "✓ 激活" if is_act else ("⚡ 差1" if is_alm else "未激活"), HORIZONTAL_ALIGNMENT_CENTER, st_r.size.x, 9, st_col)
+		c.draw_string(font, Vector2(r.position.x + 12, r.position.y + 20), "✦ %s · %s" % [String(item.name), String(item.bonus)], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 96, 12, col if (is_act or is_alm) else Display.TEXT)
+		c.draw_string(font, Vector2(r.position.x + 12, r.position.y + 39), "配方：" + String(item.recipe), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 24, 10, Display.TEXT if (is_act or is_alm) else Display.DIM)
+		var guide_s := "✓ 当前武装已享受此羁绊全部增益" if is_act else ("→ " + String(item.need))
+		c.draw_string(font, Vector2(r.position.x + 12, r.position.y + 56), guide_s, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 24, 10, MINT if is_act else (GOLD if is_alm else Color("6B8096")))
 	var cb := RES_CODEX_CLOSE
 	var chov := cb.has_point(mp)
 	Display.rounded_box(c, cb, Display.CYAN if chov else Color(Display.CYAN, 0.16), Display.CYAN, 8, 1.4)

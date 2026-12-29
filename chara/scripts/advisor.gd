@@ -301,7 +301,7 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 		var it: Dictionary = stock[i]
 		if bool(it.get("sold", false)):
 			continue
-		if Roster.reward_cap_notice(board, blueprints, it).warn:
+		if Roster.reward_cap_notice(board, blueprints, it, wildcard_cores).warn:
 			continue
 		if current_hp < ShopRoom.required_hp(it):
 			continue
@@ -320,8 +320,8 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 		var reason := "综合属性稳健提升。"
 		match k:
 			"wildcard_core":
-				score = 84.0 if wildcard_cores < 2 else 52.0
-				reason = "紫色万能核心可替代 1–2 个试制独有效果，用于在黑市或制作台合成强力常驻试制芯片。"
+				score = 84.0 if wildcard_cores < 3 else (58.0 if wildcard_cores < 6 else 10.0)
+				reason = "紫色万能核心可替代 1–2 个独有效果，或 1:1 抵扣任意缺失普通模块（上限 6 枚）。"
 			"hp_to_dmg":
 				score = 91.0 if hp_ratio >= 0.8 else 64.0
 				reason = "最大生命 +8，最大护甲 +4。每 10 总耐久 +2%% 伤害，当前可增伤 %.1f%%。" % ((current_hp + current_armor) * 0.2)

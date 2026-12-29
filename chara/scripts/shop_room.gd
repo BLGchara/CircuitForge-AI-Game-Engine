@@ -11,36 +11,39 @@ const Circuit = preload("res://scripts/circuit.gd")
 const Roster = preload("res://scripts/roster.gd")
 const NlForge = preload("res://scripts/nl_forge.gd")
 
-const MERCHANT_POS := Vector2(640, 158)
-const DUMMY_POS := Vector2(181, 154)
+const MERCHANT_POS := Vector2(653, 158)
+const DUMMY_POS := Vector2(165, 126)
 const DUMMY_RADIUS := 24.0
-const WORKBENCH_RECT := Rect2(74, 246, 214, 276)
-const FORGE_BUTTON := Rect2(74, 534, 214, 38)
+const WORKBENCH_RECT := Rect2(62, 198, 206, 214)
+const FORGE_STATION_RECT := Rect2(62, 424, 206, 232)
+const FORGE_BUTTON := FORGE_STATION_RECT
 const PORTAL_RECT := Rect2(1036, 272, 176, 224)
 
+# 全部货位与空投舱以商毯中轴 cx = 653 严格居中 3 列对称对齐（469 / 653 / 837，间距 184px）
 const HUB_LOOT_SPOTS := [
-	Vector2(454, 368),
-	Vector2(640, 368),
-	Vector2(826, 368)
+	Vector2(469, 368),
+	Vector2(653, 368),
+	Vector2(837, 368)
 ]
 const SHOP_LOOT_SPOTS := [
-	Vector2(454, 272),
-	Vector2(640, 272),
-	Vector2(826, 272)
+	Vector2(469, 272),
+	Vector2(653, 272),
+	Vector2(837, 272)
 ]
 const ITEM_SPOTS := [
-	Vector2(454, 392),
-	Vector2(640, 392),
-	Vector2(826, 392),
-	Vector2(484, 522),
-	Vector2(674, 522)
+	Vector2(469, 392),
+	Vector2(653, 392),
+	Vector2(837, 392),
+	Vector2(469, 522),
+	Vector2(653, 522)
 ]
-const REFRESH_POS := Vector2(856, 522)
+const REFRESH_POS := Vector2(837, 522)
 
 const INTERACT_RADIUS_LOOT := 74.0
 const INTERACT_RADIUS_ITEM := 68.0
 const INTERACT_RADIUS_REFRESH := 68.0
 const WORKBENCH_MARGIN := 32.0
+const FORGE_MARGIN := 32.0
 const PORTAL_MARGIN := 28.0
 const FOCUS_CARD_RECT := Rect2(356, 604, 594, 78)
 const FOCUS_CTA_RECT := Rect2(812, 626, 122, 34)
@@ -50,6 +53,9 @@ static func loot_spots(is_shop: bool) -> Array:
 
 static func is_near_workbench(pilot: Vector2) -> bool:
 	return WORKBENCH_RECT.grow(WORKBENCH_MARGIN).has_point(pilot)
+
+static func is_near_forge_station(pilot: Vector2) -> bool:
+	return FORGE_STATION_RECT.grow(FORGE_MARGIN).has_point(pilot)
 
 static func is_near_portal(pilot: Vector2) -> bool:
 	return PORTAL_RECT.grow(PORTAL_MARGIN).has_point(pilot)
@@ -66,8 +72,8 @@ static func is_near_item(pilot: Vector2, it: Dictionary) -> bool:
 static func is_near_refresh(pilot: Vector2) -> bool:
 	return pilot.distance_to(REFRESH_POS) <= INTERACT_RADIUS_REFRESH
 
-static func item_cap_notice(board, blueprints: Array, item: Dictionary) -> Dictionary:
-	return Roster.reward_cap_notice(board, blueprints, item)
+static func item_cap_notice(board, blueprints: Array, item: Dictionary, wildcard_cores := 0) -> Dictionary:
+	return Roster.reward_cap_notice(board, blueprints, item, wildcard_cores)
 
 static func build_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7) -> Array:
 	return generate_stock(board, rng, wave, include_bonus_bps, max_waves)
@@ -155,18 +161,12 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		"sold": false
 	})
 
-	# 4. 永久强化芯片（第 3 波起含紫色「万能核心」补货，方便玩家在货架或制作台合成试制芯片）
-	var boost_roll: int = rng.randi_range(0, 6 if wave >= 3 and wave <= max_waves else 3)
+	# 4. 永久强化芯片（常规波用青蓝边框，避免与金色稀缺品混淆；无尽核心保留金色）
+	var boost_roll: int = rng.randi_range(0, 5 if wave >= 3 and wave <= max_waves else 3)
 	var b_item := {"id": "boost", "pos": ITEM_SPOTS[3], "sold": false, "tag": "机体强化", "color": Display.GOLD if wave > max_waves else Display.CYAN}
 	if wave > max_waves:
 		b_item.merge({"kind":"endless_core", "name":"无尽过载微核", "price":90,
 			"desc":"伤害 +9%（超过 2 倍后 +5%），最大生命 +18，回复 48 生命。"})
-	elif wave >= 3 and boost_roll == 6:
-		b_item.merge({
-			"kind": "wildcard_core", "name": "✦ 万能核心", "tag": "紫色材料", "color": Display.IRIS,
-			"price": roundi(rng.randi_range(34, 42) * scale), "wildcards": 1,
-			"desc": "紫色合成材料：合成试制芯片时，每枚可替代 1–2 个非普通模块独有效果。"
-		}, true)
 	elif wave >= 3 and rng.randf() < 0.08:
 		# 仅战役黑市第 4 格有 8% 概率替换常规强化，无尽保留固定微核。
 		b_item.merge({
@@ -195,9 +195,9 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		b_item.merge({"kind": "cd", "cd_mult": 0.85, "name": "相位冷却线圈", "desc": "相位冲刺与专属主动技冷却永久缩短 15%。", "price": roundi(rng.randi_range(32, 44) * scale)})
 	items.append(b_item)
 
-	# 第 3 波黑市开始提供可合成紫色试制芯片（消耗对应普通模块 + 紫色万能核心 + 信用点，永久常驻！）
-	var bp_pool: Array = Roster.available_blueprints_for_wave(wave, include_bonus_bps, true)
-	if bp_pool.is_empty():
+	# 5. 黑市商店严禁直接售卖试制芯片（试制芯片仅限左侧实体「试制制作台」合成！）
+	# 第 3 波起固定于底部中位供应紫色「✦ 万能核心」（上限 6 枚，满配自动折现 +28G），第 1–2 波售复合护甲板。
+	if wave < 3:
 		items.append({
 			"id": "armor_dmg", "kind": "armor_dmg",
 			"name": "复合护甲板", "tag": "战术核心",
@@ -207,22 +207,14 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 			"pos": ITEM_SPOTS[4], "sold": false
 		})
 		return items
-	var bp := Roster.pick_weighted_blueprint(rng, bp_pool)
-	var bp_spec: Dictionary = bp.spec.duplicate(true)
-	var eval := NlForge.evaluate_balance(bp_spec, wave)
-	if not eval.has("error"):
-		bp_spec.watts = int(eval.watts)
-	var recipe: Dictionary = eval.get("recipe", NlForge.crafting_recipe(bp_spec, wave))
 	items.append({
-		"id": "bp",
-		"kind": "blueprint",
-		"name": "试制 · " + String(bp.name),
-		"tag": "紫色合成 %dW" % int(bp_spec.watts),
-		"desc": String(bp.desc) + "（合成需：%s · 本局永久复用）" % String(recipe.summary),
-		"single_use": false,
-		"spec": bp_spec,
-		"recipe": recipe,
-		"price": int(recipe.price),
+		"id": "wildcard",
+		"kind": "wildcard_core",
+		"name": "✦ 万能核心",
+		"tag": "紫色材料",
+		"desc": "紫色合成材料（上限 6 枚）：在左侧实体「试制制作台」合成试制芯片时，可替代 1–2 个独有效果或 1:1 抵扣任意缺失普通模块。",
+		"wildcards": 1,
+		"price": roundi(rng.randi_range(34, 42) * scale),
 		"color": Display.IRIS,
 		"pos": ITEM_SPOTS[4],
 		"sold": false
@@ -255,6 +247,8 @@ static func price_label(item: Dictionary) -> String:
 static func nearest_interactable(pilot: Vector2, stock: Array, refresh_cost: int, is_shop := true, rewards: Array = [], reward_claimed := true) -> Dictionary:
 	if is_near_workbench(pilot):
 		return {"kind": "workbench", "label": "武器改装台", "pos": WORKBENCH_RECT.get_center()}
+	if is_shop and is_near_forge_station(pilot):
+		return {"kind": "forge_station", "label": "试制制作台", "pos": FORGE_STATION_RECT.get_center()}
 	if is_near_portal(pilot):
 		return {"kind": "portal", "label": "下一回合跃迁门", "pos": PORTAL_RECT.get_center()}
 	var best := {}
@@ -284,6 +278,8 @@ static func nearest_interactable(pilot: Vector2, stock: Array, refresh_cost: int
 static func clicked_interactable(mp: Vector2, stock: Array, is_shop := true, rewards: Array = [], reward_claimed := true) -> Dictionary:
 	if WORKBENCH_RECT.has_point(mp):
 		return {"kind": "workbench", "label": "武器改装台", "pos": WORKBENCH_RECT.get_center()}
+	if is_shop and FORGE_STATION_RECT.has_point(mp):
+		return {"kind": "forge_station", "label": "试制制作台", "pos": FORGE_STATION_RECT.get_center()}
 	if PORTAL_RECT.has_point(mp):
 		return {"kind": "portal", "label": "下一回合跃迁门", "pos": PORTAL_RECT.get_center()}
 	if not reward_claimed and not rewards.is_empty():
@@ -305,6 +301,8 @@ static func is_target_in_range(pilot: Vector2, target: Dictionary, is_shop: bool
 	var k := String(target.get("kind", ""))
 	if k == "workbench":
 		return is_near_workbench(pilot)
+	if k == "forge_station":
+		return is_shop and is_near_forge_station(pilot)
 	if k == "portal":
 		return is_near_portal(pilot)
 	if k == "loot":
@@ -433,22 +431,22 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	c.draw_rect(field, Color(accent_room, 0.48), false, 1.6)
 	Display.brackets(c, field, accent_room, 16.0, 2.0)
 
-	# 2. 顶部区域：黑市商人露娜 OR 常规整备安全屋横幅
+	# 2. 顶部区域：黑市商人露娜（以商毯中轴 cx = 653 居中对齐）
 	if is_shop:
-		var counter := Rect2(506, 174, 268, 25)
+		var counter := Rect2(519, 174, 268, 25)
 		Display.rounded_box(c, counter, Color("261D36"), Color(Display.GOLD, 0.72), 7, 1.6, true)
 		c.draw_line(counter.position + Vector2(12, 5), Vector2(counter.end.x - 12, counter.position.y + 5), Color(Display.GOLD, 0.5), 1.8)
 		Roster.draw_merchant(c, MERCHANT_POS + Vector2(0, -6), elapsed, 1.08)
-		c.draw_string(font, Vector2(540, 192), "黑市军火商 · 露娜", HORIZONTAL_ALIGNMENT_CENTER, 200, 12, Display.GOLD)
+		c.draw_string(font, Vector2(553, 192), "黑市军火商 · 露娜", HORIZONTAL_ALIGNMENT_CENTER, 200, 12, Display.GOLD)
 		var speech: String = String(arena.shop_speech)
 		if speech != "" and float(arena.banner_timer) <= 0.0:
 			var sw := clampf(font.get_string_size(speech, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 32.0, 220.0, 490.0)
-			var sb := Rect2(640.0 - sw * 0.5, 76.0, sw, 28.0)
+			var sb := Rect2(653.0 - sw * 0.5, 76.0, sw, 28.0)
 			Display.rounded_box(c, sb, Color("131A29", 0.94), Color(Display.GOLD, 0.72), 9, 1.2, true)
 			c.draw_string(font, Vector2(sb.position.x, sb.position.y + 19), speech, HORIZONTAL_ALIGNMENT_CENTER, sb.size.x, 12, Display.TEXT)
 
-	# 2.5 左上角全息试枪靶（安全屋与黑市通用，左键验枪看实时 DPS）
-	var dbox := Rect2(74, 96, 214, 126)
+	# 2.5 左上角全息试枪靶（安全屋与黑市通用，左键验枪 / 按 E 测主动技看实时 DPS）
+	var dbox := Rect2(62, 78, 206, 108)
 	Display.chamfer_box(c, dbox, Color("0A1422", 0.90), Color(Display.GOLD, 0.55), 10.0, 1.3, Display.GOLD)
 	var dflash: float = float(arena.shop_dummy_flash)
 	var dcol := Display.TEXT if dflash > 0.0 else Display.GOLD
@@ -464,20 +462,34 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	c.draw_arc(dp, 13.0, 0.0, TAU, 18, Color(dcol, 0.72), 1.6, true)
 	c.draw_circle(dp, 5.0, Display.HOT if dflash > 0.0 else Display.GOLD)
 	var dps_v: float = float(arena.shop_dummy_dps)
-	c.draw_string(font, Vector2(dbox.position.x, dbox.end.y - 11), "DPS  %.1f" % dps_v, HORIZONTAL_ALIGNMENT_CENTER, dbox.size.x, 12, Display.MINT if dps_v > 0.1 else Display.DIM)
+	c.draw_string(font, Vector2(dbox.position.x, dbox.end.y - 10), "DPS  %.1f" % dps_v, HORIZONTAL_ALIGNMENT_CENTER, dbox.size.x, 12, Display.MINT if dps_v > 0.1 else Display.DIM)
 
-	# 3. 左侧实体「武器改装台」（2D 赛博全息工作台专属立绘，必须走近才可按 F 或点击交互）
+	# 3. 左中实体「武器改装台」（2D 赛博全息工作台立绘，靠近按 F 或点击交互）
 	var wb_in_range := is_near_workbench(pilot)
 	var wb_hov := WORKBENCH_RECT.has_point(mp)
 	Display.chamfer_box(c, WORKBENCH_RECT, Color("0A1624", 0.92), Display.MINT if wb_in_range else (Color(Display.GOLD, 0.72) if wb_hov else Color(Display.CYAN, 0.45)), 12.0, 2.0 if wb_in_range else 1.2, Display.MINT if wb_in_range else Display.CYAN)
 	var wbc := WORKBENCH_RECT.get_center()
-	Display.chamfer_box(c, Rect2(WORKBENCH_RECT.position.x + 36, WORKBENCH_RECT.position.y + 10, WORKBENCH_RECT.size.x - 72, 24), Color("0B202C", 0.96), Display.MINT if wb_in_range else Color(Display.CYAN, 0.65), 6.0, 1.1)
-	c.draw_string(font, Vector2(WORKBENCH_RECT.position.x, WORKBENCH_RECT.position.y + 27), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, WORKBENCH_RECT.size.x, 13, Display.MINT)
-	Roster.draw_workbench(c, wbc + Vector2(0.0, -6.0), 172.0, elapsed, wb_in_range or wb_hov)
+	Display.chamfer_box(c, Rect2(WORKBENCH_RECT.position.x + 34, WORKBENCH_RECT.position.y + 8, WORKBENCH_RECT.size.x - 68, 22), Color("0B202C", 0.96), Display.MINT if wb_in_range else Color(Display.CYAN, 0.65), 6.0, 1.1)
+	c.draw_string(font, Vector2(WORKBENCH_RECT.position.x, WORKBENCH_RECT.position.y + 23), "武器改装台", HORIZONTAL_ALIGNMENT_CENTER, WORKBENCH_RECT.size.x, 12, Display.MINT)
+	Roster.draw_workbench(c, wbc + Vector2(0.0, 4.0), 146.0, elapsed, wb_in_range or wb_hov)
 	if wb_in_range:
-		var wb_cta := Rect2(WORKBENCH_RECT.position.x + 20, WORKBENCH_RECT.end.y - 44, WORKBENCH_RECT.size.x - 40, 32)
-		Display.chamfer_box(c, wb_cta, Display.MINT, Display.MINT, 7.0, 1.3)
-		c.draw_string(font, Vector2(wb_cta.position.x, wb_cta.position.y + 21), "[F] 打开改装", HORIZONTAL_ALIGNMENT_CENTER, wb_cta.size.x, 12, Display.BASE)
+		var wb_cta := Rect2(WORKBENCH_RECT.position.x + 18, WORKBENCH_RECT.end.y - 34, WORKBENCH_RECT.size.x - 36, 26)
+		Display.chamfer_box(c, wb_cta, Display.MINT, Display.MINT, 6.0, 1.3)
+		c.draw_string(font, Vector2(wb_cta.position.x, wb_cta.position.y + 18), "[F] 打开改装", HORIZONTAL_ALIGNMENT_CENTER, wb_cta.size.x, 11, Display.BASE)
+
+	# 3.5 左下实体「试制制作台」（仅黑市开放，专属 2D 全息紫晶工坊立绘，靠近按 F 或点击打开合成永久试制芯片！）
+	var fs_in_range := is_shop and is_near_forge_station(pilot)
+	var fs_hov := is_shop and FORGE_STATION_RECT.has_point(mp)
+	if is_shop:
+		Display.chamfer_box(c, FORGE_STATION_RECT, Color("140D24", 0.94), Display.IRIS if fs_in_range else (Color(Display.GOLD, 0.78) if fs_hov else Color(Display.IRIS, 0.52)), 12.0, 2.0 if fs_in_range else 1.2, Display.IRIS)
+		var fsc := FORGE_STATION_RECT.get_center()
+		Display.chamfer_box(c, Rect2(FORGE_STATION_RECT.position.x + 34, FORGE_STATION_RECT.position.y + 8, FORGE_STATION_RECT.size.x - 68, 22), Color("1D1234", 0.96), Display.GOLD if fs_in_range else Color(Display.IRIS, 0.72), 6.0, 1.1)
+		c.draw_string(font, Vector2(FORGE_STATION_RECT.position.x, FORGE_STATION_RECT.position.y + 23), "试制制作台", HORIZONTAL_ALIGNMENT_CENTER, FORGE_STATION_RECT.size.x, 12, Display.IRIS)
+		Roster.draw_forge_station(c, fsc + Vector2(0.0, 2.0), 156.0, elapsed, fs_in_range or fs_hov)
+		if fs_in_range:
+			var fs_cta := Rect2(FORGE_STATION_RECT.position.x + 18, FORGE_STATION_RECT.end.y - 34, FORGE_STATION_RECT.size.x - 36, 26)
+			Display.chamfer_box(c, fs_cta, Display.IRIS, Display.GOLD, 6.0, 1.3)
+			c.draw_string(font, Vector2(fs_cta.position.x, fs_cta.position.y + 18), "[F] 打开制作台", HORIZONTAL_ALIGNMENT_CENTER, fs_cta.size.x, 11, Display.BASE)
 
 	# 4. 右侧实体「下一回合跃迁传送门」+ 顶部下波情报预告卡（帮助玩家在进门前针对性改装！）
 	var next_w := int(arena.wave) + 1
@@ -512,13 +524,17 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	# 5. 场景内实体「3 选 1 掉落战利品底座」+ 黑市商品（严格以单一最近目标 active_near 为准，杜绝高亮与 F/底栏不一致！）
 	var stock: Array = arena.shop_stock if is_shop else []
 	var rcost: int = int(arena.shop_refresh_cost)
-	if is_shop:
-		Display.chamfer_box(c, FORGE_BUTTON, Color("221338"), Display.GOLD if FORGE_BUTTON.has_point(mp) else Display.IRIS, 8.0, 1.5, Display.IRIS)
-		c.draw_string(font, FORGE_BUTTON.position + Vector2(0, 24), "✨ 商店制作台  N", HORIZONTAL_ALIGNMENT_CENTER, FORGE_BUTTON.size.x, 13, Display.TEXT)
 	var active_near: Dictionary = nearest_interactable(pilot, stock, rcost, is_shop, rewards, reward_claimed)
 	var near_kind: String = String(active_near.get("kind", ""))
 	var near_idx: int = int(active_near.get("index", -1))
 	var focus_card := {}
+	if is_shop and (fs_in_range or fs_hov):
+		focus_card = {
+			"kind": "forge_station", "in_range": fs_in_range, "can_buy": true, "color": Display.IRIS,
+			"head": "[试制工坊] 实体试制制作台  ·  仅此处合成永久试制芯片",
+			"body": "合成消耗引用模块与信用点；紫色万能核心替代独有效果并可 1:1 抵扣任意缺失模块。",
+			"cta": "[F / 点击] 打开" if fs_in_range else "需走近打开"
+		}
 	if not reward_claimed and not rewards.is_empty():
 		var lspots := loot_spots(is_shop)
 		if not is_shop:
@@ -527,7 +543,7 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 		for li in mini(rewards.size(), lspots.size()):
 			var ch: Dictionary = rewards[li]
 			var subtitle := String(ch.get("short_subtitle", ch.subtitle))
-			var notice := Roster.reward_cap_notice(arena.board, arena.blueprints, ch)
+			var notice := Roster.reward_cap_notice(arena.board, arena.blueprints, ch, int(arena.wildcard_cores))
 			var lp: Vector2 = lspots[li]
 			var col: Color = ch.color
 			var is_once: bool = bool(ch.get("single_use", false))
@@ -584,7 +600,7 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 			var ip: Vector2 = it.pos
 			var col: Color = it.color
 			var sold: bool = bool(it.sold)
-			var notice := item_cap_notice(arena.board, arena.blueprints, it)
+			var notice := item_cap_notice(arena.board, arena.blueprints, it, int(arena.wildcard_cores))
 			var is_rec := (not sold and i == rec_idx)
 			var in_r := (not sold and near_kind == "item" and near_idx == i)
 			var hov := (not sold and mp.distance_to(ip) < 52.0)

@@ -11,6 +11,8 @@ const Circuit = preload("res://scripts/circuit.gd")
 const LIBRARY_PATH := "user://custom_blueprints.json"
 const MAX_SAVED := 20
 const WILDCARD_NAME := "万能核心"
+const WILDCARD_CORE_CAP := 6
+const WILDCARD_OVERFLOW_GOLD := 28
 
 static func _step_module_name(step: Dictionary) -> String:
 	match String(step.get("op", "")):
@@ -23,6 +25,14 @@ static func _step_module_name(step: Dictionary) -> String:
 		"pierce": return "穿甲"
 		"blast": return "爆炸"
 		"split": return "分裂"
+		"status":
+			match String(step.get("kind", "")):
+				"chill": return "寒霜"
+				"burn": return "灼烧"
+				"leech": return "汲取"
+		"zone":
+			if String(step.get("effect", "")) == "pull":
+				return "引力"
 	return ""
 
 # 计算试制芯片的真实合成配方与组件功耗：
@@ -90,6 +100,14 @@ static func crafting_recipe(spec: Dictionary, wave := 3) -> Dictionary:
 			"ammo":
 				unique_watts -= mini(2, maxi(0, int(st.get("cost", 1)) - 1))
 	var wildcards := ceili(float(unique_weight) / 2.0)
+	var overflow_converted := 0
+	for mod_k in modules.keys():
+		var cnt_m := int(modules[mod_k])
+		if cnt_m > Circuit.MAX_SAME_MODULE:
+			var excess := cnt_m - Circuit.MAX_SAME_MODULE
+			modules[mod_k] = Circuit.MAX_SAME_MODULE
+			wildcards += excess
+			overflow_converted += excess
 	var component_watts := maxi(0, ref_watts + unique_watts)
 	var eff_watts := clampi(maxi(6, maxi(component_watts, int(spec.get("watts", 6)))), 6, 16)
 	var scale := 1.0 + maxf(0.0, float(wave - 3)) * 0.06
@@ -106,6 +124,7 @@ static func crafting_recipe(spec: Dictionary, wave := 3) -> Dictionary:
 	return {
 		"modules": modules,
 		"wildcards": wildcards,
+		"overflow_converted": overflow_converted,
 		"unique_weight": unique_weight,
 		"unique_ops": unique_ops,
 		"ref_watts": ref_watts,
@@ -114,6 +133,34 @@ static func crafting_recipe(spec: Dictionary, wave := 3) -> Dictionary:
 		"price": price,
 		"parts_text": parts_text,
 		"summary": summary
+	}
+
+# AI 购买条件合法性与可达性检测：校验模块上限、万能核心 6 枚持有上限与推荐开放波次。
+static func audit_purchase_conditions(recipe: Dictionary, watts: int, _wave := 3) -> Dictionary:
+	var notes := PackedStringArray()
+	var ok := true
+	var reason := ""
+	var wc := int(recipe.get("wildcards", 0))
+	var mod_total := 0
+	for v in recipe.get("modules", {}).values():
+		mod_total += int(v)
+	if int(recipe.get("overflow_converted", 0)) > 0:
+		notes.append("超上限同款模块已自动转 %d 枚万能核心" % int(recipe.overflow_converted))
+	if wc > WILDCARD_CORE_CAP:
+		ok = false
+		reason = "所需万能核心(%d)超过持有上限 %d 枚，请精简独有效果" % [wc, WILDCARD_CORE_CAP]
+		notes.append(reason)
+	if mod_total + wc > 8:
+		ok = false
+		reason = "单次合成材料过多(%d件)，请精简配方步骤" % (mod_total + wc)
+		notes.append(reason)
+	var min_wave := 6 if (watts >= 11 or wc >= 2) else 3
+	if ok:
+		notes.append("条件可达 · 仅限制作台合成 · 万能核心可 1:1 抵扣任意缺失模块")
+	return {
+		"ok": ok, "min_wave": min_wave, "wildcards": wc, "module_count": mod_total,
+		"reason": reason, "notes": notes,
+		"summary": "AI 购买条件校验：" + ("通过（" + "；".join(notes) + "）" if ok else "未通过（" + reason + "）")
 	}
 
 const EXAMPLES := [
@@ -267,10 +314,11 @@ static func evaluate_balance(spec: Dictionary, wave := 3) -> Dictionary:
 		distinct[step.op] = true
 	var grade := "S" if distinct.size() >= 5 else ("A" if distinct.size() >= 3 else "B")
 	var comp_tag := "组件定瓦 %dW（引用 %dW + 独有 %dW）" % [comp_watts, int(recipe.ref_watts), int(recipe.unique_watts)]
+	var purchase_audit := audit_purchase_conditions(recipe, watts, wave)
 	var bd_note := ("%s · 结构 %.2f × 85%% 保底（36 帧未触靶防压价）＝ %.2f 分 · 波次 ×%.2f" % [comp_tag, structure, score, scale]) if floored else ("%s · 结构 %.2f × 40%% ＋ 实射 %.2f × 60%% ＝ %.2f 分 · 波次 ×%.2f" % [comp_tag, structure, sim_score, score, scale])
 	data.merge({"struct_score": structure, "sim_score": sim_score, "blended_score": score, "score": score,
-		"watts": watts, "component_watts": comp_watts, "recipe": recipe, "price": price, "wave": wave,
-		"innovation": grade, "grade": grade, "single_use": false, "breakdown": bd_note})
+		"watts": watts, "component_watts": comp_watts, "recipe": recipe, "purchase_audit": purchase_audit,
+		"price": price, "wave": wave, "innovation": grade, "grade": grade, "single_use": false, "breakdown": bd_note})
 	return data
 
 static func _review(spec: Dictionary, wave: int, source: String, note: String) -> Dictionary:
@@ -278,6 +326,10 @@ static func _review(spec: Dictionary, wave: int, source: String, note: String) -
 	if report.has("error"):
 		var err := sanitize_player_text(report.error)
 		return {"ok": false, "audit_status": "rejected", "error": err, "reason": err}
+	var pa: Dictionary = report.get("purchase_audit", {"ok": true, "reason": ""})
+	if not bool(pa.get("ok", true)):
+		var perr := sanitize_player_text(String(pa.get("reason", "购买条件未通过校验")))
+		return {"ok": false, "audit_status": "rejected", "error": perr, "reason": perr, "purchase_audit": pa}
 	var copy := spec.duplicate(true)
 	copy.watts = report.watts
 	var failures := PackedStringArray()
@@ -395,9 +447,10 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 		chain.append(title)
 	return {"name": spec.name, "watts": int(balance.watts), "price": int(balance.price),
 		"recipe": balance.recipe, "recipe_text": String(balance.recipe.summary),
+		"purchase_audit": balance.get("purchase_audit", {}),
 		"rarity": "✨ 紫色试制", "single_use": false,
 		"chain_text": " → ".join(chain), "effect_text": "，".join(effects) + "。",
-		"usage": "本局常驻 · 合成后永久复用",
+		"usage": "本局常驻 · 仅限制作台合成 · 永久复用",
 		"balance_note": balance.breakdown}
 
 static func balance_summary(balance: Dictionary) -> String:

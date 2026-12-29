@@ -29,7 +29,7 @@ func run() -> void:
 	lab.set_physics_process(false)
 	var panel = lab.get_node("CircuitPanel")
 	lab.modify(panel.action_at(panel.cell(0)))
-	check(lab.editing and lab.inside,"打开枪械暂停")
+	check(not lab.editing and lab.inside,"v8.0 靶场打开整枪层不暂停试射")
 	lab.modify(panel.action_at(panel.cell(0)))
 	lab.modify(panel.action_at(panel.shelf(0).get_center()))
 	lab.modify("slot:1")
@@ -46,7 +46,7 @@ func run() -> void:
 	lab.modify("pause")
 	var old_position: Vector2 = lab.shots[0].p
 	lab._physics_process(1.0/60)
-	check(lab.shots[0].p==old_position,"暂停")
+	check(not lab.editing and lab.shots[0].p != old_position,"v8.0 靶场取消暂停，子弹持续实时飞行")
 	test_board()
 	test_flight()
 	test_rewards()
@@ -77,6 +77,7 @@ func run() -> void:
 	await _test_v62_wave3()
 	await _test_v63_polish()
 	await _test_v70_polish_and_economy()
+	await _test_v80_milestone()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -241,6 +242,7 @@ func _v510_modes(game: Node2D, path: String) -> void:
 	check(arena.shake_trauma == 0.0 and arena.hitstop_t == 0.0, "总震屏关闭时受击没有震屏和顿帧")
 	check(V510Audio.muted and V510Audio.bgm_muted and V510Audio.selected_bgm == "rain_neon" and V510Audio.bgm_level == 0.6 and V510Audio.sfx_level == 1.0, "战役独立恢复音乐与音效")
 	_v53_key(arena, KEY_ESCAPE)
+	_v53_click(arena, arena.settings_menu_btn(1).get_center())
 	for i in [1, 2, 3, 4, 5, 6, 7]:
 		_v53_click(arena, arena.settings_btn(i).get_center())
 	_v53_click(arena, arena.settings_blast_shake_btn().get_center())
@@ -316,6 +318,7 @@ func _v510_window() -> void:
 	var arena: Node2D = game.active_mode
 	arena.set_physics_process(false)
 	_v53_key(arena, KEY_ESCAPE)
+	_v53_click(arena, arena.settings_menu_btn(1).get_center())
 	arena.skip_profile_save = true
 	_v53_click(arena, arena.settings_btn(4).get_center())
 	check(arena.show_telemetry and not V510Profile.load_profile(path).show_telemetry, "禁写时仅改变战役运行状态")
@@ -336,6 +339,7 @@ func _v510_window() -> void:
 	for i in 3:
 		_v53_click(arena, arena.settings_bgm_btn().get_center())
 	check(V510Profile.load_profile(path).bgm_muted and not arena.sfx.bgm_player.playing, "实机静音立即停止配乐")
+	_v53_key(arena, KEY_ESCAPE)
 	_v53_key(arena, KEY_ESCAPE)
 	_v53_key(arena, KEY_F3)
 	game.show_title()
@@ -1988,10 +1992,11 @@ func _v47_board(part: String, copies: int, laser := false) -> Circuit:
 
 func test_v47_multi_stack() -> void:
 	var names: Array = ["超音穿刺", "相位回旋", "泰坦重锤", "蓄势增幅", "时滞重击", "磁暴锁链",
-		"永动跳弹", "裂盾重穿", "核融爆心", "星爆破片", "裂变超频", "高压感电"]
+		"永动跳弹", "裂盾重穿", "核融爆心", "星爆破片", "裂变超频", "高压感电",
+		"绝对零度", "烈焰炼狱", "猩红虹吸", "奇点坍缩"]
 	check(Circuit.GUN_PARTS.size() == 12 and Circuit.GUN_PARTS.all(func(p): return Circuit.module_collect_cap(p) == 1),
 		"12 款枪械件库存均上限 1")
-	check(Circuit.FLIGHT_PARTS.size() == 12 and Circuit.STACK_MASTERIES.size() == 12, "12 款弹道芯片均有专精")
+	check(Circuit.FLIGHT_PARTS.size() == 16 and Circuit.STACK_MASTERIES.size() == 16, "16 款弹道芯片均有专精")
 	for i in Circuit.FLIGHT_PARTS.size():
 		var part: String = Circuit.FLIGHT_PARTS[i]
 		check(Circuit.module_collect_cap(part) == 3 and not Circuit.is_non_stackable_flight(part)
@@ -2752,7 +2757,7 @@ func test_campaign() -> void:
 		for pk in dash_arena.pickups:
 			if String(pk.type) == "coin":
 				sum_g += int(pk.amount)
-		check(sum_g >= 7 and sum_g <= 13, "重盾堡垒掉落金币严格落在 7–13 G 平衡浮动区间")
+		check(sum_g >= 6 and sum_g <= 10, "重盾堡垒掉落金币严格落在 6–10 G 平衡浮动区间")
 		coin_vals[sum_g] = true
 	check(coin_vals.size() >= 2, "击杀敌机掉落金币为浮动随机值而非固定值")
 	# 元气骑士风实体整备安全屋 & 黑市商店（每波独立安全屋 + 每 3 回合升级黑市、地上 5 件商品、试枪沙袋实时 DPS、刷新货架、改装台往返）
@@ -2833,7 +2838,7 @@ func test_campaign() -> void:
 		dash_arena.advance_enemies(1.0 / 60.0)
 	check(float(dash_arena.enemies[1].p.y) < y_before_escort - 10.0, "棱镜护卫小队 AI 主动移动至高价值狙击手前方卡位护航")
 	# 第 20 波迭代验证（v3.4）：爆炸抖动限流与独立开关 + 激光角色专属化 + 24 模块三阶扩容 + 渐进解锁与智能预测门控 + chara 作弊码 + 4 首轻柔配乐
-	check(not ("激光" in Circuit.GUN_PARTS) and "暴击" in Circuit.GUN_PARTS and Circuit.FLIGHT_PARTS.size() == 12 and Circuit.GUN_PARTS.size() == 12, "激光移出模块池，模块库扩容为 12 弹道 + 12 整枪共 24 枚")
+	check(not ("激光" in Circuit.GUN_PARTS) and "暴击" in Circuit.GUN_PARTS and Circuit.FLIGHT_PARTS.size() == 16 and Circuit.GUN_PARTS.size() == 12, "激光移出模块池，模块库扩容为 16 弹道 + 12 整枪共 28 枚")
 	# 激光为星织专属。
 	dash_arena.setup_run(0, 1)
 	check(not dash_arena.plan.laser, "零式·霓虹默认实弹且无激光模块")
@@ -2878,7 +2883,7 @@ func test_campaign() -> void:
 	dash_arena.apply_profile_progression(fresh_p)
 	check(not dash_arena.board.equip(false, 1, "分裂") and not dash_arena.is_predict_unlocked(), "未解锁的 T3 模块与智能预测被正确锁定")
 	var cheated_p: Dictionary = Profile.activate_cheat_chara(tmp_prof_v34)
-	check(cheated_p.unlocked_modules.size() == 24 and Profile.is_predict_unlocked(cheated_p) and bool(cheated_p.tutorial_done) and bool(cheated_p.cheat_unlocked), "作弊码 chara 一键解锁全部 24 枚模块、智能预测、成就与教程")
+	check(cheated_p.unlocked_modules.size() == 28 and Profile.is_predict_unlocked(cheated_p) and bool(cheated_p.tutorial_done) and bool(cheated_p.cheat_unlocked), "作弊码 chara 一键解锁全部 28 枚模块、智能预测、成就与教程")
 	if FileAccess.file_exists(tmp_prof_v34):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof_v34))
 	# 4 首轻柔舒缓配乐曲目校验
@@ -3087,7 +3092,7 @@ func test_campaign() -> void:
 	prog_b.clear_layer(false)
 	prog_b.equip(false, 1, "分裂")
 	var pr1: Array = prog_b.resonance_progress()
-	check(pr1.size() == 7 and bool(pr1[0].almost) and not bool(pr1[0].active) and String(pr1[0].need).contains("索敌"), "羁绊图鉴准确识别「聚焦裂变」差 1 枚索敌并提示库存状态")
+	check(pr1.size() == 11 and bool(pr1[0].almost) and not bool(pr1[0].active) and String(pr1[0].need).contains("索敌"), "羁绊图鉴准确识别「聚焦裂变」差 1 枚索敌并提示库存状态")
 	prog_b.clear_layer(false)
 	prog_b.equip(false, 1, "索敌"); prog_b.equip(false, 2, "分裂")
 	var pr_rev: Array = prog_b.resonance_progress()
@@ -3663,12 +3668,9 @@ func _test_v51_lab_escape(esc: InputEventKey) -> void:
 	training.modify("open")
 	game._input(esc)
 	training._unhandled_input(esc)
-	check(not game.lab_menu and not training.inside and training.editing, "靶场 Esc 从整枪层退到外层")
+	check(not game.lab_menu and not training.inside and not training.editing, "靶场 Esc 从整枪层退到外层（且不触发暂停）")
 	game._input(esc)
-	training._unhandled_input(esc)
-	check(not game.lab_menu and not training.editing, "靶场外层 Esc 结束编辑")
-	game._input(esc)
-	check(game.lab_menu and not training.is_physics_processing(), "靶场空闲时 Esc 才打开菜单并暂停模拟")
+	check(game.lab_menu and not training.is_physics_processing(), "靶场外层空闲时 Esc 打开菜单并暂停模拟")
 	game._input(esc)
 	check(not game.lab_menu and training.is_physics_processing(), "再次 Esc 恢复靶场模拟")
 	game.queue_free()
@@ -3739,7 +3741,7 @@ func _test_v51_arena_escape(arena: Node2D, esc: InputEventKey) -> void:
 
 func _test_v51_starters(arena: Node2D) -> void:
 	const Roster = preload("res://scripts/roster.gd")
-	const RATES := [0.12, 0.14, 0.16, 0.19, 0.22]
+	const RATES := [0.18, 0.20, 0.22, 0.25, 0.28]
 	const GOLD := [0, 12, 14, 18, 24]
 	for i in Roster.DIFFICULTIES.size():
 		var diff: Dictionary = Roster.DIFFICULTIES[i]
@@ -3795,13 +3797,13 @@ func _test_v51_drops(arena: Node2D) -> void:
 			"coin":
 				coins += 1
 				valid_coins = valid_coins and loot.amount >= 4 and loot.amount <= 7
-	check(parts == 2 and arena.wave_part_drops == parts, "同波 25 台普通与精英敌机合计掉落两枚模块")
+	check(parts == 3 and arena.wave_part_drops == parts, "同波 25 台普通与精英敌机合计掉落三枚模块（v8.0 掉率与上限提升）")
 	check(heals == 0 and coins > 0 and valid_coins and elite_misses > 0, "精英有概率空掉落，不再掉修复包，超额模块转为 4–7G")
 	var count: int = arena.pickups.size()
 	arena.maybe_drop(arena.make_enemy("boss", arena.pilot))
 	check(arena.pickups.size() == count, "第1波主脑不额外掉落模块或修复包")
 	arena.maybe_drop(arena.make_enemy("commander", arena.pilot))
-	check(arena.wave_part_drops == 3 and arena.pickups.size() == count + 2 and arena.pickups[-2].type == "coin" and arena.pickups[-2].amount > 0 and arena.pickups[-1].kind in Circuit.FLIGHT_PARTS, "普通配额用尽后指挥官仍保底掉落金币与弹道芯片")
+	check(arena.wave_part_drops == 4 and arena.pickups.size() == count + 2 and arena.pickups[-2].type == "coin" and arena.pickups[-2].amount > 0 and arena.pickups[-1].kind in Circuit.FLIGHT_PARTS, "普通配额用尽后指挥官仍保底掉落金币与弹道芯片")
 	arena.start_wave(2)
 	check(arena.wave_part_drops == 0 and arena.pickups.is_empty(), "新波次重置掉落配额与拾取物")
 	arena.maybe_drop(arena.make_enemy("commander", arena.pilot))
@@ -3864,7 +3866,7 @@ func _test_v51_skill_ready(arena: Node2D) -> void:
 	arena.skill_cd = 0.01
 	arena._physics_process(0.02)
 	check(arena.skill_cd == 0.0 and arena.skill_ready_flash > 1.5, "技能冷却归零触发就绪闪光")
-	check(arena.popups.size() == 1 and arena.popups[0].text == "★ 满能超载 [E] (4/4)!" and arena.ripples.size() == 1, "满能超载触发提示与光环")
+	check(arena.popups.size() == 1 and arena.popups[0].text == "★ 满能超载 [E] (2/2)!" and arena.ripples.size() == 1, "满能超载触发提示与光环")
 	arena._physics_process(0.02)
 	check(is_equal_approx(arena.skill_ready_flash, 1.78) and arena.popups.size() == 1 and arena.ripples.size() == 1, "就绪状态自然衰减，不重复触发")
 	check(arena.trigger_skill() and arena.skill_ready_flash == 0.0, "立即使用技能后结束就绪闪光")
@@ -3907,7 +3909,7 @@ func test_v52_four_segment_skill() -> void:
 		check(is_equal_approx(arena.skill_energy, float(segment)), "自然回复精确到第 %d 段" % segment)
 		if segment == 2:
 			check(arena.skill_ready_tier == 1 and arena.skill_ready_flash > 1.0, "跨过 2 段触发基础技就绪")
-			check(arena.popups.size() == 1 and arena.popups[0].text == "⚡ 技能可用 [E] (2/4)" and arena.ripples.size() == 1, "基础技仅提示一次")
+			check(arena.popups.size() == 1 and arena.popups[0].text == "⚡ 技能可用 [E] (1/2)" and arena.ripples.size() == 1, "基础技仅提示一次")
 		elif segment == 4:
 			check(arena.skill_ready_tier == 2 and arena.skill_ready_flash > 1.5, "跨过 4 段触发超载就绪")
 		else:
@@ -3947,7 +3949,10 @@ func _test_v52_charge_sources(arena: Node2D) -> void:
 	arena.enemies = [arena.make_enemy("scout", pos)]
 	arena.skill_energy = 2.0
 	arena.damage_enemy(0, 999.0, pos, "laser")
-	check(not arena.trigger_skill() and arena.skill_energy == 2.0, "非战斗阶段禁止技能施放与击杀充能")
+	check(arena.skill_energy == 2.0 and arena.trigger_skill(), "v8.0 安全屋允许试放主动技，但击杀充能仅在战斗阶段生效")
+	arena.phase = "victory"
+	arena.skill_energy = 2.0
+	check(not arena.trigger_skill() and arena.skill_energy == 2.0, "结算阶段禁止技能施放")
 	arena.start_wave(1)
 	arena.skill_energy = -1.0
 	arena.add_skill_energy(-1.0)
@@ -3962,7 +3967,7 @@ func _test_v52_charge_sources(arena: Node2D) -> void:
 	arena.skill_energy = 3.7
 	arena.props = [{"kind": "capacitor", "p": pos, "hp": 1.0}]
 	arena.damage_prop(0, 1.0, pos)
-	check(arena.skill_ready_tier == 2 and arena.popups.size() == 2 and arena.popups[0].text == "★ 满能超载 [E] (4/4)!", "溢出封顶，只产生满能提示及电容柱反馈")
+	check(arena.skill_ready_tier == 2 and arena.popups.size() == 2 and arena.popups[0].text == "★ 满能超载 [E] (2/2)!", "溢出封顶，只产生满能提示及电容柱反馈")
 	arena.skill_energy = 2.0
 	arena.hurt_player(1.0)
 	check(arena.echo_tips_shown.has("skill"), "基础技可用时受击即可触发 ECHO 提醒")
@@ -4682,7 +4687,13 @@ func _test_v55_schedule(arena: Node2D) -> void:
 					extra = 1 if i >= 3 else 0
 				elif w == 2:
 					extra = mini(1, extra)
-				check(arena.remaining_enemy_count() == 3 + mini(w, 6) + extra, context + " 常规敌机数封顶")
+				var sid_s := String(arena.special_stage.get("id", ""))
+				if sid_s == "swarm_tide":
+					check(arena.remaining_enemy_count() >= 14 and arena.remaining_enemy_count() <= 24, context + " 蜂群潮汐 2.5× 敌机数")
+				elif sid_s == "titan_phalanx":
+					check(arena.remaining_enemy_count() >= 5 and arena.remaining_enemy_count() <= 11, context + " 巨像盾阵敌机数")
+				else:
+					check(arena.remaining_enemy_count() == mini(14, 5 + mini(w, 6) + extra), context + " 常规敌机数封顶")
 		arena.endless_mode = true
 		for offset in range(1, 11):
 			var w: int = last + offset
@@ -4753,10 +4764,11 @@ func _test_v55_loot(arena: Node2D) -> void:
 			if w < 3:
 				valid = valid and fifth.kind == "armor_dmg" and fifth.kind != stock[3].kind and fifth.price >= 32 and fifth.price <= 42
 			else:
-				valid = valid and fifth.kind == "blueprint" and fifth.has("recipe") and (w >= 6 or (fifth.spec.name in BASIC and fifth.spec.watts <= 8))
-				if w == 6 and fifth.spec.watts >= 9:
+				# v8.0：黑市商摊严禁售卖试制蓝图（仅左下制作台开放），5 号货位改为售卖紫色万能核心
+				valid = valid and fifth.kind == "wildcard_core" and int(fifth.get("wildcards", 0)) == 1
+				if w == 6:
 					rare_shop = true
-			check(valid and fifth.pos == Shop.ITEM_SPOTS[4], context + " 商店货位与等级")
+			check(valid and fifth.pos == Shop.ITEM_SPOTS[4] and stock.all(func(it): return String(it.kind) != "blueprint"), context + " 商店货位与等级（严禁直售蓝图）")
 			for at_cap in [false, true]:
 				if at_cap:
 					for part in Circuit.all_modules():
@@ -4787,7 +4799,7 @@ func _test_v55_loot(arena: Node2D) -> void:
 	arena.wave = 3
 	arena.enter_hub(true, false)
 	arena.credits = 100
-	check(arena.refresh_shop_stock() and arena.shop_stock[4].kind == "blueprint" and not arena.shop_stock[4].single_use, "首轮黑市刷新可复用蓝图")
+	check(arena.refresh_shop_stock() and arena.shop_stock[4].kind == "wildcard_core" and arena.shop_stock.all(func(it): return String(it.kind) != "blueprint"), "首轮黑市刷新不售蓝图，5 号位售卖万能核心")
 	arena.shop_stock = Shop.generate_stock(board, rng, 2)
 	var core: Dictionary = arena.shop_stock[4]
 	var rec: Dictionary = Advisor.recommend_shop(board, [core], arena.credits, 0.7, 3)
@@ -5486,8 +5498,13 @@ func _test_v57_shop_only_forge(a: Node2D) -> void:
 	modal.refresh_parse()
 	check(modal.apply_to_host() and not modal.apply_to_host() and a.credits == 500 and int(a.board.owned.get("索敌", 0)) == 0 and a.blueprints == [spec] and not a.board.grid.has(Circuit.CUSTOM), "合成扣款与消耗引用模块一次，先入库后装配")
 	check(not a.editing and a.require_fire_release, "合成退出后恢复安全屋并拦截残留左键")
-	_v53_click(a, V57Shop.FORGE_BUTTON.get_center())
-	check(modal.is_open and a.editing, "点击黑市实体制作台打开")
+	# v8.0：黑市实体试制制作台严格要求人物走近后点击或按 F 交互
+	a.pilot = Vector2(720, 420)
+	_v53_click(a, V57Shop.FORGE_STATION_RECT.get_center())
+	check(not modal.is_open and a.interact_ping_t > 0.0, "远处点击实体试制制作台提示走近交互")
+	a.pilot = Vector2(210, 520)
+	_v53_click(a, V57Shop.FORGE_STATION_RECT.get_center())
+	check(modal.is_open, "走近点击黑市实体试制制作台成功打开")
 	modal.close_modal()
 	a.execute_room_target({"kind":"workbench"})
 	var panel: Node2D = a.panel_node
@@ -6550,8 +6567,8 @@ func _test_v70_polish_and_economy() -> void:
 	var eval_std := NlForge.evaluate_balance({"name":"裂爆","watts":6,"steps":[{"op":"split","count":3,"angle":40,"ratio":0.4},{"op":"blast"},{"op":"seek"}]}, 3)
 	check(eval_std.watts >= 9, "v7.0 引用模块总功耗切实计入最终 AI 定瓦")
 	var r_u1 := NlForge.crafting_recipe({"name":"冰环","watts":6,"steps":[{"op":"orbit","count":4,"radius":50,"rpm":90,"seconds":1.0,"ratio":0.3}]}, 3)
-	var r_u2 := NlForge.crafting_recipe({"name":"冰焰","watts":6,"steps":[{"op":"orbit","count":4,"radius":50,"rpm":90,"seconds":1.0,"ratio":0.3},{"op":"status","kind":"burn","seconds":2.0,"strength":0.25}]}, 3)
-	var r_u3 := NlForge.crafting_recipe({"name":"三绝","watts":6,"steps":[{"op":"orbit","count":4,"radius":50,"rpm":90,"seconds":1.0,"ratio":0.3},{"op":"status","kind":"burn","seconds":2.0,"strength":0.25},{"op":"nova","count":4,"ratio":0.3}]}, 3)
+	var r_u2 := NlForge.crafting_recipe({"name":"毒环","watts":6,"steps":[{"op":"orbit","count":4,"radius":50,"rpm":90,"seconds":1.0,"ratio":0.3},{"op":"status","kind":"poison","seconds":2.0,"strength":0.25}]}, 3)
+	var r_u3 := NlForge.crafting_recipe({"name":"三绝","watts":6,"steps":[{"op":"orbit","count":4,"radius":50,"rpm":90,"seconds":1.0,"ratio":0.3},{"op":"status","kind":"poison","seconds":2.0,"strength":0.25},{"op":"nova","count":4,"ratio":0.3}]}, 3)
 	check(r_u1.wildcards == 1 and r_u2.wildcards == 1 and r_u3.wildcards == 2, "v7.0 每枚紫色万能核心替代 1–2 个独有效果（1→1枚，2→1枚，3→2枚）")
 
 	# 6) 真实黑市合成扣除已装入电路板的模块（自动卸除溢出槽位）+ 扣除万能核心 + 永久常驻
@@ -6569,5 +6586,163 @@ func _test_v70_polish_and_economy() -> void:
 	a.wildcard_cores = 1
 	check(a.blueprint_craft_status(frost_spec).ok and a.purchase_custom_blueprint(frost_spec, frost_bal.price), "v7.0 备齐穿甲+万能核心+金币成功合成霜痕")
 	check(a.wildcard_cores == 0 and int(a.board.owned.get("穿甲", 0)) == 0 and not a.board.grid.has("穿甲") and a.blueprints.size() == 1, "v7.0 合成精准扣除万能核心与已装穿甲模块并自动同步电路板")
+	a.queue_free()
+	await process_frame
+
+func _test_v80_milestone() -> void:
+	const Shop = preload("res://scripts/shop_room.gd")
+	const Roster = preload("res://scripts/roster.gd")
+	const NlForge = preload("res://scripts/nl_forge.gd")
+	const Display = preload("res://scripts/instruments.gd")
+
+	# 1) 黑市对称居中对齐 + 实体试制制作台精灵 + 严禁黑市货架售卖试制蓝图
+	check(is_equal_approx(Shop.MERCHANT_POS.x, 653.0) and is_equal_approx(Shop.FOCUS_CARD_RECT.get_center().x, 653.0), "v8.0 黑市商人与底部焦点卡严格居中对齐 cx=653")
+	for spots in [Shop.HUB_LOOT_SPOTS, Shop.SHOP_LOOT_SPOTS]:
+		check(is_equal_approx(spots[1].x, 653.0) and is_equal_approx(spots[1].x - spots[0].x, spots[2].x - spots[1].x), "v8.0 三联掉落舱居中对称对齐")
+	check(is_equal_approx(Shop.ITEM_SPOTS[1].x, 653.0) and is_equal_approx(Shop.ITEM_SPOTS[4].x, 653.0) and is_equal_approx(Shop.ITEM_SPOTS[1].x - Shop.ITEM_SPOTS[0].x, Shop.ITEM_SPOTS[2].x - Shop.ITEM_SPOTS[1].x) and is_equal_approx(Shop.ITEM_SPOTS[4].x - Shop.ITEM_SPOTS[3].x, Shop.REFRESH_POS.x - Shop.ITEM_SPOTS[4].x), "v8.0 黑市 3x2 商品与刷新座严格居中对称")
+	check(Roster.get_forge_station_sprite() != null, "v8.0 试制制作台专属 2D 全息晶簇立绘资源加载正常")
+
+	# 2) 万能核心上限 6 溢出折现 + 1:1 灵活抵扣任意缺失模块 + AI 购买条件校验
+	var a: Node2D = preload("res://scripts/arena.gd").new()
+	a.skip_profile_save = true
+	root.add_child(a)
+	a.set_physics_process(false)
+	a.setup_run(0, 1, 8001)
+	a.wave = 3
+	a.enter_hub(true, false)
+	a.credits = 200
+	a.wildcard_cores = 5
+	var wc1: Dictionary = a.grant_wildcard_or_gold(2, a.pilot, false)
+	check(a.wildcard_cores == NlForge.WILDCARD_CORE_CAP and wc1.added == 1 and wc1.overflow == 1 and wc1.gold == NlForge.WILDCARD_OVERFLOW_GOLD and a.credits == 200 + NlForge.WILDCARD_OVERFLOW_GOLD, "v8.0 万能核心上限 6，超出部分自动折现 +28G")
+	# 缺普通模块时，多余万能核心 1:1 抵扣缺件完成合成
+	var frost_spec: Dictionary = Roster.STARTER_BLUEPRINTS[1].spec.duplicate(true) # 需穿甲×1 + 1万能核心
+	var frost_bal := NlForge.evaluate_balance(frost_spec, 3)
+	frost_spec.watts = frost_bal.watts
+	a.board.owned["穿甲"] = 0
+	a.wildcard_cores = 2
+	a.credits = 500
+	var cs_sub: Dictionary = a.blueprint_craft_status(frost_spec, 3)
+	check(cs_sub.ok and cs_sub.wildcards_unique == 1 and cs_sub.wildcards_for_mods == 1 and cs_sub.wildcards_total == 2, "v8.0 多余万能核心自动 1:1 抵扣缺失模块「穿甲」")
+	check(a.purchase_custom_blueprint(frost_spec, frost_bal.price) and a.wildcard_cores == 0 and a.blueprints.size() == 1, "v8.0 扣抵万能核心成功合成试制芯片")
+	# 黑市拒绝蓝图商品 + AI 购买条件校验拦截超上限配方
+	a.shop_stock = [{"id":"bad_bp","kind":"blueprint","name":"非法","price":10,"sold":false,"pos":Shop.ITEM_SPOTS[4],"spec":frost_spec}]
+	check(not a.buy_shop_item(0), "v8.0 黑市货架拒绝任何蓝图商品直购")
+	var bad_audit := NlForge.audit_purchase_conditions({"modules":{}, "wildcards":7, "price":50}, 10, 3)
+	check(not bad_audit.ok and "6" in String(bad_audit.reason), "v8.0 AI 购买条件校验拦截超出 6 枚万能核心上限的不可达配方")
+	var std_burn := NlForge.crafting_recipe({"name":"灼烧试验","watts":6,"steps":[{"op":"status","kind":"burn","seconds":2.0,"strength":0.3},{"op":"status","kind":"chill","seconds":2.0,"strength":0.3},{"op":"zone","element":"void","effect":"pull","trigger":"end","radius":68,"seconds":1.2,"power":0.8}]}, 3)
+	check(std_burn.modules.get("灼烧", 0) == 1 and std_burn.modules.get("寒霜", 0) == 1 and std_burn.modules.get("引力", 0) == 1 and std_burn.wildcards == 0, "v8.0 灼烧/寒霜/引力词条精准映射至新基础模块且不消耗万能核心")
+
+	# 3) 安全屋试放主动技 + 制作台按可购买程度智能排序
+	a.setup_run(1, 1, 8002) # 星织·棱镜
+	a.wave = 3
+	a.enter_hub(true, false)
+	a.skill_energy = 4.0
+	a.pilot = Vector2(260, 220)
+	a.aim = a.pilot.direction_to(Shop.DUMMY_POS)
+	check(a.trigger_skill() and a.pylons.size() == 1, "v8.0 整备/黑市安全屋可释放星织折光塔主动技")
+	var modal: CanvasLayer = a.nl_modal
+	modal.saved_library = [
+		{"audit_status": "unaudited", "spec": {"name": "未审草稿", "watts": 6, "steps": [{"op": "blast"}]}},
+		{"audit_status": "approved", "spec": Roster.STARTER_BLUEPRINTS[2].spec.duplicate(true)},
+		{"audit_status": "approved", "spec": {"name": "极简爆弹", "watts": 6, "steps": [{"op": "blast"}]}}
+	]
+	a.board.owned["爆炸"] = 1
+	a.credits = 500
+	a.wildcard_cores = 0
+	modal.mode = "shop"
+	var sorted_lib: Array = modal._sorted_library_view()
+	check(String(sorted_lib[0].spec.name) == "极简爆弹" and String(sorted_lib[-1].spec.name) == "未审草稿", "v8.0 黑市制作台列表按距可购买程度智能排序（可立即购买居首，未审草稿置底）")
+
+	# 4) 2/3 反弹通用增伤 + 星环灼烧吃全倍率加成
+	check(is_equal_approx(Circuit.ricochet_base_damage_mult(1), 1.0) and is_equal_approx(Circuit.ricochet_base_damage_mult(2), 1.10) and is_equal_approx(Circuit.ricochet_base_damage_mult(3), 1.20), "v8.0 反弹 ×2/+10%、×3/+20% 通用增伤")
+	a.setup_run(0, 1, 8003)
+	a.board.clear_layer(false)
+	a.board.clear_layer(true)
+	a.board.owned["反弹"] = 3
+	a.board.equip(false, 1, "反弹")
+	a.board.equip(false, 2, "反弹")
+	a.board.install(3, Roster.CUSTOM_BLUEPRINTS[1].spec) # 星环
+	a.plan = a.board.compile_plan()
+	a.phase = "combat"
+	a.damage_mult = 2.0
+	a.in_overcharge_zone = false
+	a.enemies.clear(); a.props.clear(); a.obstacles.clear(); a.shots.clear()
+	a.cooldown = 0.0; a.ammo = a.plan.capacity
+	a.fire()
+	var base_b_dmg: float = float(a.shots[0].damage)
+	a.end_shot(0)
+	check(a.shots.size() == 1 and a.shots[0].get("burn_zone", false), "v8.0 星环实弹末端生成燃烧区")
+	var dmg_2x: float = float(a.shots[0].damage)
+	check(dmg_2x > base_b_dmg * 0.30 * 5.0 * 1.35 / 11.0 * 1.05, "v8.0 星环灼烧完整继承 2× 角色倍率与反弹 ×2 通用 1.10× 增伤")
+	a.shots.clear()
+	a.damage_mult = 1.0
+	a.cooldown = 0.0; a.ammo = a.plan.capacity
+	a.fire()
+	a.end_shot(0)
+	var dmg_1x: float = float(a.shots[0].damage)
+	check(is_equal_approx(dmg_2x / dmg_1x, (2.0 + 0.08) / (1.0 + 0.08)), "v8.0 星环灼烧与角色倍率成严格正比")
+
+	# 5) 4 枚新基础效果模块（寒霜/灼烧/汲取/引力）+ 4 组非纯增伤机制羁绊
+	var rb := Circuit.new(0, 0)
+	rb.unlimited = true
+	rb.clear_layer(false); rb.clear_layer(true)
+	rb.equip(false, 1, "寒霜"); rb.equip(false, 2, "链雷")
+	check(rb.compile_plan().resonances.any(func(r): return r.id == "cryo_arc"), "v8.0 寒霜+链雷激活「超导冻雷」机制羁绊")
+	rb.clear_layer(false); rb.equip(false, 1, "引力"); rb.equip(false, 2, "反弹")
+	check(rb.compile_plan().resonances.any(func(r): return r.id == "vortex_rebound"), "v8.0 引力+反弹激活「折射奇点」机制羁绊")
+	rb.clear_layer(false); rb.equip(false, 1, "灼烧"); rb.equip(false, 2, "爆炸")
+	check(rb.compile_plan().resonances.any(func(r): return r.id == "scorch_earth"), "v8.0 灼烧+爆炸激活「焦土余烬」机制羁绊")
+	rb.clear_layer(false); rb.equip(false, 1, "汲取"); rb.equip(false, 2, "穿甲")
+	check(rb.compile_plan().resonances.any(func(r): return r.id == "siphon_overcharge"), "v8.0 汲取+穿甲激活「虹吸超频」机制羁绊")
+	# 实战验证超导冻雷触发麻痹冻晕
+	a.board = Circuit.new(0, 0); a.board.unlimited = true
+	a.board.clear_layer(false); a.board.clear_layer(true)
+	a.board.equip(false, 1, "寒霜"); a.board.equip(false, 2, "链雷")
+	a.plan = a.board.compile_plan()
+	a.enemies = [a.make_enemy("bastion", Vector2(460, 360)), a.make_enemy("bastion", Vector2(540, 360))]
+	a.enemies[1].slow_t = 2.0
+	a.on_hit(0, Vector2.RIGHT, 20.0, false, 0, false, 1)
+	check(float(a.enemies[1].get("stun_t", 0.0)) >= 0.50, "v8.0 超导冻雷链跃命中寒缓敌机触发 0.55s 麻痹冻晕")
+
+	# 6) 简化两级局内暂停菜单（一级 5 键暂停 → 二级分类偏好 → Esc 逐级返回）
+	a.settings_open = false
+	_v53_key(a, KEY_ESCAPE)
+	check(a.settings_open and a.settings_page == 0, "v8.0 按 Esc 打开极简一级暂停菜单")
+	_v53_click(a, a.settings_menu_btn(1).get_center())
+	check(a.settings_open and a.settings_page == 1, "v8.0 点击偏好设置进入二级分类页")
+	_v53_key(a, KEY_ESCAPE)
+	check(a.settings_open and a.settings_page == 0, "v8.0 二级页按 Esc 返回一级暂停菜单")
+	_v53_key(a, KEY_ESCAPE)
+	check(not a.settings_open, "v8.0 一级页按 Esc 关闭暂停菜单")
+
+	# 7) 4 个全新高爽感趣味关卡（蜂群潮汐 / 精英狂潮 / 极速过载 / 巨像盾阵）
+	check(a.SPECIAL_STAGES.size() == 9, "v8.0 趣味关卡扩容至 9 种")
+	a.start_special_wave(2, "swarm_tide")
+	check(a.remaining_enemy_count() >= 14, "v8.0 蜂群潮汐生成 2.5× 密集蜂群")
+	a.start_special_wave(2, "hyper_rush")
+	check(a.dash_cooldown_max() < 0.90, "v8.0 极速过载冲刺冷却减半")
+	a.start_special_wave(2, "titan_phalanx")
+	check(a.props.size() == 5, "v8.0 巨像盾阵额外投放 5 枚战术炸药/液氮桶")
+	a.start_special_wave(2, "elite_frenzy")
+	var el_n := 0
+	for sp in a.spawn_portals:
+		if String(sp.get("elite", "")) != "": el_n += 1
+	for ps in a.pending_spawns:
+		if String(ps.get("elite", "")) != "": el_n += 1
+	check(el_n >= 3, "v8.0 精英狂潮高密度刷新精英小队")
+
+	# 8) 自由靶场升级：3 角色切换 + 主动技释放 + 无 Tab 暂停 + 16 模块 6×3 货架零重叠
+	var tlab = load("res://scenes/lab.tscn").instantiate()
+	root.add_child(tlab)
+	tlab.set_physics_process(false)
+	tlab.select_character(1)
+	check(tlab.char_index == 1 and tlab.plan.laser and tlab.trigger_skill() and tlab.pylons.size() == 1, "v8.0 靶场切换星织·棱镜进入专属激光并释放折光塔")
+	tlab.select_character(2)
+	check(tlab.char_index == 2 and not tlab.plan.laser and tlab.trigger_skill() and tlab.slash_trails.size() == 1, "v8.0 靶场切换绯刃·过载并释放绯红闪刃")
+	_v53_key(tlab, KEY_TAB)
+	check(not tlab.editing, "v8.0 靶场按 Tab 不暂停")
+	var tpanel = tlab.get_node("CircuitPanel")
+	check(tpanel.shelf(15).end.y < tpanel.blueprint_arrow(false).position.y, "v8.0 16 模块 6×3 货架底边与下方实验制品仓库零重叠")
+	tlab.queue_free()
 	a.queue_free()
 	await process_frame

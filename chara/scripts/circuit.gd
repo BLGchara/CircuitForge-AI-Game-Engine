@@ -168,11 +168,11 @@ const RELOAD := [1.5,2.1,1.0]
 # 每个部位使用三个连续槽位，保留原枪口的 0..2 编号。激光已移除出模块池，改为「星织·棱镜」角色专属光学武器！
 const SECTIONS := ["枪口","弹匣","顶针","枪管"]
 const GUN_PARTS := ["扇射","并排","收束","扩容","快换","尾弹","速射","慢射","首击","高速","穿透","暴击"]
-# 弹道模块库扩充至 12 枚，按 T1 基础 / T2 战术 / T3 过载 三档渐进解锁
-const FLIGHT_PARTS := ["加速","偏折","重弹","延时","减速","索敌","反弹","穿甲","爆炸","命散","分裂","链雷"]
+# 弹道模块库扩充至 16 枚（含 4 枚微虚拟机基础效果模块：寒霜/灼烧/汲取/引力），按 T1/T2/T3 三档渐进解锁
+const FLIGHT_PARTS := ["加速","偏折","重弹","延时","减速","索敌","反弹","穿甲","爆炸","命散","分裂","链雷","寒霜","灼烧","汲取","引力"]
 const MODULE_TIER := {
-	"加速":1,"偏折":1,"重弹":1,"延时":1,"收束":1,"扩容":1,"快换":1,"速射":1,"高速":1,
-	"减速":2,"索敌":2,"反弹":2,"穿甲":2,"扇射":2,"并排":2,"尾弹":2,"慢射":2,"穿透":2,
+	"加速":1,"偏折":1,"重弹":1,"延时":1,"寒霜":1,"灼烧":1,"收束":1,"扩容":1,"快换":1,"速射":1,"高速":1,
+	"减速":2,"索敌":2,"反弹":2,"穿甲":2,"汲取":2,"引力":2,"扇射":2,"并排":2,"尾弹":2,"慢射":2,"穿透":2,
 	"爆炸":3,"命散":3,"分裂":3,"链雷":3,"首击":3,"暴击":3
 }
 const STARTER_UNLOCKED := ["加速","偏折","重弹","延时","收束","扩容","快换","速射","高速"]
@@ -180,9 +180,10 @@ const COST := {
 	"扇射":3,"并排":2,"收束":1,"扩容":2,"快换":1,"尾弹":2,
 	"速射":3,"慢射":1,"首击":1,"高速":2,"穿透":2,"暴击":2,
 	"加速":2,"偏折":1,"重弹":3,"延时":1,"减速":1,"索敌":2,
-	"反弹":2,"穿甲":3,"爆炸":3,"命散":3,"分裂":4,"链雷":4
+	"反弹":2,"穿甲":3,"爆炸":3,"命散":3,"分裂":4,"链雷":4,
+	"寒霜":2,"灼烧":2,"汲取":3,"引力":3
 }
-const EXTRA := {"偏折":1,"分裂":2,"索敌":3,"扩容":2,"加速":1,"反弹":2,"穿甲":2,"链雷":3}
+const EXTRA := {"偏折":1,"分裂":2,"索敌":3,"扩容":2,"加速":1,"反弹":2,"穿甲":2,"链雷":3,"寒霜":2,"灼烧":2,"引力":2}
 const HELP := {
 	"扩容":"[T1] 弹匣容量 +6。升级后改为 +12。",
 	"快换":"[T1] 装填用时缩短 25%。",
@@ -202,12 +203,16 @@ const HELP := {
 	"延时":"[T1] 出膛即生效。寿命 +0.5 秒，控距延后触发后续形变。",
 	"减速":"[T2] 弹速×0.7，×2迟缓敌机，×3对迟缓目标增伤25%。",
 	"索敌":"[T2] 叠加牵引220/340/460px，Ⅲ阶瞬转锁并增伤24%。",
-	"反弹":"[T2] 遇掩体或战场边缘弹射 1 次（Ⅱ级 2 次），每次弹射增伤 +15%！配红蓝融合激光反弹合成超强紫光再 +15%/级！",
+	"反弹":"[T2] 遇掩体或墙面弹射 1 次（Ⅱ级 2 次），每次弹射 +15% 伤；叠 2/3 枚附带 +10%/+20% 通用增伤！",
 	"穿甲":"[T2] 额外穿透 +1 目标（Ⅱ级 +2），且无视 50% 护盾减伤！",
 	"爆炸":"[T3] 命中在 92 px 内溅射范围伤害，多枚/分裂叠炸极强。",
 	"命散":"[T3] 命中散出3/5/7发，×2继承索敌链雷，×3环爆溅射。",
 	"分裂":"[T3] 一分为三，每支 40%（总伤 +20%），升级后 47%，强力联动核心。",
-	"链雷":"[T3] 命中触发电磁链跃，自动电击 165 px 内邻近敌机（Ⅱ级 2 跳，55% 伤）！"
+	"链雷":"[T3] 命中触发电磁链跃，自动电击 165 px 内邻近敌机（Ⅱ级 2 跳，55% 伤）！",
+	"寒霜":"[T1] 命中附加寒缓（-28% 移速 2.2s，Ⅱ级 3.2s），×2 叠加易伤 +15%，×3 命中生成冰域。",
+	"灼烧":"[T1] 命中点燃目标持续灼伤（2.5s，Ⅱ级伤 +40%），×2 灼伤叠层，×3 击杀燃烧敌机引爆炎浪。",
+	"汲取":"[T2] 命中汲取生命（最多 +1.5 HP / 0.85s 冷却），×2 同步回甲 +2.5，×3 击杀额外回血回能。",
+	"引力":"[T2] 命中/终结生成 68px 微型引力漩涡聚怪（Ⅱ级 88px），×2 附带易伤 +15%，×3 结束坍缩爆伤。"
 }
 const STACK_MASTERIES := {
 	"索敌": {"name": "磁暴锁链", "short": "460px 感知 · 锁敌+24%伤 · 击中瞬转锁", "color": Color("55EAE0")},
@@ -215,13 +220,17 @@ const STACK_MASTERIES := {
 	"减速": {"name": "时滞重击", "short": "深霜迟缓-40% · 对迟缓目标+25%伤", "color": Color("87D6FF")},
 	"偏折": {"name": "相位回旋", "short": "实弹折返 · 破盾×2 · 裂盾震荡", "color": Color("90ACFF")},
 	"爆炸": {"name": "核融爆心", "short": "爆炸溅射半径 ×1.25", "color": Color("FF875A")},
-	"反弹": {"name": "永动跳弹", "short": "每次弹射回复 +1 弹药", "color": Color("67EBA2")},
+	"反弹": {"name": "永动跳弹", "short": "通用 +20% 伤 · 每次弹射回复 +1 弹药", "color": Color("67EBA2")},
 	"穿甲": {"name": "裂盾重穿", "short": "破盾 2.0× · 护卫盾穿透率 85%", "color": Color("FCD870")},
 	"链雷": {"name": "高压感电", "short": "链跃 205px · 附带 0.6s 感电迟缓", "color": Color("7FACFF")},
 	"加速": {"name": "超音穿刺", "short": "额外穿透 +1 · 撞击+15%伤", "color": Color("4FEAC8")},
 	"重弹": {"name": "泰坦重锤", "short": "对精英/指挥官/首领 +18%伤", "color": Color("FFAD68")},
 	"延时": {"name": "蓄势增幅", "short": "长距飞行/满蓄至高 +25%伤", "color": Color("C4ACFF")},
-	"分裂": {"name": "裂变超频", "short": "过载合束与分叉密度额外 +15%伤", "color": Color("F48DCA")}
+	"分裂": {"name": "裂变超频", "short": "过载合束与分叉密度额外 +15%伤", "color": Color("F48DCA")},
+	"寒霜": {"name": "绝对零度", "short": "命中留下寒霜冻域 · 深度迟缓与易伤", "color": Color("75E2FF")},
+	"灼烧": {"name": "烈焰炼狱", "short": "击杀燃烧敌机引爆 95px 炎浪冲击", "color": Color("FF7A45")},
+	"汲取": {"name": "猩红虹吸", "short": "击杀额外回复 +2 HP 与 +0.35 技能能量", "color": Color("FF6B8A")},
+	"引力": {"name": "奇点坍缩", "short": "漩涡聚怪后触发坍缩冲击高伤", "color": Color("B38CFF")}
 }
 const STEP := [Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT,Vector2i.UP]
 const ARROW := ["→","↓","←","↑"]
@@ -747,6 +756,13 @@ static func turn_base_damage_mult(turn_level: int, turn_boosted := 0) -> float:
 		return 1.0
 	return (1.26 if turn_level >= 3 else (1.18 if turn_level == 2 else 1.0)) + 0.10 * clampi(turn_boosted, 0, 2)
 
+static func ricochet_base_damage_mult(ricochet_stacks: int) -> float:
+	if ricochet_stacks >= 3:
+		return 1.20
+	if ricochet_stacks == 2:
+		return 1.10
+	return 1.0
+
 static func turn_flank_damage_mult(turn_level: int) -> float:
 	return [1.0, 1.14, 1.28, 1.40][clampi(turn_level, 0, 3)]
 
@@ -804,6 +820,7 @@ static func shot_impact_damage(b: Dictionary) -> float:
 		amount *= seek_damage_mult(int(b.seek_damage_level))
 	if not b.get("turn_scaled", false):
 		amount *= turn_base_damage_mult(b.turn_level, int(b.get("turn_boosted", 0)))
+	amount *= ricochet_base_damage_mult(int(counts.get("反弹", 0)))
 	if int(counts.get("加速", 0)) >= 3:
 		amount *= 1.15
 	if int(counts.get("延时", 0)) >= 3:
@@ -1233,6 +1250,9 @@ func compile_plan() -> Dictionary:
 	var ricochet := 0
 	var armor_pierce := 0
 	var chain_lightning := 0
+	var frost_boosted := 0
+	var burn_boosted := 0
+	var gravity_boosted := 0
 	var star := false
 	var tone := ""
 	var rule := {}
@@ -1300,6 +1320,16 @@ func compile_plan() -> Dictionary:
 			"反弹": ricochet += 2 if upgraded(false,slot) else 1
 			"穿甲": armor_pierce += 2 if upgraded(false,slot) else 1
 			"链雷": chain_lightning += 2 if upgraded(false,slot) else 1
+			"寒霜":
+				if upgraded(false, slot):
+					frost_boosted += 1
+			"灼烧":
+				if upgraded(false, slot):
+					burn_boosted += 1
+			"汲取": pass
+			"引力":
+				if upgraded(false, slot):
+					gravity_boosted += 1
 			_:
 				var boosted_step: bool = upgraded(false,slot)
 				steps.append(grid[slot]+("Ⅱ" if boosted_step else ""))
@@ -1309,6 +1339,11 @@ func compile_plan() -> Dictionary:
 	var armed: bool = armed_level > 0
 	var slow_level: int = int(stack_counts.get("减速", 0))
 	var turn_level: int = int(stack_counts.get("偏折", 0))
+	var frost_level: int = int(stack_counts.get("寒霜", 0))
+	var burn_level: int = int(stack_counts.get("灼烧", 0))
+	var leech_level: int = int(stack_counts.get("汲取", 0))
+	var gravity_level: int = int(stack_counts.get("引力", 0))
+	var ricochet_stacks: int = int(stack_counts.get("反弹", 0))
 	var pierce: int = int(gun.has("穿透")) + armor_pierce + custom_pierce
 	if int(stack_counts.get("加速", 0)) >= 3:
 		pierce += 1
@@ -1366,7 +1401,7 @@ func compile_plan() -> Dictionary:
 	var interval: float = base_interval * (0.80 if rapid_mode else (1.30 if heavy_mode else 1.0))
 	var dps: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * 2.0 * (1.20 if rapid_mode else (0.92 if heavy_mode else 1.0)) * ray_scale
 	if laser:
-		dps *= turn_base_damage_mult(turn_level, turn_boosted)
+		dps *= turn_base_damage_mult(turn_level, turn_boosted) * ricochet_base_damage_mult(ricochet_stacks)
 	var split_count := 0
 	var split_product := 1
 	for chip in steps:
@@ -1379,15 +1414,19 @@ func compile_plan() -> Dictionary:
 	var max_branches: int = rays.size() * (2 if tone == "dual" else 1) * split_product
 	max_branches *= int(nova.get("count", 1))
 	var condensed: bool = (split_count > 2 or max_branches > (24 if laser else 48))
-	var resonances := detect_resonances(steps, laser, blast, armed, ricochet, armor_pierce, chain_lightning, seek)
+	var resonances := detect_resonances(steps, laser, blast, armed, ricochet, armor_pierce, chain_lightning, seek, stack_counts)
 	var crit_chance := 0.25 if gun.has("暴击") else 0.0
-	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"ricochet":ricochet,"armor_pierce":armor_pierce,"chain_lightning":chain_lightning,"crit_chance":crit_chance,"seek":seek,"stages":stages,"base_reach":base_reach,
+	return {"tone":tone,"rule":rule,"module_id":JSON.stringify(design) if tone!="" else "","star":star,"cost":cost,"orbit":orbit,"dps":dps,"model":model,"blast":blast,"ricochet":ricochet,"ricochet_stacks":ricochet_stacks,"armor_pierce":armor_pierce,"chain_lightning":chain_lightning,"crit_chance":crit_chance,"seek":seek,"stages":stages,"base_reach":base_reach,
 		"resonances":resonances,"ray_scale":ray_scale,"focused":gun.has("收束"),
 		"max_branches":max_branches,"split_depth":split_count,"condensed":condensed,
 		"charge":base_reach/(muzzle_speed*HEAD_SCALE),"rays":rays, "path":path, "steps":steps, "timing":timing,
 		"life":life, "armed":armed, "distance":distance, "reach":limit,
 		"stack_counts":stack_counts, "masteries":masteries, "armed_level":armed_level,
 		"slow_level":slow_level, "turn_level":turn_level, "turn_boosted":turn_boosted,
+		"frost_level":frost_level, "frost_boosted":frost_boosted,
+		"burn_level":burn_level, "burn_boosted":burn_boosted,
+		"leech_level":leech_level,
+		"gravity_level":gravity_level, "gravity_boosted":gravity_boosted,
 		"laser":laser, "speed":muzzle_speed, "pierce":pierce, "nova":nova,
 		"zone":events.zone, "status":events.status, "motion":events.motion, "utility":events.utility,
 		"capacity":capacity, "reload":RELOAD[core]*(0.75 if gun.has("快换") else 1.0),
@@ -1402,6 +1441,10 @@ const RESONANCE_RECIPES := [
 	{"id": "barrage", "name": "连环弹幕", "bonus": "换弹 -25% · 伤害 +22%", "color": Color("B38CFF"), "recipe": "「速射 / 扇射 / 并排」 + 「命散 / 暴击 / 收束 / 首击 / 尾弹」任一", "tip": "整枪配件联动羁绊，大幅缩短换弹空窗并拉高爆发"},
 	{"id": "ricochet_hunt", "name": "跳弹追猎", "bonus": "伤害 +24%", "color": Color("65AEFF"), "recipe": "弹道板：「反弹」 + 「索敌」", "tip": "实弹与激光碰墙/掩体后弹射增伤并自动拐弯锁敌"},
 	{"id": "storm_arc", "name": "雷暴链裂", "bonus": "伤害 +26%", "color": Color("7CF4FF"), "recipe": "弹道板：「链雷」 + 「分裂 / 爆炸」任一", "tip": "多体清屏神技，高频电弧与范围爆破连锁引爆"},
+	{"id": "cryo_arc", "name": "超导冻雷", "bonus": "机制：冻晕 0.55s · 链跃 +1", "color": Color("7CE8FF"), "recipe": "弹道板：「寒霜 / 减速」 + 「链雷」", "tip": "链雷命中寒缓目标触发麻痹冻晕与额外链跃，极致控场"},
+	{"id": "vortex_rebound", "name": "折射奇点", "bonus": "机制：弹射/绕盾聚怪 · 回弹 +1", "color": Color("C29BFF"), "recipe": "弹道板：「引力」 + 「反弹 / 偏折」任一", "tip": "弹射或绕盾命中生成聚怪漩涡并回复弹药，收割成群敌机"},
+	{"id": "scorch_earth", "name": "焦土余烬", "bonus": "机制：爆裂留火海 · 爆心 +20%", "color": Color("FF8C4A"), "recipe": "弹道板：「灼烧」 + 「爆炸 / 重弹」任一", "tip": "爆炸或重弹命中点燃目标在地面铺设 2.2s 余烬灼烧区"},
+	{"id": "siphon_overcharge", "name": "虹吸超频", "bonus": "机制：破盾/穿透回能 +0.25 · 回甲 +2", "color": Color("FF7298"), "recipe": "「汲取」 + 「穿甲 / 速射」任一", "tip": "穿刺与破盾持续回充主动技与护甲，越打越稳的高能续航"},
 	{"id": "overdrive", "name": "多重共鸣", "bonus": "额外伤害 +20%", "color": Color("FF7184"), "recipe": "同时激活任意 2 条及以上羁绊自动触发", "tip": "后期毕业终极增益，多羁绊叠乘威力超标"}
 ]
 
@@ -1437,6 +1480,11 @@ func resonance_progress() -> Array:
 	var has_ap := int(p.get("armor_pierce", 0)) > 0
 	var has_chain := int(p.get("chain_lightning", 0)) > 0
 	var has_armed := bool(p.armed)
+	var has_frost := int(p.get("frost_level", 0)) > 0 or int(p.get("slow_level", 0)) > 0
+	var has_burn := int(p.get("burn_level", 0)) > 0
+	var has_leech := int(p.get("leech_level", 0)) > 0
+	var has_grav := int(p.get("gravity_level", 0)) > 0
+	var has_turn := int(p.get("turn_level", 0)) > 0
 	var has_barrage_a := gun.has("速射") or gun.has("扇射") or gun.has("并排")
 	var has_barrage_b := has_armed or gun.has("首击") or gun.has("尾弹") or gun.has("收束") or gun.has("暴击")
 	var out: Array = []
@@ -1498,6 +1546,42 @@ func resonance_progress() -> Array:
 						need_txt = "差「链雷」" + ("（库存有！）" if available("链雷") > 0 else "（待获取）")
 					else:
 						need_txt = "装「链雷」+「分裂/爆炸」"
+				"cryo_arc":
+					if has_chain:
+						almost = true
+						need_txt = "差「寒霜」或「减速」"
+					elif has_frost:
+						almost = true
+						need_txt = "差「链雷」" + ("（库存有！）" if available("链雷") > 0 else "（待获取）")
+					else:
+						need_txt = "装「寒霜/减速」+「链雷」"
+				"vortex_rebound":
+					if has_grav:
+						almost = true
+						need_txt = "差「反弹」或「偏折」"
+					elif has_rico or has_turn:
+						almost = true
+						need_txt = "差「引力」" + ("（库存有！）" if available("引力") > 0 else "（待获取）")
+					else:
+						need_txt = "装「引力」+「反弹/偏折」"
+				"scorch_earth":
+					if has_burn:
+						almost = true
+						need_txt = "差「爆炸」或「重弹」"
+					elif has_blast or has_heavy:
+						almost = true
+						need_txt = "差「灼烧」" + ("（库存有！）" if available("灼烧") > 0 else "（待获取）")
+					else:
+						need_txt = "装「灼烧」+「爆炸/重弹」"
+				"siphon_overcharge":
+					if has_leech:
+						almost = true
+						need_txt = "差「穿甲」或「速射」"
+					elif has_ap or gun.has("速射"):
+						almost = true
+						need_txt = "差「汲取」" + ("（库存有！）" if available("汲取") > 0 else "（待获取）")
+					else:
+						need_txt = "装「汲取」+「穿甲/速射」"
 				"overdrive":
 					var non_od := active_ids.size()
 					almost = (non_od == 1)
@@ -1509,8 +1593,8 @@ func resonance_progress() -> Array:
 		})
 	return out
 
-# 7 组强调「芯片顺序与内外层协同」的回路共振：单件约 +20%，多模块组合触发共振后强力超标！
-func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool, ricochet := 0, armor_pierce := 0, chain_lightning := 0, seek := 0) -> Array:
+# 11 组强调「机制质变与内外层协同」的回路共振（含 4 组非纯增伤型机制羁绊）
+func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool, ricochet := 0, armor_pierce := 0, chain_lightning := 0, seek := 0, stack_counts: Dictionary = {}) -> Array:
 	var list := []
 	var has_split := false
 	var has_seek := seek > 0
@@ -1527,6 +1611,11 @@ func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool, ricoc
 			elif s in ["索敌", "索敌Ⅱ"]: has_seek = true
 			elif s in ["加速", "加速Ⅱ"]: has_speed = true
 			elif s == "重弹": has_heavy = true
+	var has_frost := int(stack_counts.get("寒霜", 0)) > 0 or int(stack_counts.get("减速", 0)) > 0
+	var has_burn := int(stack_counts.get("灼烧", 0)) > 0
+	var has_leech := int(stack_counts.get("汲取", 0)) > 0
+	var has_grav := int(stack_counts.get("引力", 0)) > 0
+	var has_turn := int(stack_counts.get("偏折", 0)) > 0
 	if has_split and has_seek:
 		list.append({"id":"cascade","name":"聚焦裂变","short":"分裂+索敌 · 全支路锁敌 伤+28%","color":Color("4FEAC8"),"dmg_bonus":0.28})
 	if laser and (has_split or gun.has("穿透") or ricochet > 0):
@@ -1539,6 +1628,14 @@ func detect_resonances(steps: Array, laser: bool, blast: int, armed: bool, ricoc
 		list.append({"id":"ricochet_hunt","name":"跳弹追猎","short":"反弹+索敌 · 弹射锁敌 伤+24%","color":Color("65AEFF"),"dmg_bonus":0.24})
 	if chain_lightning > 0 and (has_split or blast > 0):
 		list.append({"id":"storm_arc","name":"雷暴链裂","short":"链雷+分裂/爆炸 · 电弧过载 伤+26%","color":Color("7CF4FF"),"dmg_bonus":0.26})
+	if has_frost and chain_lightning > 0:
+		list.append({"id":"cryo_arc","name":"超导冻雷","short":"寒霜/减速+链雷 · 麻痹冻晕 0.55s · 链跃+1","color":Color("7CE8FF"),"dmg_bonus":0.10,"chain_bonus":1,"cryo_stun":true})
+	if has_grav and (ricochet > 0 or has_turn):
+		list.append({"id":"vortex_rebound","name":"折射奇点","short":"引力+反弹/偏折 · 弹射聚怪回弹 +1","color":Color("C29BFF"),"dmg_bonus":0.08,"vortex_rebound":true})
+	if has_burn and (blast > 0 or has_heavy):
+		list.append({"id":"scorch_earth","name":"焦土余烬","short":"灼烧+爆炸/重弹 · 留火海 · 爆心+20%","color":Color("FF8C4A"),"dmg_bonus":0.10,"blast_mult":1.20,"scorch_earth":true})
+	if has_leech and (armor_pierce > 0 or gun.has("速射")):
+		list.append({"id":"siphon_overcharge","name":"虹吸超频","short":"汲取+穿甲/速射 · 破盾穿透回能回甲","color":Color("FF7298"),"dmg_bonus":0.08,"siphon_overcharge":true})
 	if list.size() >= 2:
 		list.append({"id":"overdrive","name":"多重共鸣","short":"双共振叠加 · 额外伤+20%","color":Color("FF7184"),"dmg_bonus":0.20})
 	return list
@@ -1592,7 +1689,8 @@ const PREDICT_GOALS := [
 # 推荐优先凑共振，再补同款第二枚，第三枚留给手动专精。
 const PREDICT_MAX_COPY := {
 	"索敌": 2, "命散": 2, "偏折": 2, "减速": 2, "延时": 2,
-	"加速": 2, "重弹": 2, "反弹": 2, "穿甲": 2, "爆炸": 2, "分裂": 2, "链雷": 2
+	"加速": 2, "重弹": 2, "反弹": 2, "穿甲": 2, "爆炸": 2, "分裂": 2, "链雷": 2,
+	"寒霜": 2, "灼烧": 2, "汲取": 2, "引力": 2
 }
 
 static func is_non_stackable_flight(_part: String) -> bool:

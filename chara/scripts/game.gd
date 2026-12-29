@@ -138,7 +138,7 @@ func activate_cheat_code(code: String) -> bool:
 	cheat_input = ""
 	if is_instance_valid(title_sfx):
 		title_sfx.play("victory")
-	show_toast("★ 作弊码「chara」已生效！全部 24 模块、8 蓝图、智能预测与成就已解锁！", 4.2)
+	show_toast("★ 作弊码「chara」已生效！全部 28 模块、8 蓝图、智能预测与成就已解锁！", 4.2)
 	return true
 
 # 主标题极简按钮几何（0: 开始行动 / 1: 自由靶场 / 2: 游戏设置 / 3: 退出游戏）
@@ -648,7 +648,7 @@ func draw_title_screen() -> void:
 	# 左侧极简留白标题区
 	draw_rect(Rect2(92, 152, 36, 3), Display.MINT)
 	draw_rect(Rect2(134, 152, 14, 3), Display.IRIS)
-	txt(Vector2(158, 157), "v7.0", 12, Color("6B8299"))
+	txt(Vector2(158, 157), "v8.0", 12, Color("6B8299"))
 	txt(Vector2(96, 232), "过载回路", 64, Color(Display.CYAN, 0.22))
 	txt(Vector2(92, 228), "过载回路", 64, Display.TEXT)
 	txt(Vector2(95, 264), "O V E R L O A D    C I R C U I T", 14, Color(Display.IRIS, 0.86))
@@ -729,7 +729,7 @@ func _draw_cheat_dialog(mp: Vector2) -> void:
 	var cdlg := Rect2(416, 224, 448, 260)
 	Display.chamfer_box(self, cdlg, Display.PANEL, Color(Display.IRIS, 0.82), 14.0, 1.8, Display.IRIS)
 	txt(Vector2(cdlg.position.x, 272), "🔑  输入开发口令 / 作弊码", 22, Display.IRIS, cdlg.size.x)
-	txt(Vector2(cdlg.position.x, 304), "输入 chara 并回车，立即解锁全部 24 模块、蓝图与智能预测", 13, Display.DIM, cdlg.size.x)
+	txt(Vector2(cdlg.position.x, 304), "输入 chara 并回车，立即解锁全部 28 模块、蓝图与智能预测", 13, Display.DIM, cdlg.size.x)
 	var ibox := Rect2(462, 330, 356, 46)
 	Display.chamfer_box(self, ibox, Display.FIELD, Display.MINT, 8.0, 1.5)
 	var caret := "_" if int(elapsed * 2.5) % 2 == 0 else ""
@@ -920,7 +920,7 @@ func _draw_settings(mp: Vector2) -> void:
 		var status: Dictionary = nl_modal.api_status
 		_settings_card("api", "外接 AI 审核 API 配置", "接入 OpenAI 兼容接口后可审核并合成模板以外的新奇弹道", String(status.text).replace("API ", ""), status.color, mp)
 		_settings_card("newcomer", "新人体验档一键切换", "临时切换至 9 芯片初始档案体验新手流程，原档自动备份随时还原", _newcomer_status().text, Display.IRIS, mp)
-		_settings_card("cheat", "开发口令 / 作弊码", "输入 chara 一键解锁全部 24 模块、传说蓝图、成就与智能预测", "✓ 已全解锁" if p.cheat_unlocked else "输入口令", Display.IRIS, mp)
+		_settings_card("cheat", "开发口令 / 作弊码", "输入 chara 一键解锁全部 28 模块、传说蓝图、成就与智能预测", "✓ 已全解锁" if p.cheat_unlocked else "输入口令", Display.IRIS, mp)
 		_settings_card("reset", "恢复默认设置", "仅重置以上 12 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 12 项", Display.GOLD, mp)
 
 	if toast_timer > 0.0:

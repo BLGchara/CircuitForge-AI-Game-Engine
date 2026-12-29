@@ -11,9 +11,9 @@
 | :---: | :---: |
 | ![Title Screen](docs/screenshots/01_title_screen.png) | ![Combat Mirror & Commander](docs/screenshots/02_combat_mirror_commander.png) |
 
-| 元气骑士风实体黑市安全屋（2D 商人 + 地面 3 选 1 + `🤖 ECHO 推荐` 导购 + 靠近交互） | 回合整备：即时试射调试舱 + 4 目标智能预测 + 双层弹道编程 |
+| 元气骑士风居中对称黑市安全屋（2D 商人 + 实体试制制作台 + `🤖 ECHO 推荐` + 安全屋技能试放） | 自由靶场 v8.0（3 机师切换 + 实时主动技 + 16 弹道模块 6×3 货架 + 11 组机制羁绊） |
 | :---: | :---: |
-| ![Shop Room & DPS Dummy](docs/screenshots/03_shop_room_dummy.png) | ![Intermission AI Advisor](docs/screenshots/04_intermission_ai_advisor.png) |
+| ![Shop Room & Forge Station](docs/screenshots/03_shop_room_dummy.png) | ![Training Lab v8.0](docs/screenshots/12_lab_v80.png) |
 
 ---
 
@@ -24,13 +24,13 @@
 - **常驻低延迟 Live Engine RPC 实时热更与原子热回滚**（[CircuitForge/live_engine_host.gd](CircuitForge/live_engine_host.gd) + [CircuitForge/live_rpc.py](CircuitForge/live_rpc.py) + MCP Tools #13–#15）：本地 `127.0.0.1` TCP NDJSON 长连接 + 256-bit Bearer Token 鉴权，消除冷启开销——实测 `validate` 由 **`1180 ms → 2.59 ms`（455.7× 提速）**、`simulate` 由 **`1542 ms → 4.24 ms`（363.8× 提速）**；支持毫秒级 `live_hot_patch`（`2.1 ms`）、违规自动事务回滚与 32 步 `live_hot_rollback`（`1.96 ms`）。
 - **OS 级 Windows Job Object + 6 层纵深安全沙盒**（[CircuitForge/sandbox.py](CircuitForge/sandbox.py) + [chara/scripts/pattern.gd](chara/scripts/pattern.gd) + [chara/scripts/nl_forge.gd](chara/scripts/nl_forge.gd)）：纯 `ctypes` 以 `CREATE_SUSPENDED → AssignProcessToJobObject → ResumeThread` 零竞态挂载内核级内存上限（512 MB）、进程数上限（4）、关闭即杀整树与并发槽位池（`SandboxSlotGuard`），叠加声明式 **19 动作白名单（含 4 族通用事件-动作 Micro-VM 原语 `zone / status / motion / utility`）**、路径穿越拦截、密钥剥离与运行时帧预算熔断，实现 **10 / 10（100%）攻防拦截**。
 - **可插拔跨项目 `EngineAdapter` 抽象层**（[CircuitForge/adapter.py](CircuitForge/adapter.py)）：同一套 MCP 协议与沙盒同时驱动真实 Godot 4.8 引擎 (`overload-circuit`) 与异构验证项目 (`tower-defense-demo`)。
-- **闭环多代进化合成器 & 双人格平衡审计官**（[CircuitForge/ai_evolver.py](CircuitForge/ai_evolver.py) + [CircuitForge/balance_auditor.py](CircuitForge/balance_auditor.py)）：在无头 Godot 4.8 批量物理仿真中自动变异产出帕累托最优芯片，并以 `human` vs `pro` 双人格 30 场实机战役闭环校准平衡（[CircuitForge/BALANCE_REPORT.md](CircuitForge/BALANCE_REPORT.md) —— `verdict: HEALTHY`，0 异常，拟人三角色 DPS 极差 `64.6% → 2.7%`，12/12 弹道模块全 `OK`）。
+- **闭环多代进化合成器 & 双人格平衡审计官**（[CircuitForge/ai_evolver.py](CircuitForge/ai_evolver.py) + [CircuitForge/balance_auditor.py](CircuitForge/balance_auditor.py)）：在无头 Godot 4.8 批量物理仿真中自动变异产出帕累托最优芯片，并以 `human` vs `pro` 双人格 30 场实机战役闭环校准平衡（[CircuitForge/BALANCE_REPORT.md](CircuitForge/BALANCE_REPORT.md) —— `verdict: HEALTHY`，0 异常，**16/16 弹道模块全 `OK`**，8 枚官方试制蓝图均落入合理瓦效区间）。
 - **零分配光学求交、高密光束合批与 C++20 GDExtension 原型**（[chara/scripts/beam.gd](chara/scripts/beam.gd) + [chara/scripts/instruments.gd](chara/scripts/instruments.gd) + [CircuitForge/native_proto/beam_kernel.hpp](CircuitForge/native_proto/beam_kernel.hpp)）：过载合束能量守恒计入 `分裂×3` 专精后误差 **`0.000%`**；空白直跳 + 共线合点 + 高密光束 `draw_multiline` 合批使最重 24 束障碍索敌压测降至 **`1.85–2.22 ms/帧`**（实机 60 FPS 余量 >14.4 ms），无限制 63 束预测激光实机满帧 **`71.7 FPS`**。
 
 ### 2. 完整可玩肉鸽游戏本体（`chara/` · 零外部依赖双击即玩）
 - **全界面极简赛博二次元 UI、热重载视听与声画联动试听台**：极简全息三棱镜折射封面 + 3 位 2D 二次元女性 Q 版机师（星织独享**角色专属激光**）+ 9 款赛博机甲敌机/中 Boss/**4 位独立立绘与机制的终极 Boss** + 2D 黑市商人「露娜」；全游戏从出击页、改装调试舱（实时 DPS）、安全屋（下波情报卡）、20 段无畏舰首领 HUD 到电影级六角评级复盘台与暂停设置台 100% 统一斜角赛博视觉；零外部音频内置 **26 组音效 + 4 首轻柔配乐**，开放 `.ogg/.wav` 与 ComfyUI PNG 零重编译热重载及 **`F8`「🎧 声画联动试听台」**（手册见 [chara/AUDIO_AND_ASSET_GUIDE.md](chara/AUDIO_AND_ASSET_GUIDE.md)）。
-- **通用事件-动作微虚拟机（Micro-VM）双审核 AI 工坊 + 万能核心合成经济 + 光学紫光深修**：内置 **4 族 19 原语通用安全微虚拟机**（`zone` / `status` / `motion` / `utility`），本地/外接 OpenAI 兼容 API 编译后经 **36 帧无头物理沙盒终审（引用模块真实功耗累加 + 85% 结构防压价 + AI 自动调平 + 三段永不拒死兜底）** 即刻实装；局内采用**「引用普通模块 + 紫色万能核心（每枚替代 1–2 个独有效果）+ 信用点」**于黑市/制作台永久合成复用（零免费白嫖掉落、零单次熔毁）；靶场内置 4 枚差异化初始试制（`星环/霜痕/风铃/紫晶裂变`）+ 20 格自制仓库，支持任意红蓝光束重合/交叉即融紫光与 GPU 三角光带等宽激光。
-- **薄甲双轨触感、双伤战场机关、5 种趣味奇遇、清场跃迁黑洞与星图科技树**：采用**「红血 HP + 薄甲自动回充」双轨生存**（破甲 50% 缓冲 + 青色碎甲警戒框 + `3.5s` 自动回甲能量弧 + 零白嫖回血），机师脚下直显分段弹匣条与前后双格技能充能条；实战引入**敌我双伤 TNT 爆裂桶（金色收缩引信 + 撞墙眩晕 + 连锁爆）、液氮寒霜桶、电磁诱饵柱**及 **5 种趣味特殊关卡**（棱镜迷宫 / 爆破工坊 / 赏金追猎 / 过载光栅阵 / **⚡ 超导过载场 3.5s 无限弹狂潮**）；清场后中央升起极简可交互「跃迁黑洞」；战后产出核心晶体驱动 **局外 3 线 12 节点星图研发科技树（`F7`）** 与**三机师主动技 A/B 双形态热切**。
+- **通用事件-动作微虚拟机（Micro-VM）双审核 AI 工坊 + 实体试制制作台 + 万能核心 1:1 抵扣经济**：内置 **4 族 19 原语通用安全微虚拟机**（`zone` / `status` / `motion` / `utility`），本地/外接 OpenAI 兼容 API 编译后经 **36 帧无头物理沙盒终审（引用模块功耗累加 + AI 购买条件校验 + 一键自动调平 + 三段兜底）** 即刻实装；黑市商摊严禁直售蓝图，改为左下角物理 **2D 实体试制制作台**（按可购度智能排序）以**「引用普通模块 + 紫色万能核心（上限 6 溢出折现，可替代独有效果或 1:1 抵扣任意缺失模块）+ 信用点」**永久合成复用；靶场提供 3 机师切换、实时主动技（取消 `Tab` 暂停）、4 枚初始试制与 20 格自制仓库。
+- **28 枚模块 / 11 组机制共振 + 9 种高爽感奇遇 + 多批次节奏与星图科技树**：全库扩至 **16 弹道（含寒霜/灼烧/汲取/引力 + 2/3 反弹通用增伤 + 星环全倍率继承）+ 12 整枪** 与 **11 组回路共振**（含超导冻雷冻晕、折射奇点聚怪回弹、焦土余烬火海、虹吸超频回能回甲 4 组非纯增伤机制羁绊）；采用**「红血 HP + 薄甲自动回充」双轨生存**与脚下弹匣/双格技能 HUD（安全屋亦可试放主动技）及两级极简暂停菜单；实战引入敌我双伤 TNT/液氮桶/电磁诱饵柱、**9 种高爽感奇遇关卡**（含 2.5× 蜂群潮汐清屏回弹、精英狂潮双倍掉率、极速过载、巨像盾阵、超导过载场等）、多批次无缝增援、清场跃迁黑洞与 **局外 3 线 12 节点星图研发科技树（`F7`）**。
 
 ---
 
@@ -41,8 +41,8 @@
 | 冷启动 vs 常驻 Live Engine RPC 延迟 | `python CircuitForge/benchmark_suite.py` | `validate` **`346.7→0.902 ms (384.4×)`** · `simulate` **`606.2→2.855 ms (212.3×)`** · `hot_patch` **`1.46 ms`** |
 | OS 级 Windows Job 沙盒 & 攻防拦截 | `python CircuitForge/benchmark_suite.py` | 10 类注入 / 穿越 / 未鉴权 / 并发 / OS 内存与进程配额 **`10 / 10 (100%)` 拦截**（峰值 `116.3 MB / 512 MB`） |
 | 8 阶段实时 MCP + 热更新现场演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B / 优化 / 进化 / AI 试玩 / **Live 热更与回滚**全通过 |
-| 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：拟人三角色 DPS 极差 **`2.7%`**，12/12 弹道模块全 `OK`，黑市均持 **`227.6 G`** |
-| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`4867 + 206 + 8 + 13 + 4 = 5098` 全部 `0` 失败** |
+| 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：**16/16 弹道模块全 `OK`**，8 蓝图瓦效健康，双人格曲线均衡 |
+| 自动化回归门禁 | `smoke` + `verify` + `test_forge` + `test_mcp` + `--check` | **`4939 + 206 + 8 + 13 + 4 = 5170` 全部 `0` 失败** |
 
 ---
 
@@ -63,7 +63,7 @@ python .\CircuitForge\balance_auditor.py --write-report
 ```
 
 更多技术文档：
-- 完整演进开发日志（v0.8 → v7.0）：[DEVLOG.md](DEVLOG.md)
+- 完整演进开发日志（v0.8 → v8.0）：[DEVLOG.md](DEVLOG.md)
 - 自定义音效剪辑与 ComfyUI 角色素材替换手册：[chara/AUDIO_AND_ASSET_GUIDE.md](chara/AUDIO_AND_ASSET_GUIDE.md)
 - 系统架构图与 6 层 + OS 级安全沙盒详述：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 3 分钟面试实机讲解与追问速答：[INTERVIEW_DEMO.md](INTERVIEW_DEMO.md)
