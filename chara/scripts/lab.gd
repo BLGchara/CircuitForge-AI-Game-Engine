@@ -482,6 +482,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			if event.button_index == MOUSE_BUTTON_LEFT and is_instance_valid(nl_modal) and forge_button_rect().has_point(mp_lab):
 				$CircuitPanel.cancel_drag()
+				blocked_click = true
 				nl_modal.open_modal("lab")
 				return
 			if event.button_index == MOUSE_BUTTON_LEFT and $CircuitPanel.begin_pointer(mp_lab):
@@ -823,7 +824,7 @@ func _rolling_dps(history: Array) -> float:
 func _physics_process(dt: float) -> void:
 	if blocked_click and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		blocked_click = false
-	if res_guide_open:
+	if res_guide_open or (is_instance_valid(nl_modal) and nl_modal.is_open):
 		return
 	var sim_t0 := Time.get_ticks_usec()
 	beam.max_paths = budget.effective_max_paths()

@@ -246,6 +246,10 @@ func open_modal(context := "lab") -> void:
 		reload_api_config()
 	if mode != "library":
 		host.stop_beam()
+		if host.has_method("latch_fire_release"):
+			host.latch_fire_release()
+		elif "blocked_click" in host:
+			host.blocked_click = true
 		prev_editing = host.editing
 		host.editing = true
 	if _teaching():
