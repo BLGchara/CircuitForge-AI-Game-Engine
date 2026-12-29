@@ -3725,12 +3725,17 @@ func _draw_exit_gate() -> void:
 	if interact_ping_t > 0.0 and interact_ping_pos.distance_to(gp) < 20.0:
 		var pr := lerpf(r_outer, float(exit_gate.interact_r), 1.0 - clampf(interact_ping_t / 1.1, 0.0, 1.0))
 		draw_arc(gp, pr, 0.0, TAU, 36, Color(Display.GOLD, clampf(interact_ping_t, 0.0, 1.0)), 2.4, true)
-	# 仅走近时在下方浮现极简 [F] 交互提示，远处彻底零文字干扰
+	# 仅走近时在下方浮现极简 [F] 交互提示，远处彻底零文字干扰；外圈配终末地刻度线
+	var ir := float(exit_gate.interact_r)
+	for ti in 8:
+		var ang := float(ti) * (TAU / 8.0) + elapsed * 0.18
+		var v := Vector2.from_angle(ang)
+		draw_line(gp + v * (ir - 5.0), gp + v * (ir + 3.0), Color(Display.EF_YELLOW if near else col, 0.65 if near else 0.30), 1.4, true)
 	if near:
 		var sub_w := 94.0
 		var sr := Rect2(gp.x - sub_w * 0.5, gp.y + r_outer + 12.0, sub_w, 22.0)
-		Display.chamfer_box(self, sr, Color(col, 0.28), Display.MINT, 6.0, 1.3)
-		label(Vector2(sr.position.x, sr.position.y + 15.0), "[F] 进入", 11, Color.WHITE, sr.size.x)
+		Display.solid_cta(self, sr, false, Display.EF_YELLOW)
+		label(Vector2(sr.position.x, sr.position.y + 15.0), "[F] 进入", 11, Display.INK_DARK, sr.size.x)
 
 # 第一束可能击碎道具并改变数组下标，第二束按对象身份排除已命中的目标。
 func _nearest_pylon_target(origin: Vector2, candidates: Array, previous: Dictionary, reach: float, safe_props_only := false) -> int:
@@ -6221,7 +6226,7 @@ func label(p: Vector2, value: String, size: int, color: Color, w := -1.0) -> voi
 	draw_string(font, p, value, HORIZONTAL_ALIGNMENT_CENTER if w > 0 else HORIZONTAL_ALIGNMENT_LEFT, w, size, color)
 
 # 建筑图层始终在机关、弹道和角色之下，沿用战场的震屏变换。
-func draw_scifi_map() -> void:
+func draw_scifi_map(shake_off := Vector2.ZERO) -> void:
 	var mid := FIELD.get_center()
 	var sector_idx := int(theme.code) - 1
 	if _cover_layout != obstacles:
@@ -6247,19 +6252,9 @@ func draw_scifi_map() -> void:
 	Display.brackets(self, FIELD, theme.wall_edge, 14.0, 2.0)
 	_draw_cover()
 	_draw_obstacle_hits()
-	# 45° 光学反射镜柱
+	# 45° 光学反射镜柱（俯视风格化装甲反射晶阵）
 	for m in mirrors:
-		var ma: Vector2 = m.a
-		var mb: Vector2 = m.b
-		draw_line(ma, mb, Color(Display.CYAN, 0.24), 14.0, true)
-		draw_line(ma, mb, Color("A8F8FF"), 4.6, true)
-		draw_line(ma, mb, Color.WHITE, 1.8, true)
-		for p in [ma, mb]:
-			draw_circle(p, 7.2, Color("1C1C20"))
-			draw_arc(p, 5.6, 0, TAU, 16, theme.wall_trim, 1.4, true)
-			draw_circle(p, 2.7, Display.CYAN)
-		var mc := (ma + mb) * 0.5
-		label(Vector2(mc.x - 32, minf(ma.y, mb.y) - 10.0), "◇折射镜", 10, Display.CYAN, 64)
+		Roster.draw_mirror(self, m.a, m.b, elapsed, false, shake_off)
 
 # 三大战区各自拥有独立的风格化地坪建筑平面（冰川切面台地 / 重工双通道厂坪 / 八角星穹圣坛）
 func _draw_sector_deck(mid: Vector2) -> void:
@@ -7283,15 +7278,17 @@ func draw_intermission_left() -> void:
 	# 试射舱内迷你战术掩体柱 + 45° 折射镜（方便立刻测试反弹/偏折/索敌绕柱与平行红蓝光反弹合成超强紫光！）
 	for ob in obstacles:
 		var obr: Rect2 = ob
-		Display.rounded_box(self, obr, Color("202024"), Color(Display.EF_YELLOW, 0.52), 2, 1.2)
+		draw_rect(Rect2(obr.position + Vector2(4, 6), obr.size), Color("07080A", 0.55))
+		draw_rect(obr, Color("1E2228"))
+		var top_r := Rect2(obr.position, Vector2(obr.size.x, maxf(6.0, obr.size.y - 6.0)))
+		draw_rect(top_r, Color("292E36"))
+		draw_rect(top_r.grow(-3.0), Color("323842"))
+		draw_rect(top_r, Color(Display.EF_YELLOW, 0.62), false, 1.3)
 		label(Vector2(obr.position.x - 14, obr.end.y + 13), "掩体", 10, Display.DIM, obr.size.x + 28)
 	for m in mirrors:
-		var ma: Vector2 = m.a
-		var mb: Vector2 = m.b
-		draw_line(ma, mb, Color(Display.CYAN, 0.24), 11.0, true)
-		draw_line(ma, mb, Color("A8F8FF"), 3.6, true)
-		draw_line(ma, mb, Color.WHITE, 1.4, true)
-		label(Vector2((ma.x + mb.x) * 0.5 - 26, minf(ma.y, mb.y) - 8.0), "◇折射镜", 10, Display.CYAN, 52)
+		Roster.draw_mirror(self, m.a, m.b, elapsed, true)
+		var mc_b := (Vector2(m.a) + Vector2(m.b)) * 0.5
+		label(Vector2(mc_b.x - 26, minf(Vector2(m.a).y, Vector2(m.b).y) - 12.0), "折射镜", 10, Display.CYAN, 52)
 	# 空闲时叠加轻柔实时弹道预览（严格裁剪在 TEST_BAY 内，绝不溢出下方卡片）
 	if shots.is_empty() and beam_time <= 0.0 and is_instance_valid(panel_node):
 		if plan.laser:
@@ -7992,19 +7989,7 @@ func _draw() -> void:
 			draw_circle(burst.p, BLAST_RADIUS, Color(Display.GOLD, bt * 0.14))
 			draw_arc(burst.p, BLAST_RADIUS * (1.0 - bt * bt), 0, TAU, 36, Color(Display.GOLD, bt * 0.85), 2.4, true)
 		for py in pylons:
-			var pp: Vector2 = py.p
-			var py_oc: bool = bool(py.get("overcharged", false))
-			var p_ratio: float = clampf(float(py.life) / maxf(0.01, float(py.max_life)), 0.0, 1.0)
-			var py_rad := float(py.get("buff_radius", 62.0 if py_oc else 46.0))
-			var py_col: Color = Display.GOLD if py_oc else Display.CYAN
-			draw_circle(pp, py_rad, Color(Display.GOLD if py_oc else Display.IRIS, 0.11 if py_oc else 0.08))
-			draw_arc(pp, py_rad, elapsed * 1.8, elapsed * 1.8 + TAU * p_ratio, 32, Color(py_col, 0.78 if py_oc else 0.55), 2.2 if py_oc else 1.6, true)
-			var cry_s := 20.0 if py_oc else 16.0
-			var cry := PackedVector2Array([pp + Vector2(0, -cry_s), pp + Vector2(cry_s * 0.75, 0), pp + Vector2(0, cry_s), pp + Vector2(-cry_s * 0.75, 0)])
-			draw_colored_polygon(cry, Color("38214F") if py_oc else Color("291848"))
-			var cry_o := cry.duplicate(); cry_o.append(cry[0])
-			draw_polyline(cry_o, py_col, 2.4 if py_oc else 2.0, true)
-			draw_circle(pp, 5.0, Color.WHITE)
+			Roster.draw_prism_pylon(self, py, elapsed)
 		_draw_pylon_beams()
 		for sl in slash_trails:
 			var sa: float = clampf(float(sl.life) / maxf(0.01, float(sl.max_life)), 0.0, 1.0)
@@ -8046,25 +8031,53 @@ func _draw() -> void:
 		shake_off = Vector2(sin(elapsed * 73.0) * mag, cos(elapsed * 91.0) * mag)
 	if not shake_off.is_zero_approx():
 		draw_set_transform(shake_off)
-	draw_scifi_map()
-	# 动态战区事件区域绘制（极简视觉信号：零重复战斗说明文字）
+	draw_scifi_map(shake_off)
+	# 动态战区事件区域绘制（工业建筑地坪信号盘：走入不遮挡角色且轮廓鲜明）
 	if not sector_event.is_empty() and exit_gate.is_empty():
 		var ep: Vector2 = sector_event.p
 		var er_z: float = float(sector_event.radius)
 		if sector_event.kind == "overcharge":
-			var zcol := Display.GOLD if in_overcharge_zone else Display.CYAN
-			draw_circle(ep, er_z, Color(zcol, 0.14 if in_overcharge_zone else 0.06))
-			draw_arc(ep, er_z, elapsed * 1.2, elapsed * 1.2 + TAU * 0.85, 36, Color(zcol, 0.72), 2.2, true)
-			draw_arc(ep, er_z * 0.65, -elapsed * 1.8, -elapsed * 1.8 + TAU * 0.65, 24, Color(zcol, 0.35), 1.4, true)
+			var zcol := Display.EF_YELLOW if in_overcharge_zone else Display.CYAN
+			draw_circle(ep, er_z, Color(zcol, 0.13 if in_overcharge_zone else 0.05))
+			# 外圈 4 段工业刻度弧 + 4 向校准角标
+			for s_i in 4:
+				var a0 := elapsed * 0.75 + float(s_i) * PI * 0.5 + 0.14
+				var a1 := elapsed * 0.75 + float(s_i + 1) * PI * 0.5 - 0.14
+				draw_arc(ep, er_z, a0, a1, 14, Color(zcol, 0.78 if in_overcharge_zone else 0.56), 2.2, true)
+				var cv := Vector2.from_angle(float(s_i) * PI * 0.5 + PI * 0.25)
+				draw_line(ep + cv * (er_z - 6.0), ep + cv * (er_z + 5.0), Color(zcol, 0.72), 1.6, true)
+			draw_arc(ep, er_z * 0.62, -elapsed * 1.6, -elapsed * 1.6 + TAU * 0.70, 26, Color(zcol, 0.36), 1.4, true)
+			# 中心嵌入工业增幅核心徽记
+			draw_circle(ep, 14.0, Color("101318", 0.78))
+			draw_arc(ep, 14.0, 0.0, TAU, 18, Color(zcol, 0.72), 1.4, true)
+			draw_colored_polygon(PackedVector2Array([
+				ep + Vector2(2.0, -9.0), ep + Vector2(-5.5, 0.5), ep + Vector2(0.0, 0.5),
+				ep + Vector2(-2.0, 9.0), ep + Vector2(5.5, -0.5), ep + Vector2(0.0, -0.5)
+			]), Color(zcol, 0.92 if in_overcharge_zone else 0.55))
 			if in_overcharge_zone:
-				label(ep + Vector2(-28, 4), "⚡+25%", 11, Display.GOLD, 56)
+				var ztag := Rect2(ep.x - 28.0, ep.y + 18.0, 56.0, 15.0)
+				draw_rect(ztag, Color("141416", 0.90))
+				draw_rect(ztag, Display.EF_YELLOW, false, 1.0)
+				label(Vector2(ztag.position.x, ztag.position.y + 11.5), "+25% 伤", 10, Display.EF_YELLOW, ztag.size.x)
 		elif sector_event.kind == "bounty_beacon":
 			var bc_dur := maxf(1.0, float(sector_event.get("duration", 9.0)))
 			var b_prog := clampf(1.0 - float(sector_event.timer) / bc_dur, 0.0, 1.0)
-			draw_circle(ep, er_z, Color(Display.GOLD, 0.08))
-			draw_arc(ep, er_z, 0.0, TAU, 28, Color(Display.GOLD, 0.25), 1.4, true)
-			draw_arc(ep, er_z, -PI * 0.5, -PI * 0.5 + TAU * b_prog, 28, Color(Display.GOLD, 0.88), 2.4, true)
-			label(ep + Vector2(-28, 4), "+10G ×%d" % int(sector_event.get("triggers_left", 1)), 11, Display.GOLD, 56)
+			draw_circle(ep, er_z, Color(Display.EF_YELLOW, 0.08))
+			draw_arc(ep, er_z, 0.0, TAU, 28, Color(Display.EF_YELLOW, 0.24), 1.5, true)
+			draw_arc(ep, er_z, -PI * 0.5, -PI * 0.5 + TAU * b_prog, 32, Display.EF_YELLOW, 2.8, true)
+			for t_i in 8:
+				var tv := Vector2.from_angle(float(t_i) * (TAU / 8.0))
+				draw_line(ep + tv * (er_z - 5.0), ep + tv * (er_z + 3.0), Color(Display.EF_YELLOW, 0.48), 1.2, true)
+			# 中心工业信用菱标
+			var dm := PackedVector2Array([ep + Vector2(0, -11), ep + Vector2(11, 0), ep + Vector2(0, 11), ep + Vector2(-11, 0)])
+			draw_colored_polygon(dm, Color("181610", 0.86))
+			var dm_o := dm.duplicate(); dm_o.append(dm[0])
+			draw_polyline(dm_o, Display.EF_YELLOW, 1.6, true)
+			draw_circle(ep, 3.2, Display.EF_YELLOW)
+			var btag := Rect2(ep.x - 32.0, ep.y + 16.0, 64.0, 15.0)
+			draw_rect(btag, Color("141416", 0.88))
+			draw_rect(btag, Color(Display.EF_YELLOW, 0.72), false, 1.0)
+			label(Vector2(btag.position.x, btag.position.y + 11.5), "+10G ×%d" % int(sector_event.get("triggers_left", 1)), 10, Display.EF_YELLOW, btag.size.x)
 	_draw_boss_hazards()
 	Display.draw_events(self, events, elapsed)
 	# 趣味奇遇「过载光栅阵」扫描光栅预警带与激光
@@ -8079,88 +8092,49 @@ func _draw() -> void:
 			draw_rect(band_r, Color(Display.IRIS, 0.34))
 			var core_r := band_r.grow(-10.0) if bool(gl.horiz) else band_r.grow(-10.0)
 			draw_rect(core_r, Color("F0C8FF", 0.85))
-	# 掉落物与战区可破坏交互机关（炸药桶 / 液氮桶 / 电磁诱饵 / 晶簇 / 电容柱）
+	# 战区可破坏交互机关（风格化 2.5D 道具原画：TNT 爆裂桶 / 液氮罐 / 超导球 / 诱饵柱 / 电容柱 / 晶簇）
 	for pr in props:
-		var pp: Vector2 = pr.p
-		var pr_r: float = float(pr.radius)
-		var pkind := String(pr.get("kind", ""))
-		var pflash := float(pr.get("flash", 0.0)) > 0.0
-		if pkind == "barrel_tnt":
-			var primed := float(pr.get("fuse_t", 0.0)) > 0.0
-			var bcol := Display.GOLD if (primed and int(elapsed * 24.0) % 2 == 0) else Display.RED
-			if primed:
-				var f_ratio := clampf(float(pr.get("fuse_t", 0.0)) / 0.38, 0.0, 1.0)
-				draw_circle(pp, 148.0, Color(Display.RED, 0.08 + (1.0 - f_ratio) * 0.08))
-				draw_arc(pp, 148.0, 0, TAU, 44, Color(Display.HOT, 0.78), 2.0, true)
-				draw_arc(pp, maxf(18.0, 148.0 * f_ratio), 0, TAU, 36, Color(Display.GOLD, 0.92), 2.4, true)
-			Display.glow(self, pp, pr_r * 1.25, bcol)
-			Display.chamfer_box(self, Rect2(pp - Vector2(15, 19), Vector2(30, 38)), Color("5C1420") if not pflash else Color.WHITE, bcol, 5.0, 2.0)
-			label(Vector2(pp.x - 16, pp.y + 5), "TNT", 11, Display.GOLD, 32)
-			label(Vector2(pp.x - 32.0, pp.y + pr_r + 14.0), "⚠ 引爆!" if primed else "💥炸药桶", 10, bcol, 64)
-		elif pkind == "barrel_cryo":
-			var ccol := Color("7CEEFF")
-			Display.glow(self, pp, pr_r * 1.2, ccol)
-			Display.chamfer_box(self, Rect2(pp - Vector2(15, 19), Vector2(30, 38)), Color("0E3246") if not pflash else Color.WHITE, ccol, 5.0, 2.0)
-			label(Vector2(pp.x - 16, pp.y + 5), "❄", 13, Color.WHITE, 32)
-			label(Vector2(pp.x - 32.0, pp.y + pr_r + 14.0), "❄液氮桶", 10, ccol, 64)
-		elif pkind == "energy_orb":
-			var o_pulse := 1.0 + 0.14 * sin(elapsed * 9.0 + pp.x * 0.05)
-			Display.glow(self, pp, pr_r * 1.45, Display.MINT)
-			draw_circle(pp, pr_r * 0.85 * o_pulse, Color("0A2822", 0.92))
-			draw_arc(pp, pr_r * 0.92 * o_pulse, elapsed * 3.5, elapsed * 3.5 + TAU * 0.78, 24, Display.MINT, 2.4, true)
-			draw_arc(pp, pr_r * 0.56, -elapsed * 4.5, -elapsed * 4.5 + TAU * 0.7, 18, Display.GOLD, 1.8, true)
-			draw_circle(pp, 5.2, Color.WHITE)
-			label(Vector2(pp.x - 32.0, pp.y + pr_r + 14.0), "⚡超导球", 10, Display.MINT, 64)
-		elif pkind == "decoy_beacon":
-			var active_d := float(pr.get("active_t", 0.0)) > 0.0
-			var dcol_b := Display.IRIS if active_d else Color("8B75C4")
-			if active_d:
-				var pulse_r := 44.0 + fposmod(elapsed * 180.0, 186.0)
-				draw_arc(pp, pulse_r, 0, TAU, 36, Color(Display.IRIS, clampf(1.0 - pulse_r / 230.0, 0.1, 0.8)), 2.2, true)
-				draw_arc(pp, 230.0, 0, TAU, 48, Color(Display.IRIS, 0.22), 1.2, true)
-			Display.glow(self, pp, pr_r * 1.2, dcol_b)
-			draw_circle(pp, pr_r * 0.78, Color("1A1230") if not pflash else Color.WHITE)
-			draw_arc(pp, pr_r * 0.95, elapsed * 3.0, elapsed * 3.0 + TAU * 0.75, 20, dcol_b, 2.2, true)
-			label(Vector2(pp.x - 34.0, pp.y + pr_r + 14.0), "🧲诱饵 %.0fs" % ceilf(float(pr.active_t)) if active_d else "🧲诱饵柱", 10, dcol_b, 68)
-		else:
-			var is_cry := pkind == "crystal"
-			var pcol := Display.GOLD if is_cry else Display.CYAN
-			var dcol := Display.TEXT if pflash else pcol
-			Display.glow(self, pp, pr_r * 1.15, pcol)
-			var hex := PackedVector2Array()
-			for k in 6:
-				hex.append(pp + Vector2.from_angle(elapsed * (1.2 if is_cry else -1.5) + k * TAU / 6.0) * pr_r)
-			draw_colored_polygon(hex, Color("2B1A0D") if is_cry else Color("0C222D"))
-			hex.append(hex[0])
-			draw_polyline(hex, dcol, 2.2, true)
-			if is_cry:
-				draw_circle(pp, 6.0, Display.HOT if pflash else Display.GOLD)
-			else:
-				draw_arc(pp, pr_r * 0.55, 0, TAU, 16, dcol, 2.0, true)
-				draw_circle(pp, 3.8, Color.WHITE)
-			var pr_ratio := clampf(float(pr.hp) / maxf(1.0, float(pr.max_hp)), 0.0, 1.0)
-			if pr_ratio < 0.99:
-				var pb := Rect2(pp.x - 16.0, pp.y - pr_r - 9.0, 32.0, 3.5)
-				draw_rect(pb, Color("1A1E28"))
-				draw_rect(Rect2(pb.position, Vector2(pb.size.x * pr_ratio, pb.size.y)), pcol)
-			label(Vector2(pp.x - 28.0, pp.y + pr_r + 13.0), "⚡引爆" if is_cry else "✦充能", 10, pcol, 56)
+		Roster.draw_field_prop(self, pr, elapsed, font, shake_off)
+	# 战场实体掉落物（信用芯片 / 工业模块卡匣 / 紫晶万能核心 / 试制蓝图板）
 	for loot in pickups:
 		var lc: Color = loot.color
-		if String(loot.type) == "coin":
-			var pulse_c := 1.0 + 0.14 * sin(elapsed * 10.0 + Vector2(loot.p).x * 0.1)
-			Display.glow(self, loot.p, 9.0, Display.GOLD)
-			draw_circle(loot.p, 7.2 * pulse_c, Color("3A2406"))
-			draw_circle(loot.p, 5.8 * pulse_c, Display.GOLD)
-			draw_circle(loot.p, 2.6 * pulse_c, Color("FFF4C4"))
+		var lp: Vector2 = Vector2(loot.p)
+		var ltype := String(loot.type)
+		var bob_l := sin(elapsed * 5.2 + lp.x * 0.07) * 2.2
+		var dp_l := lp + Vector2(0.0, bob_l)
+		if ltype == "coin":
+			var pulse_c := 1.0 + 0.10 * sin(elapsed * 9.0 + lp.x * 0.1)
+			Display.glow(self, dp_l, 9.5, Display.EF_YELLOW)
+			var hex_c := PackedVector2Array()
+			for k in 6:
+				hex_c.append(dp_l + Vector2.from_angle(k * TAU / 6.0 + PI / 6.0) * (7.2 * pulse_c))
+			draw_colored_polygon(hex_c, Color("2A2310"))
+			var hex_o := hex_c.duplicate(); hex_o.append(hex_c[0])
+			draw_polyline(hex_o, Display.EF_YELLOW, 1.8, true)
+			draw_circle(dp_l, 3.2 * pulse_c, Color("FFF4B8"))
+		elif ltype == "wildcard":
+			Display.glow(self, dp_l, 13.0, Display.IRIS)
+			var pent := PackedVector2Array([
+				dp_l + Vector2(0, -11), dp_l + Vector2(10, -3), dp_l + Vector2(6.5, 9.5),
+				dp_l + Vector2(-6.5, 9.5), dp_l + Vector2(-10, -3)
+			])
+			draw_colored_polygon(pent, Color("26143D"))
+			var pent_o := pent.duplicate(); pent_o.append(pent[0])
+			draw_polyline(pent_o, Display.IRIS, 2.0, true)
+			draw_circle(dp_l, 3.4, Color.WHITE)
+			label(Vector2(dp_l.x - 40, dp_l.y - 16), loot.label, 11, Display.IRIS, 80)
 		else:
-			Display.glow(self, loot.p, 11.0, lc)
-			var dia := PackedVector2Array()
-			for k in 4:
-				dia.append(loot.p + Vector2.from_angle(elapsed * 3.6 + k * PI * 0.5) * 11.0)
-			draw_colored_polygon(dia, Color("101824"))
-			dia.append(dia[0])
-			draw_polyline(dia, lc, 2.0, true)
-			label(Vector2(loot.p.x - 40, loot.p.y - 16), loot.label, 12, lc, 80)
+			Display.glow(self, dp_l, 12.0, lc)
+			var chip_r := Rect2(dp_l - Vector2(10.0, 10.0), Vector2(20.0, 20.0))
+			Display.chamfer_box(self, chip_r, Color("14171D", 0.96), lc, 4.0, 1.8)
+			for pin_x in [-4.0, 4.0]:
+				draw_line(dp_l + Vector2(pin_x, 10.0), dp_l + Vector2(pin_x, 13.0), Display.EF_YELLOW, 1.5)
+				draw_line(dp_l + Vector2(pin_x, -10.0), dp_l + Vector2(pin_x, -13.0), Display.EF_YELLOW, 1.5)
+			if ltype == "part" and String(loot.get("kind", "")) != "":
+				Display.module_icon(self, String(loot.kind), dp_l, 6.0, lc)
+			else:
+				Display.diamond(self, dp_l, 5.2, lc)
+			label(Vector2(dp_l.x - 44, dp_l.y - 16), loot.label, 11, lc, 88)
 	# 爆炸波、光束、收束余辉、枪口发射聚能环、涟漪
 	for burst in bursts:
 		var t: float = float(burst.time) / 0.25
@@ -8253,21 +8227,7 @@ func _draw() -> void:
 		draw_string(font, pop.p, ptxt, HORIZONTAL_ALIGNMENT_LEFT, -1, psz, Color(pop.color, pa))
 	# 全息折光塔与协同射束、绯红闪刃轨（区分 2 段基础 vs 4 段金辉超载！）
 	for py in pylons:
-		var pp: Vector2 = py.p
-		var py_oc: bool = bool(py.get("overcharged", false))
-		var p_ratio: float = clampf(float(py.life) / maxf(0.01, float(py.max_life)), 0.0, 1.0)
-		var py_rad := float(py.get("buff_radius", 62.0 if py_oc else 46.0))
-		var py_col: Color = Display.GOLD if py_oc else Display.CYAN
-		draw_circle(pp, py_rad, Color(Display.GOLD if py_oc else Display.IRIS, 0.11 if py_oc else 0.08))
-		draw_arc(pp, py_rad, elapsed * 1.8, elapsed * 1.8 + TAU * p_ratio, 32, Color(py_col, 0.78 if py_oc else 0.55), 2.2 if py_oc else 1.6, true)
-		if py_oc:
-			draw_arc(pp, py_rad * 0.74, -elapsed * 2.8, -elapsed * 2.8 + TAU * 0.72, 24, Color(Display.IRIS, 0.65), 1.6, true)
-		var cry_s := 20.0 if py_oc else 16.0
-		var cry := PackedVector2Array([pp + Vector2(0, -cry_s), pp + Vector2(cry_s * 0.75, 0), pp + Vector2(0, cry_s), pp + Vector2(-cry_s * 0.75, 0)])
-		draw_colored_polygon(cry, Color("38214F") if py_oc else Color("291848"))
-		var cry_o := cry.duplicate(); cry_o.append(cry[0])
-		draw_polyline(cry_o, py_col, 2.5 if py_oc else 2.0, true)
-		draw_circle(pp, 5.5 if py_oc else 4.5, Color.WHITE)
+		Roster.draw_prism_pylon(self, py, elapsed, shake_off)
 	_draw_pylon_beams()
 	for sl in slash_trails:
 		var sa: float = clampf(float(sl.life) / maxf(0.01, float(sl.max_life)), 0.0, 1.0)

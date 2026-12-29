@@ -636,6 +636,17 @@ const ENEMY_SPRITES := {
 	"boss_cryo_arbiter": "res://assets/enemies/boss_cryo_arbiter.png"
 }
 
+const PROP_SPRITES := {
+	"barrel_tnt": "res://assets/props/barrel_tnt.png",
+	"barrel_cryo": "res://assets/props/barrel_cryo.png",
+	"energy_orb": "res://assets/props/energy_orb.png",
+	"decoy_beacon": "res://assets/props/decoy_beacon.png",
+	"capacitor": "res://assets/props/capacitor.png",
+	"crystal": "res://assets/props/crystal.png",
+	"mirror_prism": "res://assets/props/mirror_prism.png",
+	"prism_pylon": "res://assets/props/prism_pylon.png"
+}
+
 static func _load_tex(path: String) -> Texture2D:
 	if path == "":
 		return null
@@ -695,6 +706,195 @@ static func get_workbench_sprite() -> Texture2D:
 
 static func get_forge_station_sprite() -> Texture2D:
 	return _load_tex("res://assets/props/forge_station.png")
+
+static func get_prop_sprite(kind: String) -> Texture2D:
+	return _load_tex(String(PROP_SPRITES.get(kind, "")))
+
+# 绘制 45° / 任意角度光学折射镜（严格贴合反射线段 ma -> mb，俯视装甲钳座 + 冰青晶面 + 流动光学高光）
+static func draw_mirror(c: CanvasItem, ma: Vector2, mb: Vector2, elapsed: float, compact := false, base_offset := Vector2.ZERO) -> void:
+	var mc := (ma + mb) * 0.5
+	var seg := mb - ma
+	var seg_len := maxf(24.0, seg.length())
+	var ang := seg.angle()
+	var dir := seg / seg_len
+	var n := dir.orthogonal()
+	var bar_w := seg_len + (10.0 if compact else 16.0)
+	var bar_h := clampf(bar_w * 0.25, 18.0 if compact else 22.0, 27.0)
+	# 落地投影与微弱冰青光学底晕
+	c.draw_set_transform(base_offset + mc + Vector2(3.0, 5.0), ang, Vector2.ONE)
+	c.draw_rect(Rect2(-bar_w * 0.48, -bar_h * 0.42, bar_w * 0.96, bar_h * 0.84), Color("05080D", 0.52))
+	c.draw_set_transform(base_offset)
+	c.draw_line(ma, mb, Color("5DEAFF", 0.20), 15.0 if not compact else 11.0, true)
+	var tex := get_prop_sprite("mirror_prism")
+	if tex != null:
+		c.draw_set_transform(base_offset + mc, ang, Vector2.ONE)
+		c.draw_texture_rect(tex, Rect2(-bar_w * 0.5, -bar_h * 0.5, bar_w, bar_h), false, Color.WHITE)
+		# 动态镜面扫光高光带（沿光学晶体核心平滑滑行）
+		var glint := sin(elapsed * 2.6 + mc.x * 0.015) * (seg_len * 0.30)
+		var g_half := minf(15.0, seg_len * 0.16)
+		c.draw_line(Vector2(glint - g_half, 0.0), Vector2(glint + g_half, 0.0), Color("E8FDFF", 0.82), 2.2, true)
+		c.draw_line(Vector2(-seg_len * 0.38, 0.0), Vector2(seg_len * 0.38, 0.0), Color("A8F8FF", 0.35), 1.2, true)
+		c.draw_set_transform(base_offset)
+	else:
+		c.draw_line(ma, mb, Color("A8F8FF"), 4.6, true)
+		c.draw_line(ma, mb, Color.WHITE, 1.8, true)
+		for p in [ma, mb]:
+			c.draw_circle(p, 7.2, Color("1C1C20"))
+			c.draw_circle(p, 2.7, Color("5DEAFF"))
+	# 双向微弱光学反射法向标（提示双面皆可折射激光/弹丸）
+	if not compact:
+		var pulse := 0.42 + 0.28 * sin(elapsed * 3.8 + mc.y * 0.02)
+		for side in [-1.0, 1.0]:
+			var s := float(side)
+			var tip := mc + n * (bar_h * 0.58 * s)
+			var base_p := mc + n * (bar_h * 0.36 * s)
+			c.draw_polyline(PackedVector2Array([base_p - dir * 5.0, tip, base_p + dir * 5.0]), Color("8BF6FF", pulse), 1.3, true)
+
+# 绘制战区交互机关道具（TNT 爆裂桶 / 液氮罐 / 超导充能球 / 电磁诱饵柱 / 高压电容柱 / 星能晶簇）
+static func draw_field_prop(c: CanvasItem, pr: Dictionary, elapsed: float, font: Font, base_offset := Vector2.ZERO) -> void:
+	var pp: Vector2 = pr.p
+	var pr_r: float = float(pr.radius)
+	var pkind := String(pr.get("kind", ""))
+	var pflash := float(pr.get("flash", 0.0)) > 0.0
+	var primed := pkind == "barrel_tnt" and float(pr.get("fuse_t", 0.0)) > 0.0
+	var active_d := pkind == "decoy_beacon" and float(pr.get("active_t", 0.0)) > 0.0
+
+	# 1. 区域级前置预警 / 脉冲场（绘制在实体下方）
+	if primed:
+		var f_ratio := clampf(float(pr.get("fuse_t", 0.0)) / 0.38, 0.0, 1.0)
+		c.draw_circle(pp, 148.0, Color("FF4F66", 0.08 + (1.0 - f_ratio) * 0.09))
+		c.draw_arc(pp, 148.0, 0.0, TAU, 44, Color("FF8C52", 0.80), 2.0, true)
+		c.draw_arc(pp, maxf(18.0, 148.0 * f_ratio), 0.0, TAU, 36, Color("E8D422", 0.94), 2.4, true)
+	elif active_d:
+		var pulse_r := 44.0 + fposmod(elapsed * 180.0, 186.0)
+		c.draw_arc(pp, pulse_r, 0.0, TAU, 36, Color("B38CFF", clampf(1.0 - pulse_r / 230.0, 0.10, 0.82)), 2.2, true)
+		c.draw_arc(pp, 230.0, 0.0, TAU, 48, Color("B38CFF", 0.22), 1.2, true)
+
+	# 2. 按道具类型设定功能主色、图绘规格、悬浮/抖动微动效与极简战术标签
+	var accent := Color("5DEAFF")
+	var sz := 50.0
+	var y_off := -5.0
+	var bob := 0.0
+	var jitter := Vector2.ZERO
+	var tag := ""
+	var tex_key := pkind
+	match pkind:
+		"barrel_tnt":
+			accent = Color("E8D422") if (primed and int(elapsed * 24.0) % 2 == 0) else Color("FF5A66")
+			sz = 48.0
+			y_off = -4.0
+			if primed:
+				jitter = Vector2(sin(elapsed * 64.0), cos(elapsed * 78.0)) * 2.0
+			tag = "⚠ 引爆" if primed else "TNT"
+		"barrel_cryo":
+			accent = Color("7CEEFF")
+			sz = 48.0
+			y_off = -4.0
+			tag = "液氮"
+		"energy_orb":
+			accent = Color("52F2C2")
+			sz = 48.0
+			y_off = -6.0
+			bob = sin(elapsed * 4.2 + pp.x * 0.05) * 3.0
+			tag = "充能球"
+		"decoy_beacon":
+			accent = Color("C59BFF") if active_d else Color("9A84D4")
+			sz = 54.0
+			y_off = -8.0
+			tag = "诱饵 %.0fs" % ceilf(float(pr.active_t)) if active_d else "诱饵柱"
+		"crystal":
+			accent = Color("F2C85B")
+			sz = 52.0
+			y_off = -6.0
+			tag = "晶簇"
+		_:
+			tex_key = "capacitor"
+			accent = Color("5DEAFF")
+			sz = 52.0
+			y_off = -7.0
+			tag = "电容柱"
+
+	# 3. 统一 2.5D 落地投影 + 终末地风格分段功能底环（确保在三种风格化地图底色上轮廓利落）
+	var pulse := 0.5 + 0.5 * sin(elapsed * 4.6 + pp.x * 0.04)
+	c.draw_circle(pp + Vector2(0.0, y_off * 0.4), pr_r * 1.18, Color(accent, (0.16 if (primed or active_d) else 0.09) + 0.04 * pulse))
+	c.draw_set_transform(base_offset + pp + Vector2(0.0, 14.0), 0.0, Vector2(1.0, 0.42))
+	c.draw_circle(Vector2.ZERO, pr_r * 1.05, Color("04070C", 0.62))
+	var ring_a := 0.85 if (primed or active_d) else (0.44 + 0.16 * pulse)
+	var spin := elapsed * (1.8 if pkind == "energy_orb" else 0.65)
+	for seg_i in 3:
+		var a0 := spin + float(seg_i) * (TAU / 3.0) + 0.18
+		var a1 := spin + float(seg_i + 1) * (TAU / 3.0) - 0.18
+		c.draw_arc(Vector2.ZERO, pr_r * 1.12, a0, a1, 10, Color(accent, ring_a), 1.9 if (primed or active_d) else 1.4, true)
+	c.draw_set_transform(base_offset)
+
+	# 4. 绘制风格化原画 Sprite（支持受击高亮闪白 + 微动效）
+	var tex := get_prop_sprite(tex_key)
+	var draw_p := pp + Vector2(0.0, y_off + bob) + jitter
+	if tex != null:
+		var tint := Color(2.2, 2.2, 2.2, 1.0) if pflash else (Color(1.22, 1.04, 0.92, 1.0) if primed else (Color(1.14, 1.06, 1.24, 1.0) if active_d else Color.WHITE))
+		var tilt := sin(elapsed * 2.2 + pp.y * 0.03) * 0.04 if pkind == "energy_orb" else 0.0
+		c.draw_set_transform(base_offset + draw_p, tilt, Vector2.ONE)
+		c.draw_texture_rect(tex, Rect2(-sz * 0.5, -sz * 0.5, sz, sz), false, tint)
+		c.draw_set_transform(base_offset)
+		# 超导球外圈微光旋转轨道 / 诱饵激活脉冲顶环
+		if pkind == "energy_orb":
+			c.draw_arc(draw_p, pr_r * 1.16, elapsed * 3.0, elapsed * 3.0 + PI * 0.72, 18, Color(accent, 0.62), 1.5, true)
+			c.draw_arc(draw_p, pr_r * 1.16, elapsed * 3.0 + PI, elapsed * 3.0 + PI * 1.72, 18, Color("E8D422", 0.52), 1.3, true)
+		elif active_d:
+			c.draw_arc(draw_p + Vector2(0.0, -14.0), 10.0 + 4.0 * pulse, 0.0, TAU, 18, Color("E6C8FF", 0.75), 1.4, true)
+	else:
+		# 兜底矢量图标（无贴图时）
+		c.draw_circle(draw_p, pr_r * 0.85, Color("1A1E26") if not pflash else Color.WHITE)
+		c.draw_arc(draw_p, pr_r * 0.92, 0.0, TAU, 20, accent, 2.0, true)
+
+	# 5. 受损极简血条（仅扣血后出现）与清爽无冗余战术标签
+	var pr_ratio := clampf(float(pr.hp) / maxf(1.0, float(pr.max_hp)), 0.0, 1.0)
+	if pr_ratio < 0.99 and not primed:
+		var pb := Rect2(pp.x - 16.0, pp.y - pr_r - 12.0, 32.0, 3.2)
+		c.draw_rect(pb, Color("121316", 0.90))
+		c.draw_rect(Rect2(pb.position, Vector2(pb.size.x * pr_ratio, pb.size.y)), accent)
+	if tag != "" and font != null:
+		var ty := pp.y + pr_r + 12.0
+		var tw := 58.0
+		if primed or active_d:
+			var badge := Rect2(pp.x - tw * 0.5, ty - 10.5, tw, 14.0)
+			c.draw_rect(badge, Color("141416", 0.88))
+			c.draw_rect(badge, accent, false, 1.0)
+		c.draw_string(font, Vector2(pp.x - tw * 0.5 + 1.0, ty + 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, tw, 10, Color(0.02, 0.03, 0.04, 0.85))
+		c.draw_string(font, Vector2(pp.x - tw * 0.5, ty), tag, HORIZONTAL_ALIGNMENT_CENTER, tw, 10, accent if (primed or active_d) else Color(accent, 0.86))
+
+# 绘制星织主动技部署的「全息折光塔」（战斗与安全屋通用）
+static func draw_prism_pylon(c: CanvasItem, py: Dictionary, elapsed: float, base_offset := Vector2.ZERO) -> void:
+	var pp: Vector2 = py.p
+	var py_oc: bool = bool(py.get("overcharged", false))
+	var p_ratio: float = clampf(float(py.life) / maxf(0.01, float(py.max_life)), 0.0, 1.0)
+	var py_rad := float(py.get("buff_radius", 62.0 if py_oc else 46.0))
+	var py_col: Color = Color("E8D422") if py_oc else Color("5DEAFF")
+	var sec_col: Color = Color("C59BFF")
+	# 友方弹道增幅领域 + 剩余寿命弧
+	c.draw_circle(pp, py_rad, Color(py_col if py_oc else sec_col, 0.10 if py_oc else 0.07))
+	c.draw_arc(pp, py_rad, -PI * 0.5, -PI * 0.5 + TAU * p_ratio, 36, Color(py_col, 0.82 if py_oc else 0.58), 2.2 if py_oc else 1.6, true)
+	if py_oc:
+		c.draw_arc(pp, py_rad * 0.76, -elapsed * 2.6, -elapsed * 2.6 + TAU * 0.72, 24, Color(sec_col, 0.65), 1.5, true)
+	# 落地投影 + 悬浮折光塔原画
+	var bob := sin(elapsed * 4.4 + pp.x * 0.05) * 3.0
+	c.draw_set_transform(base_offset + pp + Vector2(0.0, 15.0), 0.0, Vector2(1.0, 0.40))
+	c.draw_circle(Vector2.ZERO, 17.0 if py_oc else 14.0, Color("05040D", 0.60))
+	c.draw_arc(Vector2.ZERO, 18.0 if py_oc else 15.0, 0.0, TAU, 20, Color(py_col, 0.58), 1.4, true)
+	c.draw_set_transform(base_offset)
+	var tex := get_prop_sprite("prism_pylon")
+	var draw_p := pp + Vector2(0.0, -6.0 + bob)
+	if tex != null:
+		var sz := 54.0 if py_oc else 46.0
+		var tint := Color(1.18, 1.12, 0.96, 1.0) if py_oc else Color.WHITE
+		c.draw_texture_rect(tex, Rect2(draw_p - Vector2(sz * 0.5, sz * 0.5), Vector2(sz, sz)), false, tint)
+	else:
+		var cry_s := 20.0 if py_oc else 16.0
+		var cry := PackedVector2Array([draw_p + Vector2(0, -cry_s), draw_p + Vector2(cry_s * 0.75, 0), draw_p + Vector2(0, cry_s), draw_p + Vector2(-cry_s * 0.75, 0)])
+		c.draw_colored_polygon(cry, Color("38214F") if py_oc else Color("291848"))
+		var cry_o := cry.duplicate(); cry_o.append(cry[0])
+		c.draw_polyline(cry_o, py_col, 2.4 if py_oc else 2.0, true)
+		c.draw_circle(draw_p, 5.0, Color.WHITE)
 
 static func draw_forge_station(c: CanvasItem, center: Vector2, sz: float, elapsed: float, highlight := false) -> void:
 	var pulse := 0.5 + 0.5 * sin(elapsed * 4.8)
