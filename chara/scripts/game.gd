@@ -651,7 +651,7 @@ func draw_title_screen() -> void:
 	# 左侧极简留白标题区
 	draw_rect(Rect2(92, 152, 36, 3), Display.MINT)
 	draw_rect(Rect2(134, 152, 14, 3), Display.IRIS)
-	txt(Vector2(158, 157), "v6.3", 12, Color("6B8299"))
+	txt(Vector2(158, 157), "v6.4", 12, Color("6B8299"))
 	txt(Vector2(96, 232), "过载回路", 64, Color(Display.CYAN, 0.22))
 	txt(Vector2(92, 228), "过载回路", 64, Display.TEXT)
 	txt(Vector2(95, 264), "O V E R L O A D    C I R C U I T", 14, Color(Display.IRIS, 0.86))
@@ -949,7 +949,7 @@ func draw_setup_screen() -> void:
 		var x := 56 + i * 14
 		draw_line(Vector2(x, 82), Vector2(x + 12, 34), Display.MINT if i < 2 else Display.CYAN, 7.0, true)
 	txt(Vector2(114, 66), "出击整备  //  MISSION SETUP", 24, Display.TEXT)
-	txt(Vector2(116, 98), "红血靠模块回复 · 青色护甲脱战 3.5 秒自动回满 · 组装子弹电路激发回路共振！", 14, Display.DIM)
+	txt(Vector2(116, 98), "红血靠模块补给 · 青色护甲脱战 3.5 秒自动回充", 13, Display.DIM)
 	var unl_cnt: int = profile_data.get("unlocked_modules", Circuit.STARTER_UNLOCKED).size()
 	var mpill := Rect2(812, 44, 248, 36)
 	Display.chamfer_box(self, mpill, Color("0F1D2C"), Color(Display.GOLD if unl_cnt >= 24 else Display.CYAN, 0.65), 7.0, 1.2)
@@ -962,10 +962,9 @@ func draw_setup_screen() -> void:
 	Display.chamfer_box(self, bt, Color("1A2A3B") if bh else Display.PANEL, Display.MINT if bh else Display.BORDER, 8.0, 1.2)
 	txt(Vector2(bt.position.x, bt.position.y + 24), "←  返回标题", 14, Display.MINT if bh else Display.TEXT, bt.size.x)
 
-	# 左侧：角色选择（全面接入双轨红血 + 自动护甲可视化条！）
+	# 左侧：角色选择（双轨红血 + 自动护甲可视化）
 	draw_rect(Rect2(56, 166, 4, 22), Display.MINT)
 	txt(Vector2(70, 184), "选择出战机师", 20, Display.TEXT)
-	txt(Vector2(214, 184), "（生命 HP + 脱战自动回甲 SHIELD 双轨体制）", 13, Display.DIM)
 	for i in Roster.CHARACTERS.size():
 		var ch: Dictionary = Roster.CHARACTERS[i]
 		var r := char_rect(i)
@@ -1035,7 +1034,7 @@ func draw_setup_screen() -> void:
 	var lh := lb.has_point(mp)
 	Display.chamfer_box(self, lb, Color("1A2D40") if lh else Color("0B1422"), Display.BLUE if lh else Display.BORDER, 10.0, 1.2)
 	txt(Vector2(lb.position.x, lb.position.y + 35), "自由训练靶场", 15, Display.BLUE if lh else Display.TEXT, lb.size.x)
-	txt(Vector2(56, 684), "快捷键：A / D 切角色   ·   1–5 切难度   ·   Enter 立即出击   ·   Esc 返回标题", 13, Display.DIM)
+	txt(Vector2(56, 684), "A / D 切机师   ·   1–5 切难度   ·   Enter 出击   ·   Esc 返回", 12, Color("5A6E82"))
 	if toast_timer > 0.0:
 		var tw := clampf(font.get_string_size(toast_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 44.0, 300.0, 780.0)
 		var tr := Rect2(640.0 - tw * 0.5, 128.0, tw, 34.0)

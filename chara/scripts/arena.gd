@@ -6087,48 +6087,73 @@ func draw_intermission_left() -> void:
 	label(Vector2(nb.position.x, nb.position.y + 33), go_lbl if can_go else "电力过载 · 请先减负", 15 if tut_ready_go else 17, Display.BASE if (nhov or (tut_ready_go and int(elapsed * 4.0) % 2 == 0)) else Display.TEXT, nb.size.x)
 
 func draw_end_overlay() -> void:
-	draw_rect(Rect2(0, 0, 1280, 720), Color("050911", 0.88))
+	draw_rect(Rect2(0, 0, 1280, 720), Color("04070F", 0.90))
 	var win := (phase == "victory")
 	if debrief_report.is_empty():
 		build_debrief(win)
 	var accent := Display.MINT if win else Display.RED
-	var card := Rect2(246, 84, 788, 552)
-	Display.rounded_box(self, card, Display.PANEL, accent, 14, 2.0, true)
-	Display.brackets(self, card, accent, 16.0, 2.2)
-	label(Vector2(card.position.x, 142), "行动完成 · %s已摧毁！" % Roster.BOSS_ARCHETYPES[campaign_boss_id].name if win else "机体过载 · 行动中止", 28, accent, card.size.x)
-	label(Vector2(card.position.x, 174), "%s   ·   %s" % [char_data.name, diff_data.name], 15, Display.DIM, card.size.x)
+	var card := Rect2(226, 72, 828, 574)
+	draw_circle(card.get_center(), 380.0, Color(accent, 0.08))
+	Display.chamfer_box(self, card, Color("08101C", 0.98), accent, 16.0, 2.0, accent)
+	Display.diagonal_bg(self, Rect2(card.position.x + 8, card.position.y + 8, card.size.x - 16, 98), 24.0, Color(accent, 0.04))
+	# 顶部标题 + 旋转六角战绩评级徽章
+	label(Vector2(card.position.x + 34, 126), "行动完成  //  %s已摧毁" % Roster.BOSS_ARCHETYPES[campaign_boss_id].name if win else "机体过载  //  行动中止", 26, accent)
+	label(Vector2(card.position.x + 34, 156), "%s   ·   %s   ·   用时 %.1fs" % [char_data.name, diff_data.name, run_time], 13, Display.DIM)
 	var grade: String = String(debrief_report.get("grade", "A"))
-	Display.pill(self, Rect2(card.end.x - 118, 114, 88, 34), Color(Display.GOLD, 0.20), Display.GOLD)
-	label(Vector2(card.end.x - 118, 137), "评级 " + grade, 16, Display.GOLD, 88)
+	var gcol := Display.GOLD if grade in ["S+", "S"] else (Display.CYAN if grade == "A" else Display.TEXT)
+	var gc := Vector2(card.end.x - 74, 128)
+	Display.glow(self, gc, 38.0, gcol)
+	var ghex := PackedVector2Array()
+	for k in 6:
+		ghex.append(gc + Vector2.from_angle(elapsed * 0.45 + k * TAU / 6.0) * 34.0)
+	draw_colored_polygon(ghex, Color("101929", 0.95))
+	ghex.append(ghex[0])
+	draw_polyline(ghex, gcol, 2.2, true)
+	draw_arc(gc, 40.0, -elapsed * 0.9, -elapsed * 0.9 + TAU * 0.72, 24, Color(gcol, 0.55), 1.4, true)
+	label(Vector2(gc.x - 28, gc.y + 10), grade, 26 if grade.length() <= 1 else 22, gcol, 56)
+
+	# 4 枚斜切核心遥测卡片
 	var stats := [
-		["抵达回合", "%d / %d" % [wave, campaign_max_waves()]],
-		["总计击破", "%d 台" % kills],
-		["输出 / DPS", "%.0f (%.1f/s)" % [total_damage, float(debrief_report.get("avg_dps", 0.0))]],
-		["战斗用时", "%.1f 秒" % run_time]
+		["抵达回合", "%d / %d" % [wave, campaign_max_waves()], Display.TEXT],
+		["总计击破", "%d 台" % kills, Display.CYAN],
+		["实时均伤", "%.1f DPS" % float(debrief_report.get("avg_dps", 0.0)), Display.MINT],
+		["核心晶体", "+✦ %d" % last_shards_earned, Display.IRIS]
 	]
 	for i in 4:
-		var tile := Rect2(278 + i * 184, 198, 172, 74)
-		Display.rounded_box(self, tile, Display.FIELD, Display.GRID, 8, 1.0)
-		label(Vector2(tile.position.x, tile.position.y + 26), stats[i][0], 12, Display.DIM, tile.size.x)
-		label(Vector2(tile.position.x, tile.position.y + 54), stats[i][1], 16, Display.TEXT, tile.size.x)
-	# ECHO AI 战后复盘诊断卡片
-	var dbox := Rect2(278, 288, 724, 256)
-	Display.rounded_box(self, dbox, Color("0C1624"), Color(Display.IRIS, 0.55), 10, 1.3, true)
-	draw_circle(Vector2(298, 314), 4.2, Display.IRIS)
-	label(Vector2(310, 320), "ECHO AI 战后复盘与沙盒遥测报告", 15, Display.IRIS)
-	draw_line(Vector2(296, 334), Vector2(984, 334), Display.GRID, 1.0)
-	label(Vector2(298, 360), "输出构成：  " + String(debrief_report.get("breakdown", "")), 13, Display.CYAN)
-	label(Vector2(298, 386), "引擎遥测：  " + String(debrief_report.get("sandbox_line", "")), 13, Display.MINT)
-	draw_line(Vector2(296, 404), Vector2(984, 404), Display.GRID, 1.0)
-	label(Vector2(298, 428), "AI 战术改进建议：", 13, Display.GOLD)
-	var iy := 456
+		var tile := Rect2(260 + i * 194, 182, 180, 74)
+		var scol: Color = stats[i][2]
+		Display.chamfer_box(self, tile, Color("0B1523"), Color(scol, 0.45), 9.0, 1.2, scol)
+		label(Vector2(tile.position.x, tile.position.y + 24), stats[i][0], 11, Display.DIM, tile.size.x)
+		label(Vector2(tile.position.x, tile.position.y + 54), stats[i][1], 18, scol, tile.size.x)
+
+	# 可视化输出构成条（实弹 / 激光 / 主动技）+ ECHO AI 复盘卡片
+	var dbox := Rect2(260, 272, 760, 276)
+	Display.chamfer_box(self, dbox, Color("0A1320"), Color(Display.IRIS, 0.48), 11.0, 1.3, Display.IRIS)
+	label(Vector2(280, 302), "ECHO AI  //  战后复盘与伤害构成", 14, Display.IRIS)
+	var tot_d := maxf(1.0, total_damage)
+	var p_pct := clampf(proj_damage / tot_d, 0.0, 1.0)
+	var l_pct := clampf(laser_damage / tot_d, 0.0, 1.0)
+	var s_pct := clampf(skill_damage / tot_d, 0.0, 1.0)
+	var bar_r := Rect2(280, 316, 720, 14)
+	draw_rect(bar_r, Color("131F30"))
+	var bx := bar_r.position.x
+	for seg in [[p_pct, Display.MINT], [l_pct, Display.CYAN], [s_pct, Display.IRIS]]:
+		var sw := bar_r.size.x * float(seg[0])
+		if sw > 1.0:
+			draw_rect(Rect2(bx, bar_r.position.y, sw, bar_r.size.y), seg[1])
+			bx += sw
+	label(Vector2(280, 348), "■ 实弹 %d%%    ■ 激光 %d%%    ■ 主动技 %d%%    ·    总伤 %.0f" % [roundi(p_pct * 100), roundi(l_pct * 100), roundi(s_pct * 100), total_damage], 12, Display.CYAN)
+	label(Vector2(280, 372), "沙盒遥测：  " + String(debrief_report.get("sandbox_line", "")), 12, Color("7EB6A8"))
+	draw_line(Vector2(280, 388), Vector2(1000, 388), Display.GRID, 1.0)
+	label(Vector2(280, 412), "AI 战术改进建议", 13, Display.GOLD)
+	var iy := 440
 	for ins in debrief_report.get("insights", []):
-		label(Vector2(304, iy), "• " + String(ins), 13, Display.TEXT)
-		iy += 30
+		label(Vector2(288, iy), "▸  " + String(ins), 13, Display.TEXT)
+		iy += 28
 	if not newly_unlocked_achs.is_empty():
-		label(Vector2(304, 520), "🏆 本局新解锁成就：" + " / ".join(newly_unlocked_achs), 13, Display.GOLD)
-	if last_shards_earned > 0:
-		label(Vector2(770, 520), "✦ 研发核心晶体 +%d" % last_shards_earned, 14, Display.IRIS, 210)
+		Display.chamfer_box(self, Rect2(280, 506, 720, 30), Color(Display.GOLD, 0.12), Color(Display.GOLD, 0.65), 6.0, 1.1)
+		label(Vector2(292, 526), "🏆 本局新解锁成就：" + " / ".join(newly_unlocked_achs), 12, Display.GOLD)
+
 	var mp := get_global_mouse_position()
 	if win:
 		var btns := [["进入无尽过载 (%d+) →" % (campaign_max_waves() + 1), Display.GOLD, true], ["再来一局", Display.MINT, false], ["返回主界面", Display.DIM, false]]
@@ -6137,14 +6162,14 @@ func draw_end_overlay() -> void:
 			var hov := br.has_point(mp)
 			var col: Color = btns[i][1]
 			var prim: bool = btns[i][2]
-			Display.rounded_box(self, br, (col if hov else Color(col, 0.22)) if prim else (Color(col, 0.22) if hov else Color("121E2B")), col if (prim or hov) else Display.BORDER, 8, 1.5 if prim else 1.2)
+			Display.chamfer_box(self, br, (col if hov else Color(col, 0.22)) if prim else (Color(col, 0.22) if hov else Color("0E1826")), col if (prim or hov) else Display.BORDER, 8.0, 1.6 if prim else 1.2, col if prim else Color.TRANSPARENT)
 			label(Vector2(br.position.x, br.position.y + 29), btns[i][0], 15, Display.BASE if (prim and hov) else (col if prim else Display.TEXT), br.size.x)
 	else:
 		for i in 2:
 			var br := end_button(i)
 			var hov := br.has_point(mp)
 			var primary := (i == 0)
-			Display.rounded_box(self, br, (Display.MINT if hov else Color("17564E")) if primary else (Color("1C2D3F") if hov else Color("121E2B")), Display.MINT if primary else Display.BORDER, 8, 1.4)
+			Display.chamfer_box(self, br, (Display.MINT if hov else Color("14544C")) if primary else (Color("1A2A3B") if hov else Color("0E1826")), Display.MINT if primary else Display.BORDER, 8.0, 1.5, Display.MINT if primary else Color.TRANSPARENT)
 			label(Vector2(br.position.x, br.position.y + 30), "再来一局" if primary else "返回主界面", 16, Display.BASE if (primary and hov) else Display.TEXT, br.size.x)
 
 func draw_guide_bar(c: CanvasItem) -> void:
@@ -6182,8 +6207,7 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 		var tbar := Rect2(268, 16, 744, 36)
 		Display.pill(c, tbar, Color("1A160B", 0.96), Display.GOLD)
 		c.draw_string(font, Vector2(tbar.position.x, tbar.position.y + 23), "🎓 引导 4/6：查看下方金框「主动技实时解析」与芯片加成，随后按 I / Esc 或点关闭继续！", HORIZONTAL_ALIGNMENT_CENTER, tbar.size.x, 12, Display.GOLD)
-	Display.rounded_box(c, card, Display.PANEL, accent, 14, 1.8, true)
-	Display.brackets(c, card, accent, 14.0, 2.2)
+	Display.chamfer_box(c, card, Color("08101C", 0.98), accent, 14.0, 1.8, accent)
 	var mp := get_global_mouse_position()
 	var tabs := ["📊 机师属性 & 主动技", "✨ 本局已选 Buff（%d项）" % st.buff_entries.size()]
 	for i in 2:
@@ -6192,7 +6216,7 @@ func draw_stats_overlay(c: CanvasItem) -> void:
 		var locked := is_tut_s3 and i == 1
 		var highlight := not locked and (active or tab.has_point(mp))
 		var col := accent if highlight else Display.DIM
-		Display.rounded_box(c, tab, Color(col, 0.19 if active else 0.06), col if highlight else Display.BORDER, 7, 1.5 if active else 1.0)
+		Display.chamfer_box(c, tab, Color(col, 0.20 if active else 0.06), col if highlight else Display.BORDER, 7.0, 1.5 if active else 1.0, col if active else Color.TRANSPARENT)
 		c.draw_string(font, tab.position + Vector2(0, 22), ("🔒 " if locked else "") + tabs[i], HORIZONTAL_ALIGNMENT_CENTER, tab.size.x, 15, col)
 	var wave_desc := ("无尽第 %d 波" % int(st.wave)) if endless_mode else ("第 %d / %d 波" % [int(st.wave), int(st.max_waves)])
 	c.draw_string(font, Vector2(card.position.x, 126), "%s  ·  %s  ·  %s  ·  🪙 %d G" % [st.char_name, st.diff_name, wave_desc, int(st.credits)], HORIZONTAL_ALIGNMENT_CENTER, card.size.x, 12, Display.DIM)

@@ -106,6 +106,8 @@ var cooldown := 0.0
 var editing := false
 var hits := 0
 var destroyed := 0
+var lab_hits: Array = []
+var lab_dps := 0.0
 var elapsed := 0.0
 var status := "准备就绪"
 var font := SystemFont.new()
@@ -540,6 +542,8 @@ func reset_lab() -> void:
 	condensed_splits = 0
 	hits = 0
 	destroyed = 0
+	lab_hits.clear()
+	lab_dps = 0.0
 	shots.clear()
 	events.reset()
 	target_effects.clear()
@@ -581,6 +585,13 @@ func _physics_process(dt: float) -> void:
 	if shot_clock >= 0:
 		shot_clock += dt
 	drop_timer = maxf(0,drop_timer-dt)
+	var dps_sum := 0.0
+	for hi in range(lab_hits.size() - 1, -1, -1):
+		if elapsed - float(lab_hits[hi].t) > 2.5:
+			lab_hits.remove_at(hi)
+		else:
+			dps_sum += float(lab_hits[hi].d)
+	lab_dps = dps_sum / 2.5 if dps_sum > 0.0 else 0.0
 	patrol_targets()
 	collect_drops(dt)
 	var move := Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),
@@ -946,6 +957,8 @@ func apply_damage(j: int, damage: float) -> void:
 		return
 	damage *= Circuit.incoming_mult(target_effects.get(j, {}))
 	hp[j] = maxf(0.0,hp[j]-damage)
+	if not simulation and damage > 0.0:
+		lab_hits.append({"t": elapsed, "d": damage})
 	flash[j] = 0.07
 	if hp[j]<=0.00001:
 		hp[j] = 0
@@ -1246,7 +1259,7 @@ func _draw_static_chrome() -> void:
 		c.draw_line(Vector2(x,50),Vector2(x+9,22),col,5.5,true)
 	c.draw_string(font,Vector2(78,46),"过载回路",HORIZONTAL_ALIGNMENT_LEFT,-1,26,PAPER)
 	# 靶场容器与精密光学实验室网格 + 射程测距标尺
-	Display.rounded_box(c,FIELD.grow(11),Display.PANEL,Display.BORDER,9,1.2,true)
+	Display.chamfer_box(c,FIELD.grow(11),Color("08101C"),Display.BORDER,10.0,1.2,Display.MINT)
 	Display.grid(c,FIELD,36)
 	for dist_m in [100, 200, 300, 400, 500]:
 		var rx: float = 199.0 + float(dist_m)
@@ -1258,55 +1271,43 @@ func _draw_static_chrome() -> void:
 		var base_pos: Vector2 = TARGETS[j]
 		var span := 14.0 if j==0 else 46.0
 		c.draw_dashed_line(base_pos-Vector2(0,span),base_pos+Vector2(0,span),Color("294156",0.65),1.2,4.0)
-	Display.pill(c,Rect2(64,138,196,26),Color("0B1623",0.88),Color(MINT,0.28))
+	Display.chamfer_box(c,Rect2(64,138,184,26),Color("0B1623",0.90),Color(MINT,0.34),6.0,1.0)
 	c.draw_circle(Vector2(78,151),3.2,MINT)
-	c.draw_string(font,Vector2(88,156),"LAB 01   /   巡逻靶机",HORIZONTAL_ALIGNMENT_LEFT,-1,13,DIM)
+	c.draw_string(font,Vector2(88,156),"LAB 01  /  巡逻靶机",HORIZONTAL_ALIGNMENT_LEFT,-1,12,DIM)
 	for k in 5:
 		c.draw_line(Vector2(366,225+k*65),Vector2(366,251+k*65),Color("2C4558",0.85),2.0)
-	# 底部键帽操作指引（静态只绘一次，节省 22 次中文字与 11 次圆角盒每帧开销）
-	c.draw_line(Vector2(32,626),Vector2(780,626),Display.GRID,1.0)
-	var x1 := 36.0
-	for item in [["WASD","移动"],["左键","射击"],["R/F","换弹"],["Tab","暂停改装"],["T","重置"]]:
-		x1 += Display.keycap(c,font,Vector2(x1,658),item[0],item[1],MINT,14)
-	var x2 := 36.0
-	for item in [["Q","整枪改装"],["X","快拆"],["U","升降级"],["C","核心"],["P","电力"],["G","预测"]]:
-		x2 += Display.keycap(c,font,Vector2(x2,692),item[0],item[1],Display.BLUE,14)
+	# 极简底部单行快捷键栏（告别两排 12 键帽堆叠）
+	c.draw_line(Vector2(38,632),Vector2(780,632),Color(Display.GRID,0.75),1.0)
+	c.draw_string(font,Vector2(42,664),"WASD 移动   ·   左键 试射   ·   R 换弹   ·   Tab 暂停   ·   Q 整枪   ·   N 工坊   ·   H 羁绊   ·   T 重置   ·   P 无限电力",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("688099"))
 
 func _draw() -> void:
 	if _static_bg == null:
 		draw_rect(Rect2(0,0,1280,720),INK)
 		draw_rect(Rect2(0,0,808,68),Color("0C1420"))
-		Display.rounded_box(self,FIELD.grow(11),Display.PANEL,Display.BORDER,9,1.2,true)
+		Display.chamfer_box(self,FIELD.grow(11),Color("08101C"),Display.BORDER,10.0,1.2,Display.MINT)
 		Display.grid(self,FIELD,36)
-	# 电力仪表卡片
+	# 电力仪表卡片（斜切赛博风格）
 	var pwr_ok: bool = board.can_fire()
 	var pwr_col := MINT if pwr_ok else RED
-	Display.rounded_box(self,Rect2(204,14,162,42),Color("101B29"),Color(pwr_col,0.42 if pwr_ok else 0.78),7,1.0,true)
-	label(Vector2(216,35),"电力  %d / %s W" % [board.power(),"∞" if board.unlimited else str(board.limit())],14,pwr_col)
-	var pwr_bar := Rect2(216,43,138,5)
-	draw_rect(pwr_bar,Display.GRID)
+	Display.chamfer_box(self,Rect2(204,13,162,42),Color("0C1624"),Color(pwr_col,0.48 if pwr_ok else 0.85),8.0,1.1,pwr_col)
+	label(Vector2(216,33),"电力 %d / %s W" % [board.power(),"∞" if board.unlimited else str(board.limit())],13,pwr_col)
 	var pwr_fill := 1.0 if board.unlimited else clampf(float(board.power())/maxf(1.0,float(board.limit())),0.0,1.0)
-	draw_rect(Rect2(pwr_bar.position,Vector2(pwr_bar.size.x*pwr_fill,pwr_bar.size.y)),GOLD if board.unlimited else pwr_col)
+	Display.segmented_bar(self,Rect2(216,41,138,7),pwr_fill,GOLD if board.unlimited else pwr_col,Color("142030"),8)
 	# 弹匣仪表卡片
-	Display.rounded_box(self,Rect2(378,14,180,42),Color("101B29"),Color(GOLD,0.38),7,1.0,true)
-	var mag := "弹匣  %02d / %02d" % [ammo,plan.capacity]
+	Display.chamfer_box(self,Rect2(378,13,180,42),Color("0C1624"),Color(GOLD,0.45),8.0,1.1,GOLD)
+	var mag := "弹匣 %02d / %02d" % [ammo,plan.capacity]
 	if reload_left>0:
-		mag = "装填中  %.1f s" % reload_left
-	label(Vector2(390,35),mag,14,GOLD)
+		mag = "装填 %.1f s" % reload_left
+	label(Vector2(390,33),mag,13,GOLD)
 	var progress: float = 1.0-reload_left/reload_duration if reload_left>0 else (ammo-fuel_used/Circuit.SECONDS_PER_ROUND)/plan.capacity
-	var unit: float = 156.0/plan.capacity
-	for j in plan.capacity:
-		var meter := Rect2(390+j*unit,43,maxf(2.0,unit-1.8),5)
-		draw_rect(meter,Display.GRID)
-		meter.size.x *= clampf(progress*plan.capacity-j,0,1)
-		draw_rect(meter,Display.CYAN if reload_left>0 else GOLD)
-	# 命中与击破遥测卡
-	Display.rounded_box(self,Rect2(570,14,210,42),Color("101B29"),Display.BORDER,7,1.0,true)
-	label(Vector2(584,41),"命中",13,DIM)
-	label(Vector2(618,42),"%03d" % hits,18,PAPER)
-	draw_line(Vector2(674,23),Vector2(674,47),Display.GRID,1.0)
-	label(Vector2(688,41),"击破",13,DIM)
-	label(Vector2(722,42),"%02d" % destroyed,18,GOLD if destroyed>0 else PAPER)
+	Display.segmented_bar(self,Rect2(390,41,156,7),progress,Display.CYAN if reload_left>0 else GOLD,Color("142030"),mini(12,maxi(4,int(plan.capacity))))
+	# 实时 DPS + 击破遥测卡
+	Display.chamfer_box(self,Rect2(570,13,210,42),Color("0C1624"),Color(Display.CYAN if lab_dps < 60.0 else GOLD,0.50),8.0,1.1,Display.CYAN if lab_dps < 60.0 else GOLD)
+	label(Vector2(582,39),"DPS",11,DIM)
+	label(Vector2(610,40),"%5.1f" % lab_dps,17,GOLD if lab_dps >= 60.0 else Display.CYAN)
+	draw_line(Vector2(680,22),Vector2(680,46),Display.GRID,1.0)
+	label(Vector2(692,39),"击破",11,DIM)
+	label(Vector2(726,40),"%02d" % destroyed,17,GOLD if destroyed>0 else PAPER)
 
 	# 靶机动态范围环与可选沙盒预算遥测（按 F3 显隐）
 	for j in targets.size():
@@ -1455,25 +1456,23 @@ func _draw() -> void:
 			draw_string(font,Vector2(pause_box.position.x,357),"改装模式   /   模拟已暂停",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,20,MINT)
 			draw_string(font,Vector2(pause_box.position.x,383),"按 Tab 继续试射，或按 Q 进入整枪改装",HORIZONTAL_ALIGNMENT_CENTER,pause_box.size.x,14,DIM)
 
-	# 星弧试射模式与当前配置概要
+	# 星弧试射模式与当前配置概要（统一斜切赛博风格）
 	for index in 2:
 		var box := weapon_button(index)
 		var active: bool = index==board.model
-		Display.rounded_box(self,box,Color("133436") if active else Display.PANEL,MINT if active else Display.BORDER,7,1.4 if active else 1.0,active)
-		if active:
-			draw_rect(Rect2(box.position+Vector2(2,5),Vector2(3.5,box.size.y-10)),MINT)
-		label(box.position+Vector2(14,23),"%d  %s · %s" % [index+1,Circuit.GUN_NAMES[index],"实弹模式" if index==0 else "激光模式"],15,MINT if active else DIM)
+		Display.chamfer_box(self,box,Color("113034") if active else Color("0A1220"),MINT if active else Display.BORDER,7.0,1.4 if active else 1.0,MINT if active else Color.TRANSPARENT)
+		label(box.position+Vector2(14,23),"%d  %s · %s" % [index+1,Circuit.GUN_NAMES[index],"实弹模式" if index==0 else "激光模式"],14,MINT if active else DIM)
 	var mode := ("实体弹 %d发/次" % plan.cost) if not plan.laser else "激光 %.1fs/匣" % (plan.capacity*Circuit.SECONDS_PER_ROUND/maxf(1.0,float(plan.cost)))
 	var dmg_txt := ("%.1f/s" % plan.dps) if plan.laser else "%d 基伤" % plan.damage
-	Display.pill(self,Rect2(378,78,168,30),Color("0E1824"),Display.GRID)
-	label(Vector2(388,98),mode+" · "+dmg_txt,12,Display.TEXT)
+	Display.chamfer_box(self,Rect2(378,78,168,30),Color("0C1624"),Display.GRID,6.0,1.0)
+	label(Vector2(388,97),mode+" · "+dmg_txt,12,Display.TEXT)
 	var cb_r := lab_codex_button_rect()
 	var chov := cb_r.has_point(mouse)
-	Display.rounded_box(self,cb_r,Color(Display.CYAN,0.24 if chov else 0.12),Display.CYAN,7,1.2)
-	draw_string(font,cb_r.position+Vector2(0,20),"📖 羁绊 H",HORIZONTAL_ALIGNMENT_CENTER,cb_r.size.x,12,Display.TEXT if chov else Display.CYAN)
+	Display.chamfer_box(self,cb_r,Color(Display.CYAN,0.24 if chov else 0.10),Display.CYAN,7.0,1.2)
+	draw_string(font,cb_r.position+Vector2(0,20),"羁绊 H",HORIZONTAL_ALIGNMENT_CENTER,cb_r.size.x,12,Display.TEXT if chov else Display.CYAN)
 	var fb := forge_button_rect()
 	var fhov := fb.has_point(mouse)
-	Display.rounded_box(self,fb,Color(Display.IRIS,0.24 if fhov else 0.12),Display.IRIS,7,1.3)
+	Display.chamfer_box(self,fb,Color(Display.IRIS,0.24 if fhov else 0.10),Display.IRIS,7.0,1.3,Display.IRIS if fhov else Color.TRANSPARENT)
 	draw_string(font,fb.position+Vector2(0,20),"✨ 试制工坊 N",HORIZONTAL_ALIGNMENT_CENTER,fb.size.x,13,Display.TEXT if fhov else Display.IRIS)
 
 func draw_target(i: int) -> void:
