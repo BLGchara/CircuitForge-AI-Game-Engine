@@ -239,6 +239,8 @@ var overlay_draw := Node2D.new()
 var motes: Array = []
 var settings_open := false
 var settings_page := 0 # 0 = 极简一级暂停菜单，1 = 分类偏好设置二级页，2 = 游戏机制手册
+var pause_confirm := ""
+var pause_confirm_t := 0.0
 var handbook_cat := 0
 var handbook_topic := 0
 var vortex_rebound_cd := 0.0
@@ -277,6 +279,7 @@ var dash_dir := Vector2.RIGHT
 var dash_ghost_tick := 0.0
 var dash_ghosts: Array = []
 var pilot_moving := false
+var pilot_vel := Vector2.ZERO
 var skill_energy := 4.0:
 	set(v):
 		skill_energy = clampf(v, 0.0, SKILL_ENERGY_MAX)
@@ -1528,6 +1531,13 @@ func start_wave(w: int) -> void:
 	grid_lasers.clear()
 	exit_gate.clear()
 	build_obstacles(wave)
+	if is_boss_wave(wave):
+		if last_boss_id == "starfall_seraph":
+			pilot = Vector2(FIELD.get_center().x, FIELD.end.y - 96.0)
+			aim = Vector2.UP
+		elif last_boss_id in ["hive_sovereign", "chrono_monolith"]:
+			pilot = Vector2(FIELD.position.x + 150.0, FIELD.get_center().y)
+			aim = Vector2.RIGHT
 	spawn_tactical_props(wave)
 	setup_sector_event(wave)
 	spawn_wave_enemies(wave)
@@ -1540,18 +1550,18 @@ func start_wave(w: int) -> void:
 			var cp := free_spawn_pos(FIELD.get_center().x + 60.0, FIELD.end.x - 80.0, 26.0)
 			enemies.append(make_enemy("courier", cp))
 	transition_t = 0.26
-	var ev_tag := (" · " + String(sector_event.get("name", ""))) if not sector_event.is_empty() else ""
-	var wave_head := ("无尽第 %d 回合 · BOSS 战" % wave) if (endless_mode and is_boss_wave(wave)) else (("第 %d 回合 · BOSS 战" % wave) if is_boss_wave(wave) else (("第 %d 回合 · 指挥官遭遇战" % wave) if is_midboss_wave(wave) else (("无尽第 %d 回合" % wave) if endless_mode else ("第 %d / %d 回合开始" % [wave, campaign_max_waves()]))))
+	var wave_head := ("无尽第 %d 回合" % wave) if endless_mode else ("第 %d / %d 回合" % [wave, campaign_max_waves()])
 	if is_boss_wave(w):
 		var archetype: Dictionary = Roster.BOSS_ARCHETYPES[last_boss_id]
-		wave_head = "第 %d 回合 · %s · %s" % [w, archetype.name, archetype.tag]
+		wave_head = "第 %d 回合 · %s" % [w, archetype.name]
+	elif is_midboss_wave(w):
+		wave_head = "第 %d 回合 · 指挥官遭遇战" % w
 	elif not special_stage.is_empty():
-		wave_head += " · ★ 趣味奇遇「%s」" % String(special_stage.name)
-	var terrain_tag := " · 地形：%s" % terrain_name if terrain_name != "" else ""
+		wave_head = "第 %d 回合 · ★ %s" % [w, String(special_stage.name)]
 	if _is_milestone():
-		announce("⚠ 深渊跃迁 · 第 %d 阶！全敌强韧提升，战利品与晶体加倍" % endless_tier() + terrain_tag, 3.6)
+		announce("⚠ 深渊跃迁 · 第 %d 阶" % endless_tier(), 2.8)
 	else:
-		announce(wave_head + terrain_tag + ev_tag, 2.8)
+		announce(wave_head, 2.0)
 	warden_blocks = 0
 	combo_count = 0
 	combo_timer = 0.0
@@ -1589,10 +1599,16 @@ func spawn_mirrors(w: int) -> void:
 		{"c": Vector2(cx - 50.0, cy + 205.0), "ang": -PI * 0.25}
 	]
 	if is_boss_wave(w):
-		candidates = [
-			{"c": Vector2(cx - 80.0, cy - 220.0), "ang": PI * 0.22},
-			{"c": Vector2(cx - 80.0, cy + 220.0), "ang": -PI * 0.22}
-		]
+		if boss_id_for_wave(w) == "starfall_seraph":
+			candidates = [
+				{"c": Vector2(cx - 385.0, cy + 20.0), "ang": -PI * 0.22},
+				{"c": Vector2(cx + 385.0, cy + 20.0), "ang": PI * 0.22}
+			]
+		else:
+			candidates = [
+				{"c": Vector2(cx - 80.0, cy - 220.0), "ang": PI * 0.22},
+				{"c": Vector2(cx - 80.0, cy + 220.0), "ang": -PI * 0.22}
+			]
 	var max_m := 1 if w == 2 else 2
 	for i in mini(max_m, candidates.size()):
 		var c_p: Vector2 = candidates[i].c
@@ -1662,10 +1678,11 @@ func setup_sector_event(w: int) -> void:
 		sector_event = {"kind": "overcharge", "name": "过载充能圈", "p": pos, "radius": 82.0,
 			"timer": oc_dur, "duration": oc_dur, "triggers_left": oc_cap, "max_triggers": oc_cap}
 	else:
-		var bc_dur := rng.randf_range(6.5, 11.5)
 		var bc_cap := 4 if (is_midboss_wave(w) or is_boss_wave(w)) else 3
-		sector_event = {"kind": "bounty_beacon", "name": "信用信标×%d" % bc_cap, "p": pos, "radius": 44.0,
-			"timer": bc_dur, "duration": bc_dur, "triggers_left": bc_cap, "max_triggers": bc_cap}
+		var sr_lim := 28.0 if (is_midboss_wave(w) or is_boss_wave(w)) else 18.0
+		sector_event = {"kind": "bounty_beacon", "name": "信用信标×%d" % bc_cap, "p": pos, "radius": 52.0,
+			"capture_req": 2.0, "capture_t": 0.0, "capturing": false, "reward": 10,
+			"triggers_left": bc_cap, "max_triggers": bc_cap, "speedrun_limit": sr_lim}
 
 const TERRAIN_NAMES := [
 	"双翼掩体堡", "十字断墙街区", "斜向棱镜走廊", "双核环形岛", "残垣散柱阵",
@@ -1688,9 +1705,27 @@ func build_obstacles(w: int) -> void:
 		_cover(-86, 0, 48, 116)
 		_cover(119, 0, 48, 116)
 	elif is_boss_wave(w):
-		for side in [-1, 1]:
-			_cover(-292, side * 131, 56, 118)
-			_cover(278, side * 131, 56, 118)
+		var bid := boss_id_for_wave(w)
+		match bid:
+			"hive_sovereign":
+				# 专属地形「登舰甲板掩体」：左中交错防爆隔舱，留出右侧整面母舰巨壁与护卫空战走廊
+				_cover(-328, -138, 52, 114)
+				_cover(-328, 138, 52, 114)
+				_cover(-68, 0, 56, 132)
+			"starfall_seraph":
+				# 专属地形「星穹观星廊」：开阔纵版弹幕舞台 + 底部左右双矮庇护墩，顶部留给千像素炽天使巨翼
+				_cover(-285, 158, 84, 38)
+				_cover(285, 158, 84, 38)
+			"chrono_monolith":
+				# 专属地形「日晷回廊」：偏左环列四座日晷石柱，右侧整面盘踞巨型时轮方碑星盘
+				_cover(-300, -142, 52, 90)
+				_cover(-300, 142, 52, 90)
+				_cover(-24, -142, 52, 90)
+				_cover(-24, 142, 52, 90)
+			_:
+				for side in [-1, 1]:
+					_cover(-292, side * 131, 56, 118)
+					_cover(278, side * 131, 56, 118)
 	else:
 		var next := rng.randi_range(0, TERRAIN_NAMES.size() - (2 if terrain_id >= 0 else 1))
 		if terrain_id >= 0 and next >= terrain_id:
@@ -1761,8 +1796,17 @@ func _build_terrain() -> void:
 
 func free_spawn_pos(min_x: float, max_x: float, radius: float) -> Vector2:
 	var pad_y: float = maxf(52.0, radius + 26.0)
+	var min_y: float = FIELD.position.y + pad_y
+	var eff_max_x: float = max_x
+	if is_boss_wave(wave):
+		var t_bid := boss_id_for_wave(wave)
+		if t_bid == "starfall_seraph":
+			min_y = maxf(min_y, FIELD.position.y + 236.0 + radius)
+		elif t_bid in ["hive_sovereign", "chrono_monolith"]:
+			eff_max_x = minf(eff_max_x, FIELD.end.x - 196.0 - radius)
+	eff_max_x = maxf(min_x + 40.0, eff_max_x)
 	for _attempt in 40:
-		var cand := Vector2(rng.randf_range(min_x, max_x), rng.randf_range(FIELD.position.y + pad_y, FIELD.end.y - pad_y))
+		var cand := Vector2(rng.randf_range(min_x, eff_max_x), rng.randf_range(min_y, FIELD.end.y - pad_y))
 		var ok := cand.distance_to(pilot) > 220.0
 		for ob in obstacles:
 			if ob.grow(radius + 12.0).has_point(cand):
@@ -1843,7 +1887,7 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		var titan_hp_mult := float(b_meta.get("hp_mult", 1.0))
 		base_hp = 2175.0 * difficulty_hp * boss_tier * titan_hp_mult * pow(1.15, endless_n)
 		hp_mult = 1.0
-		radius = 54.0 if bool(b_meta.get("titan", false)) else 46.0
+		radius = 60.0 if bool(b_meta.get("titan", false)) else 46.0
 		speed = 74.0 if bool(b_meta.get("titan", false)) else 68.0
 		fire_cd = 1.5
 		elite_mod = ""
@@ -1901,7 +1945,12 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 			"tp_cd":7.5, "tp_telegraph":0.0, "tp_target":pos, "hazard_cd":3.0, "cryo_marks":0,
 			"node_cd":0.0, "nodes_started":false,
 			"hive_cd":1.6, "hive_broken_t":0.0,
-			"chrono_phase":"hyper", "chrono_t":8.0, "chrono_anchors_cd":1.2})
+			"chrono_phase":"hyper", "chrono_t":8.0, "chrono_anchors_cd":1.2,
+			"last_pat":-1, "orbit_dir":1.0, "orbit_flip_cd":4.2,
+			"rush_cd":5.8, "rush_warn":0.0, "rush_t":0.0, "rush_rec":0.0,
+			"rush_dir":Vector2.LEFT, "rush_target":pos, "rush_wake_t":0.0,
+			"anchor_idx":0, "anchor_cd":4.6,
+			"blink_cd":4.5, "blink_warn":0.0, "blink_target":pos})
 		if layers > 0:
 			unit.shield_max = roundf(max_h * 0.15)
 			unit.shield_hp = unit.shield_max
@@ -1935,7 +1984,13 @@ func spawn_wave_enemies(w: int) -> void:
 	pending_spawns.clear()
 	spawn_portals.clear()
 	if is_boss_wave(w):
-		queue_portal("boss", Vector2(FIELD.end.x - 210, FIELD.get_center().y), 1.0)
+		var bid := boss_id_for_wave(w)
+		var bpos := Vector2(FIELD.end.x - 210.0, FIELD.get_center().y)
+		if bid == "starfall_seraph":
+			bpos = Vector2(FIELD.get_center().x, FIELD.position.y + 126.0)
+		elif bid in ["hive_sovereign", "chrono_monolith"]:
+			bpos = Vector2(FIELD.end.x - 104.0, FIELD.get_center().y)
+		queue_portal("boss", bpos, 1.0)
 		return
 	var extra := int(diff_data.extra_enemies)
 	var abyss := int(diff_data.level) >= 5
@@ -2844,11 +2899,11 @@ func trigger_skill() -> bool:
 
 func settings_menu_btn(i: int) -> Rect2:
 	if i == 1:
-		return Rect2(468, 304, 166, 42)
-	return Rect2(468, 250 + i * 54, 344, 42)
+		return Rect2(468, 314, 166, 42)
+	return Rect2(468, 260 + i * 54, 344, 42)
 
 func settings_handbook_btn() -> Rect2:
-	return Rect2(646, 304, 166, 42)
+	return Rect2(646, 314, 166, 42)
 
 func settings_handbook_stage() -> Rect2:
 	return Rect2(180, 122, 920, 464)
@@ -2864,8 +2919,8 @@ func settings_btn(i: int) -> Rect2:
 		match i:
 			0: return settings_menu_btn(0)
 			8: return settings_menu_btn(2)
-			9: return settings_menu_btn(3)
-			10: return settings_menu_btn(4)
+			9: return Rect2()
+			10: return settings_menu_btn(3)
 	# 二级偏好设置页（分类清晰：画面与性能 / 音频与手感 / 辅助提示）
 	match i:
 		0: return settings_pref_back_btn()
@@ -3153,6 +3208,8 @@ func _handle_escape() -> void:
 	elif stats_open:
 		_show_stats(false)
 	elif settings_open:
+		pause_confirm = ""
+		pause_confirm_t = 0.0
 		if settings_page in [1, 2]:
 			settings_page = 0
 		else:
@@ -3266,25 +3323,45 @@ func _unhandled_input(event: InputEvent) -> void:
 			if settings_page == 0:
 				if settings_menu_btn(0).has_point(mp):
 					settings_open = false
+					pause_confirm = ""
+					pause_confirm_t = 0.0
 					latch_fire_release()
 				elif settings_menu_btn(1).has_point(mp):
 					settings_page = 1
+					pause_confirm = ""
+					pause_confirm_t = 0.0
 					play_sfx("ui")
 				elif settings_handbook_btn().has_point(mp):
 					settings_page = 2
+					pause_confirm = ""
+					pause_confirm_t = 0.0
 					play_sfx("ui")
 				elif settings_menu_btn(2).has_point(mp):
-					settings_open = false
-					if tutorial_mode:
-						setup_tutorial()
+					if pause_confirm != "restart":
+						pause_confirm = "restart"
+						pause_confirm_t = 2.8
+						play_sfx("ui")
 					else:
-						setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
-				elif settings_menu_btn(3).has_point(mp) and not tutorial_mode:
-					settings_open = false
-					return_to_setup.emit()
-				elif settings_menu_btn(4).has_point(mp):
-					settings_open = false
-					return_to_title.emit()
+						pause_confirm = ""
+						pause_confirm_t = 0.0
+						settings_open = false
+						if tutorial_mode:
+							setup_tutorial()
+						else:
+							setup_run(Roster.CHARACTERS.find(char_data), int(diff_data.level))
+				elif settings_menu_btn(3).has_point(mp):
+					if pause_confirm != "title":
+						pause_confirm = "title"
+						pause_confirm_t = 2.8
+						play_sfx("ui")
+					else:
+						pause_confirm = ""
+						pause_confirm_t = 0.0
+						settings_open = false
+						return_to_title.emit()
+				else:
+					pause_confirm = ""
+					pause_confirm_t = 0.0
 			elif settings_page == 2:
 				if settings_handbook_back_btn().has_point(mp):
 					settings_page = 0
@@ -3617,6 +3694,10 @@ func _physics_process(dt: float) -> void:
 	if require_fire_release and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		require_fire_release = false
 	if settings_open or stats_open or res_guide_open or (is_instance_valid(nl_modal) and nl_modal.is_open):
+		if settings_open and pause_confirm_t > 0.0:
+			pause_confirm_t = maxf(0.0, pause_confirm_t - dt)
+			if pause_confirm_t <= 0.0:
+				pause_confirm = ""
 		return
 	elapsed += dt
 	_beam_ob_hit_cd = maxf(0.0, _beam_ob_hit_cd - dt)
@@ -3845,6 +3926,7 @@ func _physics_process(dt: float) -> void:
 	)
 	if not tutorial_allows_combat_action("move"):
 		move = Vector2.ZERO
+	var prev_pilot_p := pilot
 	if dash_t > 0.0:
 		dash_t = maxf(0.0, dash_t - dt)
 		pilot_moving = true
@@ -3857,6 +3939,8 @@ func _physics_process(dt: float) -> void:
 		pilot_moving = move.length_squared() > 0.01
 		var od_spd := 1.25 if overdrive_t > 0.0 else 1.0
 		pilot = push_out_of_obstacles(pilot + move.normalized() * effective_move_speed() * od_spd * _ice_speed() * dt, 18.0)
+	pilot = _push_out_of_titan_hulls(pilot, 18.0)
+	pilot_vel = (pilot - prev_pilot_p) / maxf(0.001, dt)
 	advance_weapon(dt)
 	# 无头模拟在视口就绪前即可运行，瞄准由 Bot 提供。
 	var mouse := Vector2.ZERO if bot_control else get_global_mouse_position()
@@ -3943,6 +4027,18 @@ func _spawn_exit_gate() -> void:
 	stop_beam()
 	enemy_shots.clear()
 	grid_lasers.clear()
+	var sr_bonus_g := 0
+	var sr_rem_bc := 0
+	if not sector_event.is_empty() and String(sector_event.get("kind", "")) == "bounty_beacon":
+		var rem_bc := int(sector_event.get("triggers_left", 0))
+		var sr_lim := float(sector_event.get("speedrun_limit", 18.0))
+		if rem_bc > 0 and wave_timer <= sr_lim:
+			var unit_g := roundi(float(sector_event.get("reward", 10)) * 1.2)
+			sr_bonus_g = rem_bc * unit_g
+			sr_rem_bc = rem_bc
+			credits += sr_bonus_g
+			spawn_popup(pilot + Vector2(0, -18), "⚡ 速通清算 +%dG (+20%%)" % sr_bonus_g, Display.EF_YELLOW, 14)
+			play_sfx("coin", 1.18, 45)
 	sector_event.clear()
 	in_overcharge_zone = false
 	_clear_boss_effects()
@@ -3975,7 +4071,10 @@ func _spawn_exit_gate() -> void:
 	if ripples.size() < budget.effective_max_ripples():
 		ripples.append({"p": gate_p, "life": 0.55, "max_life": 0.55, "radius": 118.0, "color": g_col})
 	play_sfx("fusion", 1.12, 60)
-	announce("✦ 第 %d 波清空！走近中央「%s」按 F 或左键进入" % [wave, g_label], 3.2)
+	if sr_bonus_g > 0:
+		announce("✦ 第 %d 波清空 · ⚡ 速通清算 +%dG (+20%% · 余 %d 枚)" % [wave, sr_bonus_g, sr_rem_bc], 2.8)
+	else:
+		announce("✦ 第 %d 波清空" % wave, 2.0)
 
 func try_interact_exit_gate() -> bool:
 	if exit_gate.is_empty() or phase != "combat":
@@ -4143,8 +4242,8 @@ func advance_sector_event(dt: float) -> void:
 		in_overcharge_zone = false
 		return
 	var kind: String = String(sector_event.kind)
-	sector_event.timer = float(sector_event.timer) - dt
 	if kind == "overcharge":
+		sector_event.timer = float(sector_event.timer) - dt
 		in_overcharge_zone = pilot.distance_to(sector_event.p) <= float(sector_event.radius) + 12.0
 		if float(sector_event.timer) <= 0.0:
 			var rem_oc := int(sector_event.get("triggers_left", 1)) - 1
@@ -4161,19 +4260,31 @@ func advance_sector_event(dt: float) -> void:
 				ripples.append({"p": sector_event.p, "life": 0.35, "max_life": 0.35, "radius": 84.0, "color": Display.GOLD})
 	elif kind == "bounty_beacon":
 		in_overcharge_zone = false
-		if float(sector_event.timer) <= 0.000001:
-			_drop_coin(sector_event.p, 10)
-			var rem_bc := int(sector_event.get("triggers_left", 1)) - 1
-			if rem_bc <= 0:
+		var inside_bc := pilot.distance_to(sector_event.p) <= float(sector_event.radius) + 12.0
+		sector_event.capturing = inside_bc
+		if inside_bc:
+			sector_event.capture_t = float(sector_event.get("capture_t", 0.0)) + dt
+			var req_t := float(sector_event.get("capture_req", 2.0))
+			if float(sector_event.capture_t) >= req_t - 0.0001:
+				var rw := int(sector_event.get("reward", 10))
+				_drop_coin(sector_event.p, rw)
+				spawn_popup(sector_event.p + Vector2(0, -14), "+%dG" % rw, Display.EF_YELLOW, 13)
+				play_sfx("coin", 1.10, 60)
 				if ripples.size() < budget.effective_max_ripples():
-					ripples.append({"p": sector_event.p, "life": 0.35, "max_life": 0.35, "radius": 52.0, "color": Display.GOLD})
-				sector_event = {}
-				return
-			sector_event.triggers_left = rem_bc
-			var next_bc := rng.randf_range(6.5, 11.5)
-			sector_event.timer = next_bc
-			sector_event.duration = next_bc
-			sector_event.p = free_spawn_pos(FIELD.position.x + 220.0, FIELD.end.x - 220.0, 48.0)
+					ripples.append({"p": sector_event.p, "life": 0.35, "max_life": 0.35, "radius": 58.0, "color": Display.EF_YELLOW})
+				var rem_bc := int(sector_event.get("triggers_left", 1)) - 1
+				if rem_bc <= 0:
+					sector_event = {}
+					return
+				sector_event.triggers_left = rem_bc
+				sector_event.capture_t = 0.0
+				sector_event.capturing = false
+				var next_p := free_spawn_pos(FIELD.position.x + 220.0, FIELD.end.x - 220.0, 56.0)
+				for _try in 4:
+					if next_p.distance_to(pilot) >= 160.0:
+						break
+					next_p = free_spawn_pos(FIELD.position.x + 220.0, FIELD.end.x - 220.0, 56.0)
+				sector_event.p = next_p
 
 func advance_spawns(dt: float) -> void:
 	# 场上敌人数降至阈值以下时自动提前拉入下一批增援，避免空场冷场
@@ -4376,6 +4487,7 @@ func sustain_beam(dt: float) -> void:
 	else:
 		var ap_lv: int = int(plan.get("armor_pierce", 0))
 		var ch_lv: int = int(plan.get("chain_lightning", 0))
+		var beam_hit_bosses: Dictionary = {}
 		for contact in beam.contacts:
 			var t_idx: int = int(contact.target)
 			var amount: float = dps * float(contact.scale) * beam_power * used
@@ -4388,6 +4500,7 @@ func sustain_beam(dt: float) -> void:
 			var j: int = t_idx - prop_count
 			if j < 0 or j >= enemies.size() or enemies[j].hp <= 0:
 				continue
+			beam_hit_bosses[int(enemies[j].id)] = true
 			var beam_spec: Dictionary = plan
 			if contact.get("flanked_shield", false):
 				beam_spec = plan.duplicate()
@@ -4398,6 +4511,42 @@ func sustain_beam(dt: float) -> void:
 				proc_wait[eid] = 0.45
 				on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
 					ch_lv, plan.armed_level, plan.seek, ch_lv, plan.stack_counts)
+		# 巨型泰坦首领装甲翼/舰体激光受击（未直接命中核心时，照射翼展/巨舰舰体同样按 80% 伤害结算）
+		for tj in enemies.size():
+			var te: Dictionary = enemies[tj]
+			if float(te.hp) <= 0.0 or not bool(te.get("titan", false)) or beam_hit_bosses.has(int(te.id)):
+				continue
+			var thr := _titan_hull_rect(te)
+			if thr.size.x <= 0.0:
+				continue
+			var best_pt := Vector2.ZERO
+			var best_dir := Vector2.RIGHT
+			var hit_hull := false
+			for path in beam.paths:
+				var pts: PackedVector2Array = path.points
+				for pi in range(pts.size() - 1):
+					var seg_a := pts[pi]
+					var seg_b := pts[pi + 1]
+					var seg_len := seg_a.distance_to(seg_b)
+					if seg_len <= 0.1:
+						continue
+					var seg_d := (seg_b - seg_a) / seg_len
+					var ht := _ray_rect_t(seg_a, seg_d, thr, seg_len)
+					if ht < seg_len:
+						best_pt = seg_a + seg_d * ht
+						best_dir = seg_d
+						hit_hull = true
+						break
+				if hit_hull:
+					break
+			if hit_hull:
+				var h_amt: float = dps * 0.80 * beam_power * used
+				damage_enemy(tj, h_amt, best_pt, "laser", ap_lv, 0.0, plan)
+				var teid: int = int(te.id)
+				if beam_ratio >= 1.0 and float(proc_wait.get(teid, 0.0)) <= 0.000001:
+					proc_wait[teid] = 0.45
+					on_hit(tj, best_dir, dps * 0.80 * 0.45, plan.armed, plan.blast, true,
+						ch_lv, plan.armed_level, plan.seek, ch_lv, plan.stack_counts)
 	var nova_contacts := []
 	for ct in beam.contacts:
 		var ti := int(ct.target)
@@ -4939,21 +5088,74 @@ func _chrono_anchors(e: Dictionary) -> Array:
 			anchors.append(a)
 	return anchors
 
+func _titan_hull_rect(e: Dictionary) -> Rect2:
+	if String(e.get("kind", "")) != "boss" or not bool(e.get("titan", false)):
+		return Rect2()
+	match String(e.get("boss_id", "")):
+		"hive_sovereign":
+			return Rect2(float(e.p.x) - 34.0, FIELD.position.y + 22.0, 120.0, FIELD.size.y - 44.0)
+		"starfall_seraph":
+			return Rect2(FIELD.position.x + 84.0, FIELD.position.y + 66.0, FIELD.size.x - 168.0, 92.0)
+		"chrono_monolith":
+			return Rect2(float(e.p.x) - 34.0, FIELD.position.y + 26.0, 120.0, FIELD.size.y - 52.0)
+	return Rect2()
+
+func _push_out_of_titan_hulls(p: Vector2, rad: float) -> Vector2:
+	var res := p
+	for e in enemies:
+		if float(e.hp) <= 0.0 or not bool(e.get("titan", false)):
+			continue
+		var hr := _titan_hull_rect(e)
+		if hr.size.x <= 0.0:
+			continue
+		var closest := Vector2(clampf(res.x, hr.position.x, hr.end.x), clampf(res.y, hr.position.y, hr.end.y))
+		var diff := res - closest
+		var d2 := diff.length_squared()
+		if d2 < rad * rad:
+			if d2 > 0.0001:
+				res = closest + diff.normalized() * rad
+			else:
+				if String(e.get("boss_id", "")) == "starfall_seraph":
+					res.y = hr.end.y + rad
+				else:
+					res.x = hr.position.x - rad
+	return res.clamp(FIELD.position + Vector2.ONE * rad, FIELD.end - Vector2.ONE * rad)
+
+func _hive_ports(e: Dictionary) -> Array[Vector2]:
+	var mid_y := FIELD.get_center().y
+	var px := float(e.p.x) - 36.0
+	return [Vector2(px, mid_y - 204.0), Vector2(px, mid_y - 92.0), Vector2(px, mid_y + 92.0), Vector2(px, mid_y + 204.0)]
+
+func _seraph_emitters(e: Dictionary) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for pair in [[-360.0, 18.0], [-245.0, 28.0], [-130.0, 34.0], [130.0, 34.0], [245.0, 28.0], [360.0, 18.0]]:
+		var gx := clampf(float(e.p.x) + float(pair[0]), FIELD.position.x + 68.0, FIELD.end.x - 68.0)
+		out.append(Vector2(gx, float(e.p.y) + float(pair[1])))
+	return out
+
+func _chrono_pylons(e: Dictionary) -> Array[Vector2]:
+	var mid_y := FIELD.get_center().y
+	var px := float(e.p.x) - 24.0
+	return [Vector2(px, mid_y - 196.0), Vector2(px, mid_y + 196.0)]
+
 func _spawn_hive_guards(e: Dictionary, want_add: int) -> void:
 	var cur := _hive_guards(e).size()
 	var room := maxi(0, 4 - cur)
 	var cnt := mini(want_add, room)
 	if cnt <= 0:
 		return
+	var mid_y := FIELD.get_center().y
 	for k in cnt:
-		var ang := float(e.ai_t) + float(cur + k) * (TAU / maxf(1.0, float(cur + cnt))) + 0.5
-		var pos := push_out_of_obstacles(Vector2(e.p) + Vector2.from_angle(ang) * 112.0, 22.0)
+		# 护卫直接从右侧母舰上下两座机库闸门弹射起飞！
+		var side := -1.0 if ((cur + k) % 2 == 0) else 1.0
+		var bay_p := Vector2(float(e.p.x) - 74.0, mid_y + side * (168.0 + float(k / 2) * 32.0))
+		var pos := push_out_of_obstacles(bay_p, 22.0)
 		var g := make_enemy("hive_guard", pos)
 		g["owner_id"] = e.id
 		enemies.append(g)
 		if ripples.size() < budget.effective_max_ripples():
 			ripples.append({"p": pos, "life": 0.34, "max_life": 0.34, "radius": 44.0, "color": Display.GOLD})
-	announce("🐝 蜂巢母舰放出 %d 台蜂巢护卫！清除护卫前母舰减伤 70%%！" % cnt, 2.2)
+	announce("🐝 蜂巢母舰开启机库放出 %d 台蜂巢护卫！清光前母舰减伤 70%%！" % cnt, 2.2)
 	play_sfx("skill_cast", 0.85, 120)
 
 func _spawn_chrono_anchors(e: Dictionary) -> void:
@@ -4961,7 +5163,7 @@ func _spawn_chrono_anchors(e: Dictionary) -> void:
 	var need := maxi(0, 2 - cur)
 	for k in need:
 		var side := -1.0 if (cur + k) % 2 == 0 else 1.0
-		var ap := push_out_of_obstacles(Vector2(e.p.x - 140.0, FIELD.get_center().y + side * 168.0), 24.0)
+		var ap := push_out_of_obstacles(Vector2(float(e.p.x) - 210.0, FIELD.get_center().y + side * 158.0), 24.0)
 		var anc := make_enemy("chrono_anchor", ap)
 		anc["owner_id"] = e.id
 		enemies.append(anc)
@@ -5751,7 +5953,14 @@ func advance_shots(dt: float) -> void:
 			continue
 		for j in enemies.size():
 			var e: Dictionary = enemies[j]
-			if e.hp <= 0 or b.source == e.id or b.p.distance_to(e.p) > float(e.radius) + 6.0:
+			if e.hp <= 0 or b.source == e.id:
+				continue
+			var core_hit: bool = b.p.distance_to(e.p) <= float(e.radius) + 6.0
+			var hull_hit := false
+			if not core_hit and bool(e.get("titan", false)):
+				var hr := _titan_hull_rect(e)
+				hull_hit = hr.size.x > 0.0 and hr.grow(4.0).has_point(b.p)
+			if not core_hit and not hull_hit:
 				continue
 			if b.tone != "":
 				if float(b.hit_wait.get(e.id, 0.0)) > 0.000001:
@@ -5762,7 +5971,7 @@ func advance_shots(dt: float) -> void:
 			var sk_lv: int = Circuit.shot_seek_level(b)
 			if b.tone == "" or (sk_lv >= 3 and e.id not in b.seen):
 				b.seen.append(e.id)
-			var impact: float = Circuit.shot_impact_damage(b)
+			var impact: float = Circuit.shot_impact_damage(b) * (0.80 if hull_hit else 1.0)
 			var damage_src: String = b.get("damage_src", "proj")
 			var is_skill_shot := damage_src == "skill"
 			damage_enemy(j, impact, b.p, damage_src, b.armor_pierce, b.crit_chance, {} if is_skill_shot else b)
@@ -5926,8 +6135,6 @@ func _draw_boss_hazards() -> void:
 					var ba := elapsed * 0.9 + float(bk) * TAU * 0.25
 					var bp := hp_pos + Vector2.from_angle(ba) * (dr * 0.46)
 					draw_circle(bp, 4.0 + sin(elapsed * 9.0 + float(bk)) * 1.5, Color("FFA03A", 0.72))
-				Display.pill(self, Rect2(hp_pos.x - 42.0, hp_pos.y - 10.0, 84.0, 20.0), Color("240908", 0.84), Color("FF6832", 0.75))
-				label(Vector2(hp_pos.x - 42.0, hp_pos.y + 4.0), "🔥 熔岩 −10/s", 10, Color("FFA67A"), 84.0)
 			else:
 				var hex := PackedVector2Array()
 				for k in 6:
@@ -5940,8 +6147,6 @@ func _draw_boss_hazards() -> void:
 					var dv := Vector2.from_angle(a) * (dr * 0.84)
 					draw_line(hp_pos - dv, hp_pos + dv, Color("9BEBFF", 0.28), 1.4, true)
 				draw_arc(hp_pos, dr * 0.56, -elapsed * 1.1, -elapsed * 1.1 + TAU * 0.75, 22, Color("C6F6FF", 0.55), 1.5, true)
-				Display.pill(self, Rect2(hp_pos.x - 40.0, hp_pos.y - 10.0, 80.0, 20.0), Color("071D2E", 0.84), Color("75D8FF", 0.75))
-				label(Vector2(hp_pos.x - 40.0, hp_pos.y + 4.0), "❄ 冰域 −35%", 10, Color("AEEBFF"), 80.0)
 
 func _boss_status(e: Dictionary) -> String:
 	if e.boss_id == "cryo_arbiter" and e.vuln_t > 0.0:
@@ -6039,16 +6244,154 @@ func _advance_boss(e: Dictionary, dt: float, fire_dt: float, dir: Vector2) -> vo
 	if e.fire_cd > 0.0:
 		return
 	var pat_mod := 8 if e.boss_id == "starfall_seraph" else 7
-	var pat := int(e.pattern) % pat_mod
-	e.pattern += 1
-	e.fire_cd = 1.55 if e.boss_id == "starfall_seraph" else 1.95
+	var pat := _pick_boss_pattern(e, pat_mod, Vector2(e.p).distance_to(pilot))
+	e.last_pat = pat
+	e.pattern = int(e.pattern) + 1
+	e.fire_cd = 1.62 if e.boss_id == "starfall_seraph" else 1.92
+	var aim_lead := _lead_dir(e.p, dir, 270.0, 0.38)
 	match e.boss_id:
-		"prism_weaver": _weaver_attack(e, pat, dir)
-		"abyss_forge": _forge_attack(e, pat, dir)
-		"cryo_arbiter": _cryo_attack(e, pat, dir)
-		"hive_sovereign": _hive_attack(e, pat, dir)
-		"starfall_seraph": _seraph_attack(e, pat, dir)
-		"chrono_monolith": _chrono_attack(e, pat, dir)
+		"prism_weaver": _weaver_attack(e, pat, aim_lead if pat in [1, 6] else dir)
+		"abyss_forge": _forge_attack(e, pat, aim_lead if pat in [0, 5] else dir)
+		"cryo_arbiter": _cryo_attack(e, pat, aim_lead if pat in [4, 6] else dir)
+		"hive_sovereign": _hive_attack(e, pat, aim_lead if pat in [1, 6] else dir)
+		"starfall_seraph": _seraph_attack(e, pat, aim_lead if pat in [3, 5] else dir)
+		"chrono_monolith": _chrono_attack(e, pat, aim_lead if pat in [0, 4] else dir)
+
+# 轻度预判（仅 38% 混合，变向即可优雅躲开，杜绝自瞄赖皮）
+func _lead_dir(origin: Vector2, direct: Vector2, proj_speed: float, weight := 0.38) -> Vector2:
+	if pilot_vel.length_squared() < 400.0 or proj_speed <= 1.0:
+		return direct
+	var t_est := clampf(origin.distance_to(pilot) / proj_speed, 0.12, 0.65)
+	var predicted := pilot + pilot_vel * t_est * weight
+	var d := origin.direction_to(predicted)
+	return d if not d.is_zero_approx() else direct
+
+# 距离与战况感知招式选池（杜绝机械 0→1→2→3 死循环，绝不连续重复同招，且贴脸/拉远各有反制）
+func _pick_boss_pattern(e: Dictionary, pat_mod: int, dist: float) -> int:
+	var last_p := int(e.get("last_pat", -1))
+	var close_bias: Array = []
+	var far_bias: Array = []
+	match String(e.boss_id):
+		"prism_weaver":
+			close_bias = [2, 4, 5]
+			far_bias = [0, 1, 6]
+		"abyss_forge":
+			close_bias = [1, 4, 6]
+			far_bias = [0, 2, 5]
+		"cryo_arbiter":
+			close_bias = [0, 2, 3]
+			far_bias = [1, 4, 5, 6]
+		"hive_sovereign":
+			close_bias = [0, 4, 5]
+			far_bias = [1, 2, 3, 6]
+		"starfall_seraph":
+			close_bias = [0, 2, 4, 6]
+			far_bias = [1, 3, 5, 7]
+		"chrono_monolith":
+			close_bias = [1, 2, 5]
+			far_bias = [0, 3, 4, 6]
+	var weights: Array[float] = []
+	var total := 0.0
+	for k in pat_mod:
+		var w := 1.0
+		if k == last_p:
+			w = 0.0
+		elif dist < 215.0 and k in close_bias:
+			w = 2.4
+		elif dist > 455.0 and k in far_bias:
+			w = 2.3
+		weights.append(w)
+		total += w
+	if total <= 0.0:
+		return int(e.pattern) % pat_mod
+	var roll := rng.randf() * total
+	var acc := 0.0
+	for k in pat_mod:
+		acc += weights[k]
+		if roll <= acc:
+			return k
+	return (last_p + 1) % pat_mod
+
+# 七大首领差异化机动 AI 与战术位移技能（告别全体贴右边上下漂浮的木桩行为）
+func _boss_desired_velocity(e: Dictionary, dt: float, dir: Vector2, dist: float) -> Vector2:
+	var bid := String(e.get("boss_id", "overmind"))
+	var spd := float(e.speed) * (1.22 if bool(e.phase2) else 1.0)
+	var mid := FIELD.get_center()
+	e.orbit_flip_cd = float(e.get("orbit_flip_cd", 4.2)) - dt
+	if float(e.orbit_flip_cd) <= 0.0:
+		e.orbit_dir = -float(e.get("orbit_dir", 1.0))
+		e.orbit_flip_cd = rng.randf_range(3.6, 5.4)
+	var odir := float(e.get("orbit_dir", 1.0))
+	match bid:
+		"overmind":
+			# 主脑：以玩家为参照在中距离（300–410px）全场动态绕飞 + 贴脸战术滑步拉开
+			var radial := -dir * 1.15 if dist < 245.0 else (dir * 0.75 if dist > 430.0 else Vector2.ZERO)
+			var tangent := dir.orthogonal() * odir * 0.92
+			var center_pull := (mid - Vector2(e.p)) * 0.0016
+			return (radial + tangent + center_pull).normalized() * (spd * 1.18)
+		"prism_weaver":
+			# 织网者：拉扯风筝保持 360–490px 距离，横向移动寻找最佳棱镜折射角
+			if float(e.tp_telegraph) > 0.0:
+				return Vector2.ZERO
+			var kite := -dir * 1.05 if dist < 350.0 else (dir * 0.55 if dist > 520.0 else Vector2.ZERO)
+			var strafe := dir.orthogonal() * odir * 1.05
+			var pull_c := (mid - Vector2(e.p)) * 0.0014
+			return (kite + strafe + pull_c).normalized() * (spd * 1.24)
+		"abyss_forge":
+			# 深渊熔炉：重装压迫逼近 + 带 0.65s 橙红轨道预警的「熔核冲撞」（冲过留下熔岩尾迹 + 0.5s 喘息硬直）
+			if float(e.get("rush_rec", 0.0)) > 0.0:
+				e.rush_rec = maxf(0.0, float(e.rush_rec) - dt)
+				return Vector2.ZERO
+			if float(e.get("rush_t", 0.0)) > 0.0:
+				e.rush_t = maxf(0.0, float(e.rush_t) - dt)
+				e.rush_wake_t = float(e.get("rush_wake_t", 0.0)) - dt
+				if float(e.rush_wake_t) <= 0.0:
+					_zone("lava_zone", e.p, 46.0, 3.0)
+					e.rush_wake_t = 0.16
+				if float(e.rush_t) <= 0.0:
+					e.rush_rec = 0.50
+					_ring(e.p, 10, 210.0, e.ai_t, {"style": "petal"})
+					play_sfx("blast", 0.85, 80)
+				return Vector2(e.rush_dir) * (spd * 3.85)
+			if float(e.get("rush_warn", 0.0)) > 0.0:
+				e.rush_warn = maxf(0.0, float(e.rush_warn) - dt)
+				if float(e.rush_warn) <= 0.0:
+					e.rush_t = 0.42
+					e.rush_wake_t = 0.04
+					play_sfx("skill_cast", 0.78, 80)
+				return Vector2.ZERO
+			e.rush_cd = float(e.get("rush_cd", 5.8)) - dt
+			if float(e.rush_cd) <= 0.0 and dist > 180.0 and float(e.fire_cd) > 0.35:
+				e.rush_dir = dir
+				e.rush_target = push_out_of_obstacles(Vector2(e.p) + dir * minf(340.0, dist + 60.0), float(e.radius))
+				e.rush_warn = 0.65
+				e.rush_cd = 6.8 if int(e.armor_layers) <= 1 else 8.2
+				return Vector2.ZERO
+			var press := dir * 0.95 if dist > 280.0 else (-dir * 0.45 if dist < 175.0 else Vector2.ZERO)
+			var flank := dir.orthogonal() * odir * 0.65
+			return (press + flank).normalized() * (spd * 1.12)
+		"cryo_arbiter":
+			# 极寒裁决：聚能冰冠期间站定给玩家输出窗口；常规态在全场划出大弧度 8 字冰轨
+			if float(e.charge_t) > 0.0:
+				return Vector2.ZERO
+			var liss := Vector2(mid.x + sin(e.ai_t * 0.62) * 285.0, mid.y + sin(e.ai_t * 1.24) * 185.0)
+			return (liss - Vector2(e.p)).limit_length(spd * 1.22)
+		"hive_sovereign":
+			# 巨型轨道母舰巨壁：盘踞整个右侧边界，主炮核心随战况沉稳上下巡航
+			var anchor_h := Vector2(FIELD.end.x - 102.0, clampf(lerpf(mid.y, pilot.y, 0.30), mid.y - 52.0, mid.y + 52.0))
+			return (anchor_h - Vector2(e.p)).limit_length(spd * 0.92)
+		"starfall_seraph":
+			# 横跨顶部整屏的千像素天穹圣机：紧贴首领血条下方沿顶部天幕优雅左右巡航，令漫天羽翼弹幕角度流动变化
+			var sx_range := 140.0 if bool(e.phase2) else 112.0
+			var anchor_s := Vector2(mid.x + sin(e.ai_t * (0.68 if bool(e.phase2) else 0.48)) * sx_range, FIELD.position.y + 126.0)
+			return (anchor_s - Vector2(e.p)).limit_length(spd * 1.35)
+		"chrono_monolith":
+			# 盘踞右侧整面天幕的巨型时轮方碑星盘：极速相位沿右侧星轨上下律动，凝滞相位定锚正中释放全屏折返
+			var target_y := mid.y if String(e.get("chrono_phase", "hyper")) == "stasis" else (mid.y + sin(e.ai_t * 0.65) * 44.0)
+			var anchor_c := Vector2(FIELD.end.x - 104.0, target_y)
+			return (anchor_c - Vector2(e.p)).limit_length(spd * 1.05)
+	var fallback_h := Vector2(mid.x + cos(e.ai_t * 0.8) * 240.0, mid.y + sin(e.ai_t * 1.1) * 165.0)
+	return (fallback_h - Vector2(e.p)).limit_length(spd)
 
 func _overmind_attack(e: Dictionary, dt: float, fire_dt: float, dir: Vector2) -> void:
 	var b_rate := eff_enemy_fire_mult() * (1.28 if e.phase2 else 1.0)
@@ -6247,126 +6590,142 @@ func _cryo_attack(e: Dictionary, pat: int, dir: Vector2) -> void:
 				spawn_enemy_bullet(p, p.direction_to(pilot) * 320.0, 14.0, Display.RED, 5.5, {"style":"lance", "delay":0.44})
 
 func _hive_attack(e: Dictionary, pat: int, dir: Vector2) -> void:
+	var ports := _hive_ports(e)
 	match pat:
 		0:
-			# 蜂巢六角扩散波（双层错位六边形弹群）
-			for layer in 2:
-				_ring(e.p, 12, 185.0 + float(layer) * 65.0, e.ai_t + float(layer) * (PI / 12.0), {"style":"petal", "delay":float(layer) * 0.24})
+			# 招式 1：全舷 4 座副炮交替横扫齐射（从整面右侧舰体依次倾泻，留出清晰上下走位缝隙）
+			for pi in ports.size():
+				var pp: Vector2 = ports[pi]
+				_fan(pp, Vector2.LEFT, 3, 0.22, 215.0 + float(pi % 2) * 35.0, 12.0, {"style":"petal", "delay":float(pi) * 0.16})
 		1:
-			# 双肩巢穴交叉追猎蜂刺
-			for side in [-1.0, 1.0]:
-				var bay: Vector2 = e.p + dir.orthogonal() * (float(side) * 58.0)
-				_fan(bay, dir.rotated(float(side) * -0.15), 4, 0.20, 265.0, 13.0, {"style":"lance", "homing_t":0.45})
+			# 招式 2：上下机库双翼追猎蜂刺交叉压制
+			for pp in [ports[0], ports[3]]:
+				_fan(pp, pp.direction_to(pilot), 4, 0.18, 255.0, 13.0, {"style":"lance", "homing_t":0.42})
 		2:
-			# 子母蜂巢爆裂弹（3 枚金核滞空炸出 6 向蜂群）
-			_fan(e.p, dir, 3, 0.42, 178.0, 14.0, {"style":"cluster", "split_t":0.82, "split_n":6})
+			# 招式 3：舰体 3 枚子母蜂巢核弹（滞空炸出 6 向蜂群）
+			for pp in [ports[0], Vector2(e.p) + Vector2(-42.0, 0.0), ports[3]]:
+				var dp: Vector2 = Vector2(pp).direction_to(pilot)
+				spawn_enemy_bullet(pp, dp * 176.0, 14.0, Display.RED, 10.0, {"style":"cluster", "split_t":0.82, "split_n":6})
 		3:
-			# 母舰双旋光束阵列
-			_rays("prism_fan", e.p, dir.angle(), 4, 0.26, 0.78, 0.34)
+			# 招式 4：上下双联母舰主炮光束预警横扫
+			_rays("prism_fan", ports[1], PI, 2, 0.28, 0.80, 0.36)
+			_rays("prism_fan", ports[2], PI, 2, 0.28, 0.80, 0.36)
 		4:
-			# 护卫协同齐射（若护卫存活由护卫补射，否则母舰喷射 14 路扇形蜂针）
+			# 招式 5：护卫协同齐射 + 中央反应堆扇形压制
 			var gs := _hive_guards(e)
-			if not gs.is_empty():
-				for g in gs:
-					var gd: Vector2 = Vector2(g.p).direction_to(pilot)
-					_fan(g.p, gd, 3, 0.24, 240.0, 12.0, {"style":"lance"})
-			_fan(e.p, dir, 7, 0.17, 250.0, 13.0, {"style":"petal"})
+			for g in gs:
+				var gd: Vector2 = Vector2(g.p).direction_to(pilot)
+				_fan(g.p, gd, 3, 0.24, 235.0, 12.0, {"style":"lance"})
+			_fan(Vector2(e.p) + Vector2(-36.0, 0.0), dir, 7, 0.17, 245.0, 13.0, {"style":"petal"})
 		5:
-			# 收缩蜂网围猎
-			_collapse(10, e.ai_t)
+			# 招式 6：蜂网围猎 + 舰体齐鸣
+			_collapse(8, e.ai_t)
+			for pp in [ports[1], ports[2]]:
+				_fan(pp, pp.direction_to(pilot), 3, 0.20, 230.0, 12.0, {"style":"petal", "delay":0.25})
 		6:
-			# 快速增援冲击：3 连加速蜂刺
-			for wave_i in 3:
-				_fan(e.p, dir, 5, 0.19, 220.0 + float(wave_i) * 45.0, 13.0, {"style":"lance", "delay":float(wave_i) * 0.22})
+			# 招式 7：阶梯宽幅高速光矛阵（4 炮位波浪连射）
+			for wi in 2:
+				for pi in ports.size():
+					var pp: Vector2 = ports[pi]
+					var dp := pp.direction_to(pilot)
+					_fan(pp, dp, 2, 0.14, 260.0 + float(wi) * 45.0, 12.0, {"style":"lance", "delay":float(wi) * 0.28 + float(pi) * 0.06})
 
 func _seraph_attack(e: Dictionary, pat: int, dir: Vector2) -> void:
 	var finale: bool = bool(e.phase2)
+	var emitters := _seraph_emitters(e)
 	match pat:
 		0:
-			# 招式 1：双反向黄金螺旋星云（16/20 路正反华丽旋臂）
-			var arms := 10 if finale else 8
+			# 招式 1：双翼尖镜像反旋星云（左右 ±360px 翼尖同步绽放对称双螺旋！）
+			var arms := 8 if finale else 6
 			for step_i in 3:
-				var base_a := float(e.ai_t) + float(step_i) * 0.24
-				for k in arms:
-					var d1 := Vector2.from_angle(base_a + TAU * float(k) / float(arms))
-					var d2 := Vector2.from_angle(-base_a + TAU * float(k) / float(arms) + 0.18)
-					spawn_enemy_bullet(e.p + d1 * 46.0, d1 * 210.0, 12.0, Display.RED, 5.2, {"style":"petal", "turn_rate":0.52, "delay":float(step_i) * 0.22})
-					spawn_enemy_bullet(e.p + d2 * 46.0, d2 * 185.0, 12.0, Display.RED, 5.2, {"style":"petal", "turn_rate":-0.52, "delay":float(step_i) * 0.22})
+				var base_a := float(e.ai_t) + float(step_i) * 0.26
+				for side_i in 2:
+					var origin: Vector2 = emitters[0] if side_i == 0 else emitters[5]
+					var spin_s := 1.0 if side_i == 0 else -1.0
+					for k in arms:
+						var d := Vector2.from_angle(base_a * spin_s + TAU * float(k) / float(arms))
+						spawn_enemy_bullet(origin, d * 192.0, 12.0, Display.RED, 5.2, {"style":"petal", "turn_rate":spin_s * 0.44, "delay":float(step_i) * 0.24})
 		1:
-			# 招式 2：交错经纬弹幕格栅（留出清晰安全走位走廊）
-			for row in 2:
-				for i in 12:
-					if (i + row * 2) % 4 == 1:
+			# 招式 2：六翼星瀑垂落（整屏 6 座羽翼发生器交替倾泻纵版星幕，自带清晰横移缝隙）
+			var waves := 3 if finale else 2
+			for w_i in waves:
+				for ei in emitters.size():
+					if (ei + w_i) % 3 == 1:
 						continue
-					var px := FIELD.position.x + 28.0 + float(i) * 102.0
-					var py := FIELD.position.y + 12.0 if row == 0 else FIELD.end.y - 12.0
-					spawn_enemy_bullet(Vector2(px, py), Vector2(0, 192.0 if row == 0 else -192.0), 12.0, Display.RED, 5.8, {"style":"lance", "delay":float(row) * 0.45})
-			_fan(e.p, dir, 5, 0.22, 265.0, 13.0, {"style":"petal", "delay":0.30})
+					var ep: Vector2 = emitters[ei]
+					_fan(ep, Vector2.DOWN, 3, 0.20, 205.0 + float(w_i) * 28.0, 12.0, {"style":"petal", "delay":float(w_i) * 0.30})
 		2:
-			# 招式 3：玫瑰曲线百花绽放（快中慢三速交叠花瓣波）
-			var petals := 18 if finale else 14
+			# 招式 3：天穹玫瑰百花雨（核心花瓣扇幕 + 双中翼弯弧包夹）
+			var petals := 15 if finale else 11
 			for k in petals:
-				var ang := float(e.ai_t) * 0.8 + TAU * float(k) / float(petals)
+				var ang := PI * 0.14 + float(k) * (PI * 0.72 / float(petals - 1))
 				var d := Vector2.from_angle(ang)
-				var wave_v := 165.0 + 95.0 * (0.5 + 0.5 * sin(float(k) * 3.0))
-				spawn_enemy_bullet(e.p + d * 48.0, d * wave_v, 12.0, Display.RED, 5.6, {"style":"petal", "accel":22.0})
+				var spd_v := 168.0 + 82.0 * (0.5 + 0.5 * sin(float(k) * 3.0))
+				spawn_enemy_bullet(Vector2(e.p) + d * 42.0, d * spd_v, 12.0, Display.RED, 5.6, {"style":"petal", "accel":20.0})
 		3:
-			# 招式 4：四核星瀑连爆（4 枚分裂星核空中二次爆出 10 向流星）
-			for ang in [-0.52, -0.18, 0.18, 0.52]:
-				var d := dir.rotated(float(ang))
-				spawn_enemy_bullet(e.p + d * 50.0, d * 215.0, 14.0, Display.RED, 9.5, {"style":"cluster", "split_t":0.66, "split_n":10 if finale else 8})
+			# 招式 4：四翼星核连爆（4 座羽翼投下分裂星核，空中炸出流星雨）
+			for ep in [emitters[0], emitters[2], emitters[3], emitters[5]]:
+				var dp: Vector2 = Vector2(ep).direction_to(pilot)
+				spawn_enemy_bullet(ep, dp * 205.0, 13.0, Display.RED, 9.2, {"style":"cluster", "split_t":0.68, "split_n":8 if finale else 6})
 		4:
-			# 招式 5：四角星阵内缩（环绕玩家四周延迟齐射，留出明确逃生缝隙）
-			_collapse(12 if finale else 10, e.ai_t, true)
-			_ring(e.p, 12, 220.0, e.ai_t + 0.2, {"style":"petal", "delay":0.35})
+			# 招式 5：圣光天柱预警光束（中翼垂直垂落 3 道圣光柱，分割安全区）
+			for ep in [emitters[1], Vector2(e.p) + Vector2(0.0, 32.0), emitters[4]]:
+				_rays("prism_fan", ep, PI * 0.5, 1, 0.0, 0.85, 0.42)
+			_fan(Vector2(e.p) + Vector2(0.0, 36.0), dir, 5, 0.24, 215.0, 12.0, {"style":"petal", "delay":0.35})
 		5:
-			# 招式 6：六翼交叉枪林（左右双翼分批高速光矛交叉压制）
-			for wi in 3:
-				for side in [-1.0, 1.0]:
-					var wp: Vector2 = e.p + Vector2(0.0, float(side) * (36.0 + float(wi) * 26.0))
-					var wd := wp.direction_to(pilot).rotated(float(side) * 0.08)
-					_fan(wp, wd, 3, 0.16, 330.0 + float(wi) * 28.0, 13.0, {"style":"lance", "delay":float(wi) * 0.20})
+			# 招式 6：六翼交叉光矛齐射（由外向内依次锁射机师）
+			for pair_i in 3:
+				for ep in [emitters[pair_i], emitters[5 - pair_i]]:
+					var wd: Vector2 = Vector2(ep).direction_to(pilot)
+					_fan(ep, wd, 2, 0.14, 305.0 + float(pair_i) * 24.0, 12.0, {"style":"lance", "delay":float(pair_i) * 0.22})
 		6:
-			# 招式 7：双层涟漪加速弹环
+			# 招式 7：双层羽翼加速星环
 			for r_i in 3:
-				_ring(e.p, 16 if finale else 12, 135.0 + float(r_i) * 32.0, e.ai_t + float(r_i) * 0.22, {"style":"petal", "accel":68.0, "delay":float(r_i) * 0.26})
+				_ring(Vector2(e.p) + Vector2(0.0, 26.0), 14 if finale else 10, 135.0 + float(r_i) * 30.0, e.ai_t + float(r_i) * 0.24, {"style":"petal", "accel":62.0, "delay":float(r_i) * 0.26})
 		7:
-			# 招式 8：炽翼扇形交响（左右交替扫出弧形连波）
-			for s_i in 4:
-				var sweep := (float(s_i) - 1.5) * 0.22
-				_fan(e.p, dir.rotated(sweep), 7 if finale else 5, 0.15, 255.0, 13.0, {"style":"petal", "turn_rate":-0.26 if s_i % 2 == 0 else 0.26, "delay":float(s_i) * 0.20})
+			# 招式 8：全翼浪潮弧线交响（从左翼扫向右翼的波浪弹帘）
+			for ei in emitters.size():
+				var ep: Vector2 = emitters[ei]
+				var sweep := (float(ei) - 2.5) * 0.12
+				_fan(ep, Vector2.DOWN.rotated(sweep), 3 if finale else 2, 0.18, 225.0, 12.0, {"style":"petal", "turn_rate":-0.22 if ei % 2 == 0 else 0.22, "delay":float(ei) * 0.11})
 
 func _chrono_attack(e: Dictionary, pat: int, dir: Vector2) -> void:
 	var in_stasis := String(e.get("chrono_phase", "hyper")) == "stasis"
+	var pylons_c := _chrono_pylons(e)
 	match pat:
 		0:
-			# 12 时钟指针扫描环（快慢时针交错）
-			_ring(e.p, 12, 240.0, e.ai_t, {"style":"lance"})
-			_ring(e.p, 12, 155.0, e.ai_t + PI / 12.0, {"style":"petal", "delay":0.28})
+			# 招式 1：十二时辰星盘辐射（右侧巨型表盘发出快慢双层时针弹幕）
+			_ring(e.p, 12, 235.0, e.ai_t, {"style":"lance"})
+			_ring(e.p, 12, 152.0, e.ai_t + PI / 12.0, {"style":"petal", "delay":0.28})
 		1:
-			# 时停滞空转向弹（射出后滞留 0.65s 齐齐锁定转向再射！）
-			for k in 10:
-				var ang := float(e.ai_t) + float(k) * TAU / 10.0
-				var d := Vector2.from_angle(ang)
-				spawn_enemy_bullet(e.p + d * 54.0, d * 210.0, 14.0, Display.RED, 6.2, {"style":"lance", "stasis_t":0.72 if in_stasis else 0.48, "stasis_redirect":true})
+			# 招式 2：时停悬空转向阵列（上下方碑同步布阵，滞空后金线锁向急射）
+			for cp in [pylons_c[0], Vector2(e.p), pylons_c[1]]:
+				for k in 4:
+					var ang := PI * 0.65 + float(k) * (PI * 0.70 / 3.0)
+					var d := Vector2.from_angle(ang)
+					spawn_enemy_bullet(cp + d * 28.0, d * 205.0, 13.0, Display.RED, 6.0, {"style":"lance", "stasis_t":0.72 if in_stasis else 0.48, "stasis_redirect":true})
 		2:
-			# 双沙漏对称交叉阵
-			for side in [-1.0, 1.0]:
-				var origin: Vector2 = e.p + Vector2(0.0, float(side) * 78.0)
-				_fan(origin, dir.rotated(float(side) * -0.18), 5, 0.18, 255.0, 13.0, {"style":"petal", "turn_rate":float(side) * 0.36})
+			# 招式 3：上下沙漏方碑交叉弧流
+			for idx_p in 2:
+				var side := -1.0 if idx_p == 0 else 1.0
+				var cp: Vector2 = pylons_c[idx_p]
+				_fan(cp, cp.direction_to(pilot).rotated(side * -0.14), 5, 0.18, 245.0, 13.0, {"style":"petal", "turn_rate":side * 0.34})
 		3:
-			# 十字时律光柱预警扫描
-			_rays("molten_cross", e.p, dir.angle() + 0.35, 4, PI / 2.0, 0.85, 1.35)
+			# 招式 4：巨型表盘旋转时针光柱扫描
+			_rays("molten_cross", e.p, dir.angle() + 0.35, 3, PI / 3.0, 0.85, 1.35)
 		4:
-			# 时空回弹弹环（碰壁反弹 1 次）
-			_ring(e.p, 14, 218.0, e.ai_t, {"bounces":1, "style":"petal"})
+			# 招式 5：全壁时空回弹波（碰壁反弹 1 次）
+			for cp in [pylons_c[0], pylons_c[1]]:
+				_fan(cp, Vector2.LEFT, 5, 0.24, 210.0, 12.0, {"bounces":1, "style":"petal"})
 		5:
-			# 追踪时空裂隙弹
-			_fan(e.p, dir, 5, 0.38, 235.0, 14.0, {"style":"homing", "homing_t":0.95})
+			# 招式 6：三点追踪裂隙弹
+			for cp in [pylons_c[0], Vector2(e.p), pylons_c[1]]:
+				_fan(cp, cp.direction_to(pilot), 2, 0.34, 228.0, 13.0, {"style":"homing", "homing_t":0.88})
 		6:
-			# 三段蓄速时钟齐射
+			# 招式 7：时钟蓄速三连齐鸣
 			for wi in 3:
-				_fan(e.p, dir, 5, 0.18, 175.0, 13.0, {"style":"lance", "accel":95.0, "delay":float(wi) * 0.24})
+				for cp in [pylons_c[0], Vector2(e.p), pylons_c[1]]:
+					_fan(cp, cp.direction_to(pilot), 2, 0.16, 170.0, 12.0, {"style":"lance", "accel":90.0, "delay":float(wi) * 0.24})
 
 # 长时间隔墙对峙时才寻路。8px 网格留出精英堡垒半径（29px），按地形延迟构建。
 const DETOUR_CELL := 8.0
@@ -6571,8 +6930,21 @@ func advance_enemies(dt: float) -> void:
 							spawn_enemy_bullet(Vector2(e.p) + d_f * 32.0, d_f * 225.0, 12.0, Display.IRIS, 5.4, {"style": "petal"})
 						e.fire_cd = 1.45
 		elif e.kind == "hive_guard":
-			var orbit_d := (dir * (0.65 if dist > 260.0 else -0.35) + dir.orthogonal() * (0.95 if (int(e.id) % 2 == 0) else -0.95)).normalized()
-			desired_v = orbit_d * e.speed
+			# 护卫主动扇形护航在母舰与玩家之间拦截火力
+			var owner_boss := {}
+			for cand in enemies:
+				if int(cand.id) == int(e.get("owner_id", -1)) and float(cand.hp) > 0.0:
+					owner_boss = cand
+					break
+			if not owner_boss.is_empty():
+				var bp: Vector2 = owner_boss.p
+				var to_p := bp.direction_to(pilot)
+				var wing_s := 1.0 if (int(e.id) % 2 == 0) else -1.0
+				var guard_slot := push_out_of_obstacles(bp + to_p * 118.0 + to_p.orthogonal() * (wing_s * 76.0), float(e.radius))
+				desired_v = (guard_slot - Vector2(e.p)).limit_length(float(e.speed) * 1.15)
+			else:
+				var orbit_d := (dir * (0.65 if dist > 260.0 else -0.35) + dir.orthogonal() * (0.95 if (int(e.id) % 2 == 0) else -0.95)).normalized()
+				desired_v = orbit_d * e.speed
 			e.fire_cd -= fire_dt * fire_rate
 			if e.fire_cd <= 0.0:
 				for ang in [-0.14, 0.14]:
@@ -6586,8 +6958,7 @@ func advance_enemies(dt: float) -> void:
 			_advance_boss(e, dt, fire_dt, dir)
 			if before_fold != e.p:
 				continue # 折跃落地帧保持预告坐标和安全距离。
-			var hover := Vector2(FIELD.end.x - 240.0 + cos(e.ai_t * 0.7) * 90.0, FIELD.get_center().y + sin(e.ai_t * 1.05) * 165.0)
-			desired_v = (hover - e.p).limit_length(e.speed * (1.25 if e.phase2 else 1.0))
+			desired_v = _boss_desired_velocity(e, dt, dir, dist)
 		var confusion: Dictionary = e.get("ailments", {}).get("confuse", {})
 		if not confusion.is_empty() and e.kind not in ["boss", "commander"]:
 			var angle: float = e.ai_t * (5.0 + 8.0 * confusion.strength) + float(e.id % 17)
@@ -6827,11 +7198,15 @@ func draw_scifi_map(shake_off := Vector2.ZERO) -> void:
 	# 巨型低对比环境编号水印 + 右下角清爽战区标识（避开左上状态栏与左下技能条）
 	label(mid + Vector2(-584, 218), theme.code, 206, Color(theme.stencil, 0.085))
 	var sec_sub := "CRYO BASIN" if theme.id == "cryo_basin" else ("OCHRE FOUNDRY" if theme.id == "ochre_foundry" else "ASTRAL SANCTUM")
-	draw_string(font, Vector2(FIELD.end.x - 246, FIELD.end.y - 36), "SEC-%s  //  %s" % [theme.code, sec_sub], HORIZONTAL_ALIGNMENT_RIGHT, 224, 12, Color(theme.stencil, 0.46))
+	var right_wall_titan := is_boss_wave(wave) and last_boss_id in ["hive_sovereign", "chrono_monolith"]
+	var sec_x := (FIELD.end.x - 418.0) if right_wall_titan else (FIELD.end.x - 246.0)
+	draw_string(font, Vector2(sec_x, FIELD.end.y - 36), "SEC-%s  //  %s" % [theme.code, sec_sub], HORIZONTAL_ALIGNMENT_RIGHT, 224, 12, Color(theme.stencil, 0.46))
 	_draw_sector_motifs(mid)
 	# 首领、镜阵和教学各有专属障碍物，terrain_id 可能仍是上一波的编号。
 	if not terrain_name.is_empty() and not tutorial_mode:
 		_draw_terrain_landmarks(mid)
+	if is_boss_wave(wave) and last_boss_id in ["hive_sovereign", "starfall_seraph", "chrono_monolith"]:
+		_draw_titan_stage_floor(mid, last_boss_id)
 	if not special_stage.is_empty():
 		_draw_special_stage_floor(mid)
 	if high_fx:
@@ -6919,8 +7294,8 @@ func _draw_sector_motifs(mid: Vector2) -> void:
 				var run := Vector2(226, -556) * float(side)
 				var axis := run.normalized()
 				var normal := axis.orthogonal()
-				draw_line(start, start + run, Color(theme.shadow, 0.62), 24.0)
-				draw_line(start, start + run, Color(theme.accent_soft, 0.52), 16.0)
+				draw_line(start, start + run, Color(theme.shadow, 0.24), 20.0)
+				draw_line(start, start + run, Color(theme.accent_soft, 0.34), 14.0)
 				for off in [-10, 10]:
 					draw_line(start + normal * off, start + run + normal * off, Color(theme.conduit, 0.34), 1.2)
 				for i in 7:
@@ -6939,24 +7314,20 @@ func _draw_sector_motifs(mid: Vector2) -> void:
 				draw_line(mid + Vector2.from_angle(a) * 118, mid + Vector2.from_angle(a) * 150, ink, 1.2)
 		"ochre_foundry":
 			for side in [-1, 1]:
-				var grate := Rect2(mid + Vector2(side * 476 - 31, -112), Vector2(62, 224))
-				draw_rect(grate.grow(5), theme.plate_line)
-				draw_rect(grate, theme.shadow)
-				draw_rect(grate.grow(-4), Color(theme.conduit, 0.34))
-				draw_rect(grate.grow(-12), Color(theme.wall_trim, 0.28))
-				var slats := PackedVector2Array()
-				for y in range(10, 218, 13):
-					slats.append(grate.position + Vector2(2, y))
-					slats.append(grate.position + Vector2(60, y))
-				draw_multiline(slats, theme.floor_b, 8.0)
-				draw_multiline(slats, Color(theme.wall_top, 0.92), 2.2)
+				# 纯平低对比厂坪热流导向轨线（严禁黑框/亮壁色，彻底杜绝误判为实心墙体）
+				var lane_x := mid.x + float(side) * 476.0
+				draw_line(Vector2(lane_x, mid.y - 118.0), Vector2(lane_x, mid.y + 118.0), Color(theme.plate_line, 0.42), 1.2)
+				draw_line(Vector2(lane_x + float(side) * 10.0, mid.y - 104.0), Vector2(lane_x + float(side) * 10.0, mid.y + 104.0), Color(theme.conduit, 0.20), 1.0)
+				for y_t in range(-96, 100, 32):
+					var tp := Vector2(lane_x, mid.y + float(y_t))
+					draw_line(tp - Vector2(6.0, 0.0), tp + Vector2(6.0, 0.0), Color(theme.plate_line, 0.36), 1.0)
 				var joint := mid + Vector2(0, 234 * side)
-				draw_line(joint - Vector2(564, 0), joint + Vector2(564, 0), Color(theme.shadow, 0.72), 4.0)
-				draw_line(joint - Vector2(564, 2), joint + Vector2(564, -2), theme.plate_line, 1.2)
+				draw_line(joint - Vector2(564, 0), joint + Vector2(564, 0), Color(theme.shadow, 0.36), 2.5)
+				draw_line(joint - Vector2(564, 2), joint + Vector2(564, -2), Color(theme.plate_line, 0.55), 1.0)
 				for i in range(-11, 12):
 					var tip := mid + Vector2(i * 44, 288 * side)
 					lines.append_array(PackedVector2Array([tip + Vector2(-14, side * 12), tip, tip, tip + Vector2(14, side * 12)]))
-			draw_multiline(lines, Color(theme.hazard, 0.42), 5.0)
+			draw_multiline(lines, Color(theme.hazard, 0.30), 4.0)
 		"astral_sanctum":
 			if _astrolabe_orbits.is_empty():
 				for tilt in [-0.35, 0.35]:
@@ -7070,6 +7441,49 @@ func _draw_terrain_landmarks(mid: Vector2) -> void:
 			Display.diamond(self, mid, 38, accent, false)
 	if not lines.is_empty():
 		draw_multiline(lines, ink, 1.0)
+
+# 三大巨型泰坦首领专属战区地坪仪轨（纯低对比战术导轨，绝不伪装为实心墙体）
+func _draw_titan_stage_floor(mid: Vector2, bid: String) -> void:
+	match bid:
+		"hive_sovereign":
+			# 登舰甲板对接线 + 右侧巨舰警戒导轨 + 双机库起飞箭头走廊
+			var dock_x := FIELD.end.x - 156.0
+			draw_line(Vector2(dock_x, FIELD.position.y + 22.0), Vector2(dock_x, FIELD.end.y - 22.0), Color(Display.GOLD, 0.34), 1.6)
+			draw_line(Vector2(dock_x - 10.0, FIELD.position.y + 34.0), Vector2(dock_x - 10.0, FIELD.end.y - 34.0), Color(Display.GOLD, 0.16), 1.0)
+			Display.stripe_band(self, Rect2(dock_x + 2.0, FIELD.position.y + 26.0, 12.0, FIELD.size.y - 52.0), Color(Display.EF_YELLOW, 0.16), 14.0)
+			for side_h in [-1, 1]:
+				var lane_y := mid.y + float(side_h) * 175.0
+				draw_rect(Rect2(FIELD.position.x + 76.0, lane_y - 24.0, dock_x - FIELD.position.x - 94.0, 48.0), Color(Display.GOLD, 0.045))
+				draw_line(Vector2(FIELD.position.x + 76.0, lane_y - 24.0), Vector2(dock_x - 18.0, lane_y - 24.0), Color(Display.GOLD, 0.16), 1.0)
+				draw_line(Vector2(FIELD.position.x + 76.0, lane_y + 24.0), Vector2(dock_x - 18.0, lane_y + 24.0), Color(Display.GOLD, 0.16), 1.0)
+				for ci in 5:
+					var cx := dock_x - 42.0 - fposmod(float(ci) * 116.0 + elapsed * 42.0, 560.0)
+					if cx > FIELD.position.x + 96.0:
+						draw_polyline(PackedVector2Array([Vector2(cx + 10.0, lane_y - 10.0), Vector2(cx, lane_y), Vector2(cx + 10.0, lane_y + 10.0)]), Color(Display.GOLD, 0.24), 1.5, true)
+		"starfall_seraph":
+			# 星穹观星廊：纵版弹幕圣域拱环 + 6 轨微光星瀑纵向引导线
+			var apex := Vector2(mid.x, FIELD.position.y + 92.0)
+			for rr in [210.0, 355.0, 505.0]:
+				draw_arc(apex, float(rr), 0.14, PI - 0.14, 64, Color(Display.IRIS, 0.14 if float(rr) < 300.0 else 0.09), 1.4, true)
+			for ox in [-360.0, -245.0, -130.0, 130.0, 245.0, 360.0]:
+				var gx := mid.x + float(ox)
+				draw_line(Vector2(gx, FIELD.position.y + 158.0), Vector2(gx, FIELD.end.y - 34.0), Color(Display.IRIS, 0.085), 1.0)
+				Display.diamond(self, Vector2(gx, FIELD.end.y - 44.0), 4.5, Color(Display.GOLD, 0.22), false)
+			# 底部机师圣域起跑刻度
+			draw_arc(Vector2(mid.x, FIELD.end.y - 100.0), 44.0, 0.0, TAU, 36, Color(Display.GOLD, 0.18), 1.2, true)
+		"chrono_monolith":
+			# 日晷回廊：以右侧方碑星盘为圆心的巨幅半圆天文地坪刻度
+			var dial_c := Vector2(FIELD.end.x - 104.0, mid.y)
+			for rr in [248.0, 396.0, 552.0]:
+				var a_span := 0.92 if float(rr) < 300.0 else 1.20
+				draw_arc(dial_c, float(rr), PI - a_span, PI + a_span, 56, Color(Display.CYAN, 0.15 if float(rr) < 300.0 else 0.09), 1.3, true)
+			for hk in range(-4, 5):
+				var ha := PI + float(hk) * 0.25
+				var p0 := dial_c + Vector2.from_angle(ha) * 190.0
+				var p1 := dial_c + Vector2.from_angle(ha) * 545.0
+				p1 = p1.clamp(FIELD.position + Vector2(24.0, 24.0), FIELD.end - Vector2(24.0, 24.0))
+				draw_line(p0, p1, Color(Display.CYAN, 0.10), 1.0)
+				Display.diamond(self, p0, 4.0, Color(Display.EF_YELLOW, 0.22), false)
 
 # 特殊关卡在两侧边台喷涂对应图形。避开主通道，不与实弹、预警线和拾取物争亮度。
 func _draw_special_stage_floor(mid: Vector2) -> void:
@@ -7283,6 +7697,218 @@ func _draw_enemy_telegraph(origin: Vector2, dir: Vector2, reach: float, boss: bo
 		draw_circle(tip, 2.6, Color("FF3251"))
 		draw_circle(tip, 1.2, Color("FFE5EA"))
 
+# 巨型铺屏泰坦首领机体绘制（右侧 580px 战舰巨壁 / 顶部 1060px 炽天使翼阵 / 右侧 576px 时轮方碑巨型星盘）
+func _draw_titan_colossus(e: Dictionary, flash: bool) -> void:
+	var bid := String(e.get("boss_id", ""))
+	var p := Vector2(e.p)
+	var hr := _titan_hull_rect(e)
+	if hr.size.x <= 0.0:
+		return
+	var mid := FIELD.get_center()
+	var ph2 := bool(e.get("phase2", false))
+	var pulse := 0.5 + 0.5 * sin(elapsed * (5.2 if ph2 else 2.8))
+	var hot_fire := float(e.get("fire_cd", 1.0)) < 0.42
+	match bid:
+		"hive_sovereign":
+			# 1) 满屏高度右侧装甲轨道母舰主舰体（584px 高，阶梯重甲前缘 + 投影）
+			var hull_dark := Color("3A3324") if flash else Color("16181E")
+			var hull_mid := Color("594E35") if flash else Color("232732")
+			var trim_col := Color("FFF0B8") if flash else (Display.HOT if ph2 else Display.GOLD)
+			draw_rect(Rect2(hr.position.x - 16.0, hr.position.y + 8.0, 22.0, hr.size.y - 16.0), Color("05070B", 0.46))
+			var body_poly := PackedVector2Array([
+				Vector2(hr.end.x, hr.position.y),
+				Vector2(hr.position.x + 18.0, hr.position.y),
+				Vector2(hr.position.x, hr.position.y + 28.0),
+				Vector2(hr.position.x + 8.0, mid.y - 134.0),
+				Vector2(hr.position.x - 10.0, mid.y - 98.0),
+				Vector2(hr.position.x - 10.0, mid.y + 98.0),
+				Vector2(hr.position.x + 8.0, mid.y + 134.0),
+				Vector2(hr.position.x, hr.end.y - 28.0),
+				Vector2(hr.position.x + 18.0, hr.end.y),
+				Vector2(hr.end.x, hr.end.y),
+			])
+			draw_colored_polygon(body_poly, hull_dark)
+			var body_rim := body_poly.duplicate(); body_rim.append(body_poly[0])
+			draw_polyline(body_rim, Color(trim_col, 0.78), 2.2, true)
+			# 内层装甲肋板与能源龙骨
+			draw_rect(Rect2(hr.position.x + 28.0, hr.position.y + 16.0, hr.size.x - 36.0, hr.size.y - 32.0), hull_mid)
+			draw_rect(Rect2(hr.position.x + 28.0, hr.position.y + 16.0, hr.size.x - 36.0, hr.size.y - 32.0), Color(trim_col, 0.30), false, 1.2)
+			for rib in range(-3, 4):
+				var ry := mid.y + float(rib) * 76.0
+				draw_line(Vector2(hr.position.x + 10.0, ry), Vector2(hr.end.x - 8.0, ry), Color("3E4452", 0.75), 1.6)
+			draw_line(Vector2(p.x + 22.0, hr.position.y + 26.0), Vector2(p.x + 22.0, hr.end.y - 26.0), Color(trim_col, 0.28), 8.0)
+			draw_line(Vector2(p.x + 22.0, hr.position.y + 26.0), Vector2(p.x + 22.0, hr.end.y - 26.0), Color(Display.EF_YELLOW, 0.72 + 0.24 * pulse), 2.2)
+			# 2) 上下双凹陷护卫机库出击舱（动态琥珀金导引箭头）
+			for sy in [-1, 1]:
+				var by := mid.y + float(sy) * 175.0
+				var bay_r := Rect2(hr.position.x + 4.0, by - 26.0, 42.0, 52.0)
+				draw_rect(bay_r, Color("0A0C10"))
+				draw_rect(bay_r, Color(Display.EF_YELLOW, 0.65), false, 1.6)
+				for ck in 3:
+					var cx := bay_r.end.x - 8.0 - fposmod(float(ck) * 12.0 + elapsed * 34.0, 34.0)
+					draw_polyline(PackedVector2Array([Vector2(cx + 6.0, by - 9.0), Vector2(cx, by), Vector2(cx + 6.0, by + 9.0)]), Color(Display.EF_YELLOW, 0.75), 1.8, true)
+			# 3) 四门舷侧联装炮台（射击前炽白蓄能预警）
+			for pt in _hive_ports(e):
+				var tr := Rect2(pt.x - 10.0, pt.y - 11.0, 30.0, 22.0)
+				draw_rect(tr, Color("1E222B"))
+				draw_rect(tr, Color(trim_col, 0.85), false, 1.6)
+				draw_rect(Rect2(pt.x - 18.0, pt.y - 5.0, 14.0, 10.0), Color("2D323E"))
+				var mcol := Color("FFF6C8") if hot_fire else trim_col
+				Display.glow(self, pt + Vector2(-14.0, 0.0), 14.0 if hot_fire else 9.0, mcol)
+				draw_circle(pt + Vector2(-14.0, 0.0), 4.6 if hot_fire else 3.4, mcol)
+				draw_circle(pt + Vector2(-14.0, 0.0), 2.0, Color.WHITE)
+			# 4) 蜂巢护卫存活时：整面满屏高度黄金六边形偏导力场壁（直观标识 -70% 减伤！）
+			if not _hive_guards(e).is_empty():
+				var sx := hr.position.x - 18.0
+				var shield_pts := PackedVector2Array()
+				var steps := 18
+				for si in range(steps + 1):
+					var t := float(si) / float(steps)
+					var sy_w := lerpf(hr.position.y - 8.0, hr.end.y + 8.0, t)
+					var bow := sin(t * PI) * 18.0
+					shield_pts.append(Vector2(sx - bow, sy_w))
+				var fill_pts := shield_pts.duplicate()
+				fill_pts.append(Vector2(hr.position.x + 12.0, hr.end.y + 8.0))
+				fill_pts.append(Vector2(hr.position.x + 12.0, hr.position.y - 8.0))
+				draw_colored_polygon(fill_pts, Color(Display.GOLD, 0.10 + 0.05 * pulse))
+				draw_polyline(shield_pts, Color(Display.GOLD, 0.36), 9.0, true)
+				draw_polyline(shield_pts, Color(Display.EF_YELLOW, 0.92), 2.6, true)
+				for hi in 9:
+					var ht := (float(hi) + 0.5) / 9.0
+					var hy := lerpf(hr.position.y + 12.0, hr.end.y - 12.0, ht)
+					var hx := sx - sin(ht * PI) * 18.0 + 4.0
+					var cell := PackedVector2Array()
+					for hk in 6:
+						cell.append(Vector2(hx, hy) + Vector2.from_angle(float(hk) * TAU / 6.0) * 14.0)
+					cell.append(cell[0])
+					draw_polyline(cell, Color(Display.EF_YELLOW, 0.38 + 0.18 * pulse), 1.2, true)
+			# 5) 中央 100% 弱点核心瞄准框
+			Display.brackets(self, Rect2(p - Vector2(66.0, 66.0), Vector2(132.0, 132.0)), Color(Display.EF_YELLOW, 0.52 + 0.25 * pulse), 14.0, 2.0)
+
+		"starfall_seraph":
+			# 1) 横跨顶部整屏的千像素机械天使三层光翼 + 宏伟双星穹光环
+			var wing_col := Color("FFD6FA") if flash else (Color("FF5AE0") if ph2 else Display.IRIS)
+			var gold_col := Color("FFF4CC") if flash else Color("F5D26B")
+			var spar_dark := Color("3A2C47") if flash else Color("181426")
+			var spar_mid := Color("503C63") if flash else Color("29213D")
+			var flap := sin(elapsed * (3.4 if ph2 else 2.1)) * 7.0
+			# 顶部宏大双星穹光环（轻透圣域光轨，不与密集弹幕争亮度）
+			draw_arc(Vector2(p.x, p.y - 32.0), 252.0, 0.18, PI - 0.18, 64, Color(gold_col, 0.08 + 0.06 * pulse), 9.0, true)
+			draw_arc(Vector2(p.x, p.y - 32.0), 252.0, 0.18, PI - 0.18, 64, Color(gold_col, 0.38), 1.8, true)
+			draw_arc(Vector2(p.x, p.y - 32.0), 212.0, 0.24, PI - 0.24, 52, Color(wing_col, 0.28), 1.4, true)
+			# 左右对称三层机械光羽阵（外主翼 485px / 中副翼 350px / 内圣翼 215px）
+			for side_s in [-1, 1]:
+				var s := float(side_s)
+				# 外层巨型主翼
+				var outer_w := PackedVector2Array([
+					p + Vector2(s * 68.0, -34.0),
+					p + Vector2(s * 245.0, -48.0 - flap * 0.4),
+					p + Vector2(s * 486.0, -32.0 - flap),
+					p + Vector2(s * 444.0, 12.0 - flap * 0.5),
+					p + Vector2(s * 288.0, 18.0 + flap * 0.2),
+					p + Vector2(s * 96.0, 6.0),
+				])
+				draw_colored_polygon(outer_w, spar_dark)
+				var outer_l := outer_w.duplicate(); outer_l.append(outer_w[0])
+				draw_polyline(outer_l, Color(gold_col, 0.85), 2.2, true)
+				# 中层光能羽片阵列（5 片发光羽刃）
+				for fk in 5:
+					var ft := float(fk) / 4.0
+					var fx := lerpf(118.0, 428.0, ft)
+					var fy := lerpf(4.0, -10.0 - flap * 0.75, ft)
+					var blade_len := lerpf(52.0, 34.0, ft)
+					var blade := PackedVector2Array([
+						p + Vector2(s * (fx - 18.0), fy - 12.0),
+						p + Vector2(s * (fx + 26.0), fy - 18.0),
+						p + Vector2(s * (fx + 14.0), fy + blade_len),
+						p + Vector2(s * (fx - 16.0), fy + blade_len * 0.72),
+					])
+					draw_colored_polygon(blade, spar_mid)
+					var bl_l := blade.duplicate(); bl_l.append(blade[0])
+					draw_polyline(bl_l, Color(wing_col, 0.78), 1.6, true)
+					draw_line(p + Vector2(s * (fx + 2.0), fy - 10.0), p + Vector2(s * (fx + 4.0), fy + blade_len * 0.82), Color(gold_col, 0.72), 1.5, true)
+				# 内层华丽圣盾肩甲翼
+				var inner_w := PackedVector2Array([
+					p + Vector2(s * 46.0, -32.0),
+					p + Vector2(s * 212.0, -18.0),
+					p + Vector2(s * 184.0, 30.0),
+					p + Vector2(s * 68.0, 34.0),
+				])
+				draw_colored_polygon(inner_w, Color("221B35") if not flash else Color("4E3E66"))
+				var in_l := inner_w.duplicate(); in_l.append(inner_w[0])
+				draw_polyline(in_l, Color(gold_col, 0.90), 2.0, true)
+			# 2) 六座横铺翼尖发射晶核（清晰指示满屏弹幕发射源）
+			for em in _seraph_emitters(e):
+				var ecol := Color("FFF2C4") if hot_fire else wing_col
+				Display.glow(self, em, 16.0 if hot_fire else 11.0, ecol)
+				draw_arc(em, 11.0, elapsed * 2.5, elapsed * 2.5 + TAU * 0.75, 16, gold_col, 1.8, true)
+				draw_circle(em, 5.2 if hot_fire else 4.0, ecol)
+				draw_circle(em, 2.2, Color.WHITE)
+			# 3) 中央圣核 100% 瞄准菱框
+			Display.brackets(self, Rect2(p - Vector2(64.0, 64.0), Vector2(128.0, 128.0)), Color(gold_col, 0.56 + 0.24 * pulse), 13.0, 2.0)
+
+		"chrono_monolith":
+			# 1) 盘踞右侧整面天幕的 576px 时轮方尖碑巨壁 + 450px 巨型天文星盘钟面
+			var is_stasis := String(e.get("chrono_phase", "hyper")) == "stasis"
+			var phase_col := Color("FFF4C8") if flash else (Display.EF_YELLOW if is_stasis else Display.CYAN)
+			var wall_dark := Color("2C3440") if flash else Color("11151D")
+			var wall_mid := Color("424D5C") if flash else Color("1B2230")
+			# 巨型 450px 直径天文钟盘（左侧半球完美嵌入战区内部，绝不溢出右屏边界！）
+			var dial_r_outer := 224.0
+			var dial_r_mid := 182.0
+			var dial_r_inner := 134.0
+			draw_arc(p, dial_r_outer, 1.12, TAU - 1.12, 64, Color(phase_col, 0.14 + 0.08 * pulse), 14.0, true)
+			draw_arc(p, dial_r_outer, 1.12, TAU - 1.12, 64, Color(phase_col, 0.72), 2.4, true)
+			draw_arc(p, dial_r_mid, 1.02, TAU - 1.02, 56, Color(phase_col, 0.42), 1.6, true)
+			draw_arc(p, dial_r_inner, 0.86, TAU - 0.86, 44, Color(Display.EF_YELLOW if is_stasis else Color("8CF6FF"), 0.52), 1.8, true)
+			# 旋转天文齿轮齿与 12 时辰刻度（凝滞态瞬间锁定！）
+			var gear_spin := 0.0 if is_stasis else elapsed * (1.15 if ph2 else 0.72)
+			for tk in 16:
+				var ta := fposmod(gear_spin + float(tk) * TAU / 16.0, TAU)
+				if ta >= 1.14 and ta <= TAU - 1.14:
+					var d_vec := Vector2.from_angle(ta)
+					var major := tk % 2 == 0
+					draw_line(p + d_vec * (dial_r_mid + 4.0), p + d_vec * (dial_r_outer + (8.0 if major else 2.0)), Color(phase_col, 0.78 if major else 0.42), 2.8 if major else 1.5, true)
+			# 巨型时钟指针（长分针 + 重时针，向战区左侧优雅扫掠，凝滞态定格泛金！）
+			var min_a := PI + sin(elapsed * 0.85) * 0.82 if not is_stasis else PI - 0.36
+			var hr_a := PI - cos(elapsed * 0.38) * 0.65 if not is_stasis else PI + 0.42
+			var min_tip := (p + Vector2.from_angle(min_a) * 188.0).clamp(FIELD.position + Vector2(20, 20), FIELD.end - Vector2(12, 20))
+			var hr_tip := (p + Vector2.from_angle(hr_a) * 132.0).clamp(FIELD.position + Vector2(20, 20), FIELD.end - Vector2(12, 20))
+			draw_line(p, min_tip, Color(phase_col, 0.25), 8.0, true)
+			draw_line(p, min_tip, Color(phase_col, 0.90), 2.6, true)
+			draw_line(p, hr_tip, Color(Display.EF_YELLOW, 0.88), 4.0, true)
+			Display.diamond(self, min_tip, 6.0, phase_col, true)
+			# 2) 右侧 576px 竖贯黑曜石方尖碑主壁
+			draw_rect(Rect2(hr.position.x - 14.0, hr.position.y + 10.0, 20.0, hr.size.y - 20.0), Color("04070D", 0.44))
+			var mono_poly := PackedVector2Array([
+				Vector2(hr.end.x, hr.position.y),
+				Vector2(hr.position.x + 22.0, hr.position.y),
+				Vector2(hr.position.x, hr.position.y + 38.0),
+				Vector2(hr.position.x + 12.0, mid.y - 120.0),
+				Vector2(hr.position.x - 6.0, mid.y),
+				Vector2(hr.position.x + 12.0, mid.y + 120.0),
+				Vector2(hr.position.x, hr.end.y - 38.0),
+				Vector2(hr.position.x + 22.0, hr.end.y),
+				Vector2(hr.end.x, hr.end.y),
+			])
+			draw_colored_polygon(mono_poly, wall_dark)
+			var mono_rim := mono_poly.duplicate(); mono_rim.append(mono_poly[0])
+			draw_polyline(mono_rim, Color(phase_col, 0.82), 2.2, true)
+			draw_rect(Rect2(hr.position.x + 28.0, hr.position.y + 22.0, hr.size.x - 36.0, hr.size.y - 44.0), wall_mid)
+			# 3) 上下两座棱晶方尖副塔（与主核双向时流导轨相连）
+			for py in _chrono_pylons(e):
+				draw_line(p, py, Color(phase_col, 0.28), 7.0, true)
+				draw_line(p, py, Color(phase_col, 0.82), 2.0, true)
+				var pr := 22.0
+				var ob := PackedVector2Array([py + Vector2(0, -pr * 1.25), py + Vector2(pr * 0.88, 0), py + Vector2(0, pr * 1.25), py + Vector2(-pr * 0.88, 0)])
+				draw_colored_polygon(ob, Color("0F1B28"))
+				var ob_l := ob.duplicate(); ob_l.append(ob[0])
+				draw_polyline(ob_l, phase_col, 2.4, true)
+				Display.glow(self, py, 16.0 if is_stasis else 10.0, phase_col)
+				draw_circle(py, 5.0 if is_stasis else 3.8, Color.WHITE)
+			# 4) 中央 100% 弱点核心瞄准框
+			Display.brackets(self, Rect2(p - Vector2(66.0, 66.0), Vector2(132.0, 132.0)), Color(phase_col, 0.56 + 0.24 * pulse), 14.0, 2.0)
+
 func draw_enemy_unit(e: Dictionary) -> void:
 	var p: Vector2 = e.p
 	var r: float = float(e.radius)
@@ -7314,8 +7940,29 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		draw_arc(e.tp_target, tr_r, elapsed * 4.0, elapsed * 4.0 + TAU * 0.78, 36, e.boss_accent, 2.4, true)
 		draw_arc(e.tp_target, r * 0.62, -elapsed * 5.0, -elapsed * 5.0 + TAU * 0.65, 24, Color.WHITE, 1.4, true)
 		draw_dashed_line(p, e.tp_target, Color(e.boss_accent, 0.48), 2.0, 9.0)
-		Display.pill(self, Rect2(e.tp_target.x - 36.0, e.tp_target.y - 10.0, 72.0, 20.0), Color("071E26", 0.90), e.boss_accent)
-		label(e.tp_target + Vector2(-36.0, 4.0), "✦ 折跃落点", 10, e.boss_accent, 72.0)
+	if e.kind == "boss" and float(e.get("rush_warn", 0.0)) > 0.0:
+		# 深渊熔炉「熔核冲撞」0.65s 橙红预警轨道（清晰躲避窗口）
+		var rt: Vector2 = e.rush_target
+		var rdir := p.direction_to(rt)
+		var rside := rdir.orthogonal() * (r * 0.72)
+		var rprog := clampf(1.0 - float(e.rush_warn) / 0.65, 0.0, 1.0)
+		var lane := PackedVector2Array([p - rside, rt - rside, rt + rside, p + rside])
+		draw_colored_polygon(lane, Color("FF5A2A", 0.12 + 0.14 * rprog))
+		draw_dashed_line(p - rside, rt - rside, Color("FF7A32", 0.82), 2.0, 10.0)
+		draw_dashed_line(p + rside, rt + rside, Color("FF7A32", 0.82), 2.0, 10.0)
+		draw_arc(rt, lerpf(r * 1.35, r * 0.75, rprog), 0.0, TAU, 28, Color("FFB84D", 0.88), 2.2, true)
+	if e.kind == "boss" and float(e.get("blink_warn", 0.0)) > 0.0:
+		# 时律方碑「相位闪现」0.55s 青色菱形落点预警
+		var bt: Vector2 = e.blink_target
+		var bprog := clampf(1.0 - float(e.blink_warn) / 0.55, 0.0, 1.0)
+		var bd_r := lerpf(r * 1.25, r * 0.72, bprog)
+		var bdia := PackedVector2Array([bt + Vector2(0, -bd_r), bt + Vector2(bd_r * 0.85, 0), bt + Vector2(0, bd_r), bt + Vector2(-bd_r * 0.85, 0)])
+		draw_colored_polygon(bdia, Color(Display.CYAN, 0.14 + 0.12 * bprog))
+		bdia.append(bdia[0])
+		draw_polyline(bdia, Display.CYAN, 2.2, true)
+		draw_dashed_line(p, bt, Color(Display.CYAN, 0.45), 1.8, 8.0)
+	if e.kind == "boss" and bool(e.get("titan", false)):
+		_draw_titan_colossus(e, flash)
 	if e.kind == "boss" and String(e.get("boss_id", "")) == "prism_weaver":
 		# 棱镜织网者与伴生折光节点之间的青色减伤光链（直观告诉玩家先打节点破减伤！）
 		for nd in _prism_nodes(e):
@@ -7325,7 +7972,7 @@ func draw_enemy_unit(e: Dictionary) -> void:
 			var mid_t := p.lerp(np, fposmod(elapsed * 1.6, 1.0))
 			draw_circle(mid_t, 3.2, Color.WHITE)
 	elif e.kind == "boss" and String(e.get("boss_id", "")) == "hive_sovereign":
-		# 蜂巢母舰与蜂巢护卫之间的琥珀金减伤联结光链（护卫存活时本体 -70% 伤）
+		# 蜂巢母舰与蜂巢护卫之间的琥珀金减伤联结光链（护卫存活时右侧满屏偏导壁 -70% 伤）
 		var hgs := _hive_guards(e)
 		for g in hgs:
 			var gp: Vector2 = g.p
@@ -7333,14 +7980,6 @@ func draw_enemy_unit(e: Dictionary) -> void:
 			draw_line(p, gp, Color("FFE38A", 0.88), 2.2, true)
 			var flow := gp.lerp(p, fposmod(elapsed * 1.8, 1.0))
 			draw_circle(flow, 3.6, Color.WHITE)
-		if not hgs.is_empty():
-			var h_hex := PackedVector2Array()
-			for hk in 6:
-				h_hex.append(p + Vector2.from_angle(elapsed * 0.65 + float(hk) * TAU / 6.0) * (r * 1.38))
-			draw_colored_polygon(h_hex, Color(Display.GOLD, 0.11))
-			var h_rim := h_hex.duplicate(); h_rim.append(h_hex[0])
-			draw_polyline(h_rim, Color(Display.EF_YELLOW, 0.82), 2.4, true)
-			label(Vector2(p.x - 52.0, p.y - r * 1.48), "蜂巢护幕 −70% 伤", 10, Display.EF_YELLOW, 104.0)
 	elif e.kind == "boss" and String(e.get("boss_id", "")) == "chrono_monolith":
 		for anc in _chrono_anchors(e):
 			var ap: Vector2 = anc.p
@@ -7349,7 +7988,6 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		var is_stasis := String(e.get("chrono_phase", "hyper")) == "stasis"
 		var ccol := Display.EF_YELLOW if is_stasis else Display.CYAN
 		draw_arc(p, r * 1.40, elapsed * (0.4 if is_stasis else 2.2), elapsed * (0.4 if is_stasis else 2.2) + TAU * 0.82, 36, Color(ccol, 0.75), 2.4, true)
-		label(Vector2(p.x - 52.0, p.y - r * 1.50), "⏳ 凝滞反演" if is_stasis else "⚡ 极速相位", 10, ccol, 104.0)
 	var col := Display.RED
 	if e.kind == "bastion":
 		col = Color("FF984F")
@@ -7390,7 +8028,7 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		var hover_y := sin(elapsed * (3.2 if e.kind == "boss" else 5.2) + float(e.id % 97)) * (4.0 if e.kind == "boss" else 2.2)
 		var draw_p := p + Vector2(0.0, hover_y)
 		var flip_x := -1.0 if (e.kind not in ["boss", "commander"] and pilot.x > p.x + 14.0) else 1.0
-		var sz := (r * 3.15) if e.kind == "boss" else ((r * 2.95) if e.kind == "commander" else (r * 2.65))
+		var sz := (r * 2.55) if bool(e.get("titan", false)) else ((r * 3.15) if e.kind == "boss" else ((r * 2.95) if e.kind == "commander" else (r * 2.65)))
 		var tint := Color(1.9, 1.9, 1.9, 1.0) if flash else (Color(1.15, 0.85, 1.05, 1.0) if (e.kind == "boss" and e.phase2) else Color.WHITE)
 		# 悬停底部投影 + Boss 二阶段脉冲环
 		draw_set_transform(p + Vector2(0.0, r * 0.92), 0.0, Vector2(1.0, 0.36))
@@ -7410,7 +8048,6 @@ func draw_enemy_unit(e: Dictionary) -> void:
 				draw_colored_polygon(inv_hex, Color(Display.GOLD, 0.14))
 				inv_hex.append(inv_hex[0])
 				draw_polyline(inv_hex, Display.GOLD, 3.0, true)
-				label(Vector2(draw_p.x - 54.0, draw_p.y - r * 1.56), "✦ 相位无敌转场", 11, Display.GOLD, 108.0)
 			# 深渊熔炉：物理呈现剩余 1..3 层可碎重甲盾片，破层重装期间绘制虚线充能环
 			elif bid == "abyss_forge":
 				var lay: int = int(e.get("armor_layers", 0))
@@ -7432,12 +8069,10 @@ func draw_enemy_unit(e: Dictionary) -> void:
 					var tip_c := draw_p + Vector2.from_angle(ca) * (r * 1.66)
 					var base_c := draw_p + Vector2.from_angle(ca) * (r * 1.24)
 					draw_line(base_c, tip_c, Color("B5F2FF", 0.92), 2.8, true)
-				label(Vector2(draw_p.x - 56.0, draw_p.y - r * 1.62), "⚡ 集火打断冰冠!", 11, Display.GOLD, 112.0)
-			# 易伤窗口高亮光环（棱镜织网者破节点 / 霜穹打断冰冠）
+			# 易伤窗口高亮光环（棱镜织网者破节点 / 霜穹打断冰冠 / 时律破锚点）
 			if float(e.get("vuln_t", 0.0)) > 0.0:
 				var vp := 0.55 + 0.45 * sin(elapsed * 14.0)
 				draw_arc(draw_p, r * 1.42, 0.0, TAU, 32, Color("FF7298", 0.85 * vp), 3.0, true)
-				label(Vector2(draw_p.x - 48.0, draw_p.y + r * 1.45), "✦ 破绽 +25%!", 11, Color("FFB3C6"), 96.0)
 		draw_set_transform(draw_p, sin(elapsed * 2.8 + float(e.id % 31)) * 0.04, Vector2(flip_x, 1.0))
 		draw_texture_rect(etex, Rect2(Vector2(-sz * 0.5, -sz * 0.5), Vector2(sz, sz)), false, tint)
 		draw_set_transform(Vector2.ZERO)
@@ -7454,7 +8089,6 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		draw_polyline(hg_o, Display.EF_YELLOW, 2.4, true)
 		draw_circle(p, r * 0.42, Display.GOLD)
 		draw_circle(p, r * 0.18, Color.WHITE)
-		label(Vector2(p.x - 28.0, p.y - r - 22.0), "蜂巢护卫", 10, Display.EF_YELLOW, 56.0)
 	elif e.kind == "chrono_anchor":
 		var ca_dia := PackedVector2Array([p + Vector2(0, -r), p + Vector2(r * 0.82, 0), p + Vector2(0, r), p + Vector2(-r * 0.82, 0)])
 		draw_colored_polygon(ca_dia, Color("0F2430") if not flash else Color.WHITE)
@@ -7462,7 +8096,6 @@ func draw_enemy_unit(e: Dictionary) -> void:
 		draw_polyline(ca_o, Display.CYAN, 2.4, true)
 		draw_arc(p, r * 1.25, elapsed * 3.0, elapsed * 3.0 + TAU * 0.72, 20, Color(Display.EF_YELLOW, 0.82), 1.6, true)
 		draw_circle(p, 4.5, Color.WHITE)
-		label(Vector2(p.x - 28.0, p.y - r - 22.0), "时律锚点", 10, Display.CYAN, 56.0)
 	elif e.kind == "scout":
 		var dir: Vector2 = (pilot - p).normalized()
 		var pts := PackedVector2Array([p + dir * r, p + dir.rotated(2.2) * (r * 0.9), p - dir * (r * 0.45), p + dir.rotated(-2.2) * (r * 0.9)])
@@ -7828,7 +8461,7 @@ func draw_reward_overlay() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("080808", 0.88))
 	Display.contours(self, Rect2(0, 0, 1280, 720), 2042, 0.75, true)
 	Display.section_bar(self, font, 160.0, 1120.0, 114.0, "第 %d 回合清空  |  战利品 3 选 1" % wave, "SUPPLY DROP", Display.EF_YELLOW, 22)
-	label(Vector2(160, 148), "点击卡片或按数字键 1 / 2 / 3 领取  |  脱战自动回甲，选择补给可恢复生命", 14, Display.DIM)
+	label(Vector2(160, 148), "选择一项战利品补给（1 / 2 / 3）", 14, Display.DIM)
 	var mp := get_global_mouse_position()
 	for i in reward_choices.size():
 		var item: Dictionary = reward_choices[i]
@@ -7920,11 +8553,8 @@ func draw_intermission_left() -> void:
 		draw_rect(top_r, Color("292E36"))
 		draw_rect(top_r.grow(-3.0), Color("323842"))
 		draw_rect(top_r, Color(Display.EF_YELLOW, 0.62), false, 1.3)
-		label(Vector2(obr.position.x - 14, obr.end.y + 13), "掩体", 10, Display.DIM, obr.size.x + 28)
 	for m in mirrors:
 		Roster.draw_mirror(self, m.a, m.b, elapsed, true)
-		var mc_b := (Vector2(m.a) + Vector2(m.b)) * 0.5
-		label(Vector2(mc_b.x - 26, minf(Vector2(m.a).y, Vector2(m.b).y) - 12.0), "折射镜", 10, Display.CYAN, 52)
 	# 空闲时叠加轻柔实时弹道预览（严格裁剪在 TEST_BAY 内，绝不溢出下方卡片）
 	if shots.is_empty() and beam_time <= 0.0 and is_instance_valid(panel_node):
 		if plan.laser:
@@ -8488,27 +9118,23 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 	c.draw_rect(Rect2(0, 0, 1280, 720), Color("080808", 0.88))
 	var mp := get_global_mouse_position()
 	if settings_page == 0:
-		var card := Rect2(436, 174, 408, 366)
+		var card := Rect2(436, 188, 408, 316)
 		Display.ef_panel(c, card, Display.EF_YELLOW, false, 96.0, Display.PANEL, 8.0)
-		Display.section_bar(c, font, 464.0, 816.0, 214.0, "行动暂停", "PAUSED", Display.EF_YELLOW, 18)
+		Display.section_bar(c, font, 464.0, 816.0, 224.0, "行动暂停", "PAUSED", Display.EF_YELLOW, 18)
+		var rs_arm := (pause_confirm == "restart")
+		var ti_arm := (pause_confirm == "title")
 		var menu_items := [
-			["▶   继续游戏  (Esc)", "primary", Display.EF_YELLOW],
-			["偏好设置 →", "secondary", Display.CERULEAN],
-			["重新开始新手引导" if tutorial_mode else "重新开始本局", "secondary", Display.CHAMPAGNE],
-			["角色与难度(引导后)" if tutorial_mode else "角色与难度", "secondary", Display.DIM],
-			["返回主标题", "danger", Display.RED]
+			["▶   继续游戏  (Esc)", "primary", Display.EF_YELLOW, false],
+			["偏好设置 →", "secondary", Display.CERULEAN, false],
+			["⚠ 再次点击确认重开本局" if rs_arm else ("重新开始新手引导" if tutorial_mode else "重新开始本局"), "danger" if rs_arm else "secondary", Display.RED if rs_arm else Display.CHAMPAGNE, rs_arm],
+			["⚠ 再次点击确认放弃并返回主标题" if ti_arm else "返回主标题", "danger", Display.RED, ti_arm]
 		]
 		for i in menu_items.size():
 			var r := settings_menu_btn(i)
-			var locked := i == 3 and tutorial_mode
-			var hov := r.has_point(mp) and not locked
-			if locked:
-				c.draw_rect(r, Display.SURFACE_SUB)
-				c.draw_rect(r, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
-				c.draw_string(font, Vector2(r.position.x, r.position.y + 27), menu_items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color("606064"))
-			else:
-				var fg_m := Display.ef_button(c, r, hov, false, menu_items[i][1], menu_items[i][2], 6.0)
-				c.draw_string(font, Vector2(r.position.x + (5.0 if hov and menu_items[i][1] != "danger" else 0.0), r.position.y + 27), menu_items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14 if i == 0 else 13, fg_m)
+			var hov := r.has_point(mp)
+			var armed: bool = bool(menu_items[i][3])
+			var fg_m := Display.ef_button(c, r, hov or armed, armed, menu_items[i][1], menu_items[i][2], 6.0)
+			c.draw_string(font, Vector2(r.position.x + (5.0 if hov and menu_items[i][1] != "danger" else 0.0), r.position.y + 27), menu_items[i][0], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 14 if i == 0 else 13, fg_m)
 		var hbr := settings_handbook_btn()
 		var hbh := hbr.has_point(mp)
 		var hbfg := Display.ef_button(c, hbr, hbh, false, "secondary", Display.EF_YELLOW, 5.0)
@@ -8748,24 +9374,35 @@ func _draw() -> void:
 				draw_rect(ztag, Display.EF_YELLOW, false, 1.0)
 				label(Vector2(ztag.position.x, ztag.position.y + 11.5), "+25% 伤", 10, Display.EF_YELLOW, ztag.size.x)
 		elif sector_event.kind == "bounty_beacon":
-			var bc_dur := maxf(1.0, float(sector_event.get("duration", 9.0)))
-			var b_prog := clampf(1.0 - float(sector_event.timer) / bc_dur, 0.0, 1.0)
-			draw_circle(ep, er_z, Color(Display.EF_YELLOW, 0.08))
-			draw_arc(ep, er_z, 0.0, TAU, 28, Color(Display.EF_YELLOW, 0.24), 1.5, true)
-			draw_arc(ep, er_z, -PI * 0.5, -PI * 0.5 + TAU * b_prog, 32, Display.EF_YELLOW, 2.8, true)
+			var cap_req := maxf(0.1, float(sector_event.get("capture_req", 2.0)))
+			var b_prog := clampf(float(sector_event.get("capture_t", 0.0)) / cap_req, 0.0, 1.0)
+			var is_cap := bool(sector_event.get("capturing", false))
+			var pulse_b := 0.5 + 0.5 * sin(elapsed * 8.0)
+			draw_circle(ep, er_z, Color(Display.EF_YELLOW, (0.16 + 0.06 * pulse_b) if is_cap else 0.06))
+			draw_arc(ep, er_z, 0.0, TAU, 32, Color(Display.EF_YELLOW, 0.65 if is_cap else 0.28), 1.8 if is_cap else 1.4, true)
+			if b_prog > 0.005:
+				draw_arc(ep, er_z, -PI * 0.5, -PI * 0.5 + TAU * b_prog, 36, Display.EF_YELLOW, 3.4, true)
 			for t_i in 8:
 				var tv := Vector2.from_angle(float(t_i) * (TAU / 8.0))
-				draw_line(ep + tv * (er_z - 5.0), ep + tv * (er_z + 3.0), Color(Display.EF_YELLOW, 0.48), 1.2, true)
-			# 中心工业信用菱标
+				draw_line(ep + tv * (er_z - 5.0), ep + tv * (er_z + 3.0), Color(Display.EF_YELLOW, 0.72 if is_cap else 0.42), 1.3, true)
+			# 中心工业信用菱标 + 底部剩余次数圆点（零多余文字）
 			var dm := PackedVector2Array([ep + Vector2(0, -11), ep + Vector2(11, 0), ep + Vector2(0, 11), ep + Vector2(-11, 0)])
-			draw_colored_polygon(dm, Color("181610", 0.86))
+			draw_colored_polygon(dm, Color("262210", 0.90) if is_cap else Color("181610", 0.86))
 			var dm_o := dm.duplicate(); dm_o.append(dm[0])
-			draw_polyline(dm_o, Display.EF_YELLOW, 1.6, true)
-			draw_circle(ep, 3.2, Display.EF_YELLOW)
-			var btag := Rect2(ep.x - 32.0, ep.y + 16.0, 64.0, 15.0)
-			draw_rect(btag, Color("141416", 0.88))
-			draw_rect(btag, Color(Display.EF_YELLOW, 0.72), false, 1.0)
-			label(Vector2(btag.position.x, btag.position.y + 11.5), "+10G ×%d" % int(sector_event.get("triggers_left", 1)), 10, Display.EF_YELLOW, btag.size.x)
+			draw_polyline(dm_o, Display.EF_YELLOW, 1.8 if is_cap else 1.5, true)
+			draw_circle(ep, 3.5 if is_cap else 2.8, Display.EF_YELLOW)
+			var rem_n := int(sector_event.get("triggers_left", 1))
+			var max_n := maxi(rem_n, int(sector_event.get("max_triggers", rem_n)))
+			var pip_span := float(max_n - 1) * 10.0
+			for pi_b in max_n:
+				var px := ep.x - pip_span * 0.5 + float(pi_b) * 10.0
+				var py := ep.y + er_z - 12.0
+				draw_circle(Vector2(px, py), 2.8, Display.EF_YELLOW if pi_b < rem_n else Color(Display.EF_YELLOW, 0.22))
+			if is_cap:
+				var ctag := Rect2(ep.x - 28.0, ep.y - er_z - 18.0, 56.0, 15.0)
+				draw_rect(ctag, Color("141416", 0.90))
+				draw_rect(ctag, Display.EF_YELLOW, false, 1.0)
+				label(Vector2(ctag.position.x, ctag.position.y + 11.5), "%.1fs" % maxf(0.0, cap_req - float(sector_event.get("capture_t", 0.0))), 10, Display.EF_YELLOW, ctag.size.x)
 	_draw_boss_hazards()
 	Display.draw_events(self, events, elapsed)
 	# 趣味奇遇「过载光栅阵」扫描光栅预警带与激光
@@ -8775,7 +9412,7 @@ func _draw() -> void:
 			var wa := 0.12 + 0.16 * absf(sin(elapsed * 20.0))
 			draw_rect(band_r, Color(Display.RED, wa))
 			draw_rect(band_r, Color(Display.GOLD, 0.72), false, 1.6)
-			label(band_r.get_center() - Vector2(46, -4), "⚠ 光栅 %.1fs" % float(gl.warn_t), 11, Display.GOLD, 92)
+			label(band_r.get_center() - Vector2(28, -4), "%.1fs" % float(gl.warn_t), 11, Display.GOLD, 56)
 		else:
 			draw_rect(band_r, Color(Display.IRIS, 0.34))
 			var core_r := band_r.grow(-10.0) if bool(gl.horiz) else band_r.grow(-10.0)

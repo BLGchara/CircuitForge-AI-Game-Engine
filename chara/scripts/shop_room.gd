@@ -475,7 +475,7 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	Roster.draw_workbench(c, wbc + Vector2(0.0, 0.0), 130.0, elapsed, wb_in_range or wb_hov)
 	var wb_cta := Rect2(WORKBENCH_RECT.position.x + 18, WORKBENCH_RECT.end.y - 34, WORKBENCH_RECT.size.x - 36, 26)
 	var wb_fg := Display.ef_button(c, wb_cta, wb_in_range or wb_hov, wb_in_range, "primary" if wb_in_range else "secondary", Display.EF_YELLOW, 4.0)
-	c.draw_string(font, Vector2(wb_cta.position.x, wb_cta.position.y + 18), "[F] 打开改装" if wb_in_range else "靠近按 F 打开", HORIZONTAL_ALIGNMENT_CENTER, wb_cta.size.x, 11, wb_fg if (wb_in_range or wb_hov) else Display.DIM)
+	c.draw_string(font, Vector2(wb_cta.position.x, wb_cta.position.y + 18), "[F] 打开改装" if wb_in_range else "改装", HORIZONTAL_ALIGNMENT_CENTER, wb_cta.size.x, 11, wb_fg if (wb_in_range or wb_hov) else Display.DIM)
 
 	# 3.5 左下实体「试制制作台」（仅黑市开放，与改装台采用完全一致的终末地视觉格式！）
 	var fs_in_range := is_shop and (near_kind == "forge_station")
@@ -493,7 +493,7 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 		Roster.draw_forge_station(c, fsc + Vector2(0.0, -2.0), 132.0, elapsed, fs_in_range or fs_hov)
 		var fs_cta := Rect2(FORGE_STATION_RECT.position.x + 18, FORGE_STATION_RECT.end.y - 34, FORGE_STATION_RECT.size.x - 36, 26)
 		var fs_fg := Display.ef_button(c, fs_cta, fs_in_range or fs_hov, fs_in_range, "primary" if fs_in_range else "secondary", Display.EF_YELLOW, 4.0)
-		c.draw_string(font, Vector2(fs_cta.position.x, fs_cta.position.y + 18), "[F] 打开制作台" if fs_in_range else "靠近按 F 打开", HORIZONTAL_ALIGNMENT_CENTER, fs_cta.size.x, 11, fs_fg if (fs_in_range or fs_hov) else Display.DIM)
+		c.draw_string(font, Vector2(fs_cta.position.x, fs_cta.position.y + 18), "[F] 打开制作台" if fs_in_range else "制作台", HORIZONTAL_ALIGNMENT_CENTER, fs_cta.size.x, 11, fs_fg if (fs_in_range or fs_hov) else Display.DIM)
 
 	# 4. 右侧实体「下一回合跃迁传送门」+ 顶部下波情报预告卡
 	var next_w := int(arena.wave) + 1
@@ -528,7 +528,7 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	c.draw_string(font, Vector2(PORTAL_RECT.position.x, PORTAL_RECT.position.y + 23), "跃迁传送门", HORIZONTAL_ALIGNMENT_CENTER, PORTAL_RECT.size.x, 12, Display.INK_DARK if pt_in_range else pt_accent)
 	var pt_cta := Rect2(PORTAL_RECT.position.x + 18, PORTAL_RECT.end.y - 34, PORTAL_RECT.size.x - 36, 26)
 	var pt_fg := Display.ef_button(c, pt_cta, pt_in_range or pt_hov, pt_in_range, "primary" if pt_in_range else "secondary", Display.EF_YELLOW, 4.0)
-	var pt_lbl := "[F] 第 %d 波 →" % next_w if pt_in_range else "靠近进入第 %d 波" % next_w
+	var pt_lbl := "[F] 第 %d 波 →" % next_w if pt_in_range else "第 %d 波" % next_w
 	c.draw_string(font, Vector2(pt_cta.position.x, pt_cta.position.y + 18), pt_lbl, HORIZONTAL_ALIGNMENT_CENTER, pt_cta.size.x, 11, pt_fg if (pt_in_range or pt_hov) else Display.DIM)
 
 	# 5. 场景内实体「3 选 1 掉落战利品底座」+ 黑市商品（严格以单一最近目标 active_near 为准，杜绝高亮与 F/底栏不一致！）

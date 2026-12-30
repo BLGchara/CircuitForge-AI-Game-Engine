@@ -865,15 +865,13 @@ static func draw_field_prop(c: CanvasItem, pr: Dictionary, elapsed: float, font:
 		var pb := Rect2(pp.x - 16.0, pp.y - pr_r - 12.0, 32.0, 3.2)
 		c.draw_rect(pb, Color("121316", 0.90))
 		c.draw_rect(Rect2(pb.position, Vector2(pb.size.x * pr_ratio, pb.size.y)), accent)
-	if tag != "" and font != null:
+	if (primed or active_d) and tag != "" and font != null:
 		var ty := pp.y + pr_r + 12.0
 		var tw := 58.0
-		if primed or active_d:
-			var badge := Rect2(pp.x - tw * 0.5, ty - 10.5, tw, 14.0)
-			c.draw_rect(badge, Color("141416", 0.88))
-			c.draw_rect(badge, accent, false, 1.0)
-		c.draw_string(font, Vector2(pp.x - tw * 0.5 + 1.0, ty + 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, tw, 10, Color(0.02, 0.03, 0.04, 0.85))
-		c.draw_string(font, Vector2(pp.x - tw * 0.5, ty), tag, HORIZONTAL_ALIGNMENT_CENTER, tw, 10, accent if (primed or active_d) else Color(accent, 0.86))
+		var badge := Rect2(pp.x - tw * 0.5, ty - 10.5, tw, 14.0)
+		c.draw_rect(badge, Color("141416", 0.88))
+		c.draw_rect(badge, accent, false, 1.0)
+		c.draw_string(font, Vector2(pp.x - tw * 0.5, ty), tag, HORIZONTAL_ALIGNMENT_CENTER, tw, 10, accent)
 
 # 绘制星织主动技部署的「全息折光塔」（战斗与安全屋通用）
 static func draw_prism_pylon(c: CanvasItem, py: Dictionary, elapsed: float, base_offset := Vector2.ZERO) -> void:

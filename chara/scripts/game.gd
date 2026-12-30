@@ -687,7 +687,7 @@ func draw_title_screen() -> void:
 	Display.tricolor_rule(self, Rect2(0, 0, 1280, 3))
 	draw_line(Vector2(0, 78), Vector2(1280, 78), Color(1.0, 1.0, 1.0, 0.14), 1.0)
 	draw_rect(Rect2(92, 30, 64, 24), Display.EF_YELLOW)
-	txt(Vector2(92, 47), "VER 0.91", 11, Display.INK_DARK, 64)
+	txt(Vector2(92, 47), "VER 0.92", 11, Display.INK_DARK, 64)
 	txt(Vector2(170, 47), "OVERLOAD CIRCUIT   |   TACTICAL SANDBOX", 11, Display.DIM)
 
 	# 右侧复合主视觉：精密光路标尺 × 暖金星轨与通透三棱镜 + 1px 工程引线锚点
@@ -1168,7 +1168,6 @@ func draw_setup_screen() -> void:
 		draw_string(font, Vector2(br_r.position.x + 12, br_r.position.y + 68), dl1, HORIZONTAL_ALIGNMENT_LEFT, br_r.size.x - 22, 10, Display.READ_BODY if is_act else Display.DIM)
 		if dl2 != "":
 			draw_string(font, Vector2(br_r.position.x + 12, br_r.position.y + 84), dl2, HORIZONTAL_ALIGNMENT_LEFT, br_r.size.x - 22, 10, Display.READ_BODY if is_act else Display.DIM)
-		draw_string(font, Vector2(br_r.position.x + 12, br_r.end.y - 8), "纯技能独立机制 · 继承武器数值不触发子弹特效", HORIZONTAL_ALIGNMENT_LEFT, br_r.size.x - 22, 9, Color(Display.DIM, 0.78))
 
 	# 右侧：难度选择 1–5（斜线纹带标题 + 暖黄选中/悬停 + 齐平微斜纹顶栏简报卡）
 	Display.section_bar(self, font, 772.0, 1224.0, 184.0, "选择挑战难度", "THREAT", Display.EF_YELLOW, 16)

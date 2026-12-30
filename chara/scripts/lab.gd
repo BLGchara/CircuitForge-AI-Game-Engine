@@ -2018,7 +2018,7 @@ func _draw() -> void:
 	Display.ef_panel(self, rcard, Display.EF_YELLOW, false, 64.0, Color("161618", 0.96))
 	var res_list: Array = plan.get("resonances", [])
 	if res_list.is_empty():
-		draw_string(font, Vector2(rcard.position.x, rcard.position.y + 29), "1/2/3 切角色 | E/右键放技 | R 换弹 | T 重置靶机", HORIZONTAL_ALIGNMENT_CENTER, rcard.size.x, 12, DIM)
+		draw_string(font, Vector2(rcard.position.x, rcard.position.y + 29), "未激活羁绊", HORIZONTAL_ALIGNMENT_CENTER, rcard.size.x, 12, DIM)
 	else:
 		var rx := rcard.position.x + 12.0
 		for r in res_list.slice(0, 3):
@@ -2031,14 +2031,15 @@ func _draw() -> void:
 			draw_string(font, Vector2(rx, rcard.position.y + 28.0), rtxt, HORIZONTAL_ALIGNMENT_CENTER, rw, 12, r.color)
 			rx += rw + 6.0
 	if sk_r.has_point(mouse):
-		var tip_r := Rect2(sk_r.position.x, sk_r.position.y - 82, 336, 74)
+		var tip_r := Rect2(sk_r.position.x, sk_r.position.y - 84, 372, 76)
 		Display.ef_panel(self, tip_r, sk_col, true, 64.0, Color("171719", 0.97))
-		var cid := String(char_data.get("id", "vanguard"))
-		var b_txt := "1格：立即满弹+2.2s 射速爆发+5发追踪星弹" if cid == "vanguard" else ("1格：部署全息折光塔自动电弧+增幅友弹" if cid == "prism" else "1格：无敌突进斩击+4向爆裂火花飞刃")
-		var o_txt := "2格超载：3.2s 深度过载+8发高伤追踪星弹" if cid == "vanguard" else ("2格超载：双束自动索敌折光塔+更大光环" if cid == "prism" else "2格超载：远距大走廊斩击+7向爆裂火花飞刃")
-		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 20), "E · %s（吃羁绊倍率 | 右键/E 释放）" % String(char_data.get("skill_name", "主动技")), 11, Display.INK_SLATE)
-		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 42), b_txt, 11, Display.READ_BODY)
-		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 62), o_txt, 11, Display.CHAMPAGNE_INK)
+		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 20), "E · [%s] %s · %s" % [cur_br.to_upper(), String(sk_info.name), String(sk_info.get("role", ""))], 11, Display.EF_YELLOW)
+		var sk_d := String(sk_info.get("desc", ""))
+		var cut_i := sk_d.find("；")
+		var d1 := sk_d.substr(0, cut_i) if cut_i > 0 else sk_d
+		var d2 := sk_d.substr(cut_i + 1) if cut_i > 0 else String(sk_info.get("short", ""))
+		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 42), d1, 11, Display.READ_BODY)
+		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 62), d2, 11, Display.CHAMPAGNE_INK)
 	# 靶场靶机实时控制坞（纯中性暗炭 + 暖黄激活/悬停）
 	var dock := Rect2(54, 132, 232, 34)
 	draw_rect(dock, Color("161618", 0.94))

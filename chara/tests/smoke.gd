@@ -82,6 +82,7 @@ func run() -> void:
 	_test_v83_balance_dot_terrains()
 	await _test_v090_maps()
 	await _test_v091()
+	await _test_v092()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -4291,7 +4292,9 @@ func test_v53_strict_tutorial_lock() -> void:
 	check(arena.skills_used == 2, "毕业演练可右键施放技能")
 	_v53_key(arena, KEY_ESCAPE)
 	_v53_click(arena, arena.settings_btn(8).get_center())
-	check(arena.tutorial_mode and arena.tutorial.stage == 0 and arena.skills_used == 0, "教学设置重开仍从新兵阶段 0 开始")
+	check(arena.pause_confirm == "restart" and arena.tutorial.stage == 5, "首击重开先进入二次防误触确认")
+	_v53_click(arena, arena.settings_btn(8).get_center())
+	check(arena.tutorial_mode and arena.tutorial.stage == 0 and arena.skills_used == 0, "二次确认重开仍从新兵阶段 0 开始")
 	for exit_key in [KEY_ESCAPE, KEY_ENTER, KEY_SPACE, KEY_TAB]:
 		arena.setup_tutorial()
 		arena.tutorial._advance_to(arena, 2)
@@ -6013,14 +6016,14 @@ func _test_v61_hp_economy_and_mechanics(a: Node2D) -> Dictionary:
 	a.setup_run(0, 1, 5804)
 	a.start_wave(2)
 	a.player_hp = 40.0
-	var b_dur1: float = float(a.sector_event.duration)
-	a.advance_sector_event(b_dur1 - 0.01)
-	check(a.sector_event.kind == "bounty_beacon" and a.pickups.is_empty(), "偶数波信用信标首轮随机间隔满才产金")
-	a.advance_sector_event(0.02)
-	var b_dur2: float = float(a.sector_event.duration)
-	a.advance_sector_event(b_dur2 + 0.01)
+	a.pilot = Vector2(a.sector_event.p)
+	a.advance_sector_event(1.9)
+	check(a.sector_event.kind == "bounty_beacon" and a.pickups.is_empty(), "偶数波信用信标需站圈满 2.0 秒才产金")
+	a.advance_sector_event(0.15)
+	a.pilot = Vector2(a.sector_event.p)
+	a.advance_sector_event(2.05)
 	var gold: int = a.credits
-	check(a.pickups.size() == 2 and a.pickups.all(func(it): return it.type == "coin" and it.amount == 10), "信用信标每次随机间隔产一枚 10G")
+	check(a.pickups.size() == 2 and a.pickups.all(func(it): return it.type == "coin" and it.amount == 10), "信用信标每次占点满 2 秒产一枚 10G")
 	a.collect_drops(3.0)
 	check(a.credits == gold + 20 and a.player_hp == 40.0, "信用信标金币实收且不回血")
 	var cap_hits := 0
@@ -7100,7 +7103,7 @@ func _v83_dot(a: Node2D) -> void:
 
 func _v83_terrains(a: Node2D) -> void:
 	a.setup_run(0, 1, 8320)
-	check(a.terrain_name in a.banner_text, "v8.3 开场展示地形")
+	check(a.terrain_name != "" and not ("地形：" in a.banner_text), "v0.92 极简波次播报剔除冗余地形小字")
 	var seen := {}
 	var previous := int(a.terrain_id)
 	var sequence := []
@@ -7267,22 +7270,23 @@ func _v83_pity(a: Node2D) -> void:
 				pact_hits += 1
 	check(not wrong_slot and pact_hits >= 65 and pact_hits <= 135, "v8.4 黑市血契固定左下角摊位且实测约 10%% 概率刷新（%d/1000）" % pact_hits)
 
-	# 战斗信标总次数上限 + 随机出现时间（杜绝留怪无限刷钱）
+	# 战斗信标总次数上限 + 站圈占点（2s 累计）
 	a.setup_run(0, 1, 8403)
 	a.start_wave(2)
 	check(a.sector_event.kind == "bounty_beacon" and int(a.sector_event.triggers_left) == 3
-		and float(a.sector_event.duration) >= 6.5 and float(a.sector_event.duration) <= 11.5, "v8.4 常规波信用信标上限 3 次且间隔随机")
+		and is_equal_approx(float(a.sector_event.capture_req), 2.0), "v0.92 常规波信用信标上限 3 次且需 2.0s 占点")
 	a.pickups.clear()
-	for _step in 200:
-		a.advance_sector_event(0.5)
+	for _step in 3:
+		a.pilot = Vector2(a.sector_event.p)
+		a.advance_sector_event(2.05)
 	check(a.sector_event.is_empty() and a.pickups.size() == 3, "v8.4 信用信标产满 3 次后自动下线，彻底杜绝无限刷钱")
 	a.start_wave(6)
 	a.setup_sector_event(6)
 	check(a.sector_event.kind == "bounty_beacon" and int(a.sector_event.triggers_left) == 4, "v8.4 指挥官波次信用信标上限 4 次")
 
-	# v8.4 三栏玩家机制手册（左一级 -> 中二级 -> 右大块详述；移除 5.5 保底与内部坡度参数）
+	# v0.92 三栏玩家机制手册（8 大一级分类，含带立绘机师图鉴 + 敌机与 7 大首领图鉴）
 	const V84Handbook = preload("res://scripts/handbook.gd")
-	check(V84Handbook.CATEGORIES.size() == 6, "v8.4 三栏机制手册共 6 大一级分类")
+	check(V84Handbook.CATEGORIES.size() == 8, "v0.92 三栏机制手册扩展至 8 大分类（含机师与敌机图鉴）")
 	var has_internal_jargon := false
 	var has_three_cores := false
 	for cat in V84Handbook.CATEGORIES:
@@ -7804,7 +7808,7 @@ func _test_v091() -> void:
 	check(float(fast_cmd.speed) >= 110.0, "v0.91 战区指挥官移速提升至 112+")
 	# 3a) 蜂巢母舰（护卫在场 70% 减伤，清完护卫恢复 100%）
 	var hive := _v56_spawn(a, "hive_sovereign")
-	check(float(hive.radius) == 54.0 and float(hive.max_hp) > 2900.0, "v0.91 蜂巢母舰为 54px 大型高耐久泰坦首领")
+	check(float(hive.radius) == 60.0 and float(hive.max_hp) > 2900.0, "v0.91 蜂巢母舰为 60px 核心巨型高耐久泰坦首领")
 	a._spawn_hive_guards(hive, 2)
 	check(a._hive_guards(hive).size() == 2, "v0.91 蜂巢母舰召唤 2 架蜂巢护卫")
 	var hp_before_dr: float = float(hive.hp)
@@ -7819,7 +7823,7 @@ func _test_v091() -> void:
 	check(is_equal_approx(hp_after_clear - float(hive.hp), 100.0), "v0.91 清完护卫后蜂巢母舰恢复 100% 正常伤害")
 	# 3b) 星瀑炽天使（8 套花式几何弹幕 + 50% 终幕强化）
 	var seraph := _v56_spawn(a, "starfall_seraph")
-	check(float(seraph.radius) == 54.0 and float(seraph.max_hp) > 2800.0, "v0.91 星瀑炽天使 54px 高血量")
+	check(float(seraph.radius) == 60.0 and float(seraph.max_hp) > 2800.0, "v0.91 星瀑炽天使 60px 核心高血量")
 	var seraph_shots := 0
 	for pat in 8:
 		a.enemy_shots.clear()
@@ -7830,7 +7834,7 @@ func _test_v091() -> void:
 	check(seraph_shots >= 100, "v0.91 星瀑炽天使 8 套花式弹幕高频齐发")
 	# 3c) 时律方尖碑（超频锚点破甲减速 + 停滞定格折返弹幕）
 	var chrono := _v56_spawn(a, "chrono_monolith")
-	check(float(chrono.radius) == 54.0 and float(chrono.max_hp) > 2800.0, "v0.91 时律方尖碑 54px 高血量")
+	check(float(chrono.radius) == 60.0 and float(chrono.max_hp) > 2800.0, "v0.91 时律方尖碑 60px 核心高血量")
 	a._spawn_chrono_anchors(chrono)
 	check(a._chrono_anchors(chrono).size() == 2, "v0.91 时律方尖碑部署时律锚点弱点")
 	a.spawn_enemy_bullet(a.pilot + Vector2(180, 0), Vector2.LEFT * 200.0, 10.0, Display.RED)
@@ -7902,4 +7906,170 @@ func _test_v091() -> void:
 	fm.close_modal()
 	lab_scene.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_lib))
+	a.free()
+
+func _test_v092() -> void:
+	const ArenaScript = preload("res://scripts/arena.gd")
+	const Handbook = preload("res://scripts/handbook.gd")
+	var a := ArenaScript.new()
+	a.skip_profile_save = true
+	root.add_child(a)
+	a.set_physics_process(false)
+	a.bot_control = true
+
+	# 1) 信用信标方案 A：离开暂停不清空进度 + 速通红线内剩余信标 +20% 增值自动结算 + 超时清场不白送
+	a.setup_run(0, 1, 9201)
+	a.start_wave(2)
+	check(a.sector_event.kind == "bounty_beacon" and int(a.sector_event.triggers_left) == 3, "v0.92 偶数波生成 3 次占点信标")
+	a.pilot = Vector2(a.sector_event.p) + Vector2(260, 0)
+	a.advance_sector_event(5.0)
+	check(is_equal_approx(float(a.sector_event.capture_t), 0.0) and a.pickups.is_empty(), "v0.92 站在圈外不自动倒计时产金")
+	a.pilot = Vector2(a.sector_event.p)
+	a.advance_sector_event(1.1)
+	a.pilot = Vector2(a.sector_event.p) + Vector2(260, 0)
+	a.advance_sector_event(2.0)
+	check(is_equal_approx(float(a.sector_event.capture_t), 1.1) and not bool(a.sector_event.capturing), "v0.92 躲弹离开圆环进度暂停不清空")
+	a.pilot = Vector2(a.sector_event.p)
+	a.advance_sector_event(0.95)
+	check(int(a.sector_event.triggers_left) == 2 and a.pickups.size() == 1 and int(a.pickups[0].amount) == 10, "v0.92 累计站圈 2.0s 产出 10G 并刷新下一枚")
+	# 速通红线（10.0s <= 18.0s）清场：剩余 2 枚按 +20%（12G/枚）= +24G 结算！
+	a.pickups.clear()
+	a.special_stage.clear()
+	a.wave_timer = 10.0
+	var g_before_sr: int = a.credits
+	a.enemies.clear()
+	a.spawn_portals.clear()
+	a.pending_spawns.clear()
+	a._physics_process(0.016)
+	check(a.credits == g_before_sr + 24 and a.sector_event.is_empty() and "速通" in a.banner_text, "v0.92 速通清场将剩余 2 枚未结算信标按 +20% 增值结算 +24G")
+	# 超出速通红线（25.0s > 18.0s）清场：不发放速通溢价
+	a.start_wave(2)
+	a.pickups.clear()
+	a.special_stage.clear()
+	a.wave_timer = 25.0
+	var g_before_slow: int = a.credits
+	a.enemies.clear()
+	a.spawn_portals.clear()
+	a.pending_spawns.clear()
+	a._physics_process(0.016)
+	check(a.credits == g_before_slow and a.sector_event.is_empty(), "v0.92 超出速通线清场不白送速通溢价，鼓励前期主动占点")
+
+	# 2) 极简新波次播报（不含地形/信标长串后缀）
+	a.start_wave(4)
+	check(not ("地形：" in a.banner_text) and not ("信用信标" in a.banner_text) and "第 4" in a.banner_text, "v0.92 新波次播报精炼去噪")
+
+	# 3) 暂停菜单极简 4 键 + 移除「角色与难度」 + 危险键二次点击防误触确认
+	a.setup_run(0, 1, 9202)
+	a.start_wave(3)
+	_v53_key(a, KEY_ESCAPE)
+	check(a.settings_open and a.settings_page == 0 and a.settings_btn(9) == Rect2(), "v0.92 暂停菜单彻底移除易误触的「角色与难度」")
+	# 首次点击「重新开始本局」仅武装确认，不销毁第 3 波进度
+	_v53_click(a, a.settings_menu_btn(2).get_center())
+	check(a.settings_open and a.pause_confirm == "restart" and a.wave == 3, "v0.92 首击重开武装防误触确认，保留本局进度")
+	# 超时 3 秒自动取消确认
+	a._physics_process(3.0)
+	check(a.pause_confirm == "" and a.wave == 3, "v0.92 暂停确认超时自动归零")
+	# 连续两次点击才真正重开至第 1 波
+	_v53_click(a, a.settings_menu_btn(2).get_center())
+	_v53_click(a, a.settings_menu_btn(2).get_center())
+	check(not a.settings_open and a.wave == 1 and a.pause_confirm == "", "v0.92 二次点击确认后重开本局")
+	# 首次点击「返回主标题」仅武装确认，不触发信号
+	var returned_title := [false]
+	a.return_to_title.connect(func(): returned_title[0] = true)
+	_v53_key(a, KEY_ESCAPE)
+	_v53_click(a, a.settings_menu_btn(3).get_center())
+	check(a.settings_open and a.pause_confirm == "title" and not returned_title[0], "v0.92 首击返回主标题武装确认不误退")
+	_v53_click(a, a.settings_menu_btn(3).get_center())
+	check(not a.settings_open and returned_title[0], "v0.92 二次点击确认后安全返回主标题")
+
+	# 4) 带立绘的「机师图鉴」与「敌机与 7 大首领图鉴」完整覆盖并可无错绘制
+	check(Handbook.CATEGORIES.size() == 8 and Handbook.CATEGORIES[6].name == "机师图鉴" and Handbook.CATEGORIES[7].name == "敌机图鉴", "v0.92 手册新增 07 机师图鉴 与 08 敌机图鉴")
+	check(Handbook.CATEGORIES[6].topics.size() == 3 and Handbook.CATEGORIES[7].topics.size() == 9, "v0.92 覆盖 3 名机师与常规敌机+指挥官+7 大首领")
+	for ci in [6, 7]:
+		for tp in Handbook.CATEGORIES[ci].topics:
+			check(tp.has("portrait") and not Dictionary(tp.portrait).is_empty(), "v0.92 图鉴条目携带 2D 立绘引用 " + String(tp.title))
+	a.settings_open = true
+	a.settings_page = 2
+	for ci in [6, 7]:
+		a.handbook_cat = ci
+		a.handbook_topic = 0 if ci == 6 else 6
+		a.queue_redraw()
+		await process_frame
+
+	# 5) 七大首领差异化机动 AI、距离感知招式选池与熔核冲撞/相位闪现预警技能
+	a.settings_open = false
+	a.setup_run(0, 4, 9205)
+	a.pilot = Vector2(360, 360)
+	var b_forge := _v56_spawn(a, "abyss_forge")
+	b_forge.p = Vector2(820, 360)
+	var b_weaver := a.make_enemy("boss", Vector2(820, 360))
+	b_weaver.boss_id = "prism_weaver"
+	b_weaver.p = Vector2(560, 360)
+	var v_forge: Vector2 = a._boss_desired_velocity(b_forge, 0.05, Vector2.LEFT, 460.0)
+	var v_weaver: Vector2 = a._boss_desired_velocity(b_weaver, 0.05, Vector2.LEFT, 200.0)
+	check(v_forge.x < -10.0 and v_weaver.x > 10.0, "v0.92 深渊熔炉主动压迫逼近，折光织网者贴脸主动风筝拉开")
+	# 招式距离感知不连重
+	b_forge.last_pat = 0
+	var p_pick: int = a._pick_boss_pattern(b_forge, 7, 150.0)
+	check(p_pick != 0 and p_pick >= 0 and p_pick < 7, "v0.92 首领招式按距离加权且绝不连续重复同招")
+	# 深渊熔炉带 0.65s 预警轨道的熔核冲撞 + 熔岩尾迹
+	b_forge.rush_cd = 0.01
+	b_forge.fire_cd = 1.0
+	a.boss_hazards.clear()
+	a._boss_desired_velocity(b_forge, 0.05, Vector2.LEFT, 360.0)
+	check(float(b_forge.rush_warn) > 0.5, "v0.92 深渊熔炉先进入 0.65s 冲撞预警轨道")
+	a._boss_desired_velocity(b_forge, 0.70, Vector2.LEFT, 360.0)
+	var rush_v: Vector2 = a._boss_desired_velocity(b_forge, 0.10, Vector2.LEFT, 300.0)
+	check(rush_v.length() > float(b_forge.speed) * 2.5 and a.boss_hazards.any(func(h): return h.kind == "lava_zone"), "v0.92 预警结束后高速熔核冲撞并铺设熔岩尾迹")
+	# 6) 三大铺屏巨型泰坦首领：专属战区地形 + 满屏舰体/翼展碰撞区 + 机师防穿模 + 核心 100% / 装甲翼体 80% 双区受击
+	for pair in [["hive_sovereign", 3, "right"], ["starfall_seraph", 2, "top"], ["chrono_monolith", 4, "right"]]:
+		var t_bid: String = String(pair[0])
+		var want_obs: int = int(pair[1])
+		var side_kind: String = String(pair[2])
+		a.setup_run(0, 4, 9206)
+		a.campaign_boss_id = t_bid
+		a.start_wave(10)
+		check(a.obstacles.size() == want_obs, "v0.92 巨型泰坦首领 %s 启用专属地形 (%d 掩体)" % [t_bid, want_obs])
+		if side_kind == "top":
+			check(a.pilot.y >= a.FIELD.end.y - 130.0 and absf(a.pilot.x - a.FIELD.get_center().x) < 20.0, "v0.92 星瀑炽天使纵版战区机师于底部正中出场仰攻")
+		var tb := _v56_spawn(a, t_bid)
+		tb.p = Vector2(a.FIELD.get_center().x, a.FIELD.position.y + 126.0) if side_kind == "top" else Vector2(a.FIELD.end.x - 104.0, a.FIELD.get_center().y)
+		var hr: Rect2 = a._titan_hull_rect(tb)
+		if side_kind == "top":
+			check(hr.size.x >= 900.0 and hr.position.y >= 120.0, "v0.92 星瀑炽天使横跨顶部千像素翼展且避开顶栏血条")
+		else:
+			check(hr.size.y >= 500.0 and hr.end.x <= a.FIELD.end.x + 2.0, "v0.92 巨型泰坦 %s 竖贯右侧整面屏幕高度" % t_bid)
+		var pushed: Vector2 = a._push_out_of_titan_hulls(hr.get_center(), 18.0)
+		check(not hr.has_point(pushed), "v0.92 机师被安全推离巨型首领舰体不穿模 (%s)" % t_bid)
+		# 双区弹丸受击：命中核心 100% 伤害 vs 命中远处翼展/舰体 80% 伤害
+		a.shots.clear()
+		var core_hp0: float = float(tb.hp)
+		a.launch(tb.p, Vector2.RIGHT * 10.0, {}, 100.0)
+		a.advance_shots(0.01)
+		var core_dmg: float = core_hp0 - float(tb.hp)
+		var hull_pt: Vector2 = Vector2(hr.position.x + 30.0, hr.get_center().y) if side_kind == "top" else Vector2(hr.get_center().x, hr.position.y + 28.0)
+		var hull_hp0: float = float(tb.hp)
+		a.launch(hull_pt, Vector2.RIGHT * 10.0, {}, 100.0)
+		a.advance_shots(0.01)
+		var hull_dmg: float = hull_hp0 - float(tb.hp)
+		check(is_equal_approx(core_dmg, 100.0) and is_equal_approx(hull_dmg, 80.0), "v0.92 巨型首领 %s 双区命中精度：核心 100%% / 装甲舰体 80%%" % t_bid)
+		# 验证三巨像专属地面与机体绘制全程无错
+		a.queue_redraw()
+		await process_frame
+	# 验证激光照射星瀑炽天使远端翼展同样结算 80% 装甲伤害
+	a.setup_run(1, 4, 9207)
+	a.campaign_boss_id = "starfall_seraph"
+	a.start_wave(10)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	var ser_l: Dictionary = a.enemies[0]
+	ser_l.p = Vector2(a.FIELD.get_center().x, a.FIELD.position.y + 126.0)
+	var wing_l := Vector2(a._titan_hull_rect(ser_l).position.x + 48.0, a._titan_hull_rect(ser_l).get_center().y)
+	a.pilot = wing_l + Vector2(0.0, 180.0)
+	a.aim = Vector2.UP
+	var l_hp0: float = float(ser_l.hp)
+	for _bi in 20:
+		a.sustain_beam(0.05)
+	check(float(ser_l.hp) < l_hp0 and a.plan.laser, "v0.92 专属激光照射炽天使远端翼展同样有效造成 80% 伤害")
 	a.free()

@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Display = preload("res://scripts/instruments.gd")
+const Roster = preload("res://scripts/roster.gd")
 
 # 玩家视角三栏机制手册（一级目录 -> 二级目录 -> 右侧详述）
 # 仅收录玩家实战与构筑真正用得到的规则，彻底剔除内部参数与后台机制。
@@ -75,21 +76,21 @@ const CATEGORIES := [
 			},
 			{
 				"title": "三位机师特性", "tag": "流派起点",
-				"summary": "三位机师拥有独立体能、专属武器与主动技。",
+				"summary": "三位机师拥有独立体能、专属武器与 A/B 双形态纯技能。",
 				"points": [
-					["零式 · 霓虹", "均衡实弹突击，血厚甲稳，自带「加速」「速射」；主动技「相位过载」满弹速射并齐射追猎针。"],
-					["星织 · 棱镜", "唯一拥有「角色专属光学激光」的机师，开局 +2W 供电；主动技部署「全息折光塔」增幅友弹并锁敌。"],
-					["绯刃 · 过载", "最高移速与换弹速度、高爆发实弹，自带「重弹」「速射」；主动技「绯红闪刃」突进斩击清弹。"]
+					["零式 · 霓虹", "均衡实弹突击，血厚甲稳，自带「加速」「速射」；A「相位过载」速射追猎 / B「离子力场盾」清弹回甲。"],
+					["星织 · 棱镜", "唯一拥有「角色专属光学激光」的机师，开局 +2W 供电；A「全息折光塔」炮台增伤 / B「寒光折跃穹顶」减速破盾。"],
+					["绯刃 · 过载", "最高移速与高爆发实弹，自带「重弹」「速射」；A「绯红闪刃」线性瞬斩 / B「绯月回旋斩」原地清弹斩杀返能。"]
 				],
-				"tip": "新手推荐用「零式」稳步熟悉回路，想玩红蓝激光与折射镜反射光学首选「星织」。"
+				"tip": "详细立绘与 1/2 格超载对照请直接查阅左侧「07 机师图鉴」，备战页左下角可按 Q 自由切换 A/B 技能。"
 			},
 			{
 				"title": "星图科技与分支", "tag": "局外永久成长",
 				"summary": "每局结算获得核心晶体，在主界面 F7 星图解锁永久强化。",
 				"points": [
 					["三线研发树", "涵盖火力供电、护甲生存、黑市经济三条科技线，解锁后对全模式永久生效。"],
-					["A / B 技能分支", "在星图界面可随时免费切换三位机师的 A / B 两种主动技战术形态。"],
-					["核心晶体来源", "推进波次、通关趣味奇遇关卡与无尽深渊跃迁均可获得大量核心晶体。"]
+					["自由 A/B 技能", "全部机师的 A / B 两套纯技能默认全开放，可在出击备战页左下角或靶场底栏随时免费切换。"],
+					["双形态技能专精", "点亮对应机师的星图专精节点，可同时强化该机师 A 与 B 两套主动技的威力与覆盖范围。"]
 				],
 				"tip": "前期优先点出开局 +1W 供电与黑市首刷免费，能显著提升前 3 波的发育顺滑度。"
 			}
@@ -285,11 +286,11 @@ const CATEGORIES := [
 		"topics": [
 			{
 				"title": "战区战术机关", "tag": "借力清屏",
-				"summary": "善用场内红黑炸药桶、液氮桶与电磁诱饵柱，四两拨千斤。",
+				"summary": "善用场内红黑炸药桶、液氮罐、电容柱、晶簇与诱饵柱，四两拨千斤。",
 				"points": [
-					["敌我双伤炸药桶", "打爆引发大范围高伤爆破、连锁引爆并击退撞墙晕眩；注意敌弹也能点爆，别贴桶站桩！"],
-					["液氮寒霜桶", "引爆瞬间冻结周围敌机并直接清除大范围敌方弹幕，绝境保命神物。"],
-					["诱饵柱与超导球", "打亮电磁诱饵柱可吸引周边敌机火力；奇遇超导球触发 3.5 秒无限弹药狂潮。"]
+					["TNT 桶 & 液氮罐", "TNT 桶爆破伤敌我双方并击退撞墙晕眩（敌弹也会引爆）；液氮罐瞬间冻结周遭敌机并清除大范围敌弹。"],
+					["电容柱 & 星能晶簇", "击碎高压电容柱释放连锁落雷麻痹周围敌群；击碎星能晶簇爆发大范围星能冲击波重创强敌。"],
+					["诱饵柱 & 超导球", "打亮电磁诱饵柱吸引敌火 6 秒；奇遇超导球触发 3.5 秒无限弹药狂潮。"]
 				],
 				"tip": "把重装堡垒或精英群拉到炸药桶旁边一枪点爆，前期就能打出瞬间清屏的快感。"
 			},
@@ -304,14 +305,14 @@ const CATEGORIES := [
 				"tip": "面对躲在柱子后面的狙击手，直接打折射镜拐弯狙杀非常解压。"
 			},
 			{
-				"title": "战区信标规则", "tag": "随机刷新 · 单波限量",
-				"summary": "战场周期出现增益圈与信用信标，有总次数上限不可无限刷钱。",
+				"title": "战区信标规则", "tag": "占点 + 速通 +20%",
+				"summary": "踩圈 2 秒占领赚外快；速通清场更可把剩余信标按 +20% 增值直接清算。",
 				"points": [
-					["过载充能圈", "站入发光青金圈内立刻获得 +25% 伤害与射速加成，每间隔随机时间换位，单波存在上限。"],
-					["信用信标（限量）", "随机间隔（6.5–11.5 秒）在场内刷新产金 +10G，普通波最多触发 3 次、首领波最多 4 次，用完自动消失。"],
-					["清场自动停机", "波次清场出现中央跃迁黑洞后，场上剩余信标立刻停机回收。"]
+					["过载充能圈", "奇数波与首领波刷新；站入发光青金圈内立刻获得 +25% 伤害与射速加成，每间隔随机时间换位。"],
+					["信用信标（2s 占点）", "偶数波刷新（常规波 3 枚 / 指挥官波 4 枚）；站入黄圈累计 2.0 秒即爆出 +10G 并换位，中途躲弹离开仅暂停不清空。"],
+					["速通 +20% 清算", "普通波 ≤18 秒 / 指挥官波 ≤28 秒清场时，剩余未占领信标自动按 +20%（12G/枚）增值直接结算，绝不惩罚清屏过快！"]
 				],
-				"tip": "看到信用信标倒计时快满时顺路收金币即可，不用刻意留怪拖时间。"
+				"tip": "前期火力不足时主动踩圈补经济；后期成型直接极速秒清拿 +20% 速通溢价，收益更高！"
 			},
 			{
 				"title": "奇遇关卡与特色地形", "tag": "9 奇遇 · 10 地形",
@@ -344,6 +345,148 @@ const CATEGORIES := [
 				"tip": "拿不准某套芯片强不强时，先到自由靶场开「3 靶 + 无限血」实测 DPS 再进高难战役。"
 			}
 		]
+	},
+	{
+		"code": "07", "name": "机师图鉴", "color": Display.EF_YELLOW,
+		"topics": [
+			{
+				"title": "零式 · 霓虹", "tag": "均衡突击 · 星弧实弹",
+				"portrait": {"kind": "char", "id": "vanguard"},
+				"summary": "生命 55 · 护甲 32 · 移速 265 · +1W 供电 · 自带「加速」「速射」。",
+				"points": [
+					["A · 相位过载（机动爆发）", "1 格：瞬间满弹并进入 2.2s 相位加速，齐射 5 枚纯能量追猎针；2 格超载：3.2s 极限爆发 + 8 枚双扇追猎针。"],
+					["B · 离子力场盾（清弹反制）", "1 格：展开 125px 脉冲盾清除近身敌弹、震退敌机并回 +12 护甲，释放 8 道冲击波；2 格超载：165px 广域清弹 + 20 甲与 14 道冲击波。"],
+					["纯技能独立规则", "两套主动技均继承武器伤害/射程/暴击等纯数值加成，但绝不触发子弹芯片特效。"]
+				],
+				"tip": "追求极速清屏与弹匣续航选 A「相位过载」；面对高密弹幕泰坦首领换 B「离子力场盾」容错极高。"
+			},
+			{
+				"title": "星织 · 棱镜", "tag": "专属光束 · +2W 供电",
+				"portrait": {"kind": "char", "id": "prism"},
+				"summary": "生命 45 · 护甲 32 · 移速 255 · +2W 供电 · 唯一专属光学激光，自带「偏折」「加速」「高速」。",
+				"points": [
+					["A · 全息折光塔（炮台增伤）", "1 格：部署自动锁敌光束炮台（3.8s），站近塔圈内友方弹幕大幅增伤；2 格超载：双束高能折光塔（5.0s）与更大增幅光环。"],
+					["B · 寒光折跃穹顶（控场破盾）", "1 格：展开 98px 寒光穹顶（4.2s），敌机减速 −42%、敌弹减速 −45%、附加易伤并周期脉冲破盾；2 格超载：132px 巨型穹顶（5.6s）。"],
+					["光学构筑优势", "自带 +2W 供电与角色专属激光，可直玩红蓝折射融合紫光与高阶光束羁绊。"]
+				],
+				"tip": "站桩打桩输出选 A「全息折光塔」；高难弹幕密集或重盾波次切 B「寒光折跃穹顶」把敌弹压成慢动作。"
+			},
+			{
+				"title": "绯刃 · 过载", "tag": "高机动爆发 · 星弧实弹",
+				"portrait": {"kind": "char", "id": "striker"},
+				"summary": "生命 45 · 护甲 25 · 移速 305 · +1W 供电 · 最高移速与换弹速率，自带「重弹」「速射」。",
+				"points": [
+					["A · 绯红闪刃（线性瞬斩）", "1 格：无敌突进 190px 斩裂沿途敌机并释放 5 道飞刃；2 格超载：265px 广域穿刺瞬斩 + 8 道高伤飞刃，直穿致密弹幕。"],
+					["B · 绯月回旋斩（原地清弹）", "1 格：原地展开 124px 绯月刃轮旋转 0.9s，劈碎近身敌弹并多段环斩，斩杀刷新冲刺并返 1.5 格充能；2 格超载：162px 双环旋风（1.3s）。"],
+					["高速游击节奏", "护甲较薄但机动顶尖，善用冲刺与技能斩杀连动可在枪林弹雨中持续收割。"]
+				],
+				"tip": "需要长距离位移突袭狙击手/弱点选 A；面对蜂群潮汐或近身包围圈换 B 可连斩刷充能不断档。"
+			}
+		]
+	},
+	{
+		"code": "08", "name": "敌机图鉴", "color": Display.RED,
+		"topics": [
+			{
+				"title": "常规敌机群", "tag": "基础编制 · 6 类兵种",
+				"portrait": {"kind": "squad", "id": "scout"},
+				"summary": "战场主力编制，前 3 波为基础兵种，第 4 波起加入护盾机制怪与强盾精英。",
+				"points": [
+					["侦察蜂 & 棱镜护卫", "侦察蜂保持侧翼包夹间距齐射；棱镜护卫（W4+）正面持高减伤光盾，须用「偏折」绕盾/破盾或爆炸溅射破解。"],
+					["重装堡垒 & 光棱狙击", "重装堡垒高耐久高射频扇幕压制；光棱狙击先拉出红线锁定再瞬发高伤射线（可借掩体截断红线）。"],
+					["自爆机 & 赏金逃逸机", "自爆机高速冲撞近身自爆；赏金逃逸机现身于奇遇「赏金追猎」，倒计时归零前击毁掉落巨额信用点。"]
+				],
+				"tip": "优先点杀光棱狙击与贴脸自爆机；遇上棱镜护卫群直接带一枚「偏折」即可正面破盾绕后。"
+			},
+			{
+				"title": "重装指挥官", "tag": "战区中 Boss · 高速机动",
+				"portrait": {"kind": "enemy", "id": "commander"},
+				"summary": "每 3 回合（非终波）登场；拥有 15% 外层护盾与 112 高巡航移速。",
+				"points": [
+					["高速巡航压迫", "持续横向高速拉扯并围绕玩家走位，切忌直线站桩对射。"],
+					["三段交替火力", "轮番施放追踪扇幕、高速连射与交叉弹网，考验走位与冲刺无敌帧。"],
+					["高价值战利品", "击破必定掉落紫色万能核心与丰厚信用点，并在本波后开启黑市安全屋。"]
+				],
+				"tip": "备好「索敌」或「寒霜」限制其高速走位，破除 15% 外盾后迅速交 2 格超载技能收尾。"
+			},
+			{
+				"title": "星网主脑", "tag": "首领 · 相位转场",
+				"portrait": {"kind": "boss", "id": "boss"},
+				"summary": "难度 Ⅰ–Ⅲ 终波镇守首领，亦在无尽首领池轮换出场。",
+				"points": [
+					["50% 锁血转场", "耐久降至 50% 时触发 1.0 秒金色无敌相位屏障，清除场上弹幕、生成过载护盾并召唤 2 架护卫。"],
+					["双阶段弹幕进化", "二阶段射频与螺旋/扇形弹幕全面提速，同时配合战区过载充能圈压迫走位。"],
+					["反制要点", "无敌转场期间勿浪费爆发技能，优先清理召唤出的 2 架护卫快速回满技能能量。"]
+				],
+				"tip": "留 2 格技能到过载护盾开启瞬间破盾，避免在 50% 锁血无敌帧把大招打空。"
+			},
+			{
+				"title": "折光织网者", "tag": "首领 · 节点光链",
+				"portrait": {"kind": "boss", "id": "boss_prism_weaver"},
+				"summary": "难度 Ⅳ/Ⅴ 与无尽高阶首领，依赖伴生棱镜节点构筑光学减伤网。",
+				"points": [
+					["折光节点减伤链", "场上每存活 1 座「折光节点」均通过青色光链大幅削减首领承伤，强打本体收益极低。"],
+					["破节点 +25% 易伤", "击毁全部折光节点立即破链并令首领陷入短暂「+25% 破绽易伤」窗口。"],
+					["反射狙击与折跃", "会布置临时折射镜发射拐弯激光并闪烁折跃，留意地面准星环及时撤离落点。"]
+				],
+				"tip": "永远第一时间集火打碎青色折光节点，随后趁易伤红环亮起倾泻全额火力！"
+			},
+			{
+				"title": "深渊熔炉", "tag": "首领 · 熔岩与三层重甲",
+				"portrait": {"kind": "boss", "id": "boss_abyss_forge"},
+				"summary": "难度 Ⅳ/Ⅴ 与无尽高阶首领，三层重甲愈碎愈狂暴。",
+				"points": [
+					["熔岩冲撞与灼烧池", "周期亮起 0.65 秒橙红轨道后发起「熔核冲撞」并留下熔岩尾迹；熔岩池持续 3.5 秒，站入每秒承受 12 点灼烧伤。"],
+					["三层重甲盾片", "周身环绕 3 层可碎橙金重甲，每击碎一层首领射频提升并触发旋转熔柱十字激光。"],
+					["反制要点", "保持大范围绕圈走位，把熔岩池引向场地边缘，留出中央通道躲避旋转熔柱。"]
+				],
+				"tip": "用冲刺无敌帧横穿旋转熔柱比绕远路安全得多；带「偏折 / 穿甲」可更快剥离三层重甲。"
+			},
+			{
+				"title": "极寒裁决", "tag": "首领 · 冰域与聚能冰冠",
+				"portrait": {"kind": "boss", "id": "boss_cryo_arbiter"},
+				"summary": "难度 Ⅳ/Ⅴ 与无尽高阶首领，大范围控场减速并可被打断蓄力。",
+				"points": [
+					["双阈值极寒冰域", "血量跌破关键阈值时在场内铺设六角寒冰领域（持续 6 秒），踏入者移速降低 −35%。"],
+					["聚能冰冠打断机制", "周期展开旋转六芒冰冠蓄力；蓄力期间对其造成 ≥8% 最大耐久伤害即可强行打断！"],
+					["打断破绽收益", "成功打断冰冠不但中止全屏冰暴，还令首领进入 +25% 破绽易伤状态。"]
+				],
+				"tip": "看到首领周身亮起金色进度圆环与六芒冰刺时，立刻交主动技和满弹爆发打断！"
+			},
+			{
+				"title": "蜂巢母舰 · 赫拉", "tag": "整屏泰坦 · 右侧巨壁",
+				"portrait": {"kind": "boss", "id": "boss_hive_sovereign"},
+				"summary": "盘踞整个右侧战区的 560px 重装轨道母舰（1.45× 耐久），专属「登舰甲板掩体」地形。",
+				"points": [
+					["巨型舰体 & 核心弱点", "攻击整面右侧装甲舰体均可造成 80% 伤害，直击发光中央反应堆核心享 100% 全额输出！"],
+					["护卫联结 −70% 减伤", "上下机库周期弹射「蜂巢护卫」并张开整面金色六角护盾墙（−70% 减伤）；清光护卫瞬间破壁恢复 100% 伤害！"],
+					["全舷四炮位横扫", "四座垂列副炮轮番横扫全屏，配合双机库光束与追踪蜂刺，善用左中三座防爆隔舱掩体拉扯。"]
+				],
+				"tip": "铁律：护卫一出立刻转火清光破除整面金色护盾墙，随后集火发光中央核心倾泻爆发！"
+			},
+			{
+				"title": "星瀑炽天使", "tag": "整屏泰坦 · 顶部巨翼",
+				"portrait": {"kind": "boss", "id": "boss_starfall_seraph"},
+				"summary": "横跨屏幕顶部的千像素机械羽翼圣机（1.40× 耐久），专属纵版「星穹观星廊」舞台。",
+				"points": [
+					["千像素六翼发生器", "左右展开三层机械羽翼共 6 座星瀑发生器，纵版倾泻双翼尖反旋星云、星瀑雨与圣光天柱。"],
+					["全翼命中与核心弱点", "攻击广域机械羽翼造成 80% 装甲伤害，瞄准顶部中央天使核心造成 100% 全额伤害。"],
+					["半血星幕终章", "血量低于 50% 后无锁血直入终章，顶部天穹光环全面点亮，全翼浪潮弹幕显著提速。"]
+				],
+				"tip": "采用经典纵版弹幕思路：站底部中央盯紧胸口核心源微步穿缝，零式 B 盾/星织 B 穹顶/绯刃 B 刃轮均为奇效！"
+			},
+			{
+				"title": "时律方尖碑", "tag": "整屏泰坦 · 右侧星盘",
+				"portrait": {"kind": "boss", "id": "boss_chrono_monolith"},
+				"summary": "盘踞整个右侧天幕的巨型时轮方碑星盘（1.42× 耐久），专属四柱「日晷回廊」地形。",
+				"points": [
+					["极速相位 · 时律锚点", "450px 巨型星盘高速旋转并由上下方碑投下青色菱形「时律锚点」；击破锚点缓速敌弹并令方碑易伤 3.5 秒！"],
+					["凝滞反演 · 敌弹折返", "巨型指针化金定格，冻结全场敌弹 0.85 秒并拉出金线瞄准机师，解冻瞬间全屏敌弹折返急射！"],
+					["上下方碑协同火力", "表盘主炮与上下方碑同步释放十二时辰弹幕、旋转时针光柱与回弹波；命中方碑壁 80% 伤，中央核心 100% 伤。"]
+				],
+				"tip": "绕日晷四柱优先击碎青色锚点赚 3.5 秒易伤；凝滞金线亮起瞬间横向冲刺即可无伤规避全屏折返！"
+			}
+		]
 	}
 ]
 
@@ -368,19 +511,19 @@ static func _pane_rects(stage: Rect2) -> Dictionary:
 static func cat_rect(stage: Rect2, ci: int) -> Rect2:
 	var l1: Rect2 = _pane_rects(stage).l1
 	var count := CATEGORIES.size()
-	var gap := 8.0
-	var pad_y := 10.0
-	var h := minf(60.0, (l1.size.y - pad_y * 2.0 - gap * float(count - 1)) / float(count))
+	var gap := 5.0
+	var pad_y := 8.0
+	var h := minf(52.0, (l1.size.y - pad_y * 2.0 - gap * float(count - 1)) / float(count))
 	return Rect2(l1.position.x + 6.0, l1.position.y + pad_y + float(ci) * (h + gap), l1.size.x - 12.0, h)
 
 static func topic_rect(stage: Rect2, cat_idx: int, ti: int) -> Rect2:
 	var l2: Rect2 = _pane_rects(stage).l2
 	var topics: Array = CATEGORIES[clampi(cat_idx, 0, CATEGORIES.size() - 1)].topics
 	var count := maxi(1, topics.size())
-	var top_y := l2.position.y + 42.0
-	var avail_h := l2.end.y - top_y - 10.0
-	var gap := 7.0
-	var h := minf(52.0, (avail_h - gap * float(count - 1)) / float(count))
+	var top_y := l2.position.y + 40.0
+	var avail_h := l2.end.y - top_y - 8.0
+	var gap := 4.0 if count >= 7 else 6.0
+	var h := minf(50.0, (avail_h - gap * float(count - 1)) / float(count))
 	return Rect2(l2.position.x + 8.0, top_y + float(ti) * (h + gap), l2.size.x - 16.0, h)
 
 # 返回 {"kind": "cat"/"topic"/"" , "index": int}
@@ -475,40 +618,71 @@ static func draw_stage(c: CanvasItem, font: Font, stage: Rect2, cat_idx: int, to
 		if sel:
 			c.draw_string(font, Vector2(r.end.x - 16.0, ty), "▸", HORIZONTAL_ALIGNMENT_CENTER, 12.0, 13, Display.EF_YELLOW)
 
-	# 3. 右侧大块：终末地中性深炭阅读区（齐平斜纹页眉 + 暖黄小块标签 + 1px 瑞士横线）
+	# 3. 右侧大块：终末地中性深炭阅读区（含机师/敌机/首领 2D 实绘立绘框 + 暖黄小块标签 + 1px 瑞士横线）
 	Display.ef_panel(c, det, Display.EF_YELLOW, false, 96.0, Display.SURFACE_ELEV)
-	var pad_d := 20.0
+	var pad_d := 18.0
 	var dx := det.position.x + pad_d
 	var dw := det.size.x - pad_d * 2.0
+	var portrait: Dictionary = topic.get("portrait", {})
+	var has_p := not portrait.is_empty()
+	var head_x := dx + (86.0 if has_p else 0.0)
+	var head_w := dw - (86.0 if has_p else 0.0)
+	if has_p:
+		var pbox := Rect2(dx, det.position.y + 14.0, 74.0, 74.0)
+		c.draw_rect(pbox, Color("121316"))
+		c.draw_rect(pbox, Color(accent, 0.45), false, 1.0)
+		Display.brackets(c, pbox.grow(1.5), Display.EF_YELLOW, 7.0, 1.4)
+		var pkind := String(portrait.get("kind", ""))
+		var pid := String(portrait.get("id", ""))
+		if pkind == "char":
+			for ch in Roster.CHARACTERS:
+				if String(ch.id) == pid:
+					Roster.draw_character(c, ch, pbox.get_center() + Vector2(0.0, 5.0), 0.0, false, 0.0, 1.18, 0.0, false, Color.WHITE, false)
+					break
+		elif pkind == "squad":
+			var sq_keys := ["scout", "warden", "bastion", "sniper"]
+			for si in 4:
+				var stex := Roster.get_enemy_sprite(sq_keys[si])
+				if stex != null:
+					var cell_p := pbox.position + Vector2(4.0 + float(si % 2) * 34.0, 4.0 + float(si / 2) * 34.0)
+					c.draw_texture_rect(stex, Rect2(cell_p, Vector2(32.0, 32.0)), false)
+		else:
+			var etex := Roster.get_enemy_sprite(pid)
+			if etex != null:
+				c.draw_texture_rect(etex, pbox.grow(-4.0), false)
 	var tag_txt := String(topic.tag)
-	var tag_w := clampf(font.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 22.0, 80.0, 170.0)
-	c.draw_string(font, Vector2(dx, det.position.y + 34.0), String(topic.title), HORIZONTAL_ALIGNMENT_LEFT, dw - tag_w - 10.0, 18, Display.INK_SLATE)
-	var tag_r := Rect2(det.end.x - pad_d - tag_w, det.position.y + 15.0, tag_w, 22.0)
+	var tag_w := clampf(font.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 20.0, 74.0, minf(168.0, head_w * 0.50))
+	c.draw_string(font, Vector2(head_x, det.position.y + 32.0), String(topic.title), HORIZONTAL_ALIGNMENT_LEFT, head_w - tag_w - 8.0, 17 if has_p else 18, Display.INK_SLATE)
+	var tag_r := Rect2(det.end.x - pad_d - tag_w, det.position.y + 14.0, tag_w, 22.0)
 	c.draw_rect(tag_r, Display.EF_YELLOW)
-	c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 15.5), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 11, Display.INK_DARK)
-	var y_cur := _draw_wrapped(c, font, Vector2(dx, det.position.y + 58.0), dw, String(topic.summary), 12, Display.INK_MUTED, 18.0)
-	var rule_y := y_cur - 3.0
+	c.draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 15.5), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 10 if has_p else 11, Display.INK_DARK)
+	var sum_lh := 16.5 if has_p else 18.0
+	var y_cur := _draw_wrapped(c, font, Vector2(head_x, det.position.y + 54.0), head_w, String(topic.summary), 11 if has_p else 12, Display.INK_MUTED, sum_lh)
+	var rule_y := maxf(y_cur - 3.0, det.position.y + (96.0 if has_p else 66.0))
 	c.draw_line(Vector2(dx, rule_y), Vector2(det.end.x - pad_d, rule_y), Display.BORDER_STRONG, 1.0)
-	c.draw_rect(Rect2(dx, rule_y - 2.0, 5.0, 5.0), Display.EF_YELLOW)
-	y_cur += 16.0
+	y_cur = rule_y + (22.0 if has_p else 20.0)
 
+	var body_sz := 11 if has_p else 12
+	var body_lh := 15.8 if has_p else 17.5
+	var pt_gap := 6.5 if has_p else 9.0
 	var points: Array = topic.points
 	for pt in points:
 		var head := String(pt[0])
 		var body := String(pt[1])
 		c.draw_rect(Rect2(dx + 1.0, y_cur - 8.0, 5.0, 5.0), Display.EF_YELLOW)
-		c.draw_string(font, Vector2(dx + 14.0, y_cur), head, HORIZONTAL_ALIGNMENT_LEFT, dw - 14.0, 13, Display.INK_SLATE)
-		y_cur += 19.5
-		y_cur = _draw_wrapped(c, font, Vector2(dx + 14.0, y_cur), dw - 14.0, body, 12, Display.READ_BODY, 17.8)
-		y_cur += 10.0
+		c.draw_string(font, Vector2(dx + 14.0, y_cur), head, HORIZONTAL_ALIGNMENT_LEFT, dw - 14.0, 12 if has_p else 13, Display.INK_SLATE)
+		y_cur += 17.0 if has_p else 19.0
+		y_cur = _draw_wrapped(c, font, Vector2(dx + 14.0, y_cur), dw - 14.0, body, body_sz, Display.READ_BODY, body_lh)
+		y_cur += pt_gap
 
 	var tip_txt := String(topic.get("tip", ""))
 	if tip_txt != "":
 		var tip_full := "实战建议  |  " + tip_txt
-		var tip_lines := _wrap_lines(font, tip_full, dw - 26.0, 12)
-		var tip_h := 16.0 + float(tip_lines.size()) * 17.8
+		var tip_lines := _wrap_lines(font, tip_full, dw - 24.0, 11 if has_p else 12)
+		var tip_lh := 15.8 if has_p else 17.5
+		var tip_h := 14.0 + float(tip_lines.size()) * tip_lh
 		var tip_r := Rect2(dx, det.end.y - pad_d - tip_h, dw, tip_h)
 		c.draw_rect(tip_r, Display.CHAMPAGNE_SOFT)
 		c.draw_rect(tip_r, Color(Display.EF_YELLOW, 0.36), false, 1.0)
 		c.draw_rect(Rect2(tip_r.position.x, tip_r.position.y, 3.5, tip_r.size.y), Display.EF_YELLOW)
-		_draw_wrapped(c, font, Vector2(tip_r.position.x + 13.0, tip_r.position.y + 20.0), dw - 26.0, tip_full, 12, Display.CHAMPAGNE_INK, 17.8)
+		_draw_wrapped(c, font, Vector2(tip_r.position.x + 12.0, tip_r.position.y + 18.0), dw - 24.0, tip_full, 11 if has_p else 12, Display.CHAMPAGNE_INK, tip_lh)
