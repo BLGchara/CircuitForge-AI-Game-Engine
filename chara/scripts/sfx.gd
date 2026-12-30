@@ -334,13 +334,13 @@ static func _build_samples() -> void:
 	# 元气骑士风：脆响瞬态 + 扎实弹体 + 高能棱镜激光灼烧命中音
 	_builtin_sfx["shoot"] = _synth_blaster(760.0, 185.0, 0.072, 0.48, 0.24)
 	_builtin_sfx["shoot_heavy"] = _synth_blaster(360.0, 74.0, 0.115, 0.58, 0.38)
-	_builtin_sfx["laser_tick"] = _synth_laser_hum(110.0, 220.0, 0.36, 0.44)
-	_builtin_beam_ignite = _synth_laser_ignite(0.28, 0.56)
-	_builtin_beam_loop = _synth_laser_beam_loop(110.0, 1.00, 0.34)
-	_builtin_beam_lock = _synth_laser_lock(0.19, 0.46)
-	_builtin_beam_release = _synth_laser_release(0.13, 0.24)
-	_builtin_sfx["laser_hit"] = _synth_laser_hit(440.0, 659.25, 0.056, 0.24)
-	_builtin_sfx["laser_hit_full"] = _synth_laser_hit(587.33, 880.0, 0.064, 0.29)
+	_builtin_sfx["laser_tick"] = _synth_laser_hum(587.0, 1174.0, 0.28, 0.42)
+	_builtin_beam_ignite = _synth_laser_ignite(0.20, 0.54)
+	_builtin_beam_loop = _synth_laser_beam_loop(587.0, 1.00, 0.26)
+	_builtin_beam_lock = _synth_laser_lock(0.15, 0.42)
+	_builtin_beam_release = _synth_laser_release(0.095, 0.22)
+	_builtin_sfx["laser_hit"] = _synth_laser_hit(880.0, 1760.0, 0.042, 0.21)
+	_builtin_sfx["laser_hit_full"] = _synth_laser_hit(1174.66, 2349.32, 0.048, 0.24)
 	_builtin_sfx["split"] = _synth_arpeggio([1046.5, 1396.9, 1760.0], 0.026, 0.30)
 	_builtin_sfx["fusion"] = _synth_fusion(290.0, 920.0, 0.20, 0.48)
 	_builtin_sfx["hit"] = _synth_hit_pop(480.0, 190.0, 0.036, 0.34)
@@ -733,7 +733,7 @@ static func _synth_arpeggio(notes: Array, step_dur: float, gain: float) -> Audio
 			out[idx] = clampf(out[idx] + bell * env * gain, -1.0, 1.0)
 	return _pack_pcm(out)
 
-# 带通柔和等离子气流（620–1900Hz 丝滑光流空气感，避开 2.5–4.5kHz 刺耳嘶鸣；loop=true 时做等功率首尾交叉无缝循环）
+# 带通晶透等离子气流（用于清脆高能光流与棱镜微爆空气感；seamless=true 时做等功率首尾交叉无缝循环）
 static func _make_plasma_air(n: int, fc_lo: float, fc_hi: float, seed_val: int, seamless := false) -> PackedFloat32Array:
 	var warmup := 1024
 	var xfade := 1024 if seamless else 0
@@ -768,116 +768,123 @@ static func _make_plasma_air(n: int, fc_lo: float, fc_hi: float, seed_val: int, 
 	return out
 
 static func _synth_laser_ignite(dur: float, gain: float) -> AudioStreamWAV:
-	# 阶段 1 · 科幻棱镜激光启辉（电容击发瞬间 + 滤波亮部展开光束涌流，绝不做滑稽哨音上扫！）
+	# 阶段 1 · 晶脆棱镜激光启辉（D 调水晶棱镜：极脆镜片起振微击 + 晶透高能光闪展开，零沉底低音、零风箱呼啸）
 	var n := maxi(64, int(roundf(dur * MIX_RATE)))
-	var air_lo := _make_plasma_air(n, 480.0, 1350.0, 31415, false)
-	var air_hi := _make_plasma_air(n, 1150.0, 2650.0, 31419, false)
+	var air_spark := _make_plasma_air(n, 2200.0, 4600.0, 31419, false)
+	var air_shimmer := _make_plasma_air(n, 1500.0, 3400.0, 31415, false)
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var p_kick := 0.0
+	var p_snap := 0.0
 	var p_core := 0.0
 	for i in n:
 		var t := float(i) / float(MIX_RATE)
 		var u := float(i) / float(n)
-		# 1) 0..52ms 干脆能量电容触发脉冲（下沉低频叩击，奠定武器重量感）
-		var kick := 0.0
-		if t < 0.052:
-			var ku := t / 0.052
-			p_kick += TAU * lerpf(210.0, 62.0, pow(ku, 0.5)) / float(MIX_RATE)
-			kick = sin(p_kick) * minf(1.0, t / 0.0025) * pow(1.0 - ku, 2.2) * 0.54
-		# 2) 0..30ms 光学聚焦微爆瞬态（Ksh! 质感）
-		var snap := air_hi[i] * minf(1.0, t / 0.002) * pow(maxf(0.0, 1.0 - t / 0.042), 2.1) * 0.52
-		# 3) 滤波器展开式能量绽放（基频稳锚在 110/220/330Hz 和声，靠泛音与高通气流亮度平滑打开而非哨音滑调）
-		var bloom := minf(1.0, u * 9.0) * pow(1.0 - u, 1.15)
-		var open_br := sin(minf(1.0, u * 1.45) * PI * 0.5)
-		p_core += TAU * lerpf(106.0, 110.0, minf(1.0, u * 3.0)) / float(MIX_RATE)
-		var body := (0.44 * sin(p_core) + 0.30 * sin(p_core * 2.0) + 0.18 * sin(p_core * 3.0) * open_br + 0.08 * sin(p_core * 4.0) * open_br) * bloom * 0.48
-		var rush := (air_lo[i] * 0.55 + air_hi[i] * 0.45 * open_br) * bloom * 0.44
-		var mix := (kick + snap + body + rush) * gain
-		out[i] = tanh(mix * 1.25) / 1.25
+		# 1) 0..16ms 极脆光学水晶镜片触发瞬态（2640 -> 1174Hz + 1761Hz 晶点，清脆俐落零闷响）
+		var snap_tone := 0.0
+		if t < 0.016:
+			var ku := t / 0.016
+			p_snap += TAU * lerpf(2640.0, 1174.0, pow(ku, 0.48)) / float(MIX_RATE)
+			var env_s := minf(1.0, t / 0.0007) * pow(1.0 - ku, 2.0)
+			snap_tone = (0.58 * sin(p_snap) + 0.28 * sin(TAU * 1761.0 * t) + 0.14 * sin(p_snap * 1.5)) * env_s * 0.50
+		# 2) 0..24ms 清亮晶棱破空空气瞬态（细腻丝滑不刺耳）
+		var snap_air := air_spark[i] * minf(1.0, t / 0.001) * pow(maxf(0.0, 1.0 - t / 0.024), 2.1) * 0.52
+		# 3) 水晶折射式 FM 晶透展开（587 / 880.5 / 1174 / 1761Hz 清透五度棱镜和声，短促打开即成束）
+		var bloom := minf(1.0, u * 15.0) * pow(1.0 - u, 1.35)
+		var open_br := sin(minf(1.0, u * 1.9) * PI * 0.5)
+		p_core += TAU * 587.0 / float(MIX_RATE)
+		var fm_idx := 0.30 * sin(minf(1.0, u * 2.2) * PI * 0.5) * pow(1.0 - u, 0.75)
+		var crystal := (0.28 * sin(p_core + fm_idx * sin(p_core * 2.0)) + 0.24 * sin(p_core * 1.5) * open_br + 0.28 * sin(p_core * 2.0) * open_br + 0.16 * sin(p_core * 3.0) * open_br) * bloom * 0.44
+		var shimmer := (air_shimmer[i] * 0.48 + air_spark[i] * 0.52 * open_br) * (0.76 + 0.24 * cos(TAU * 26.0 * t)) * bloom * 0.34
+		var mix := (snap_tone + snap_air + crystal + shimmer) * gain
+		out[i] = tanh(mix * 1.1) / 1.1
 	return _pack_pcm(out)
 
 static func _synth_laser_lock(dur: float, gain: float) -> AudioStreamWAV:
-	# 阶段 3 · 满蓄成形锁束（光学过载锁频共振涌浪，浑然融入光束而非提示叮咚声）
+	# 阶段 3 · 满蓄成形锁束（清脆晶棱聚焦定型：水晶体微闪 + D 调清亮高次折射泛音，俐落融入光束）
 	var n := maxi(64, int(roundf(dur * MIX_RATE)))
-	var air_hi := _make_plasma_air(n, 950.0, 2500.0, 27182, false)
+	var air_hi := _make_plasma_air(n, 2200.0, 4600.0, 27182, false)
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var p_thud := 0.0
+	var p_tick := 0.0
 	for i in n:
 		var t := float(i) / float(MIX_RATE)
 		var u := float(i) / float(n)
-		# 低中频光学落锁叩击（168Hz 稳落至 110Hz 光束根音）
-		var thud := 0.0
-		if t < 0.065:
-			var ku := t / 0.065
-			p_thud += TAU * lerpf(168.0, 110.0, pow(ku, 0.55)) / float(MIX_RATE)
-			thud = sin(p_thud) * minf(1.0, t / 0.003) * pow(1.0 - ku, 1.9) * 0.42
-		# 饱满高能棱镜和声涌浪（与 110Hz 光束流严格同调，带柔和过载暖色）
-		var env := minf(1.0, t / 0.010) * pow(1.0 - u, 1.75)
-		var harm := 0.36 * sin(TAU * 220.0 * t) + 0.30 * sin(TAU * 330.0 * t) + 0.22 * sin(TAU * 440.0 * t) + 0.12 * sin(TAU * 660.0 * t)
-		var surge := tanh(harm * 1.45) * 0.42 * env
-		var airy := air_hi[i] * minf(1.0, t / 0.006) * pow(1.0 - u, 1.6) * 0.46
-		out[i] = tanh((thud + surge + airy) * gain * 1.15) / 1.15
+		# 0..16ms 晶透聚焦微点（2936 -> 1761Hz 钻石棱镜落锁脆点）
+		var tick := 0.0
+		if t < 0.016:
+			var ku := t / 0.016
+			p_tick += TAU * lerpf(2936.0, 1761.0, pow(ku, 0.5)) / float(MIX_RATE)
+			tick = sin(p_tick) * minf(1.0, t / 0.0008) * pow(1.0 - ku, 2.1) * 0.38
+		# 清脆晶透棱镜聚焦和声（1174 / 1761 / 2348 / 2935Hz，快收俐落不拖长叮咚）
+		var env := minf(1.0, t / 0.004) * pow(1.0 - u, 2.0)
+		var harm := 0.34 * sin(TAU * 1174.0 * t) + 0.30 * sin(TAU * 1761.0 * t) + 0.22 * sin(TAU * 2348.0 * t) + 0.14 * sin(TAU * 2935.0 * t)
+		var crystal := harm * (0.85 + 0.15 * cos(TAU * 18.0 * t)) * 0.42 * env
+		var airy := air_hi[i] * minf(1.0, t / 0.003) * pow(1.0 - u, 1.8) * 0.42
+		out[i] = tanh((tick + crystal + airy) * gain * 1.08) / 1.08
 	return _pack_pcm(out)
 
 static func _synth_laser_release(dur: float, gain: float) -> AudioStreamWAV:
-	# 阶段 4 · 松手余辉收束：柔和光学泄压收拢，告别 0ms 硬切断咔嗒声
+	# 阶段 4 · 松手余辉收束：轻盈晶透的光学散射收拢（零低沉下坠，无硬切咔嗒）
 	var n := maxi(64, int(roundf(dur * MIX_RATE)))
-	var air := _make_plasma_air(n, 480.0, 1500.0, 16180, false)
+	var air := _make_plasma_air(n, 1800.0, 4100.0, 16180, false)
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var phase := 0.0
 	for i in n:
 		var u := float(i) / float(n)
-		var env := minf(1.0, u * 28.0) * pow(1.0 - u, 1.75)
-		var f := lerpf(240.0, 82.0, pow(u, 0.65))
+		var env := minf(1.0, u * 34.0) * pow(1.0 - u, 1.9)
+		var f := lerpf(1174.0, 587.0, pow(u, 0.6))
 		phase += TAU * f / float(MIX_RATE)
-		var tone := (0.68 * sin(phase) + 0.22 * sin(phase * 2.0) + 0.10 * sin(phase * 3.0)) * 0.56
-		var sigh := air[i] * 0.44
+		var tone := (0.58 * sin(phase) + 0.28 * sin(phase * 1.5) + 0.14 * sin(phase * 2.0)) * 0.46
+		var sigh := air[i] * 0.40
 		out[i] = clampf((tone + sigh) * env * gain, -1.0, 1.0)
 	return _pack_pcm(out)
 
 static func _synth_laser_hum(f0: float, f1: float, dur: float, gain: float) -> AudioStreamWAV:
-	# 试听台单次试听版：启辉能量聚焦 + 丝滑棱镜气流 + 柔和收束
+	# 试听台单次试听版：清脆晶棱启辉 + 闪烁高透光束 + 轻盈收束
 	var n := maxi(64, int(roundf(dur * MIX_RATE)))
-	var air_lo := _make_plasma_air(n, 520.0, 1550.0, 42424, false)
-	var air_hi := _make_plasma_air(n, 1100.0, 2500.0, 42429, false)
+	var air_spark := _make_plasma_air(n, 2100.0, 4500.0, 42429, false)
+	var air_mid := _make_plasma_air(n, 1500.0, 3400.0, 42424, false)
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var p_kick := 0.0
+	var p_snap := 0.0
 	for i in n:
 		var t := float(i) / float(MIX_RATE)
 		var u := float(i) / float(n)
-		var kick := 0.0
-		if t < 0.048:
-			var ku := t / 0.048
-			p_kick += TAU * lerpf(200.0, 65.0, pow(ku, 0.5)) / float(MIX_RATE)
-			kick = sin(p_kick) * minf(1.0, t / 0.0025) * pow(1.0 - ku, 2.2) * 0.45
-		var env := minf(1.0, u * 16.0) * pow(1.0 - u, 0.95)
-		var pad := 0.40 * sin(TAU * f0 * t) + 0.28 * sin(TAU * f1 * t) + 0.18 * sin(TAU * (f0 * 3.0) * t)
-		var flow := air_lo[i] * 0.55 + air_hi[i] * 0.45 * pow(maxf(0.0, 1.0 - u * 1.4), 1.3)
-		out[i] = tanh((kick + (pad * 0.52 + flow * 0.48) * env) * gain * 1.15) / 1.15
+		var snap := 0.0
+		if t < 0.016:
+			var ku := t / 0.016
+			p_snap += TAU * lerpf(2640.0, f1, pow(ku, 0.48)) / float(MIX_RATE)
+			snap = (0.65 * sin(p_snap) + 0.35 * sin(TAU * 1761.0 * t)) * minf(1.0, t / 0.0007) * pow(1.0 - ku, 2.0) * 0.44
+		var env := minf(1.0, u * 20.0) * pow(1.0 - u, 1.05)
+		var pad := 0.26 * sin(TAU * f0 * t) + 0.24 * sin(TAU * (f0 * 1.5) * t) + 0.30 * sin(TAU * f1 * t) + 0.16 * sin(TAU * (f0 * 3.0) * t)
+		var pulse := 0.76 + 0.24 * cos(TAU * 22.0 * t)
+		var flow := (air_mid[i] * 0.50 + air_spark[i] * 0.50 * pow(maxf(0.0, 1.0 - u * 1.4), 1.3)) * pulse
+		out[i] = tanh((snap + (pad * 0.48 + flow * 0.36) * env) * gain * 1.08) / 1.08
 	return _pack_pcm(out)
 
 static func _synth_laser_beam_loop(f0: float, dur: float, gain: float) -> AudioStreamWAV:
-	# 阶段 2 · 1.0 秒整数周期零接缝高能光束流：深暖基频 + 双振失谐棱镜微颤 + 丝滑带通等离子气流
+	# 阶段 2 · 1.0 秒整数周期零接缝晶透光束流：余弦零斜率无缝相锁 + 清亮五度棱镜折射双振 + 丝滑微脉动光流（久听清脆不累耳）
 	var n := maxi(64, int(roundf(dur * MIX_RATE)))
-	var air := _make_plasma_air(n, 620.0, 1850.0, 88888, true)
+	var air_hi := _make_plasma_air(n, 2000.0, 4050.0, 88888, true)
+	var air_pulse := _make_plasma_air(n, 1400.0, 3200.0, 88891, true)
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var f_base := roundf(f0)
-	var f2 := f_base * 2.0
-	var f3 := f_base * 3.0
-	var f6 := f_base * 6.0
+	var f1 := roundf(f0)
+	var f_fifth := roundf(f1 * 1.5)
+	var f2 := f1 * 2.0
+	var f3 := f1 * 3.0
+	var f4 := f1 * 4.0
 	for i in n:
 		var t := float(i) / float(MIX_RATE)
-		var sub := 0.28 * sin(TAU * f_base * t)
-		var chorus := 0.20 * (sin(TAU * f2 * t) + sin(TAU * (f2 + 1.0) * t)) * 0.5
-		chorus += 0.14 * (sin(TAU * f3 * t) + sin(TAU * (f3 - 1.0) * t)) * 0.5
-		var sheen := 0.04 * sin(TAU * f6 * t) * (0.78 + 0.22 * sin(TAU * 3.0 * t))
-		var flow := 0.42 * air[i] * (0.86 + 0.14 * sin(TAU * 2.0 * t))
-		out[i] = tanh((sub + chorus + sheen + flow) * gain * 1.15) / 1.15
+		# 余弦反相交替相锁 + 温和呼吸感，确保循环接缝零跳变且久听丝滑晶透
+		var core := 0.13 * cos(TAU * f1 * t + 0.14 * sin(TAU * f2 * t))
+		var fifth := -0.12 * (cos(TAU * f_fifth * t) + cos(TAU * (f_fifth + 1.0) * t)) * 0.5 * (0.86 + 0.14 * cos(TAU * 3.0 * t))
+		var prism2 := 0.14 * (cos(TAU * f2 * t) + cos(TAU * (f2 + 2.0) * t)) * 0.5 * (0.86 + 0.14 * cos(TAU * 4.0 * t))
+		var prism3 := -0.08 * (cos(TAU * f3 * t) + cos(TAU * (f3 - 2.0) * t)) * 0.5 * (0.80 + 0.20 * cos(TAU * 5.0 * t))
+		var glint := 0.032 * cos(TAU * f4 * t) * (0.76 + 0.24 * cos(TAU * 7.0 * t))
+		var stream_air := 0.17 * air_hi[i] * (0.86 + 0.14 * cos(TAU * 4.0 * t)) + 0.22 * air_pulse[i] * (0.68 + 0.32 * cos(TAU * 22.0 * t))
+		out[i] = tanh((core + fifth + prism2 + prism3 + glint + stream_air) * gain * 1.08) / 1.08
 	var wav := _pack_pcm(out)
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	wav.loop_begin = 0
@@ -885,19 +892,19 @@ static func _synth_laser_beam_loop(f0: float, dur: float, gain: float) -> AudioS
 	return wav
 
 static func _synth_laser_hit(f0: float, f1: float, dur: float, gain: float) -> AudioStreamWAV:
-	# 柔和低噪的晶透光棱命中轻响（与 A 调光束流和声协调，避开 2.5–4kHz 刺耳人耳痛点频段）
+	# 清脆晶透的水晶光棱命中轻响（与 D 调光束流清亮共振，干脆轻巧不吵耳）
 	var n := maxi(64, int(dur * MIX_RATE))
-	var air := _make_plasma_air(n, 820.0, 2100.0, int(f0 * 19.0), false)
+	var air := _make_plasma_air(n, 2200.0, 5000.0, int(f0 * 19.0), false)
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var phase := 0.0
 	for i in n:
 		var u := float(i) / float(n)
-		var env := minf(1.0, u * 26.0) * pow(1.0 - u, 1.9)
-		var f_cur := lerpf(f0 * 1.05, f0 * 0.94, u)
+		var env := minf(1.0, u * 36.0) * pow(1.0 - u, 2.2)
+		var f_cur := lerpf(f0 * 1.06, f0 * 0.96, u)
 		phase += TAU * f_cur / float(MIX_RATE)
-		var tone := 0.58 * sin(phase) + 0.22 * sin(phase * 1.5) + 0.08 * sin(TAU * f1 * float(i) / float(MIX_RATE))
-		var sizzle := air[i] * pow(1.0 - u, 1.5) * 0.22
+		var tone := 0.52 * sin(phase) + 0.26 * sin(phase * 1.5) + 0.12 * sin(TAU * f1 * float(i) / float(MIX_RATE))
+		var sizzle := air[i] * pow(1.0 - u, 1.6) * 0.30
 		out[i] = clampf((tone + sizzle) * env * gain, -1.0, 1.0)
 	return _pack_pcm(out)
 
