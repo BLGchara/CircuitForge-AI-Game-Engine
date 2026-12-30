@@ -76,6 +76,7 @@ func handle_schema() -> Dictionary:
 			"max_beam_paths": Beam.MAX_PATHS,
 			"max_beam_segments": Beam.MAX_SEGMENTS,
 			"max_dsl_steps": 6,
+			"max_dsl_visual_steps": 1,
 			"max_dsl_branches": 12
 		},
 		"weapons": Circuit.GUN_NAMES,
@@ -106,7 +107,7 @@ func handle_validate(req: Dictionary) -> Dictionary:
 			ops.append(step.op)
 			if step.op == "trail" and step.tone == "dual":
 				est_branches *= 2
-			elif step.op in ["split", "orbit"]:
+			elif step.op in ["split", "orbit", "nova"]:
 				est_branches *= int(step.count)
 	return {
 		"ok": true,

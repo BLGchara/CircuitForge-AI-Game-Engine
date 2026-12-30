@@ -31,6 +31,8 @@ MAX_AUDIT_LINES = 500
 MAX_CONCURRENT_SANDBOXES = 4
 DEFAULT_MEMORY_LIMIT_MB = 512
 DEFAULT_MAX_PROCESSES = 4
+MAX_GAMEPLAY_STEPS = 6
+MAX_VISUAL_STEPS = 1
 
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_\-\u4e00-\u9fff]{1,32}$")
 ALLOWED_OPS = frozenset(
@@ -83,14 +85,28 @@ def precheck_spec(spec: Any) -> None:
     if set(spec.keys()) != {"name", "watts", "steps"}:
         raise SandboxError("顶层字段仅允许 name、watts、steps。")
     steps = spec.get("steps")
-    if not isinstance(steps, list) or not (1 <= len(steps) <= 6):
-        raise SandboxError("steps 必须为 1 至 6 个动作。")
+    if not isinstance(steps, list) or len(steps) < 1:
+        raise SandboxError("steps 至少需要 1 个动作。")
+    if len(steps) > MAX_GAMEPLAY_STEPS + MAX_VISUAL_STEPS:
+        raise SandboxError(
+            f"steps 最多允许 {MAX_GAMEPLAY_STEPS} 个玩法动作与 {MAX_VISUAL_STEPS} 个外观动作（共 {MAX_GAMEPLAY_STEPS + MAX_VISUAL_STEPS} 步）。"
+        )
+    gameplay_steps = 0
+    visual_steps = 0
     for idx, step in enumerate(steps):
         if not isinstance(step, dict):
             raise SandboxError(f"第 {idx + 1} 步动作格式非法。")
         op = step.get("op")
         if not isinstance(op, str) or op not in ALLOWED_OPS:
             raise SandboxError(f"拒绝未注册动作：{op!r}（严禁注入脚本或未知指令）。")
+        if op == "visual":
+            visual_steps += 1
+        else:
+            gameplay_steps += 1
+    if visual_steps > MAX_VISUAL_STEPS:
+        raise SandboxError(f"visual 外观动作最多允许 {MAX_VISUAL_STEPS} 个。")
+    if gameplay_steps > MAX_GAMEPLAY_STEPS:
+        raise SandboxError(f"玩法动作最多 {MAX_GAMEPLAY_STEPS} 步（可额外附带 {MAX_VISUAL_STEPS} 个 visual 外观动作）。")
 
 
 def sanitized_godot_env() -> dict[str, str]:

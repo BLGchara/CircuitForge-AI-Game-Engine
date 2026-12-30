@@ -929,6 +929,43 @@ static func advance_burn_zone(b: Dictionary, dt: float) -> int:
 		ticks += 1
 	return ticks
 
+# 玩家主动开火碰到弹幕上限时，优先回收次生残弹（split/shard/nova）或剩余寿命最短的旧常规弹；
+# 严禁回收星焰燃烧区、主动技实体弹、已融合紫弹或本轮齐射尾部刚生成的弹丸。
+static func make_room_for_primary_shot(shots: Array, shot_cap: int, keep_tail := 0) -> bool:
+	var cap: int = maxi(0, shot_cap)
+	var need: int = shots.size() - cap + 1
+	if need <= 0:
+		return true
+	if cap <= 0:
+		return false
+	var limit: int = maxi(0, shots.size() - maxi(0, keep_tail))
+	var candidates: Array = []
+	for i in limit:
+		var s: Dictionary = shots[i]
+		if bool(s.get("burn_zone", false)) or bool(s.get("pure_skill", false)) or String(s.get("tone", "")) == "purple":
+			continue
+		var is_secondary: bool = int(s.get("split_depth", 0)) > 0 or bool(s.get("shard", false)) or bool(s.get("nova_child", false))
+		var life_val: float = float(s.get("life", 0.0))
+		if not is_finite(life_val):
+			life_val = 0.0
+		candidates.append({"idx": i, "tier": 0 if is_secondary else 1, "life": life_val})
+	if candidates.size() < need:
+		return false
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.tier != b.tier:
+			return a.tier < b.tier
+		if a.life != b.life:
+			return a.life < b.life
+		return a.idx < b.idx
+	)
+	var remove_indices: Array = []
+	for k in need:
+		remove_indices.append(int(candidates[k].idx))
+	remove_indices.sort()
+	for k in range(remove_indices.size() - 1, -1, -1):
+		shots.remove_at(int(remove_indices[k]))
+	return true
+
 # 每个场景独立持有事件状态。只消费编译后的固定参数，不保存场景引用或任意回调。
 const MAX_ZONES := 14
 const MAX_VOID_ZONES := 2

@@ -84,6 +84,7 @@ func run() -> void:
 	await _test_v091()
 	await _test_v092()
 	await _test_v093()
+	_test_v094_cap_fire_and_validation()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -8219,4 +8220,128 @@ func _test_v093() -> void:
 	var w_before_oc: int = a.bonus_watts
 	a.damage_enemy(0, 999999.0, a.enemies[0].p)
 	check(is_equal_approx(a.endless_overclock_mult, 1.18) and is_equal_approx(a.effective_damage_mult(), dmg_before_oc * 1.18) and a.bonus_watts == w_before_oc + 2, "v0.93 无尽首领击破自动触发独立超限增伤 ×1.18 与 +2W 供电")
+	a.free()
+
+func _test_v094_cap_fire_and_validation() -> void:
+	const ArenaScript = preload("res://scripts/arena.gd")
+	const LabScene = preload("res://scenes/lab.tscn")
+	const PatternScript = preload("res://scripts/pattern.gd")
+
+	# 1) Pattern.validate：确认 6 玩法 + 1 外观合法、7 玩法与 2 外观非法
+	var vis := {"op": "visual", "shape": "sword", "accent": "aura_arc", "palette": "jade", "trail_fx": "ribbon", "scale": 1.1, "spin": 0.0}
+	var six_ops := [
+		{"op": "star"}, {"op": "ammo", "cost": 2}, {"op": "speed", "factor": 1.3},
+		{"op": "turn", "degrees": 15}, {"op": "seek"}, {"op": "blast"}
+	]
+	check(PatternScript.validate({"name": "七步外观", "watts": 6, "steps": six_ops + [vis]}) == "", "v0.94 6玩法+1外观通过 Pattern.validate")
+	check(PatternScript.validate({"name": "纯外观", "watts": 1, "steps": [vis]}) == "", "v0.94 单纯外观通过 Pattern.validate")
+	check(PatternScript.validate({"name": "七玩法", "watts": 6, "steps": six_ops + [{"op": "heavy"}]}) != "", "v0.94 7玩法动作被 Pattern.validate 拒绝")
+	check(PatternScript.validate({"name": "双外观", "watts": 2, "steps": [{"op": "seek"}, vis, vis]}) != "", "v0.94 2个外观动作被 Pattern.validate 拒绝")
+
+	# 2) 满 84 发上限时主发优先挤出次生残弹 + 零出膛不扣弹药/不触发换弹/不播枪声（战役 & 靶场双端）
+	var a := ArenaScript.new()
+	a.skip_profile_save = true
+	a.bot_control = true
+	root.add_child(a)
+	a.set_physics_process(false)
+	var training := LabScene.instantiate()
+	root.add_child(training)
+	training.set_physics_process(false)
+
+	var muted_before: bool = V510Audio.muted
+	V510Audio.muted = false
+	for world in [a, training]:
+		var is_arena: bool = world == a
+		var tag := "v0.94 战役" if is_arena else "v0.94 靶场"
+		if is_arena:
+			world.setup_run(0, 1, 9401)
+			world.obstacles.clear()
+			world.props.clear()
+		else:
+			world.simulation = false
+			world.board = Circuit.new(0, 0)
+			world.board.clear_layer(false)
+			world.plan = world.board.compile_plan()
+			world.reset_lab()
+		world.budget.set_tier(1)
+		var cap: int = world.budget.effective_max_shots()
+		check(cap == 84, tag + " 标准预算上限 84 发")
+
+		# 2a) 满 84 发混合池：3 枚保护弹（burn_zone / pure_skill / purple，life 极短 0.05s）+ 1 枚次生残弹（life 0.6s）+ 80 枚常规弹
+		world.shots.clear()
+		world.pilot = world.FIELD.get_center() if not is_arena else world.active_field().get_center()
+		world.aim = Vector2.RIGHT
+		world.cooldown = 0.0
+		world.reload_left = 0.0
+		world.ammo = world.plan.capacity
+		world.shots.append({"p": world.pilot, "v": Vector2.ZERO, "burn_zone": true, "life": 0.05, "max_life": 2.0, "center": world.pilot, "radius": 40.0, "damage": 5.0, "phase": 0.0, "omega": 1.0, "count": 5, "tick_cd": 0.2, "tick_interval": 0.25, "remaining": 999.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "pure_skill": true, "shard": true, "life": 0.05, "remaining": 100.0, "damage": 20.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "tone": "purple", "life": 0.05, "remaining": 100.0, "damage": 30.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "life": 0.20, "remaining": 100.0, "damage": 15.0, "flight_time": 1.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "life": 0.60, "remaining": 100.0, "damage": 1234.0, "flight_time": 0.5, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 1})
+		while world.shots.size() < cap:
+			world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "life": 1.50, "remaining": 300.0, "damage": 15.0, "flight_time": 0.3, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+
+		# 非优先 launch 严守上限不挤出
+		check(not world.launch(world.pilot, Vector2.RIGHT * 200.0, {}, 10.0) and world.shots.size() == cap, tag + " 常规 launch 达上限不挤出既有弹丸")
+
+		var ammo0: int = world.ammo
+		world.fire()
+		var has_secondary: bool = world.shots.any(func(s): return is_equal_approx(float(s.get("damage", 0.0)), 1234.0))
+		var has_burn: bool = world.shots.any(func(s): return bool(s.get("burn_zone", false)))
+		var has_skill: bool = world.shots.any(func(s): return bool(s.get("pure_skill", false)))
+		var has_purple: bool = world.shots.any(func(s): return String(s.get("tone", "")) == "purple")
+		check(world.shots.size() == cap and world.ammo == ammo0 - world.plan.cost, tag + " 满上限开火优先挤出并正常出膛扣弹")
+		check(not has_secondary and has_burn and has_skill and has_purple, tag + " 优先回收次生残弹，严守星焰/技能弹/紫弹保护")
+		check(is_equal_approx(float(world.shots[-1].get("flight_time", -1.0)), 0.0) and world.cooldown > 0.06, tag + " 新主发弹丸确实生成于队尾且进入正常射击冷却")
+
+		# 2b) 多射线齐射（扇射 3 弹）在仅剩 2 个可回收槽位时，后发射线绝不挤出同轮已生成弹丸
+		world.board.owned["扇射"] = 1
+		world.board.equip(true, 0, "扇射")
+		world.plan = world.board.compile_plan()
+		world.shots.clear()
+		for _bi in (cap - 2):
+			world.shots.append({"p": world.pilot, "v": Vector2.ZERO, "burn_zone": true, "life": 1.0, "max_life": 2.0, "center": world.pilot, "radius": 40.0, "damage": 5.0, "phase": 0.0, "omega": 1.0, "count": 5, "tick_cd": 0.2, "tick_interval": 0.25, "remaining": 999.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "life": 0.40, "remaining": 100.0, "damage": 15.0, "flight_time": 0.8, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "life": 0.80, "remaining": 100.0, "damage": 15.0, "flight_time": 0.4, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.cooldown = 0.0
+		world.reload_left = 0.0
+		world.ammo = world.plan.capacity
+		world.fire()
+		var fresh_count := 0
+		var burn_count := 0
+		for s in world.shots:
+			if bool(s.get("burn_zone", false)):
+				burn_count += 1
+			elif is_equal_approx(float(s.get("flight_time", -1.0)), 0.0):
+				fresh_count += 1
+		check(world.shots.size() == cap and burn_count == cap - 2 and fresh_count == 2 and world.ammo == world.plan.capacity - world.plan.cost, tag + " 扇射多弹只占可用槽位且同轮齐射互不挤出")
+
+		# 2c) 84 槽全部为保护弹（零可回收槽）→ 零出膛兜底：不扣弹药、不进换弹、不播枪声、只给 0.06s 重试冷却
+		world.shots.clear()
+		for _pi in cap:
+			world.shots.append({"p": world.pilot, "v": Vector2.ZERO, "burn_zone": true, "life": 1.5, "max_life": 2.0, "center": world.pilot, "radius": 40.0, "damage": 5.0, "phase": 0.0, "omega": 1.0, "count": 5, "tick_cd": 0.2, "tick_interval": 0.25, "remaining": 999.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.cooldown = 0.0
+		world.reload_left = 0.0
+		world.ammo = world.plan.cost
+		var sfx_before: int = world.sfx.play_count
+		var pair_before: int = world.pair_id
+		world.fire()
+		check(world.shots.size() == cap and world.ammo == world.plan.cost and world.reload_left == 0.0, tag + " 零可回收槽时不空耗弹药、不误触发换弹")
+		check(is_equal_approx(world.cooldown, 0.06) and world.sfx.play_count == sfx_before and world.pair_id == pair_before, tag + " 零出膛仅给 0.06s 重试冷却且不播空枪声")
+
+		# 2d) 贴墙枪口越界导致零出膛 → 同样不空耗弹药、不播枪声
+		world.shots.clear()
+		var fld: Rect2 = world.active_field() if is_arena else world.FIELD
+		world.pilot = Vector2(fld.end.x - 2.0, fld.get_center().y)
+		world.aim = Vector2.RIGHT
+		world.cooldown = 0.0
+		world.reload_left = 0.0
+		world.ammo = world.plan.cost
+		sfx_before = world.sfx.play_count
+		world.fire()
+		check(world.shots.is_empty() and world.ammo == world.plan.cost and world.reload_left == 0.0 and is_equal_approx(world.cooldown, 0.06) and world.sfx.play_count == sfx_before, tag + " 贴墙枪口越界零出膛时不空耗弹药")
+
+	V510Audio.muted = muted_before
+	training.free()
 	a.free()

@@ -337,6 +337,78 @@ class McpServerTest(unittest.TestCase):
         self.assertGreaterEqual(len(sc["module_audit_heavy"]["flight_modules"]), 9)
         self.assertEqual(len(sc["character_parity"]), 3)
 
+    def test_visual_and_gameplay_step_limits_match_engine(self):
+        visual = {
+            "op": "visual",
+            "shape": "sword",
+            "accent": "aura_arc",
+            "palette": "jade",
+            "trail_fx": "ribbon",
+            "scale": 1.1,
+            "spin": 0.0,
+        }
+        gameplay_six = [
+            {"op": "star"},
+            {"op": "ammo", "cost": 2},
+            {"op": "speed", "factor": 1.3},
+            {"op": "turn", "degrees": 15},
+            {"op": "seek"},
+            {"op": "blast"},
+        ]
+
+        # 1) 6 gameplay + 1 visual (7 total) must pass both Python precheck and Godot validate/simulate
+        six_plus_visual = {"name": "青莲七步", "watts": 6, "steps": [*gameplay_six, visual]}
+        sandbox.precheck_spec(six_plus_visual)
+        val = mcp_server.call_tool("validate_module_spec", {"spec": six_plus_visual})
+        self.assertFalse(val["isError"], val["structuredContent"])
+        self.assertTrue(val["structuredContent"]["valid"], val["structuredContent"])
+        sim = mcp_server.call_tool(
+            "simulate_module",
+            {"spec": six_plus_visual, "model": 0, "laser": False, "include_matrix": False},
+        )
+        self.assertFalse(sim["isError"], sim["structuredContent"])
+        self.assertGreater(sim["structuredContent"]["damage"], 0)
+
+        # 2) Pure single visual chip (0 gameplay + 1 visual) must also pass both sides
+        pure_visual = {"name": "纯外观", "watts": 1, "steps": [visual]}
+        sandbox.precheck_spec(pure_visual)
+        val_vis = mcp_server.call_tool("validate_module_spec", {"spec": pure_visual})
+        self.assertFalse(val_vis["isError"], val_vis["structuredContent"])
+        self.assertTrue(val_vis["structuredContent"]["valid"], val_vis["structuredContent"])
+
+        # 3) 7 gameplay steps (0 visual) must be rejected by BOTH Python precheck and Godot validate
+        seven_gameplay = {"name": "越界七步", "watts": 6, "steps": [*gameplay_six, {"op": "heavy"}]}
+        with self.assertRaisesRegex(sandbox.SandboxError, "玩法动作最多 6 步"):
+            sandbox.precheck_spec(seven_gameplay)
+        self.assertTrue(mcp_server.call_tool("validate_module_spec", {"spec": seven_gameplay})["isError"])
+        engine_seven = mcp_server.run_godot_action({"action": "validate", "spec": seven_gameplay})
+        self.assertFalse(engine_seven["valid"])
+
+        # 4) 2 visual steps must be rejected by BOTH Python precheck and Godot validate
+        two_visuals = {"name": "双外观", "watts": 2, "steps": [{"op": "seek"}, visual, visual]}
+        with self.assertRaisesRegex(sandbox.SandboxError, "visual 外观动作最多允许 1 个"):
+            sandbox.precheck_spec(two_visuals)
+        self.assertTrue(mcp_server.call_tool("validate_module_spec", {"spec": two_visuals})["isError"])
+        engine_two_vis = mcp_server.run_godot_action({"action": "validate", "spec": two_visuals})
+        self.assertFalse(engine_two_vis["valid"])
+
+        # 5) Empty steps and 8 total steps rejected
+        with self.assertRaises(sandbox.SandboxError):
+            sandbox.precheck_spec({"name": "空步", "watts": 1, "steps": []})
+        with self.assertRaises(sandbox.SandboxError):
+            sandbox.precheck_spec({"name": "八步", "watts": 6, "steps": [*gameplay_six, {"op": "heavy"}, visual]})
+
+        # 6) Schema exposes max_dsl_visual_steps and nova branches are counted
+        schema = mcp_server.call_tool("get_engine_schema", {})["structuredContent"]
+        self.assertEqual(schema["limits"]["max_dsl_steps"], 6)
+        self.assertEqual(schema["limits"]["max_dsl_visual_steps"], 1)
+        nova_val = mcp_server.call_tool(
+            "validate_module_spec",
+            {"spec": {"name": "环爆", "watts": 5, "steps": [{"op": "nova", "count": 5, "ratio": 0.3}]}},
+        )["structuredContent"]
+        self.assertTrue(nova_val["valid"])
+        self.assertEqual(nova_val["estimated_branches"], 5)
+
 
 if __name__ == "__main__":
     unittest.main()

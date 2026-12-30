@@ -4401,6 +4401,35 @@ func fire() -> void:
 		damage *= 1.25
 	if plan.last and ammo < 2 * plan.cost:
 		damage *= 1.30
+	var cur_f := active_field()
+	var fire_spec: Dictionary = plan.duplicate()
+	fire_spec["origin_mult"] = eff_mult
+	var spawned := 0
+	for ray in plan.rays:
+		var origin: Vector2 = pilot + aim * 24.0 + aim.orthogonal() * ray.y
+		var direction := aim.rotated(ray.x)
+		if plan.tone == "dual":
+			var next_pair: int = pair_id + 1
+			var pair_spawned := false
+			var spread := 13.0 if plan.get("focused", false) else 24.0
+			for side in [-1, 1]:
+				var spec: Dictionary = fire_spec.duplicate()
+				spec.tone = "red" if side < 0 else "blue"
+				spec.pair = next_pair
+				var muzzle: Vector2 = origin + direction.orthogonal() * side * spread
+				if cur_f.has_point(muzzle):
+					var v: Vector2 = (direction * 104.0 - direction.orthogonal() * side * 26.0).normalized()
+					if launch(muzzle, v * plan.speed, spec, damage, -1, true, spawned):
+						spawned += 1
+						pair_spawned = true
+			if pair_spawned:
+				pair_id = next_pair
+		elif cur_f.has_point(origin):
+			if launch(origin, direction * plan.speed, fire_spec, damage, -1, true, spawned):
+				spawned += 1
+	if spawned <= 0:
+		cooldown = 0.06
+		return
 	if surge_free_ammo_t <= 0.0:
 		ammo -= plan.cost
 		fuel_used = 0.0
@@ -4408,27 +4437,7 @@ func fire() -> void:
 			start_reload()
 	cooldown = float(plan.interval) / maxf(0.5, fire_rate_bonus * zone_mult)
 	shot_clock = 0.0
-	var cur_f := active_field()
-	var shots_before: int = shots.size()
-	var fire_spec: Dictionary = plan.duplicate()
-	fire_spec["origin_mult"] = eff_mult
-	for ray in plan.rays:
-		var origin: Vector2 = pilot + aim * 24.0 + aim.orthogonal() * ray.y
-		var direction := aim.rotated(ray.x)
-		if plan.tone == "dual":
-			pair_id += 1
-			var spread := 13.0 if plan.get("focused", false) else 24.0
-			for side in [-1, 1]:
-				var spec: Dictionary = fire_spec.duplicate()
-				spec.tone = "red" if side < 0 else "blue"
-				spec.pair = pair_id
-				var muzzle: Vector2 = origin + direction.orthogonal() * side * spread
-				if cur_f.has_point(muzzle):
-					var v: Vector2 = (direction * 104.0 - direction.orthogonal() * side * 26.0).normalized()
-					launch(muzzle, v * plan.speed, spec, damage)
-		elif cur_f.has_point(origin):
-			launch(origin, direction * plan.speed, fire_spec, damage)
-	if phase == "intermission" and return_to_tutorial and shots.size() > shots_before:
+	if phase == "intermission" and return_to_tutorial:
 		tutorial_test_fired = true
 	play_sfx("shoot_heavy" if board.model == 0 else "shoot", rng.randf_range(0.95, 1.08), 45)
 
@@ -4635,9 +4644,11 @@ func sustain_beam(dt: float) -> void:
 		if ammo == 0:
 			start_reload()
 
-func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0, source := -1) -> void:
-	if shots.size() >= budget.effective_max_shots():
-		return
+func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0, source := -1, priority_evict := false, keep_tail := 0) -> bool:
+	var shot_cap: int = budget.effective_max_shots()
+	if shots.size() >= shot_cap:
+		if not priority_evict or not Circuit.make_room_for_primary_shot(shots, shot_cap, keep_tail):
+			return false
 	var sk_lv: int = int(spec.get("seek", 0))
 	var shot_d := {
 		"p": origin, "v": velocity, "steps": spec.get("steps", []), "index": 0,
@@ -4670,6 +4681,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 	if source != -1:
 		shot_d.seen.append(source)
 	shots.append(shot_d)
+	return true
 
 func burn_zone_live_mult() -> float:
 	var rmod: Dictionary = resonance_mods()

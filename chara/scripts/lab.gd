@@ -1094,31 +1094,43 @@ func fire() -> void:
 		damage *= 1.25
 	if plan.last and ammo<2*plan.cost:
 		damage *= 1.30
+	var fire_spec: Dictionary = plan.duplicate()
+	fire_spec["origin_mult"] = eff_mult
+	var spawned := 0
+	for ray in plan.rays:
+		var origin: Vector2 = pilot + aim*26 + aim.orthogonal()*ray.y
+		var direction := aim.rotated(ray.x)
+		if plan.tone=="dual":
+			var next_pair: int = pair_id + 1
+			var pair_spawned := false
+			var spread := 13.0 if plan.get("focused", false) else 26.0
+			for side in [-1,1]:
+				var spec: Dictionary = fire_spec.duplicate()
+				spec.tone = "red" if side<0 else "blue"
+				spec.pair = next_pair
+				var muzzle: Vector2 = origin+direction.orthogonal()*side*spread
+				if FIELD.has_point(muzzle):
+					var v: Vector2 = (direction*104-direction.orthogonal()*side*26).normalized()
+					if launch(muzzle,v*plan.speed,spec,damage,-1,true,spawned):
+						spawned += 1
+						pair_spawned = true
+			if pair_spawned:
+				pair_id = next_pair
+		elif FIELD.has_point(origin):
+			if launch(origin,direction*plan.speed,fire_spec,damage,-1,true,spawned):
+				spawned += 1
+	if spawned <= 0:
+		cooldown = 0.06
+		var shot_cap: int = CAP if simulation else budget.effective_max_shots()
+		status = "弹幕已达上限" if shots.size() >= shot_cap else "枪口受阻"
+		return
 	ammo -= plan.cost
 	fuel_used = 0
 	if ammo<plan.cost:
 		start_reload()
 	cooldown = float(plan.interval) / (1.22 if overdrive_t > 0.0 else 1.0)
 	shot_clock = 0.0
-	var fire_spec: Dictionary = plan.duplicate()
-	fire_spec["origin_mult"] = eff_mult
-	for ray in plan.rays:
-		var origin: Vector2 = pilot + aim*26 + aim.orthogonal()*ray.y
-		var direction := aim.rotated(ray.x)
-		if plan.tone=="dual":
-			pair_id += 1
-			var spread := 13.0 if plan.get("focused", false) else 26.0
-			for side in [-1,1]:
-				var spec: Dictionary = fire_spec.duplicate()
-				spec.tone = "red" if side<0 else "blue"
-				spec.pair = pair_id
-				var muzzle: Vector2 = origin+direction.orthogonal()*side*spread
-				if FIELD.has_point(muzzle):
-					var v: Vector2 = (direction*104-direction.orthogonal()*side*26).normalized()
-					launch(muzzle,v*plan.speed,spec,damage)
-		elif FIELD.has_point(origin):
-			launch(origin,direction*plan.speed,fire_spec,damage)
-	status = "出膛 × %d" % (plan.rays.size()*(2 if plan.tone=="dual" else 1))
+	status = "出膛 × %d" % spawned
 	if not simulation:
 		play_sfx("shoot_heavy" if board.model == 0 else "shoot", randf_range(0.95, 1.08), 45)
 
@@ -1255,10 +1267,11 @@ func sustain_beam(dt: float) -> void:
 		start_reload()
 
 # 每发弹共用不可变的步骤快照，各自推进进度。分裂弹只继承剩余步骤。
-func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, source:=-1) -> void:
+func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, source:=-1, priority_evict:=false, keep_tail:=0) -> bool:
 	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
 	if shots.size() >= shot_cap:
-		return
+		if not priority_evict or not Circuit.make_room_for_primary_shot(shots, shot_cap, keep_tail):
+			return false
 	var sk_lv: int = int(spec.get("seek", 0))
 	var shot_d := {"p":origin,"v":velocity,"steps":spec.get("steps",[]),"index":0,
 		"tone":spec.get("tone",""),"pair":spec.get("pair",0),"rule":spec.get("rule",{}),
@@ -1287,6 +1300,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 	if source != -1:
 		shot_d.seen.append(source)
 	shots.append(shot_d)
+	return true
 
 func split_shot(b: Dictionary, angles: Array=[0.0,-0.25,0.25]) -> void:
 	# 性能与玩法双控：超过 2 层分裂深度或同屏子弹预算时，触发「过载合束」——
