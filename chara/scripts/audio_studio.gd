@@ -178,19 +178,6 @@ func _process(dt: float) -> void:
 func _close_btn() -> Rect2:
 	return Rect2(1148, 42, 80, 36)
 
-func _pack_btn() -> Rect2:
-	return Rect2(834, 42, 302, 36)
-
-func toggle_sfx_pack_preview() -> void:
-	var next_p := Sfx.toggle_sfx_pack(sfx_node)
-	if is_instance_valid(host) and host.has_method("_save_audio"):
-		host._save_audio({"sfx_pack": next_p})
-	_show_toast("🎛 已切换至「%s」——即时试听当前音效对比！" % ("✦ 新版科幻音效包 (CC0)" if next_p == "scifi" else "旧版程序化合成音"), 3.0)
-	var cur := current_entry()
-	if not cur.is_empty() and not bool(cur.get("is_bgm", false)):
-		trigger_preview(cur)
-	canvas.queue_redraw()
-
 func _cat_btn(i: int) -> Rect2:
 	var row := i / 5
 	var col := i % 5
@@ -227,9 +214,6 @@ func _input(event: InputEvent) -> void:
 		elif event.keycode == KEY_F5:
 			reload_assets()
 			get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_TAB:
-			toggle_sfx_pack_preview()
-			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_UP or event.keycode == KEY_DOWN:
 			var items := _all_entries()
 			if not items.is_empty():
@@ -253,9 +237,6 @@ func _input(event: InputEvent) -> void:
 func _handle_click(mp: Vector2) -> void:
 	if _close_btn().has_point(mp) or not PANEL_RECT.has_point(mp):
 		close_studio()
-		return
-	if _pack_btn().has_point(mp):
-		toggle_sfx_pack_preview()
 		return
 	for i in CATEGORIES.size():
 		if _cat_btn(i).has_point(mp):
@@ -326,13 +307,7 @@ func _draw_studio() -> void:
 	canvas.draw_rect(Rect2(56, 48, 46, 22), Display.EF_YELLOW)
 	_txt(Vector2(56, 64), "SFX", 11, Display.INK_DARK, 46, HORIZONTAL_ALIGNMENT_CENTER)
 	_txt(Vector2(114, 67), "声画联动试听台", 21, Display.INK_SLATE)
-	_txt(Vector2(276, 66), "放入 .ogg / .wav 热重载 · Tab 秒切新旧对比", 12, Display.DIM)
-	var pr_btn := _pack_btn()
-	var phov := pr_btn.has_point(mp)
-	var is_scifi := Sfx.sfx_pack == "scifi"
-	var pr_fg := Display.ef_button(canvas, pr_btn, phov, is_scifi, "primary" if is_scifi else "secondary", Display.EF_YELLOW if is_scifi else Display.CERULEAN, 5.0)
-	var pr_txt := "音效包：✦ 新版科幻  ⇄  点切旧版" if is_scifi else "音效包：旧版合成  ⇄  点切新版科幻"
-	_txt(Vector2(pr_btn.position.x, pr_btn.position.y + 24), pr_txt, 12, pr_fg, pr_btn.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_txt(Vector2(276, 66), "放入 .ogg / .wav 自动热重载", 12, Display.DIM)
 	var cr := _close_btn()
 	var chov := cr.has_point(mp)
 	var cr_fg := Display.ef_button(canvas, cr, chov, false, "danger", Display.RED, 5.0)
@@ -359,10 +334,8 @@ func _draw_studio() -> void:
 		var sel := idx == selected_idx
 		var hov := r.has_point(mp)
 		var info: Dictionary = Sfx.bgm_info(String(it.id)) if bool(it.is_bgm) else Sfx.sample_info(String(it.id))
-		var src_tag := String(info.get("source", "builtin"))
-		var is_custom := src_tag == "custom"
-		var is_scifi_s := src_tag == "scifi"
-		var accent := Display.MINT if is_custom else (Display.CHAMPAGNE if bool(it.is_bgm) else (Display.CYAN if is_scifi_s else Display.CERULEAN))
+		var is_custom := String(info.get("source", "builtin")) == "custom"
+		var accent := Display.MINT if is_custom else (Display.CHAMPAGNE if bool(it.is_bgm) else Display.CERULEAN)
 		var shift_r := Display.ef_list_row(canvas, r, hov, sel, Display.EF_YELLOW if sel else accent)
 		if not sel and not hov:
 			canvas.draw_rect(Rect2(r.position.x, r.position.y + 6, 2.5, r.size.y - 12), Color(accent, 0.72))
@@ -371,11 +344,9 @@ func _draw_studio() -> void:
 		var dur := float(info.get("duration_sec", 0.0))
 		_txt(Vector2(r.end.x - 146, r.position.y + 23), "%.2fs" % dur, 11, Display.INK_MUTED if sel else Display.DIM, 52, HORIZONTAL_ALIGNMENT_RIGHT)
 		var tag_r := Rect2(r.end.x - 84, r.position.y + 8, 74, 22)
-		canvas.draw_rect(tag_r, Display.CHAMPAGNE_SOFT if is_custom else (Color("15262A") if is_scifi_s else Display.SURFACE_SUB))
-		canvas.draw_rect(tag_r, Display.EF_YELLOW if is_custom else (Color(Display.CYAN, 0.55) if is_scifi_s else Color(1.0, 1.0, 1.0, 0.12)), false, 1.0)
-		var badge_txt := "◆ 自定义" if is_custom else ("✦ 科幻包" if is_scifi_s else "旧版合成")
-		var badge_col := Display.CHAMPAGNE_INK if is_custom else (Display.CYAN if is_scifi_s else Display.INK_MUTED)
-		_txt(Vector2(tag_r.position.x, tag_r.position.y + 15), badge_txt, 11, badge_col, tag_r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		canvas.draw_rect(tag_r, Display.CHAMPAGNE_SOFT if is_custom else Display.SURFACE_SUB)
+		canvas.draw_rect(tag_r, Display.EF_YELLOW if is_custom else Color(1.0, 1.0, 1.0, 0.12), false, 1.0)
+		_txt(Vector2(tag_r.position.x, tag_r.position.y + 15), "◆ 自定义" if is_custom else "内置合成", 11, Display.CHAMPAGNE_INK if is_custom else Display.INK_MUTED, tag_r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 	# 分页控制（暖黄悬停）
 	var p_prev := _page_btn(false)
@@ -408,9 +379,8 @@ func _draw_studio() -> void:
 		_txt(Vector2(528, 120), "%s   [%s]" % [cur.name, folder_hint], 16, Display.INK_SLATE)
 		_txt(Vector2(528, 144), "触发时机：%s   |   播放方式：%s   |   建议时长：%.2fs" % [cur.trigger, cur.play_mode, float(cur.rec_dur)], 13, Display.READ_BODY)
 		var pr: Array = cur.pitch_range
-		var cur_src := String(info.get("source", "builtin"))
-		var src_str := ("当前使用自定义文件：%s" % String(info.path).get_file()) if cur_src == "custom" else ("当前使用新版科幻音效包（CC0 · 点右上或按 Tab 秒切旧版对比）" if cur_src == "scifi" else "当前使用旧版程序化合成音（点右上或按 Tab 秒切新版科幻对比）")
-		_txt(Vector2(528, 168), "防爆音冷却：%d ms  |  音高浮动：%.2f–%.2f×  |  %s" % [int(cur.min_gap_ms), float(pr[0]), float(pr[1]), src_str], 12, Display.CHAMPAGNE_INK if cur_src == "custom" else (Display.CYAN if cur_src == "scifi" else Display.INK_MUTED))
+		var src_str := ("当前使用自定义文件：%s" % String(info.path).get_file()) if String(info.get("source", "")) == "custom" else "当前使用内置合成音（放入同名 .ogg 或 .wav 后点「热重载」立即替换）"
+		_txt(Vector2(528, 168), "防爆音冷却：%d ms  |  音高浮动：%.2f–%.2f×  |  %s" % [int(cur.min_gap_ms), float(pr[0]), float(pr[1]), src_str], 12, Display.CHAMPAGNE_INK if String(info.get("source", "")) == "custom" else Display.INK_MUTED)
 
 	# 右侧中部：实机同步动画舞台
 	_draw_stage(cur)

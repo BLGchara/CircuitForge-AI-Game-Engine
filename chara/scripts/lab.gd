@@ -988,7 +988,7 @@ func _physics_process(dt: float) -> void:
 				fired_n += 1
 			if fired_n > 0:
 				py.fire_cd = 0.56 if py_oc else 0.66
-				play_sfx("laser_hit_full", 1.18, 95)
+				play_sfx("laser_hit_full", 1.16, 160)
 	if shot_clock >= 0:
 		shot_clock += dt
 	drop_timer = maxf(0,drop_timer-dt)
@@ -1226,7 +1226,7 @@ func sustain_beam(dt: float) -> void:
 			on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
 				plan.armed_level, plan.seek, plan.chain_lightning, plan.stack_counts)
 	if any_beam_hit and not simulation:
-		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.92, 1.24, beam_ratio), 95)
+		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.92, 1.20, beam_ratio), 160)
 	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait, beam.contacts, FIELD)
 	events.beam_events(self, beam, plan, dps * 0.45 * beam_power)
 	var op: Dictionary = plan.orbit

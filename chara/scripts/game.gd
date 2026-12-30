@@ -29,7 +29,7 @@ const SETTINGS_ITEM_TABS := {
 	"close": -1, "done": -1, "studio": -1,
 	"fullscreen": 0, "perf_tier": 0, "show_telemetry": 0,
 	"track_prev": 1, "track_next": 1, "bgm_muted": 1, "bgm_minus": 1, "bgm_plus": 1,
-	"sfx_muted": 1, "sfx_minus": 1, "sfx_plus": 1, "sfx_pack": 1,
+	"sfx_muted": 1, "sfx_minus": 1, "sfx_plus": 1,
 	"show_aim_guide": 2, "shake_enabled": 2, "blast_shake_enabled": 2, "guide_enabled": 2,
 	"api": 3, "newcomer": 3, "cheat": 3, "reset": 3
 }
@@ -50,7 +50,6 @@ const SETTINGS_ITEMS := {
 	"sfx_muted": Rect2(424, 396, 684, 58),
 	"sfx_minus": Rect2(742, 466, 38, 38),
 	"sfx_plus": Rect2(1054, 466, 38, 38),
-	"sfx_pack": Rect2(424, 520, 684, 62),
 	# Tab 2: 手感与辅助
 	"show_aim_guide": Rect2(424, 150, 684, 82),
 	"shake_enabled": Rect2(424, 246, 684, 82),
@@ -463,11 +462,6 @@ func _settings_click(pos: Vector2) -> void:
 				_save_audio({id: not profile_data[id]})
 				if id == "sfx_muted" and not profile_data.sfx_muted:
 					title_sfx.play("ui", 1.0, 0)
-			"sfx_pack":
-				var next_pack := "classic" if String(profile_data.get("sfx_pack", "scifi")) == "scifi" else "scifi"
-				_save_audio({"sfx_pack": next_pack})
-				title_sfx.play("laser_hit_full", 1.0, 0)
-				show_toast("✓ 打击/激光音效包已切换为「%s」" % ("✦ 新版科幻音效包" if next_pack == "scifi" else "旧版程序化合成音"))
 			"bgm_minus", "bgm_plus", "sfx_minus", "sfx_plus":
 				var key: String = "sfx_volume" if id.begins_with("sfx") else "bgm_volume"
 				var step := 0.2 if id.ends_with("plus") else -0.2
@@ -1053,10 +1047,8 @@ func _draw_settings(mp: Vector2) -> void:
 		_settings_btn("track_next", "▶", Display.EF_YELLOW, mp)
 		_settings_card("bgm_muted", "背景音乐开关", "", "静音" if p.bgm_muted else "开启", Display.EF_YELLOW, mp, int(not p.bgm_muted))
 		_settings_wave_volume("bgm", "配乐音量", mp)
-		_settings_card("sfx_muted", "打击与战斗音效开关", "", "静音" if p.sfx_muted else "开启", Display.EF_YELLOW, mp, int(not p.sfx_muted))
+		_settings_card("sfx_muted", "程序化 / 自定义打击音效", "", "静音" if p.sfx_muted else "开启", Display.EF_YELLOW, mp, int(not p.sfx_muted))
 		_settings_wave_volume("sfx", "音效音量", mp)
-		var use_scifi := String(p.get("sfx_pack", "scifi")) == "scifi"
-		_settings_card("sfx_pack", "音效包对比切换（新版科幻 ↔ 旧版合成）", "新版科幻含 CC0 重做全套打击音与连续平滑激光，可随时切回旧版对比", "✦ 新版科幻" if use_scifi else "旧版合成", Display.EF_YELLOW, mp, int(use_scifi))
 
 	elif settings_tab == 2:
 		_settings_card("show_aim_guide", "战术瞄准引导线", "在实战与靶场中显示角色至准星的辅助瞄准虚线", "开启" if p.show_aim_guide else "关闭", Display.EF_YELLOW, mp, int(p.show_aim_guide))
@@ -1070,7 +1062,7 @@ func _draw_settings(mp: Vector2) -> void:
 		_settings_card("api", "外接 AI 审核 API 配置", "接入 OpenAI 兼容接口后可审核并合成模板以外的新奇弹道", String(status.text).replace("API ", ""), status.color, mp)
 		_settings_card("newcomer", "新人体验档一键切换", "临时切换至 9 芯片初始档案体验新手流程，原档自动备份随时还原", _newcomer_status().text, Display.EF_YELLOW, mp)
 		_settings_card("cheat", "开发口令 / 作弊码", "输入 chara 一键解锁全部 28 模块、传说蓝图、成就与智能预测", "✓ 已全解锁" if p.cheat_unlocked else "输入口令", Display.CHAMPAGNE, mp)
-		_settings_card("reset", "恢复默认设置", "仅重置以上 13 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 13 项", Display.CHAMPAGNE, mp)
+		_settings_card("reset", "恢复默认设置", "仅重置以上 12 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 12 项", Display.CHAMPAGNE, mp)
 
 	if toast_timer > 0.0:
 		txt(Vector2(154, 632), toast_text, 13, Display.EF_YELLOW, 740)

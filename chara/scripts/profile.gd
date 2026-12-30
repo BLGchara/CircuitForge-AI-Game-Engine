@@ -8,7 +8,7 @@ const DEFAULT_PATH := "user://overload_profile.json"
 const BACKUP_PATH := "user://overload_profile_backup.json"
 const SETTINGS_KEYS := [
 	"fullscreen", "perf_tier", "show_telemetry", "bgm_track", "bgm_muted", "bgm_volume",
-	"sfx_muted", "sfx_volume", "sfx_pack", "show_aim_guide", "shake_enabled", "blast_shake_enabled", "guide_enabled"
+	"sfx_muted", "sfx_volume", "show_aim_guide", "shake_enabled", "blast_shake_enabled", "guide_enabled"
 ]
 const GRADE_ORDER := {"B": 1, "A": 2, "S": 3, "S+": 4}
 const PREDICT_UNLOCK_COUNT := 14
@@ -70,7 +70,6 @@ static func empty_data() -> Dictionary:
 		"bgm_volume": 0.8,
 		"sfx_muted": false,
 		"sfx_volume": 0.8,
-		"sfx_pack": "scifi",
 		"show_aim_guide": true,
 		"shake_enabled": true,
 		"blast_shake_enabled": true,
@@ -112,9 +111,6 @@ static func _merge_settings(data: Dictionary, patch: Dictionary) -> void:
 				# 保留旧档的曲目 ID，由音频引擎处理不可用曲目。
 				if value is String and not value.strip_edges().is_empty():
 					data[key] = value.strip_edges()
-			"sfx_pack":
-				if value is String and value in ["scifi", "classic"]:
-					data[key] = value
 			_:
 				if value is bool or value is int or value is float:
 					data[key] = bool(value)

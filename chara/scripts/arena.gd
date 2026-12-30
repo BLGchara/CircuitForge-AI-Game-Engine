@@ -1065,9 +1065,9 @@ func record_shop_dummy_hit(amount: float, hit_pt: Vector2, is_laser := false, is
 	if amount >= 2.0:
 		spawn_popup(hit_pt, "−%.0f" % amount, Display.GOLD if amount >= 20.0 else Display.TEXT, 12)
 	if is_laser:
-		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.90, 1.24, beam_ratio), 95)
+		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.90, 1.20, beam_ratio), 160)
 	else:
-		play_sfx("hit", rng.randf_range(0.95, 1.15), 55)
+		play_sfx("hit", rng.randf_range(0.95, 1.12), 80)
 
 func hp_total_ratio() -> float:
 	return (player_hp + player_armor) / maxf(1.0, player_max_hp + player_max_armor)
@@ -2927,7 +2927,7 @@ func settings_handbook_back_btn() -> Rect2:
 	return Rect2(490, 598, 300, 38)
 
 func settings_pref_back_btn() -> Rect2:
-	return Rect2(490, 574, 300, 38)
+	return Rect2(490, 548, 300, 38)
 
 func settings_btn(i: int) -> Rect2:
 	if settings_page == 0:
@@ -2939,26 +2939,23 @@ func settings_btn(i: int) -> Rect2:
 	# 二级偏好设置页（分类清晰：画面与性能 / 音频与手感 / 辅助提示）
 	match i:
 		0: return settings_pref_back_btn()
-		1: return Rect2(392, 188, 242, 36)
-		3: return Rect2(646, 188, 242, 36)
-		4: return Rect2(392, 234, 496, 36)
-		5: return Rect2(392, 306, 242, 36)
-		6: return Rect2(392, 398, 242, 36)
-		2: return Rect2(392, 470, 242, 36)
-		7: return Rect2(646, 470, 242, 36)
+		1: return Rect2(392, 206, 242, 36)
+		3: return Rect2(646, 206, 242, 36)
+		4: return Rect2(392, 252, 496, 36)
+		5: return Rect2(392, 330, 242, 36)
+		6: return Rect2(392, 376, 242, 36)
+		2: return Rect2(392, 454, 242, 36)
+		7: return Rect2(646, 454, 242, 36)
 		8: return settings_menu_btn(2)
 		9: return settings_menu_btn(3)
 		10: return settings_menu_btn(4)
 	return settings_menu_btn(0)
 
 func settings_bgm_btn() -> Rect2:
-	return Rect2(646, 306, 242, 36)
-
-func settings_sfx_pack_btn() -> Rect2:
-	return Rect2(392, 352, 496, 36)
+	return Rect2(646, 330, 242, 36)
 
 func settings_blast_shake_btn() -> Rect2:
-	return Rect2(646, 398, 242, 36)
+	return Rect2(646, 376, 242, 36)
 
 func resonance_mods() -> Dictionary:
 	return Circuit.resonance_mods(plan.get("resonances", []))
@@ -3422,10 +3419,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					if is_instance_valid(sfx):
 						sfx.sync_bgm()
 					play_sfx("ui")
-				elif settings_sfx_pack_btn().has_point(mp):
-					var next_pk := Sfx.toggle_sfx_pack(sfx)
-					_save_settings({"sfx_pack": next_pk})
-					play_sfx("laser_hit_full", 1.0, 0)
 				elif settings_btn(6).has_point(mp):
 					shake_enabled = not shake_enabled
 					if not shake_enabled:
@@ -4228,7 +4221,7 @@ func advance_pylons(dt: float) -> void:
 				pylon_beams.append({"a": py_p, "b": ShopRoom.DUMMY_POS, "life": 0.16, "max_life": 0.16, "overcharged": py_oc})
 				record_shop_dummy_hit(tier.damage * (1.2 if py_oc else 1.0), ShopRoom.DUMMY_POS, true)
 				py.fire_cd = (0.62 if py_oc else 0.72) / s_rate
-				play_sfx("laser_hit_full", 1.18, 95)
+				play_sfx("laser_hit_full", 1.16, 160)
 			continue
 		if float(py.fire_cd) > 0.0 or (props.is_empty() and enemies.is_empty()):
 			continue
@@ -4257,7 +4250,7 @@ func advance_pylons(dt: float) -> void:
 					enemies[idx]["vuln_t"] = maxf(float(enemies[idx].get("vuln_t", 0.0)), 2.0)
 		if not previous.is_empty():
 			py.fire_cd = (0.62 if py_oc else 0.72) / s_rate
-			play_sfx("laser_hit_full", 1.18, 95)
+			play_sfx("laser_hit_full", 1.16, 160)
 
 func advance_sector_event(dt: float) -> void:
 	if sector_event.is_empty() or not exit_gate.is_empty():
@@ -5054,9 +5047,9 @@ func damage_prop(index: int, amount: float, hit_pt: Vector2, is_laser := false, 
 	if float(pr.hp) > 0.001:
 		if not silent:
 			if is_laser:
-				play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.95, 1.26, beam_ratio), 95)
+				play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.95, 1.20, beam_ratio), 160)
 			else:
-				play_sfx("hit", 0.92, 90)
+				play_sfx("hit", 0.92, 95)
 		return
 	if pkind == "barrel_tnt":
 		pr.fuse_t = 0.38
@@ -5507,9 +5500,9 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 			var dcol := Display.GOLD if is_crit else (Display.GOLD if eff_amt >= 22.0 else Display.TEXT)
 			spawn_popup(hit_pt, ("⚡暴击−%.0f" if is_crit else "−%.0f") % eff_amt, dcol, 13 if is_crit else 11)
 		if src == "laser":
-			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.90, 1.24, beam_ratio), 95)
+			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.90, 1.20, beam_ratio), 160)
 		else:
-			play_sfx("hit", rng.randf_range(0.95, 1.15), 55)
+			play_sfx("hit", rng.randf_range(0.95, 1.12), 80)
 		return
 	var shielded_hit := false
 	var turn_lv := 0 if src == "skill" else int(spec.get("turn_level", 0))
@@ -5561,7 +5554,7 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 			if src != "laser" and absorb >= 3.0:
 				spawn_popup(hit_pt, "盾 −%.0f" % absorb, Display.CYAN, 11)
 			if src == "laser":
-				play_sfx("laser_hit", lerpf(1.02, 1.26, beam_ratio), 95)
+				play_sfx("laser_hit", lerpf(1.00, 1.18, beam_ratio), 160)
 			else:
 				play_sfx("ui", 1.2, 70)
 			if pulse:
@@ -5685,9 +5678,9 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		maybe_drop(e)
 	else:
 		if src == "laser":
-			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.90, 1.24, beam_ratio), 95)
+			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.90, 1.20, beam_ratio), 160)
 		else:
-			play_sfx("hit", rng.randf_range(0.92, 1.12), 55)
+			play_sfx("hit", rng.randf_range(0.92, 1.10), 80)
 	if pulse:
 		_shield_pulse(e.p, src)
 
@@ -9455,20 +9448,19 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		c.draw_string(font, Vector2(hb_back.position.x + (5.0 if hb_bh else 0.0), hb_back.position.y + 24), "←  返回暂停菜单  (Esc)", HORIZONTAL_ALIGNMENT_CENTER, hb_back.size.x, 14, Display.INK_DARK)
 		return
 	# 二级偏好设置页（终末地暗炭面板 + 斜线纹带分组头 + 暖黄悬停）
-	var card2 := Rect2(360, 96, 560, 536)
+	var card2 := Rect2(360, 114, 560, 492)
 	Display.porcelain_card(c, card2, Display.EF_YELLOW, 52.0)
-	c.draw_string(font, Vector2(card2.position.x, 130), "偏好设置  |  PREFERENCES", HORIZONTAL_ALIGNMENT_CENTER, card2.size.x, 18, Display.INK_SLATE)
+	c.draw_string(font, Vector2(card2.position.x, 148), "偏好设置  |  PREFERENCES", HORIZONTAL_ALIGNMENT_CENTER, card2.size.x, 18, Display.INK_SLATE)
 	var cur_t: Dictionary = budget.current_tier()
-	Display.section_bar(c, font, 394.0, 886.0, 178.0, "01 画面与性能", "DISPLAY", Display.EF_YELLOW, 12)
-	Display.section_bar(c, font, 394.0, 886.0, 296.0, "02 音频与手感", "AUDIO & FEEL", Display.CHAMPAGNE, 12)
-	Display.section_bar(c, font, 394.0, 886.0, 460.0, "03 辅助提示", "ASSIST", Display.DIM, 12)
+	Display.section_bar(c, font, 394.0, 886.0, 196.0, "01 画面与性能", "DISPLAY", Display.EF_YELLOW, 12)
+	Display.section_bar(c, font, 394.0, 886.0, 320.0, "02 音频与手感", "AUDIO & FEEL", Display.CHAMPAGNE, 12)
+	Display.section_bar(c, font, 394.0, 886.0, 444.0, "03 辅助提示", "ASSIST", Display.DIM, 12)
 	var pref_btns := [
 		[settings_btn(1), "显示：" + ("全屏" if fullscreen else "窗口"), Display.EF_YELLOW],
 		[settings_btn(3), "性能：" + String(cur_t.name), Display.EF_YELLOW],
 		[settings_btn(4), "沙盒性能遥测 (F3)：" + ("开" if show_telemetry else "关"), Display.EF_YELLOW],
-		[settings_btn(5), "战斗音效：" + ("静音" if Sfx.muted else "开"), Display.CHAMPAGNE],
+		[settings_btn(5), "程序化音效：" + ("静音" if Sfx.muted else "开"), Display.CHAMPAGNE],
 		[settings_bgm_btn(), "配乐：静音" if Sfx.bgm_muted else ("♪ " + Sfx.track_label(Sfx.selected_bgm)), Display.CHAMPAGNE if not Sfx.bgm_muted else Display.INK_MUTED],
-		[settings_sfx_pack_btn(), "音效包切换：" + ("✦ 新版科幻音效（点切旧版对比）" if Sfx.sfx_pack == "scifi" else "旧版合成音效（点切新版科幻）"), Display.EF_YELLOW if Sfx.sfx_pack == "scifi" else Display.CERULEAN],
 		[settings_btn(6), "总震屏顿帧：" + ("开" if shake_enabled else "关"), Display.EF_YELLOW],
 		[settings_blast_shake_btn(), "爆炸抖动：" + ("开" if blast_shake_enabled else "关"), Display.CHAMPAGNE if (shake_enabled and blast_shake_enabled) else Display.INK_MUTED],
 		[settings_btn(2), "瞄准引导线：" + ("开" if show_aim_guide else "关"), Display.EF_YELLOW],
