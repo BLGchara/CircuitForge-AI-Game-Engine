@@ -302,7 +302,7 @@ func trigger_skill() -> bool:
 				var ang := dir.angle() + TAU * float(k) / float(sp_cnt)
 				launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.4), sp_spec, sp_dmg)
 			status = "★ 超载·绯红闪刃" if is_oc else "✦ 绯红闪刃"
-	play_sfx("skill_cast", 1.12 if is_oc else 1.0, 60)
+	play_sfx(Sfx.skill_sfx_for_hero(cid), 1.04 if is_oc else 1.0, 60)
 	return true
 
 func grant_lab_stock() -> void:

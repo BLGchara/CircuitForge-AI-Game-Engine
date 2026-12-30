@@ -591,6 +591,8 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	cooldown = 0.0
 	ammo_bounce_cd = 0.0
 	wave = 1
+	if is_instance_valid(sfx) and sfx.has_method("reset_bgm_session"):
+		sfx.reset_bgm_session()
 	wave_part_drops = 0
 	kills = 0
 	credits = 10 + meta_gold + int(diff_data.get("start_gold_bonus", 0))
@@ -705,7 +707,9 @@ func setup_tutorial() -> void:
 	tutorial.reset(self)
 	latch_fire_release()
 	if is_instance_valid(sfx):
-		sfx.set_bgm("combat")
+		if sfx.has_method("reset_bgm_session"):
+			sfx.reset_bgm_session()
+		sfx.set_bgm("fight_1", 0.50)
 
 func tutorial_bench_locked() -> bool:
 	return phase == "intermission" and return_to_tutorial
@@ -829,13 +833,13 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 		refresh_shop_advisor()
 		shop_speech = "欢迎光临黑市！走近战利品、商品、改装台或试制制作台按 F 交互，按 E 可试放技能~"
 		if is_instance_valid(sfx):
-			sfx.set_bgm("shop")
+			sfx.set_bgm("saferoom", 1.05)
 	else:
 		shop_stock.clear()
 		shop_advisor = {}
 		shop_speech = ""
 		if is_instance_valid(sfx):
-			sfx.set_bgm("shop")
+			sfx.set_bgm("saferoom", 1.05)
 
 func enter_shop() -> void:
 	enter_hub(true, false)
@@ -1577,7 +1581,12 @@ func start_wave(w: int) -> void:
 	combo_count = 0
 	combo_timer = 0.0
 	if is_instance_valid(sfx):
-		sfx.set_bgm("boss" if (is_boss_wave(wave) or is_midboss_wave(wave)) else "combat")
+		if is_boss_wave(wave):
+			sfx.set_bgm(Sfx.boss_track_for(last_boss_id, wave, false), 0.50)
+		elif is_midboss_wave(wave):
+			sfx.set_bgm(Sfx.boss_track_for("commander", wave, true), 0.50)
+		else:
+			sfx.set_bgm(Sfx.combat_track_for_wave(wave, campaign_max_waves(), endless_mode), 1.05)
 
 func spawn_mirrors(w: int) -> void:
 	mirrors.clear()
@@ -2292,7 +2301,7 @@ func modify(action: String) -> void:
 						if back_shop:
 							refresh_shop_advisor()
 						if is_instance_valid(sfx):
-							sfx.set_bgm("shop")
+							sfx.set_bgm("saferoom", 0.90)
 						return
 					if return_to_tutorial:
 						return_to_tutorial = false
@@ -2310,7 +2319,7 @@ func modify(action: String) -> void:
 						if is_instance_valid(panel_node):
 							panel_node.visible = false
 						if is_instance_valid(sfx):
-							sfx.set_bgm("combat")
+							sfx.set_bgm("fight_1", 0.80)
 						return
 					start_wave(wave + 1)
 					return
@@ -2791,7 +2800,7 @@ func trigger_skill() -> bool:
 			if ripples.size() < budget.effective_max_ripples():
 				ripples.append({"p": pilot, "life": 0.40, "max_life": 0.40, "radius": pulse_r, "color": Display.EF_YELLOW if is_overcharged else Display.CYAN})
 				ripples.append({"p": pilot, "life": 0.28, "max_life": 0.28, "radius": pulse_r * 0.65, "color": Display.MINT})
-			play_sfx("skill_cast", 1.16 if is_overcharged else 1.04, 60)
+			play_sfx(Sfx.skill_sfx_for_hero(cid), 1.04 if is_overcharged else 1.0, 60)
 			spawn_popup(pilot + Vector2(0, -18), "+%d 护甲 · 清弹 %d" % [roundi(arm_gain), cleared], Display.CYAN, 12)
 			announce("✦ 离子力场盾%s！清弹 %d · 护甲 +%d · 震退反击！" % [" [2/2]" if is_overcharged else " [1/2]", cleared, roundi(arm_gain)], 1.6)
 		else:
@@ -2814,7 +2823,7 @@ func trigger_skill() -> bool:
 			if ripples.size() < budget.effective_max_ripples():
 				ripples.append({"p": pilot, "life": 0.35, "max_life": 0.35, "radius": 86.0 if is_overcharged else 58.0,
 					"color": Display.GOLD if is_overcharged else Display.MINT})
-			play_sfx("skill_cast", 1.12 if is_overcharged else 1.0, 60)
+			play_sfx(Sfx.skill_sfx_for_hero(cid), 1.04 if is_overcharged else 1.0, 60)
 			if is_overcharged:
 				announce("★ 超载·相位风暴 [2/2]！%.1fs 极限爆发 · %d 发追猎针 ×%.2f 伤！" % [overdrive_t, total_needles, s_dmg], 1.7)
 			else:
@@ -2832,7 +2841,7 @@ func trigger_skill() -> bool:
 				skill_domes.pop_front()
 			if ripples.size() < budget.effective_max_ripples():
 				ripples.append({"p": deploy_p, "life": 0.36, "max_life": 0.36, "radius": d_rad, "color": Display.EF_YELLOW if is_overcharged else Display.CYAN})
-			play_sfx("skill_cast", 1.18 if is_overcharged else 1.04, 60)
+			play_sfx(Sfx.skill_sfx_for_hero(cid), 1.04 if is_overcharged else 1.0, 60)
 			announce("❄ 寒光折跃穹顶%s！敌机 −42%% / 敌弹 −45%% 减速 + 周期破盾脉冲！" % (" [2/2]" if is_overcharged else " [1/2]"), 1.7)
 		else:
 			# 星织 · A「全息折光塔」（炮台增幅态：自动锁射光束 + 友方增伤光环）
@@ -2845,7 +2854,7 @@ func trigger_skill() -> bool:
 			if ripples.size() < budget.effective_max_ripples():
 				ripples.append({"p": deploy_p, "life": 0.32, "max_life": 0.32, "radius": 72.0 if is_overcharged else 52.0,
 					"color": Display.GOLD if is_overcharged else Display.IRIS})
-			play_sfx("skill_cast", 1.06 if is_overcharged else 0.96, 60)
+			play_sfx(Sfx.skill_sfx_for_hero(cid), 1.04 if is_overcharged else 1.0, 60)
 			if is_overcharged:
 				announce("★ 超载·双束折光圣塔 [2/2]！双目标锁射 · 武器赋能 ×%.2f 伤！" % s_dmg, 1.7)
 			else:
@@ -2864,7 +2873,7 @@ func trigger_skill() -> bool:
 				skill_vortexes.pop_front()
 			advance_skill_effects(0.001)
 			add_blast_shake(0.14)
-			play_sfx("skill_cast", 1.22 if is_overcharged else 1.08, 60)
+			play_sfx(Sfx.skill_sfx_for_hero(cid), 1.05 if is_overcharged else 1.0, 60)
 			if ripples.size() < budget.effective_max_ripples():
 				ripples.append({"p": pilot, "life": 0.34, "max_life": 0.34, "radius": v_rad, "color": Display.EF_YELLOW if is_overcharged else Display.RED})
 			announce("✦ 绯月回旋斩%s！原地清弹旋风 · 斩杀刷新冲刺并返能！" % (" [2/2]" if is_overcharged else " [1/2]"), 1.6)
@@ -2903,7 +2912,7 @@ func trigger_skill() -> bool:
 				var ang := dir.angle() + TAU * float(k) / float(spark_count)
 				launch(pilot, Vector2.from_angle(ang) * (Circuit.SPEED * 1.45), spark_spec, spark_dmg)
 			add_blast_shake(0.16)
-			play_sfx("skill_cast", 1.20 if is_overcharged else 1.05, 60)
+			play_sfx(Sfx.skill_sfx_for_hero(cid), 1.05 if is_overcharged else 1.0, 60)
 			if is_overcharged:
 				if ripples.size() < budget.effective_max_ripples():
 					ripples.append({"p": pilot, "life": 0.32, "max_life": 0.32, "radius": 86.0, "color": Display.GOLD})
@@ -2956,6 +2965,9 @@ func settings_bgm_btn() -> Rect2:
 
 func settings_blast_shake_btn() -> Rect2:
 	return Rect2(646, 376, 242, 36)
+
+func settings_bgm_vol_btn(is_plus: bool) -> Rect2:
+	return Rect2(768 if is_plus else 392, 498, 120, 34)
 
 func resonance_mods() -> Dictionary:
 	return Circuit.resonance_mods(plan.get("resonances", []))
@@ -3419,6 +3431,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					if is_instance_valid(sfx):
 						sfx.sync_bgm()
 					play_sfx("ui")
+				elif settings_bgm_vol_btn(false).has_point(mp) or settings_bgm_vol_btn(true).has_point(mp):
+					var step_v := 0.2 if settings_bgm_vol_btn(true).has_point(mp) else -0.2
+					var next_v := clampf(roundf((Sfx.bgm_level + step_v) * 5.0) / 5.0, 0.2, 1.0)
+					_save_settings({"bgm_volume": next_v, "bgm_muted": false})
+					Sfx.apply_audio_prefs({"bgm_volume": next_v, "bgm_muted": false, "sfx_muted": Sfx.muted, "sfx_volume": Sfx.sfx_level, "bgm_track": Sfx.selected_bgm, "bgm_title_mode": Sfx.bgm_title_mode}, sfx)
+					play_sfx("ui")
 				elif settings_btn(6).has_point(mp):
 					shake_enabled = not shake_enabled
 					if not shake_enabled:
@@ -3708,7 +3726,10 @@ func _advance_pylon_beams(dt: float) -> void:
 func _physics_process(dt: float) -> void:
 	if require_fire_release and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		require_fire_release = false
-	if settings_open or stats_open or res_guide_open or (is_instance_valid(nl_modal) and nl_modal.is_open):
+	var ui_modal_open: bool = settings_open or stats_open or res_guide_open or (is_instance_valid(nl_modal) and bool(nl_modal.get("is_open")))
+	if is_instance_valid(sfx) and sfx.has_method("set_bgm_duck"):
+		sfx.set_bgm_duck(ui_modal_open)
+	if ui_modal_open:
 		if settings_open and pause_confirm_t > 0.0:
 			pause_confirm_t = maxf(0.0, pause_confirm_t - dt)
 			if pause_confirm_t <= 0.0:
@@ -9459,7 +9480,7 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		[settings_btn(1), "显示：" + ("全屏" if fullscreen else "窗口"), Display.EF_YELLOW],
 		[settings_btn(3), "性能：" + String(cur_t.name), Display.EF_YELLOW],
 		[settings_btn(4), "沙盒性能遥测 (F3)：" + ("开" if show_telemetry else "关"), Display.EF_YELLOW],
-		[settings_btn(5), "程序化音效：" + ("静音" if Sfx.muted else "开"), Display.CHAMPAGNE],
+		[settings_btn(5), "战斗音效：" + ("静音" if Sfx.muted else "开"), Display.CHAMPAGNE],
 		[settings_bgm_btn(), "配乐：静音" if Sfx.bgm_muted else ("♪ " + Sfx.track_label(Sfx.selected_bgm)), Display.CHAMPAGNE if not Sfx.bgm_muted else Display.INK_MUTED],
 		[settings_btn(6), "总震屏顿帧：" + ("开" if shake_enabled else "关"), Display.EF_YELLOW],
 		[settings_blast_shake_btn(), "爆炸抖动：" + ("开" if blast_shake_enabled else "关"), Display.CHAMPAGNE if (shake_enabled and blast_shake_enabled) else Display.INK_MUTED],
@@ -9471,6 +9492,16 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		var hov := r.has_point(mp)
 		var fg_p := Display.ef_button(c, r, hov, false, "secondary", pb[2], 5.0)
 		c.draw_string(font, Vector2(r.position.x + (4.0 if hov else 0.0), r.position.y + 23), pb[1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, fg_p)
+	var bvm := settings_bgm_vol_btn(false)
+	var bvp := settings_bgm_vol_btn(true)
+	var bvm_h := bvm.has_point(mp)
+	var bvp_h := bvp.has_point(mp)
+	var bvm_fg := Display.ef_button(c, bvm, bvm_h, false, "secondary", Display.CHAMPAGNE, 4.0)
+	var bvp_fg := Display.ef_button(c, bvp, bvp_h, false, "secondary", Display.CHAMPAGNE, 4.0)
+	c.draw_string(font, Vector2(bvm.position.x, bvm.position.y + 22), "− 降低配乐", HORIZONTAL_ALIGNMENT_CENTER, bvm.size.x, 12, bvm_fg)
+	c.draw_string(font, Vector2(bvp.position.x, bvp.position.y + 22), "+ 提高配乐", HORIZONTAL_ALIGNMENT_CENTER, bvp.size.x, 12, bvp_fg)
+	var bv_txt := "配乐音量  静音" if Sfx.bgm_muted else ("配乐音量  %d%%" % roundi(Sfx.bgm_level * 100.0))
+	c.draw_string(font, Vector2(512, 519), bv_txt, HORIZONTAL_ALIGNMENT_CENTER, 256, 12, Display.INK_MUTED if Sfx.bgm_muted else Display.CHAMPAGNE_INK)
 	var back_r := settings_pref_back_btn()
 	var back_h := back_r.has_point(mp)
 	Display.solid_cta(c, back_r, back_h, Display.EF_YELLOW)

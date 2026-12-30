@@ -79,7 +79,7 @@ func _all_entries() -> Array:
 				e["is_bgm"] = false
 				out.append(e)
 	if cat == "全部" or cat == "配乐":
-		for t in Sfx.BGM_TRACKS:
+		for t in Sfx.all_bgm_catalog():
 			out.append({
 				"id": t.id, "name": t.name, "category": "配乐",
 				"trigger": t.desc, "play_mode": "无缝循环",
@@ -109,10 +109,13 @@ func trigger_preview(entry: Dictionary = {}) -> void:
 	anim_dur = maxf(0.55, minf(1.25, float(item.get("rec_dur", 0.2)) + 0.45))
 	if bool(item.get("is_bgm", false)):
 		active_bgm_preview = String(item.id)
-		Sfx.selected_bgm = active_bgm_preview
 		Sfx.bgm_muted = false
+		for bt in Sfx.BGM_TRACKS:
+			if String(bt.id) == active_bgm_preview:
+				Sfx.selected_bgm = active_bgm_preview
+				break
 		if is_instance_valid(sfx_node):
-			sfx_node.set_bgm(active_bgm_preview)
+			sfx_node.set_bgm(active_bgm_preview, 0.35)
 		_show_toast("♪ 正在循环试听配乐「%s」（%s.ogg / .wav）" % [item.name, item.id], 2.6)
 	else:
 		var pr: Array = item.get("pitch_range", [1.0, 1.0])
@@ -128,15 +131,16 @@ func reload_assets() -> Dictionary:
 	for item in Sfx.SFX_CATALOG:
 		if String(Sfx.sample_info(String(item.id)).get("source", "")) == "custom":
 			custom_sfx += 1
+	var all_bgms := Sfx.all_bgm_catalog()
 	var custom_bgm := 0
-	for t in Sfx.BGM_TRACKS:
+	for t in all_bgms:
 		if String(Sfx.bgm_info(String(t.id)).get("source", "")) == "custom":
 			custom_bgm += 1
 	var custom_chars := 0
 	for cid in custom_char_sources:
 		if not String(custom_char_sources[cid]).begins_with("res://"):
 			custom_chars += 1
-	_show_toast("🔄 已热重载：自定义音效 %d/%d · 配乐 %d/%d · 角色图 %d/3" % [custom_sfx, Sfx.SFX_CATALOG.size(), custom_bgm, Sfx.BGM_TRACKS.size(), custom_chars], 3.4)
+	_show_toast("🔄 已热重载：自定义音效 %d/%d · 配乐 %d/%d · 角色图 %d/3" % [custom_sfx, Sfx.SFX_CATALOG.size(), custom_bgm, all_bgms.size(), custom_chars], 3.4)
 	canvas.queue_redraw()
 	return {"audio": audio_res, "custom_sfx": custom_sfx, "custom_bgm": custom_bgm, "custom_chars": custom_chars}
 

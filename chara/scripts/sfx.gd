@@ -60,26 +60,52 @@ const SFX_CATALOG := [
 		"rec_dur":0.24, "min_gap_ms":160, "pitch_range":[1.00, 1.10], "anim_tag":"armor_regen"},
 	{"id":"barrel_boom", "name":"爆桶引燃", "category":"环境", "trigger":"爆炸桶引爆时预留", "play_mode":"单次",
 		"rec_dur":0.32, "min_gap_ms":140, "pitch_range":[0.90, 1.10], "anim_tag":"barrel"},
-	{"id":"skill_cast", "name":"技能释放", "category":"机师", "trigger":"主动技能释放时预留", "play_mode":"单次",
+	{"id":"skill_cast", "name":"技能释放", "category":"机师", "trigger":"通用主动技或敌方施法", "play_mode":"单次",
 		"rec_dur":0.24, "min_gap_ms":150, "pitch_range":[0.90, 1.20], "anim_tag":"skill"},
+	{"id":"skill_vanguard", "name":"零式技能", "category":"机师", "trigger":"零式·霓虹主动技释放", "play_mode":"单次",
+		"rec_dur":1.18, "min_gap_ms":120, "pitch_range":[0.98, 1.05], "anim_tag":"skill"},
+	{"id":"skill_prism", "name":"星织技能", "category":"机师", "trigger":"星织·棱镜主动技释放", "play_mode":"单次",
+		"rec_dur":1.22, "min_gap_ms":120, "pitch_range":[0.98, 1.05], "anim_tag":"skill"},
+	{"id":"skill_striker", "name":"绯刃技能", "category":"机师", "trigger":"绯刃·过载主动技释放", "play_mode":"单次",
+		"rec_dur":0.72, "min_gap_ms":120, "pitch_range":[0.98, 1.06], "anim_tag":"skill"},
 	{"id":"tech_unlock", "name":"科技解锁", "category":"界面", "trigger":"解锁模块时预留", "play_mode":"单次",
 		"rec_dur":0.30, "min_gap_ms":250, "pitch_range":[1.00, 1.00], "anim_tag":"unlock"}
 ]
 
+# 主界面 3 首可选配乐（支持单曲循环 / 顺序轮播）
 const BGM_TRACKS := [
-	{"id": "starlight", "name": "星海微光", "desc": "74 BPM · 空灵八音盒与温暖星云铺底"},
-	{"id": "rain_neon", "name": "霓虹细雨", "desc": "80 BPM · 轻缓 Lo-Fi 暖电钢琴"},
-	{"id": "prism_waltz", "name": "棱镜圆舞", "desc": "84 BPM · 柔和竖琴分解和弦"},
-	{"id": "lounge", "name": "港湾小憩", "desc": "82 BPM · 惬意安全屋电钢小调"}
+	{"id": "main_1", "name": "星海序曲", "desc": "主界面 I · 电子吉他与星云节拍"},
+	{"id": "main_2", "name": "静谧回廊", "desc": "主界面 II · 舒缓钢琴与弦乐"},
+	{"id": "main_3", "name": "霓虹极光", "desc": "主界面 III · 赛博氛围电音"}
 ]
+
+# 局内 6 首情境专属配乐（按战区阶段 / 首领 / 安全屋自动平滑淡入淡出）
+const SITUATIONAL_BGM_TRACKS := [
+	{"id": "fight_1", "name": "跃迁突袭", "desc": "前段战区 · 高能电子节拍"},
+	{"id": "fight_2", "name": "棱镜疾驰", "desc": "中段战区 · 激昂电子脉冲"},
+	{"id": "fight_3", "name": "深渊回路", "desc": "终段战区 · 暗黑赛博合成波"},
+	{"id": "boss_1", "name": "铁幕裁决", "desc": "首领战 I · 重型工业电子金属"},
+	{"id": "boss_2", "name": "星穹过载", "desc": "首领战 II · 疾走电吉他燃曲"},
+	{"id": "saferoom", "name": "整备安全屋", "desc": "安全屋 / 黑市 · 钢琴 Lo-Fi"}
+]
+
+const LEGACY_BGM_MAP := {
+	"starlight": "main_1",
+	"rain_neon": "main_2",
+	"prism_waltz": "main_3",
+	"lounge": "saferoom"
+}
+
+signal bgm_track_changed(track_id: String)
 
 static var muted := false
 static var bgm_muted := false
-static var selected_bgm := "starlight"
+static var selected_bgm := "main_1"
+static var bgm_title_mode := "sequence" # "sequence" (播完切下一首) | "loop" (单曲循环)
 static var sfx_level := 0.8
-static var bgm_level := 0.8
+static var bgm_level := 0.6
 static var volume_db := -6.5
-static var bgm_volume_db := -18.0
+static var bgm_volume_db := -19.0
 static var _cache: Dictionary = {}
 static var _bgm_cache: Dictionary = {}
 static var _builtin_sfx := {}
@@ -92,20 +118,80 @@ var players: Array[AudioStreamPlayer] = []
 var beam_player: AudioStreamPlayer
 var beam_hold_t := 0.0
 var bgm_player: AudioStreamPlayer
+var bgm_fade_player: AudioStreamPlayer
 var current_bgm := ""
+var active_bgm_id := ""
+var _bgm_fade_t := 0.0
+var _bgm_fade_dur := 0.0
+var _bgm_fade_out_from := -19.0
+var _duck_target := 0.0
+var _duck_current := 0.0
+var _bgm_resume_pos: Dictionary = {}
 var pool_idx := 0
 var last_played: Dictionary = {}
 var play_count := 0
 var headless := false
 
+static func all_bgm_catalog() -> Array:
+	var out: Array = []
+	out.append_array(BGM_TRACKS)
+	out.append_array(SITUATIONAL_BGM_TRACKS)
+	return out
+
+static func normalize_bgm_id(track_id: String) -> String:
+	var key := track_id.strip_edges()
+	if LEGACY_BGM_MAP.has(key):
+		return String(LEGACY_BGM_MAP[key])
+	return key
+
+static func normalize_title_bgm(track_id: String) -> String:
+	var norm := normalize_bgm_id(track_id)
+	for t in BGM_TRACKS:
+		if String(t.id) == norm:
+			return norm
+	return String(BGM_TRACKS[0].id)
+
+static func skill_sfx_for_hero(cid: String) -> String:
+	match cid:
+		"vanguard": return "skill_vanguard"
+		"prism": return "skill_prism"
+		"striker": return "skill_striker"
+		_: return "skill_cast"
+
+static func combat_track_for_wave(w: int, max_waves: int, endless: bool) -> String:
+	if endless:
+		var stage := int(maxi(0, w - 1) / 3) % 3
+		return ["fight_1", "fight_2", "fight_3"][stage]
+	# 战役按大阶段切换（绝不每回合切歌）：前段 fight_1 / 中段 fight_2 / 终段 fight_3
+	if max_waves <= 5:
+		return "fight_1" if w <= 2 else "fight_2"
+	if w <= 2:
+		return "fight_1"
+	if w <= max_waves - 3:
+		return "fight_2"
+	return "fight_3"
+
+static func boss_track_for(boss_id: String, w: int, is_midboss := false) -> String:
+	if is_midboss:
+		return "boss_2"
+	match boss_id:
+		"hive_sovereign", "chrono_monolith", "iron_fortress", "abyss_forge":
+			return "boss_1"
+		"starfall_seraph", "cryo_arbiter":
+			return "boss_2"
+		_:
+			return "boss_1" if (w % 2 == 1) else "boss_2"
+
 static func apply_audio_prefs(data: Dictionary, node: Node = null) -> void:
 	muted = bool(data.get("sfx_muted", false))
 	bgm_muted = bool(data.get("bgm_muted", false))
-	selected_bgm = String(data.get("bgm_track", "starlight"))
+	selected_bgm = normalize_title_bgm(String(data.get("bgm_track", "main_1")))
+	var mode_raw := String(data.get("bgm_title_mode", "sequence"))
+	bgm_title_mode = "loop" if mode_raw == "loop" else "sequence"
 	sfx_level = clampf(float(data.get("sfx_volume", 0.8)), 0.2, 1.0)
-	bgm_level = clampf(float(data.get("bgm_volume", 0.8)), 0.2, 1.0)
+	bgm_level = clampf(float(data.get("bgm_volume", 0.6)), 0.2, 1.0)
 	volume_db = lerpf(-20.0, -2.0, clampf((sfx_level - 0.2) / 0.8, 0.0, 1.0))
-	bgm_volume_db = lerpf(-30.0, -14.0, clampf((bgm_level - 0.2) / 0.8, 0.0, 1.0))
+	bgm_volume_db = lerpf(-28.0, -10.0, clampf((bgm_level - 0.2) / 0.8, 0.0, 1.0))
 	if not is_instance_valid(node):
 		return
 	for player in node.players:
@@ -113,12 +199,15 @@ static func apply_audio_prefs(data: Dictionary, node: Node = null) -> void:
 		if muted and player.playing:
 			player.stop()
 	if is_instance_valid(node.beam_player):
-		node.beam_player.volume_db = volume_db - 2.0
+		node.beam_player.volume_db = volume_db - 0.5
 		if muted and node.beam_player.playing:
 			node.beam_player.stop()
 			node.beam_hold_t = 0.0
 	if is_instance_valid(node.bgm_player):
-		node.bgm_player.volume_db = bgm_volume_db
+		node._bgm_fade_dur = 0.0
+		if is_instance_valid(node.bgm_fade_player) and node.bgm_fade_player.playing:
+			node.bgm_fade_player.stop()
+		node.bgm_player.volume_db = node._target_bgm_db()
 	node.sync_bgm()
 
 func _ready() -> void:
@@ -132,17 +221,59 @@ func _ready() -> void:
 			add_child(p)
 			players.append(p)
 		beam_player = AudioStreamPlayer.new()
-		beam_player.volume_db = volume_db - 2.0
+		beam_player.volume_db = volume_db - 0.5
 		add_child(beam_player)
 		bgm_player = AudioStreamPlayer.new()
 		bgm_player.volume_db = bgm_volume_db
+		bgm_player.finished.connect(_on_bgm_finished)
 		add_child(bgm_player)
+		bgm_fade_player = AudioStreamPlayer.new()
+		bgm_fade_player.volume_db = -56.0
+		add_child(bgm_fade_player)
+
+func _target_bgm_db() -> float:
+	return bgm_volume_db + _duck_current
+
+func set_bgm_duck(ducked: bool) -> void:
+	_duck_target = -6.5 if ducked else 0.0
+
+func clear_bgm_duck() -> void:
+	_duck_target = 0.0
+	_duck_current = 0.0
+
+func reset_bgm_session() -> void:
+	_bgm_resume_pos.clear()
 
 func _process(dt: float) -> void:
 	if beam_hold_t > 0.0:
 		beam_hold_t -= dt
 		if beam_hold_t <= 0.0:
 			stop_beam_hum()
+	if not is_equal_approx(_duck_current, _duck_target):
+		_duck_current = move_toward(_duck_current, _duck_target, dt * 26.0)
+	if _bgm_fade_dur > 0.0:
+		_bgm_fade_t += dt
+		var u := clampf(_bgm_fade_t / _bgm_fade_dur, 0.0, 1.0)
+		var target_db := _target_bgm_db()
+		if is_instance_valid(bgm_player) and bgm_player.playing:
+			bgm_player.volume_db = lerpf(-42.0, target_db, pow(u, 0.65))
+		if is_instance_valid(bgm_fade_player) and bgm_fade_player.playing:
+			bgm_fade_player.volume_db = lerpf(_bgm_fade_out_from, -56.0, pow(u, 1.35))
+		if u >= 1.0:
+			_bgm_fade_dur = 0.0
+			if is_instance_valid(bgm_fade_player) and bgm_fade_player.playing:
+				bgm_fade_player.stop()
+			if is_instance_valid(bgm_player) and bgm_player.playing:
+				bgm_player.volume_db = target_db
+	elif is_instance_valid(bgm_player) and bgm_player.playing:
+		bgm_player.volume_db = _target_bgm_db()
+
+func _on_bgm_finished() -> void:
+	if headless or bgm_muted or current_bgm != "title" or bgm_title_mode != "sequence":
+		return
+	var next_id := next_bgm_track(1)
+	set_bgm("title", 0.55)
+	bgm_track_changed.emit(next_id)
 
 func stop_beam_hum() -> void:
 	beam_hold_t = 0.0
@@ -160,13 +291,13 @@ static func _build_samples() -> void:
 	# 元气骑士风：脆响瞬态 + 扎实弹体 + 高能棱镜激光灼烧命中音
 	_builtin_sfx["shoot"] = _synth_blaster(760.0, 185.0, 0.072, 0.48, 0.24)
 	_builtin_sfx["shoot_heavy"] = _synth_blaster(360.0, 74.0, 0.115, 0.58, 0.38)
-	_builtin_sfx["laser_tick"] = _synth_laser_hum(180.0, 270.0, 0.28, 0.14)
-	_builtin_beam_loop = _synth_laser_beam_loop(180.0, 0.50, 0.13)
-	_builtin_sfx["laser_hit"] = _synth_laser_hit(460.0, 690.0, 0.058, 0.15)
-	_builtin_sfx["laser_hit_full"] = _synth_laser_hit(600.0, 900.0, 0.064, 0.18)
+	_builtin_sfx["laser_tick"] = _synth_laser_hum(180.0, 270.0, 0.28, 0.22)
+	_builtin_beam_loop = _synth_laser_beam_loop(180.0, 0.50, 0.21)
+	_builtin_sfx["laser_hit"] = _synth_laser_hit(460.0, 690.0, 0.058, 0.25)
+	_builtin_sfx["laser_hit_full"] = _synth_laser_hit(600.0, 900.0, 0.064, 0.30)
 	_builtin_sfx["split"] = _synth_arpeggio([1046.5, 1396.9, 1760.0], 0.026, 0.30)
 	_builtin_sfx["fusion"] = _synth_fusion(290.0, 920.0, 0.20, 0.48)
-	_builtin_sfx["hit"] = _synth_hit_pop(480.0, 190.0, 0.036, 0.22)
+	_builtin_sfx["hit"] = _synth_hit_pop(480.0, 190.0, 0.036, 0.34)
 	_builtin_sfx["shield_block"] = _synth_metal_clang(980.0, 1520.0, 0.125, 0.42)
 	_builtin_sfx["kill"] = _synth_kill_shatter(440.0, 78.0, 0.21, 0.54)
 	_builtin_sfx["blast"] = _synth_impact(175.0, 38.0, 0.24, 0.56, 0.48)
@@ -186,6 +317,9 @@ static func _build_samples() -> void:
 	_builtin_sfx["armor_regen"] = _synth_hum(420.0, 1060.0, 0.24, 0.32)
 	_builtin_sfx["barrel_boom"] = _synth_impact(128.0, 31.0, 0.32, 0.60, 0.56)
 	_builtin_sfx["skill_cast"] = _synth_fusion(185.0, 1230.0, 0.24, 0.43)
+	_builtin_sfx["skill_vanguard"] = _synth_fusion(220.0, 1320.0, 0.26, 0.45)
+	_builtin_sfx["skill_prism"] = _synth_arpeggio([587.33, 880.0, 1174.66, 1760.0], 0.042, 0.40)
+	_builtin_sfx["skill_striker"] = _synth_whoosh(420.0, 1680.0, 0.22, 0.48)
 	_builtin_sfx["tech_unlock"] = _synth_arpeggio([784.0, 1174.66, 1568.0], 0.085, 0.35)
 
 static func ensure_bgm(roots: Array = []) -> void:
@@ -194,19 +328,32 @@ static func ensure_bgm(roots: Array = []) -> void:
 	if _builtin_bgm.is_empty():
 		_build_bgm()
 	_populate(_bgm_cache, _bgm_info, _builtin_bgm, true, roots)
-	var aliases := {"combat":"starlight", "boss":"rain_neon", "shop":"lounge"}
+	var aliases := {
+		"combat": "fight_1", "boss": "boss_1", "shop": "saferoom",
+		"starlight": "main_1", "rain_neon": "main_2", "prism_waltz": "main_3", "lounge": "saferoom"
+	}
 	for key in aliases:
 		var track: String = aliases[key]
-		_bgm_cache[key] = _bgm_cache[track]
-		_bgm_info[key] = _bgm_info[track].duplicate()
-		_bgm_info[key].id = key
+		if _bgm_cache.has(track):
+			_bgm_cache[key] = _bgm_cache[track]
+			_bgm_info[key] = _bgm_info[track].duplicate()
+			_bgm_info[key].id = key
 
 static func _build_bgm() -> void:
-	# 4 首轻柔舒缓的无缝循环纯合成配乐（无刺耳锯齿波与激昂鼓点，主界面与战斗皆温柔流动）
-	_builtin_bgm["starlight"] = _synth_gentle_bgm(74.0, [130.81, 110.0, 87.31, 98.0], [523.25, 659.25, 783.99, 987.77, 783.99, 659.25, 587.33, 523.25], 0.22, 0)
-	_builtin_bgm["rain_neon"] = _synth_gentle_bgm(80.0, [110.0, 98.0, 87.31, 82.41], [440.0, 523.25, 659.25, 587.33, 523.25, 493.88, 440.0, 392.0], 0.21, 1)
-	_builtin_bgm["prism_waltz"] = _synth_gentle_bgm(84.0, [146.83, 130.81, 110.0, 98.0], [587.33, 739.99, 880.0, 739.99, 659.25, 783.99, 880.0, 659.25], 0.21, 2)
-	_builtin_bgm["lounge"] = _synth_gentle_bgm(82.0, [130.81, 110.0, 87.31, 98.0], [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880.0, 783.99], 0.20, 1)
+	# 9 轨内置兜底合成流（正式版优先自动加载 res://assets/audio/bgm/<id>.ogg）
+	var m1 := _synth_gentle_bgm(74.0, [130.81, 110.0, 87.31, 98.0], [523.25, 659.25, 783.99, 987.77, 783.99, 659.25, 587.33, 523.25], 0.22, 0)
+	var m2 := _synth_gentle_bgm(80.0, [110.0, 98.0, 87.31, 82.41], [440.0, 523.25, 659.25, 587.33, 523.25, 493.88, 440.0, 392.0], 0.21, 1)
+	var m3 := _synth_gentle_bgm(84.0, [146.83, 130.81, 110.0, 98.0], [587.33, 739.99, 880.0, 739.99, 659.25, 783.99, 880.0, 659.25], 0.21, 2)
+	var sr := _synth_gentle_bgm(82.0, [130.81, 110.0, 87.31, 98.0], [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880.0, 783.99], 0.20, 1)
+	_builtin_bgm["main_1"] = m1
+	_builtin_bgm["main_2"] = m2
+	_builtin_bgm["main_3"] = m3
+	_builtin_bgm["fight_1"] = m1
+	_builtin_bgm["fight_2"] = m2
+	_builtin_bgm["fight_3"] = m3
+	_builtin_bgm["boss_1"] = m3
+	_builtin_bgm["boss_2"] = m2
+	_builtin_bgm["saferoom"] = sr
 
 # 只读标准 RIFF PCM。块长不含奇数字节的对齐填充，不能假定音频从第 44 字节开始。
 static func _load_wav_file(abs_path: String) -> AudioStreamWAV:
@@ -273,6 +420,15 @@ static func _load_ogg_file(abs_path: String, is_bgm: bool) -> AudioStreamOggVorb
 		ogg.loop = is_bgm
 	return ogg
 
+static func _load_mp3_file(abs_path: String, is_bgm: bool) -> AudioStreamMP3:
+	var bytes := FileAccess.get_file_as_bytes(abs_path)
+	if bytes.size() < 128:
+		return null
+	var mp3 := AudioStreamMP3.new()
+	mp3.data = bytes
+	mp3.loop = is_bgm
+	return mp3 if mp3.get_length() > 0.0 else null
+
 # 默认只在首次使用或显式热重载时读取磁盘。测试根目录按传入顺序独占搜索范围。
 static func _populate(cache: Dictionary, info: Dictionary, builtin: Dictionary, music: bool, roots: Array) -> void:
 	var folder := "bgm" if music else "sfx"
@@ -290,13 +446,15 @@ static func _populate(cache: Dictionary, info: Dictionary, builtin: Dictionary, 
 		var stream: AudioStream = builtin[id]
 		var path := ""
 		for dir in dirs:
-			for ext in [".ogg", ".wav"]:
+			for ext in [".ogg", ".wav", ".mp3"]:
 				var candidate := ProjectSettings.globalize_path(str(dir).path_join(id + ext))
 				if not FileAccess.file_exists(candidate):
 					continue
 				var loaded: AudioStream
 				if ext == ".ogg":
 					loaded = _load_ogg_file(candidate, music)
+				elif ext == ".mp3":
+					loaded = _load_mp3_file(candidate, music)
 				else:
 					var wav := _load_wav_file(candidate)
 					if wav and music:
@@ -360,14 +518,16 @@ static func reload_custom_audio(node: Node = null, override_roots: Array = []) -
 	return {"sfx":_sfx_info.duplicate(true), "bgm":_bgm_info.duplicate(true)}
 
 static func track_label(track_id: String) -> String:
-	for t in BGM_TRACKS:
-		if String(t.id) == track_id:
+	var norm := normalize_bgm_id(track_id)
+	for t in all_bgm_catalog():
+		if String(t.id) == norm:
 			return String(t.name)
-	return "星海微光"
+	return String(BGM_TRACKS[0].name)
 
 static func track_index() -> int:
+	var norm := normalize_title_bgm(selected_bgm)
 	for i in BGM_TRACKS.size():
-		if String(BGM_TRACKS[i].id) == selected_bgm:
+		if String(BGM_TRACKS[i].id) == norm:
 			return i
 	return 0
 
@@ -375,7 +535,7 @@ static func next_bgm_track(step := 1) -> String:
 	selected_bgm = String(BGM_TRACKS[posmod(track_index() + step, BGM_TRACKS.size())].id)
 	return selected_bgm
 
-# 标题快捷入口与战斗暂停菜单共用「四首配乐 → 静音 → 首曲」循环。
+# 标题快捷入口与战斗暂停菜单共用「三首主界面配乐 → 静音 → 首曲」循环。
 static func cycle_bgm() -> Dictionary:
 	if bgm_muted:
 		bgm_muted = false
@@ -385,6 +545,10 @@ static func cycle_bgm() -> Dictionary:
 	else:
 		next_bgm_track()
 	return {"bgm_track": selected_bgm, "bgm_muted": bgm_muted}
+
+static func toggle_title_bgm_mode() -> Dictionary:
+	bgm_title_mode = "loop" if bgm_title_mode == "sequence" else "sequence"
+	return {"bgm_title_mode": bgm_title_mode}
 
 static func _pack_pcm(samples: PackedFloat32Array) -> AudioStreamWAV:
 	var n := samples.size()
@@ -697,28 +861,94 @@ static func _synth_gentle_bgm(bpm: float, bass_notes: Array, melody_notes: Array
 	wav.loop_end = n
 	return wav
 
-func set_bgm(track: String) -> void:
+static func _apply_stream_loop(stream: AudioStream, should_loop: bool) -> void:
+	if stream is AudioStreamOggVorbis:
+		stream.loop = should_loop
+	elif stream is AudioStreamMP3:
+		stream.loop = should_loop
+	elif stream is AudioStreamWAV:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD if should_loop else AudioStreamWAV.LOOP_DISABLED
+
+func _resolve_bgm_id(track: String) -> String:
+	if track == "":
+		return ""
+	if track == "title":
+		return normalize_title_bgm(selected_bgm)
+	if track == "shop":
+		return "saferoom"
+	if track == "combat":
+		return "fight_1"
+	if track == "boss":
+		return "boss_1"
+	var norm := normalize_bgm_id(track)
+	return norm if _bgm_cache.has(norm) else "main_1"
+
+func set_bgm(track: String, fade_sec := -1.0) -> void:
 	current_bgm = track
-	if headless or not is_instance_valid(bgm_player):
-		return
-	if bgm_muted or track == "":
-		if bgm_player.playing:
-			bgm_player.stop()
-		return
 	ensure_bgm()
-	var resolved := track
-	if track in ["combat", "boss", "title", "shop"]:
-		resolved = selected_bgm
-	if not _bgm_cache.has(resolved):
-		resolved = "starlight"
-	var want_stream: AudioStream = _bgm_cache[resolved]
-	if bgm_player.stream != want_stream or not bgm_player.playing:
-		bgm_player.stream = want_stream
-		bgm_player.volume_db = bgm_volume_db
-		bgm_player.play()
+	var resolved := _resolve_bgm_id(track)
+	if bgm_muted or resolved == "":
+		active_bgm_id = ""
+		_bgm_fade_dur = 0.0
+		if is_instance_valid(bgm_player) and bgm_player.playing:
+			bgm_player.stop()
+		if is_instance_valid(bgm_fade_player) and bgm_fade_player.playing:
+			bgm_fade_player.stop()
+		return
+	var should_loop := not (track == "title" and bgm_title_mode == "sequence")
+	var want_stream: AudioStream = _bgm_cache.get(resolved, _bgm_cache.get("main_1"))
+	if want_stream == null:
+		return
+	_apply_stream_loop(want_stream, should_loop)
+	if headless or not is_instance_valid(bgm_player):
+		active_bgm_id = resolved
+		return
+	if bgm_player.stream == want_stream and bgm_player.playing:
+		active_bgm_id = resolved
+		return
+	# 安全屋切回同阶段战斗曲时无缝续播，避免每回合重头播放；换大阶段则清旧断点从头进曲
+	var prev_id := active_bgm_id
+	var was_playing := bgm_player.playing and bgm_player.stream != null
+	var prev_pos := bgm_player.get_playback_position() if was_playing else 0.0
+	if was_playing and prev_id.begins_with("fight_") and resolved == "saferoom":
+		_bgm_resume_pos[prev_id] = prev_pos
+	elif resolved.begins_with("fight_") and prev_id.begins_with("fight_") and resolved != prev_id:
+		_bgm_resume_pos.erase(prev_id)
+	var dur := fade_sec
+	if dur < 0.0:
+		if not was_playing:
+			dur = 0.45
+		elif resolved.begins_with("boss_"):
+			dur = 0.55
+		else:
+			dur = 1.05
+	if was_playing and dur > 0.02 and is_instance_valid(bgm_fade_player):
+		bgm_fade_player.stream = bgm_player.stream
+		_bgm_fade_out_from = bgm_player.volume_db
+		bgm_fade_player.volume_db = _bgm_fade_out_from
+		bgm_fade_player.play(prev_pos)
+	elif is_instance_valid(bgm_fade_player) and bgm_fade_player.playing:
+		bgm_fade_player.stop()
+	var start_pos := 0.0
+	if resolved.begins_with("fight_") and _bgm_resume_pos.has(resolved):
+		var saved_pos := float(_bgm_resume_pos[resolved])
+		var slen := want_stream.get_length()
+		if slen > 4.0 and saved_pos > 1.0 and saved_pos < slen - 4.0:
+			start_pos = saved_pos
+		_bgm_resume_pos.erase(resolved)
+	active_bgm_id = resolved
+	bgm_player.stream = want_stream
+	if dur > 0.02:
+		_bgm_fade_t = 0.0
+		_bgm_fade_dur = dur
+		bgm_player.volume_db = -42.0
+	else:
+		_bgm_fade_dur = 0.0
+		bgm_player.volume_db = _target_bgm_db()
+	bgm_player.play(start_pos)
 
 func sync_bgm() -> void:
-	set_bgm(current_bgm)
+	set_bgm(current_bgm, 0.35)
 
 static func bgm_names() -> Array:
 	ensure_bgm()
@@ -739,7 +969,7 @@ func play(kind: String, pitch := 1.0, min_gap_ms := 40) -> void:
 			return
 		beam_hold_t = 0.22
 		var target_p := clampf(pitch, 0.82, 1.32)
-		beam_player.volume_db = volume_db - 2.0
+		beam_player.volume_db = volume_db - 0.5
 		if beam_player.stream != _builtin_beam_loop or not beam_player.playing:
 			beam_player.stream = _builtin_beam_loop
 			beam_player.pitch_scale = target_p

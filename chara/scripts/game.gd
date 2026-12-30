@@ -20,7 +20,7 @@ const SETTINGS_NAV_RECT := Rect2(148, 124, 232, 464)
 const SETTINGS_STAGE_RECT := Rect2(400, 124, 732, 464)
 const SETTINGS_TABS := [
 	{"id": 0, "code": "01", "title": "画面与性能", "sub": "显示 · 预算 · 遥测", "color": Display.CYAN},
-	{"id": 1, "code": "02", "title": "音频与配乐", "sub": "轻柔曲目 · 独立音量", "color": Display.MINT},
+	{"id": 1, "code": "02", "title": "音频与配乐", "sub": "9 曲情境 · 独立音量", "color": Display.MINT},
 	{"id": 2, "code": "03", "title": "手感与辅助", "sub": "瞄准 · 震屏 · 提示", "color": Display.BLUE},
 	{"id": 3, "code": "04", "title": "档位与系统", "sub": "外接 API · 切档 · 重置", "color": Display.IRIS},
 	{"id": 4, "code": "05", "title": "机制手册", "sub": "护甲 · 持续伤 · 成长", "color": Display.GOLD}
@@ -28,7 +28,7 @@ const SETTINGS_TABS := [
 const SETTINGS_ITEM_TABS := {
 	"close": -1, "done": -1, "studio": -1,
 	"fullscreen": 0, "perf_tier": 0, "show_telemetry": 0,
-	"track_prev": 1, "track_next": 1, "bgm_muted": 1, "bgm_minus": 1, "bgm_plus": 1,
+	"track_prev": 1, "track_next": 1, "bgm_muted": 1, "bgm_title_mode": 1, "bgm_minus": 1, "bgm_plus": 1,
 	"sfx_muted": 1, "sfx_minus": 1, "sfx_plus": 1,
 	"show_aim_guide": 2, "shake_enabled": 2, "blast_shake_enabled": 2, "guide_enabled": 2,
 	"api": 3, "newcomer": 3, "cheat": 3, "reset": 3
@@ -42,14 +42,15 @@ const SETTINGS_ITEMS := {
 	"perf_tier": Rect2(424, 250, 684, 96),
 	"show_telemetry": Rect2(424, 362, 684, 82),
 	# Tab 1: 音频与配乐
-	"track_prev": Rect2(742, 166, 40, 44),
-	"track_next": Rect2(1052, 166, 40, 44),
-	"bgm_muted": Rect2(424, 260, 684, 58),
-	"bgm_minus": Rect2(742, 330, 38, 38),
-	"bgm_plus": Rect2(1054, 330, 38, 38),
-	"sfx_muted": Rect2(424, 396, 684, 58),
-	"sfx_minus": Rect2(742, 466, 38, 38),
-	"sfx_plus": Rect2(1054, 466, 38, 38),
+	"track_prev": Rect2(742, 156, 40, 42),
+	"track_next": Rect2(1052, 156, 40, 42),
+	"bgm_muted": Rect2(424, 236, 336, 56),
+	"bgm_title_mode": Rect2(772, 236, 336, 56),
+	"bgm_minus": Rect2(742, 309, 38, 38),
+	"bgm_plus": Rect2(1054, 309, 38, 38),
+	"sfx_muted": Rect2(424, 368, 684, 56),
+	"sfx_minus": Rect2(742, 441, 38, 38),
+	"sfx_plus": Rect2(1054, 441, 38, 38),
 	# Tab 2: 手感与辅助
 	"show_aim_guide": Rect2(424, 150, 684, 82),
 	"shake_enabled": Rect2(424, 246, 684, 82),
@@ -105,6 +106,10 @@ func _ready() -> void:
 	rng.seed = 20261223
 	title_sfx = Sfx.new()
 	add_child(title_sfx)
+	title_sfx.bgm_track_changed.connect(func(new_id: String):
+		profile_data["bgm_track"] = new_id
+		queue_redraw()
+	)
 	audio_studio = AudioStudio.new()
 	audio_studio.setup(self, title_sfx)
 	add_child(audio_studio)
@@ -163,21 +168,24 @@ func audio_studio_btn() -> Rect2:
 func newcomer_badge_btn() -> Rect2:
 	return Rect2(92, 516, 156, 36)
 
-# 顶部右上极简 5 枚精炼功能胶囊（机制 / 引导 / 配乐 / 仓库 / 成就）
+# 顶部右上极简 3 组功能键（机制图鉴 / 试制仓库 / 配乐切换+播完模式），成就与新兵引导收纳到底部遥测底栏
 func handbook_btn() -> Rect2:
-	return Rect2(552, 28, 110, 34)
-
-func tutorial_badge_btn() -> Rect2:
-	return Rect2(674, 28, 110, 34)
-
-func bgm_badge_btn() -> Rect2:
-	return Rect2(796, 28, 168, 34)
+	return Rect2(812, 28, 96, 34)
 
 func library_button() -> Rect2:
-	return Rect2(934, 42, 128, 38) if mode_name == "setup" else Rect2(976, 28, 114, 34)
+	return Rect2(934, 42, 128, 38) if mode_name == "setup" else Rect2(918, 28, 96, 34)
+
+func bgm_badge_btn() -> Rect2:
+	return Rect2(1024, 28, 152, 34)
+
+func bgm_mode_btn() -> Rect2:
+	return Rect2(1180, 28, 56, 34)
 
 func profile_badge_btn() -> Rect2:
-	return Rect2(1102, 28, 134, 34)
+	return Rect2(268, 676, 114, 28)
+
+func tutorial_badge_btn() -> Rect2:
+	return Rect2(394, 676, 98, 28)
 
 func settings_tab_rect(i: int) -> Rect2:
 	return Rect2(160, 136 + i * 68, 208, 56)
@@ -399,6 +407,8 @@ func _toggle_fullscreen() -> void:
 
 func _save_audio(patch: Dictionary) -> void:
 	profile_data = Profile.save_settings(patch, profile_path)
+	if is_instance_valid(title_sfx) and title_sfx.has_method("clear_bgm_duck"):
+		title_sfx.clear_bgm_duck()
 	Sfx.apply_audio_prefs(profile_data, title_sfx)
 
 func _settings_click(pos: Vector2) -> void:
@@ -457,6 +467,9 @@ func _settings_click(pos: Vector2) -> void:
 			"track_prev", "track_next":
 				var track := Sfx.next_bgm_track(-1 if id == "track_prev" else 1)
 				_save_audio({"bgm_track": track, "bgm_muted": false})
+				title_sfx.play("ui")
+			"bgm_title_mode":
+				_save_audio(Sfx.toggle_title_bgm_mode())
 				title_sfx.play("ui")
 			"bgm_muted", "sfx_muted":
 				_save_audio({id: not profile_data[id]})
@@ -583,6 +596,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_save_audio(Sfx.cycle_bgm())
 				title_sfx.play("ui")
 				show_toast("♪ 配乐已切换为「%s」" % ("静音" if Sfx.bgm_muted else Sfx.track_label(Sfx.selected_bgm)), 2.2)
+			elif bgm_mode_btn().has_point(mp):
+				_save_audio(Sfx.toggle_title_bgm_mode())
+				title_sfx.play("ui")
+				show_toast("♪ 主页配乐播完模式：%s" % ("单曲循环 ↻" if Sfx.bgm_title_mode == "loop" else "顺序轮播 ⇄"), 2.2)
 			elif profile_badge_btn().has_point(mp):
 				profile_data = Profile.load_profile(profile_path)
 				profile_open = true
@@ -654,6 +671,10 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(dt: float) -> void:
 	elapsed += dt
 	toast_timer = maxf(0.0, toast_timer - dt)
+	if is_instance_valid(title_sfx) and title_sfx.has_method("set_bgm_duck"):
+		var duck: bool = (settings_open and settings_tab != 1) or (is_instance_valid(nl_modal) and bool(nl_modal.get("is_open"))) or (is_instance_valid(tech_modal) and bool(tech_modal.get("is_open")))
+		var studio_open: bool = is_instance_valid(audio_studio) and bool(audio_studio.get("is_open"))
+		title_sfx.set_bgm_duck(duck and not studio_open)
 	for s in stars:
 		s.p.x -= float(s.s) * dt
 		s.p.y += float(s.s) * 0.22 * dt
@@ -687,7 +708,7 @@ func draw_title_screen() -> void:
 	Display.tricolor_rule(self, Rect2(0, 0, 1280, 3))
 	draw_line(Vector2(0, 78), Vector2(1280, 78), Color(1.0, 1.0, 1.0, 0.14), 1.0)
 	draw_rect(Rect2(92, 30, 64, 24), Display.EF_YELLOW)
-	txt(Vector2(92, 47), "VER 0.93", 11, Display.INK_DARK, 64)
+	txt(Vector2(92, 47), "VER 0.94", 11, Display.INK_DARK, 64)
 	txt(Vector2(170, 47), "OVERLOAD CIRCUIT   |   TACTICAL SANDBOX", 11, Display.DIM)
 
 	# 右侧复合主视觉：精密光路标尺 × 暖金星轨与通透三棱镜 + 1px 工程引线锚点
@@ -790,16 +811,13 @@ func draw_title_screen() -> void:
 	var fg3 := Display.ef_button(self, b3, h3, false, "danger", Display.RED, 5.0)
 	txt(Vector2(b3.position.x, b3.position.y + 23), "退出游戏", 12, fg3, b3.size.x)
 
-	# 顶部右上 5 枚工具键（全员统一暖黄悬停 + 单右下切角，零刺眼白悬停）
+	# 顶部右上极简 3 组工具键（机制图鉴 / 试制仓库 / 配乐切换 + 轮播单曲切换）
 	var hb := handbook_btn()
 	var hbhov := hb.has_point(mp)
 	var hbfg := Display.ef_button(self, hb, hbhov, false, "secondary", Display.CERULEAN, 5.0)
-	txt(Vector2(hb.position.x + (4.0 if hbhov else 0.0), hb.position.y + 22), "机制介绍", 12, hbfg, hb.size.x)
+	txt(Vector2(hb.position.x + (4.0 if hbhov else 0.0), hb.position.y + 22), "机制图鉴", 12, hbfg, hb.size.x)
 
-	var tb := tutorial_badge_btn()
-	var thov := tb.has_point(mp)
-	var tbfg := Display.ef_button(self, tb, thov, false, "secondary", Display.EF_YELLOW, 5.0)
-	txt(Vector2(tb.position.x + (4.0 if thov else 0.0), tb.position.y + 22), "新兵引导", 12, tbfg, tb.size.x)
+	draw_library_button(mp)
 
 	var bgb := bgm_badge_btn()
 	var bghov := bgb.has_point(mp)
@@ -807,18 +825,32 @@ func draw_title_screen() -> void:
 	var bg_name := "♪ 静音" if Sfx.bgm_muted else ("♪ %s ▸" % Sfx.track_label(Sfx.selected_bgm))
 	txt(Vector2(bgb.position.x + (4.0 if bghov else 0.0), bgb.position.y + 22), bg_name, 12, bgfg if (bghov or not Sfx.bgm_muted) else Display.DIM, bgb.size.x)
 
-	draw_library_button(mp)
+	var bmb := bgm_mode_btn()
+	var bmhov := bmb.has_point(mp)
+	var bm_loop := Sfx.bgm_title_mode == "loop"
+	var bmfg := Display.ef_button(self, bmb, bmhov, false, "secondary", Display.EF_YELLOW if bm_loop else Display.DIM, 4.0)
+	txt(Vector2(bmb.position.x, bmb.position.y + 22), "↻ 单曲" if bm_loop else "⇄ 轮播", 11, bmfg if (bmhov or bm_loop) else Color("C4C4C8"), bmb.size.x)
+
+	# 底部极简瑞士标尺底条（成就与新兵引导优雅收纳于底栏，不挤占右上视觉空间）
+	draw_line(Vector2(0, 668), Vector2(1280, 668), Color(1.0, 1.0, 1.0, 0.10), 1.0)
+	var unl_cnt: int = profile_data.get("unlocked_modules", []).size()
+	var achs_n: int = profile_data.get("achievements", []).size()
+	txt(Vector2(92, 695), "MODULES %d/%d   |   TECH %d/12   |" % [unl_cnt, Circuit.all_modules().size(), tech_n], 10, Color("707074"))
 
 	var pb := profile_badge_btn()
 	var phov := pb.has_point(mp)
-	var achs_n: int = profile_data.get("achievements", []).size()
-	var pbfg := Display.ef_button(self, pb, phov, false, "secondary", Display.EF_YELLOW, 5.0)
-	txt(Vector2(pb.position.x + (4.0 if phov else 0.0), pb.position.y + 22), "成就 %d / %d" % [achs_n, Profile.ACHIEVEMENTS.size()], 12, pbfg if phov else Display.CHAMPAGNE_INK, pb.size.x)
+	if phov:
+		draw_rect(pb, Color(Display.EF_YELLOW, 0.14))
+		draw_line(Vector2(pb.position.x, pb.end.y - 1), Vector2(pb.end.x, pb.end.y - 1), Display.EF_YELLOW, 1.5)
+	txt(Vector2(pb.position.x, pb.position.y + 19), "成就 %d / %d ▸" % [achs_n, Profile.ACHIEVEMENTS.size()], 11, Display.EF_YELLOW if phov else Display.CHAMPAGNE_INK, pb.size.x)
 
-	# 底部极简瑞士标尺底条（去除伪条形码，仅留真实系统字段与竖线分隔）
-	draw_line(Vector2(0, 668), Vector2(1280, 668), Color(1.0, 1.0, 1.0, 0.10), 1.0)
-	var unl_cnt: int = profile_data.get("unlocked_modules", []).size()
-	txt(Vector2(92, 695), "MODULES %d/%d   |   TECH %d/12   |   ACHIEVEMENTS %d/%d" % [unl_cnt, Circuit.all_modules().size(), tech_n, achs_n, Profile.ACHIEVEMENTS.size()], 10, Color("707074"))
+	var tb := tutorial_badge_btn()
+	var thov := tb.has_point(mp)
+	if thov:
+		draw_rect(tb, Color(Display.EF_YELLOW, 0.14))
+		draw_line(Vector2(tb.position.x, tb.end.y - 1), Vector2(tb.end.x, tb.end.y - 1), Display.EF_YELLOW, 1.5)
+	txt(Vector2(tb.position.x, tb.position.y + 19), "新兵引导 ▸", 11, Display.EF_YELLOW if thov else Color("9A9A9E"), tb.size.x)
+
 	txt(Vector2(1070, 695), "1280×720  |  60HZ", 10, Color("707074"), 166)
 
 	if settings_open:
@@ -1034,21 +1066,29 @@ func _draw_settings(mp: Vector2) -> void:
 
 	elif settings_tab == 1:
 		var track: Dictionary = Sfx.BGM_TRACKS[Sfx.track_index()]
-		var tcard := Rect2(424, 148, 684, 96)
+		var tcard := Rect2(424, 140, 684, 86)
 		Display.ef_panel(self, tcard, Display.EF_YELLOW, false, 72.0, Display.SURFACE_ELEV)
-		txt(Vector2(444, 178), "轻柔配乐曲目", 16, Display.INK_SLATE)
-		txt(Vector2(444, 202), "主界面、战斗与安全屋均保持舒缓柔和流动", 12, Display.INK_MUTED)
+		txt(Vector2(444, 168), "主界面主题配乐", 16, Display.INK_SLATE)
+		txt(Vector2(444, 190), "3 曲可切 · 战斗 / 首领 / 安全屋自动演进", 12, Display.INK_MUTED)
 		for bi in 10:
-			var bh := 4.0 if p.bgm_muted else (6.0 + absf(sin(elapsed * 4.5 + bi * 0.7)) * 16.0)
-			draw_rect(Rect2(444 + bi * 9, 232 - bh, 5, bh), Color("4A4A4E") if p.bgm_muted else Display.EF_YELLOW)
+			var bh := 4.0 if p.bgm_muted else (5.0 + absf(sin(elapsed * 4.5 + bi * 0.7)) * 14.0)
+			draw_rect(Rect2(444 + bi * 9, 216 - bh, 5, bh), Color("4A4A4E") if p.bgm_muted else Display.EF_YELLOW)
 		_settings_btn("track_prev", "◀", Display.EF_YELLOW, mp)
-		txt(Vector2(786, 184), track.name, 16, Display.INK_SLATE, 262)
-		txt(Vector2(786, 206), track.desc, 11, Display.INK_MUTED, 262)
+		txt(Vector2(786, 174), track.name, 16, Display.INK_SLATE, 262)
+		txt(Vector2(786, 195), track.desc, 11, Display.INK_MUTED, 262)
 		_settings_btn("track_next", "▶", Display.EF_YELLOW, mp)
-		_settings_card("bgm_muted", "背景音乐开关", "", "静音" if p.bgm_muted else "开启", Display.EF_YELLOW, mp, int(not p.bgm_muted))
+		_settings_card("bgm_muted", "背景音乐", "", "静音" if p.bgm_muted else "开启", Display.EF_YELLOW, mp, int(not p.bgm_muted))
+		var is_loop_mode := String(p.get("bgm_title_mode", "sequence")) == "loop"
+		_settings_card("bgm_title_mode", "主页播完方式", "", "单曲循环 ↻" if is_loop_mode else "顺序轮播 ⇄", Display.EF_YELLOW, mp)
 		_settings_wave_volume("bgm", "配乐音量", mp)
-		_settings_card("sfx_muted", "程序化 / 自定义打击音效", "", "静音" if p.sfx_muted else "开启", Display.EF_YELLOW, mp, int(not p.sfx_muted))
+		_settings_card("sfx_muted", "战斗与角色技能音效", "", "静音" if p.sfx_muted else "开启", Display.EF_YELLOW, mp, int(not p.sfx_muted))
 		_settings_wave_volume("sfx", "音效音量", mp)
+		var note_r := Rect2(424, 502, 684, 66)
+		draw_rect(note_r, Color("141416"))
+		draw_rect(note_r, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
+		draw_rect(Rect2(note_r.position.x, note_r.position.y, 3.0, note_r.size.y), Display.CHAMPAGNE)
+		txt(Vector2(442, 526), "局内自适应配乐：战区前 / 中 / 终段自动演进，进出安全屋平滑淡入淡出并续播战区曲", 12, Display.READ_BODY)
+		txt(Vector2(442, 550), "首领战启用 2 首快进高潮燃曲 · 暂停与界面自动轻降配乐避免抢戏", 12, Display.INK_MUTED)
 
 	elif settings_tab == 2:
 		_settings_card("show_aim_guide", "战术瞄准引导线", "在实战与靶场中显示角色至准星的辅助瞄准虚线", "开启" if p.show_aim_guide else "关闭", Display.EF_YELLOW, mp, int(p.show_aim_guide))
@@ -1062,7 +1102,7 @@ func _draw_settings(mp: Vector2) -> void:
 		_settings_card("api", "外接 AI 审核 API 配置", "接入 OpenAI 兼容接口后可审核并合成模板以外的新奇弹道", String(status.text).replace("API ", ""), status.color, mp)
 		_settings_card("newcomer", "新人体验档一键切换", "临时切换至 9 芯片初始档案体验新手流程，原档自动备份随时还原", _newcomer_status().text, Display.EF_YELLOW, mp)
 		_settings_card("cheat", "开发口令 / 作弊码", "输入 chara 一键解锁全部 28 模块、传说蓝图、成就与智能预测", "✓ 已全解锁" if p.cheat_unlocked else "输入口令", Display.CHAMPAGNE, mp)
-		_settings_card("reset", "恢复默认设置", "仅重置以上 12 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 12 项", Display.CHAMPAGNE, mp)
+		_settings_card("reset", "恢复默认设置", "仅重置以上 13 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 13 项", Display.CHAMPAGNE, mp)
 
 	if toast_timer > 0.0:
 		txt(Vector2(154, 632), toast_text, 13, Display.EF_YELLOW, 740)

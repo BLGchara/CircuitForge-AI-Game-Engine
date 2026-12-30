@@ -7,7 +7,7 @@ const Circuit = preload("res://scripts/circuit.gd")
 const DEFAULT_PATH := "user://overload_profile.json"
 const BACKUP_PATH := "user://overload_profile_backup.json"
 const SETTINGS_KEYS := [
-	"fullscreen", "perf_tier", "show_telemetry", "bgm_track", "bgm_muted", "bgm_volume",
+	"fullscreen", "perf_tier", "show_telemetry", "bgm_track", "bgm_title_mode", "bgm_muted", "bgm_volume",
 	"sfx_muted", "sfx_volume", "show_aim_guide", "shake_enabled", "blast_shake_enabled", "guide_enabled"
 ]
 const GRADE_ORDER := {"B": 1, "A": 2, "S": 3, "S+": 4}
@@ -65,9 +65,10 @@ static func empty_data() -> Dictionary:
 		"fullscreen": false,
 		"perf_tier": 1,
 		"show_telemetry": false,
-		"bgm_track": "starlight",
+		"bgm_track": "main_1",
+		"bgm_title_mode": "sequence",
 		"bgm_muted": false,
-		"bgm_volume": 0.8,
+		"bgm_volume": 0.6,
 		"sfx_muted": false,
 		"sfx_volume": 0.8,
 		"show_aim_guide": true,
@@ -111,6 +112,9 @@ static func _merge_settings(data: Dictionary, patch: Dictionary) -> void:
 				# 保留旧档的曲目 ID，由音频引擎处理不可用曲目。
 				if value is String and not value.strip_edges().is_empty():
 					data[key] = value.strip_edges()
+			"bgm_title_mode":
+				if value is String:
+					data[key] = "loop" if value.strip_edges() == "loop" else "sequence"
 			_:
 				if value is bool or value is int or value is float:
 					data[key] = bool(value)

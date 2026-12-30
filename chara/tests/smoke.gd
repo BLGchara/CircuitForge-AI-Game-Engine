@@ -93,7 +93,7 @@ const V510Profile = preload("res://scripts/profile.gd")
 const V510Audio = preload("res://scripts/sfx.gd")
 const V510Prefs := {
 	"fullscreen": true, "perf_tier": 0, "show_telemetry": true,
-	"bgm_track": "rain_neon", "bgm_muted": true, "bgm_volume": 0.6,
+	"bgm_track": "main_2", "bgm_title_mode": "loop", "bgm_muted": true, "bgm_volume": 0.4,
 	"sfx_muted": true, "sfx_volume": 1.0, "show_aim_guide": false,
 	"shake_enabled": false, "blast_shake_enabled": false, "guide_enabled": true
 }
@@ -113,7 +113,7 @@ func _v510_profile(path: String, backup: String) -> void:
 		"future_field": ["保留"]
 	}
 	var defaults := V510Profile.empty_data()
-	check(V510Profile.SETTINGS_KEYS.size() == 12 and V510Prefs.has_all(V510Profile.SETTINGS_KEYS), "设置白名单仅包含指定十二项")
+	check(V510Profile.SETTINGS_KEYS.size() == 13 and V510Prefs.has_all(V510Profile.SETTINGS_KEYS), "设置白名单仅包含指定十三项")
 	check(V510Profile.save_profile(old, path), "创建无设置项的旧档")
 	_v510_check_settings(V510Profile.load_profile(path), defaults, "旧档回填默认值")
 	var patch := V510Prefs.duplicate()
@@ -159,12 +159,31 @@ func _v510_audio() -> void:
 	for i in 5:
 		var level := (i + 1) / 5.0
 		var db := -20.0 + i * 4.5
-		var music_db := -30.0 + i * 4.0
-		V510Audio.apply_audio_prefs({"sfx_volume": level, "bgm_volume": level, "bgm_track": "lounge",
+		var music_db := -28.0 + i * 4.5
+		V510Audio.apply_audio_prefs({"sfx_volume": level, "bgm_volume": level, "bgm_track": "main_3", "bgm_title_mode": "loop" if i % 2 == 0 else "sequence",
 			"sfx_muted": i % 2 == 0, "bgm_muted": i % 2 == 1}, audio)
-		check(V510Audio.muted == (i % 2 == 0) and V510Audio.bgm_muted == (i % 2 == 1) and V510Audio.selected_bgm == "lounge", "音效与音乐独立静音 %d" % i)
+		check(V510Audio.muted == (i % 2 == 0) and V510Audio.bgm_muted == (i % 2 == 1) and V510Audio.selected_bgm == "main_3", "音效与音乐独立静音 %d" % i)
 		check(V510Audio.sfx_level == level and is_equal_approx(V510Audio.volume_db, db) and is_equal_approx(audio.players[0].volume_db, db) and is_equal_approx(audio.players[1].volume_db, db), "音效池即时更新 %d" % i)
 		check(V510Audio.bgm_level == level and is_equal_approx(V510Audio.bgm_volume_db, music_db) and is_equal_approx(audio.bgm_player.volume_db, music_db), "配乐播放器即时更新 %d" % i)
+	# v0.94 专项校验：9 首情境 OGG + 3 角色技能 OGG + 分阶段切歌 + 主页轮播/单曲 + 暂停压低
+	V510Audio.ensure_samples()
+	V510Audio.ensure_bgm()
+	for tid in ["main_1", "main_2", "main_3", "fight_1", "fight_2", "fight_3", "boss_1", "boss_2", "saferoom"]:
+		var bi: Dictionary = V510Audio.bgm_info(tid)
+		check(String(bi.get("source", "")) == "custom" and float(bi.get("duration_sec", 0.0)) > 120.0, "v0.94 外部配乐就绪 " + tid)
+	for sid in ["skill_vanguard", "skill_prism", "skill_striker"]:
+		var si: Dictionary = V510Audio.sample_info(sid)
+		check(String(si.get("source", "")) == "custom" and float(si.get("duration_sec", 0.0)) > 0.5, "v0.94 角色专属技能音效就绪 " + sid)
+	check(float(V510Audio.sample_info("skill_striker").get("duration_sec", 0.0)) <= 0.85, "v0.94 绯刃技能音效精准截取前半段（≤0.85s）")
+	check(V510Audio.combat_track_for_wave(1, 8, false) == "fight_1" and V510Audio.combat_track_for_wave(2, 8, false) == "fight_1", "v0.94 前段战区不每回合切歌")
+	check(V510Audio.combat_track_for_wave(3, 8, false) == "fight_2" and V510Audio.combat_track_for_wave(5, 8, false) == "fight_2", "v0.94 中段战区稳定保持 fight_2")
+	check(V510Audio.combat_track_for_wave(6, 8, false) == "fight_3" and V510Audio.combat_track_for_wave(7, 8, false) == "fight_3", "v0.94 终段战区稳定保持 fight_3")
+	check(V510Audio.combat_track_for_wave(1, 8, true) == "fight_1" and V510Audio.combat_track_for_wave(3, 8, true) == "fight_1" and V510Audio.combat_track_for_wave(4, 8, true) == "fight_2" and V510Audio.combat_track_for_wave(7, 8, true) == "fight_3", "v0.94 无尽模式每 3 波切换阶段曲")
+	check(V510Audio.boss_track_for("hive_sovereign", 8, false) == "boss_1" and V510Audio.boss_track_for("starfall_seraph", 8, false) == "boss_2" and V510Audio.boss_track_for("commander", 4, true) == "boss_2", "v0.94 首领双曲按首领类型与中首领分流")
+	audio.set_bgm_duck(true)
+	check(is_equal_approx(audio._duck_target, -6.5), "v0.94 暂停与界面自动轻降背景音乐 -6.5dB")
+	audio.set_bgm_duck(false)
+	check(is_equal_approx(audio._duck_target, 0.0), "v0.94 关闭菜单恢复配乐音量")
 	audio.free()
 
 func _v510_item(game: Node2D, id: String) -> void:
@@ -178,13 +197,13 @@ func _v510_layout(game: Node2D) -> void:
 	var title_rects := [
 		game.title_btn(0), game.title_btn(1), game.title_btn(2), game.title_btn(3),
 		game.audio_studio_btn(), game.tech_tree_btn(), game.handbook_btn(), game.tutorial_badge_btn(), game.newcomer_badge_btn(),
-		game.bgm_badge_btn(), game.library_button(), game.profile_badge_btn()
+		game.bgm_badge_btn(), game.bgm_mode_btn(), game.library_button(), game.profile_badge_btn()
 	]
 	for ti in title_rects.size():
 		check(Rect2(0, 0, 1280, 720).encloses(title_rects[ti]), "标题控件在屏内 %d" % ti)
 		for tj in range(ti + 1, title_rects.size()):
 			check(not title_rects[ti].intersects(title_rects[tj]), "标题控件无重叠 %d 与 %d" % [ti, tj])
-	check(game.SETTINGS_ITEMS.size() == 22, "左导航设置页全部交互区域可定位")
+	check(game.SETTINGS_ITEMS.size() == 23, "左导航设置页全部交互区域可定位")
 	for ti in game.SETTINGS_TABS.size():
 		var tr: Rect2 = game.settings_tab_rect(ti)
 		check(game.SETTINGS_NAV_RECT.encloses(tr), "左导航标签在导航栏内 %d" % ti)
@@ -246,7 +265,7 @@ func _v510_modes(game: Node2D, path: String) -> void:
 	check(not arena.shake_enabled and not arena.blast_shake_enabled, "战役继承两个抖动开关")
 	arena.hurt_player(1.0)
 	check(arena.shake_trauma == 0.0 and arena.hitstop_t == 0.0, "总震屏关闭时受击没有震屏和顿帧")
-	check(V510Audio.muted and V510Audio.bgm_muted and V510Audio.selected_bgm == "rain_neon" and V510Audio.bgm_level == 0.6 and V510Audio.sfx_level == 1.0, "战役独立恢复音乐与音效")
+	check(V510Audio.muted and V510Audio.bgm_muted and V510Audio.selected_bgm == "main_2" and V510Audio.bgm_level == 0.4 and V510Audio.sfx_level == 1.0, "战役独立恢复音乐与音效")
 	_v53_key(arena, KEY_ESCAPE)
 	_v53_click(arena, arena.settings_menu_btn(1).get_center())
 	for i in [1, 2, 3, 4, 5, 6, 7]:
@@ -255,7 +274,7 @@ func _v510_modes(game: Node2D, path: String) -> void:
 	_v53_click(arena, arena.settings_bgm_btn().get_center())
 	check(not arena.fullscreen and arena.show_aim_guide and not arena.show_telemetry and not arena.guide_enabled, "暂停设置即时更新显示与辅助")
 	check(arena.shake_enabled and arena.blast_shake_enabled and arena.high_fx and arena.beam.max_paths == 24, "暂停设置即时更新手感与预算")
-	check(not V510Audio.muted and not V510Audio.bgm_muted and V510Audio.selected_bgm == "starlight", "暂停设置恢复音乐与音效")
+	check(not V510Audio.muted and not V510Audio.bgm_muted and V510Audio.selected_bgm == "main_1", "暂停设置恢复音乐与音效")
 	_v510_check_settings(V510Profile.load_profile(path), V510Prefs, "无头战役禁止回写")
 	arena.setup_tutorial()
 	check(not arena.guide_enabled and not arena.show_aim_guide and arena.show_telemetry and arena.beam.max_paths == 14 and V510Audio.muted, "新手关继承偏好并屏蔽重复提示")
@@ -267,7 +286,7 @@ func _v510_modes(game: Node2D, path: String) -> void:
 	var training: Node2D = game.active_mode
 	check(training.profile_path == path and training.budget.tier_index == 0 and training.beam.max_paths == 14, "靶场启动应用性能预算")
 	check(not training.show_aim_guide and training.show_telemetry, "靶场继承瞄准线与遥测")
-	check(V510Audio.muted and V510Audio.bgm_muted and V510Audio.selected_bgm == "rain_neon" and V510Audio.bgm_level == 0.6 and V510Audio.sfx_level == 1.0, "靶场独立恢复音乐与音效")
+	check(V510Audio.muted and V510Audio.bgm_muted and V510Audio.selected_bgm == "main_2" and V510Audio.bgm_level == 0.4 and V510Audio.sfx_level == 1.0, "靶场独立恢复音乐与音效")
 	_v510_check_settings(training.profile_data, V510Prefs, "靶场读取完整档案")
 	_v53_key(training, KEY_F3)
 	check(not training.show_telemetry and not V510Profile.load_profile(path).show_telemetry, "靶场 F3 回写临时档案")
@@ -312,7 +331,7 @@ func _v510_window() -> void:
 	_v510_item(game, "sfx_plus")
 	_v510_item(game, "bgm_minus")
 	check(title_audio.bgm_player.playing and title_audio.bgm_player.stream != old_stream, "实机换曲即时播放")
-	check(is_equal_approx(title_audio.bgm_player.volume_db, -22.0) and is_equal_approx(title_audio.players[-1].volume_db, -2.0), "实机播放器音量即时同步")
+	check(is_equal_approx(title_audio.bgm_player.volume_db, -23.5) and is_equal_approx(title_audio.players[-1].volume_db, -2.0), "实机播放器音量即时同步")
 	_v510_item(game, "fullscreen")
 	await _v510_frame()
 	check(DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN and V510Profile.load_profile(path).fullscreen, "主页切全屏与持久化")
@@ -340,9 +359,9 @@ func _v510_window() -> void:
 	_v53_click(arena, arena.settings_bgm_btn().get_center())
 	var saved := V510Profile.load_profile(path)
 	check(saved.perf_tier == 2 and saved.show_telemetry and not saved.show_aim_guide, "实机战役保存画面与性能")
-	check(saved.sfx_muted and saved.bgm_track == "rain_neon" and not saved.bgm_muted, "实机战役保存曲目和音效")
+	check(saved.sfx_muted and saved.bgm_track == "main_2" and not saved.bgm_muted, "实机战役保存曲目和音效")
 	check(not saved.shake_enabled and not saved.blast_shake_enabled and saved.guide_enabled, "实机战役保存震屏与辅助")
-	for i in 3:
+	for i in 2:
 		_v53_click(arena, arena.settings_bgm_btn().get_center())
 	check(V510Profile.load_profile(path).bgm_muted and not arena.sfx.bgm_player.playing, "实机静音立即停止配乐")
 	_v53_key(arena, KEY_ESCAPE)
@@ -388,12 +407,14 @@ func _test_v510_title_settings_and_persistence() -> void:
 		_v510_item(game, "perf_tier")
 		check(V510Profile.load_profile(path).perf_tier == tier, "性能档位循环到 %d" % tier)
 	_v510_item(game, "track_prev")
-	check(V510Audio.selected_bgm == "lounge", "首曲向左循环到末曲")
+	check(V510Audio.selected_bgm == "main_3", "首曲向左循环到末曲")
 	_v510_item(game, "bgm_muted")
 	check(V510Audio.bgm_muted, "配乐静音")
 	_v510_item(game, "track_next")
-	check(not V510Audio.bgm_muted and V510Audio.selected_bgm == "starlight", "静音时向右选曲恢复试听")
+	check(not V510Audio.bgm_muted and V510Audio.selected_bgm == "main_1", "静音时向右选曲恢复试听")
 	_v510_item(game, "track_next")
+	_v510_item(game, "bgm_title_mode")
+	check(V510Audio.bgm_title_mode == "loop", "主页配乐播完模式切换为单曲循环")
 	_v510_item(game, "bgm_muted")
 	for id in ["bgm_plus", "bgm_minus", "bgm_minus"]:
 		_v510_item(game, id)
@@ -402,7 +423,7 @@ func _test_v510_title_settings_and_persistence() -> void:
 		_v510_item(game, id)
 	check(game.title_sfx.play_count == before + 3 and game.title_sfx.last_played.has("ui"), "快速调节音效每档即时试听")
 	_v510_item(game, "sfx_muted")
-	_v510_check_settings(V510Profile.load_profile(path), V510Prefs, "主页全部十二项落盘")
+	_v510_check_settings(V510Profile.load_profile(path), V510Prefs, "主页全部十三项落盘")
 	_v510_item(game, "newcomer")
 	check(V510Profile.is_newcomer_state(game.profile_data) and FileAccess.file_exists(backup), "设置页切换新人")
 	_v510_check_settings(game.profile_data, V510Prefs, "设置页切档")
@@ -415,12 +436,16 @@ func _test_v510_title_settings_and_persistence() -> void:
 	_v510_item(game, "reset")
 	_v510_check_settings(V510Profile.load_profile(path), V510Profile.empty_data(), "主页一键重置")
 	check(game.profile_data.runs == 31 and game.profile_data.tutorial_done and game.profile_data.achievements.size() == 2 and "索敌" in game.profile_data.unlocked_modules, "主页恢复默认保留战绩和解锁进度")
-	check(not V510Audio.muted and not V510Audio.bgm_muted and V510Audio.selected_bgm == "starlight" and game.toast_timer > 0.0, "恢复默认即时生效并显示提示")
+	check(not V510Audio.muted and not V510Audio.bgm_muted and V510Audio.selected_bgm == "main_1" and V510Audio.bgm_title_mode == "sequence" and game.toast_timer > 0.0, "恢复默认即时生效并显示提示")
 	_v510_item(game, "close")
 	check(not game.settings_open, "右上角关闭设置")
-	for i in 4:
+	_v53_click(game, game.bgm_mode_btn().get_center())
+	check(V510Profile.load_profile(path).bgm_title_mode == "loop", "标题播完方式快捷按钮切换并落盘")
+	_v53_click(game, game.bgm_mode_btn().get_center())
+	check(V510Profile.load_profile(path).bgm_title_mode == "sequence", "标题播完方式快捷按钮切回轮播")
+	for i in 3:
 		_v53_click(game, game.bgm_badge_btn().get_center())
-	check(V510Profile.load_profile(path).bgm_muted and V510Profile.load_profile(path).bgm_track == "lounge", "标题配乐快捷按钮保存静音与曲目")
+	check(V510Profile.load_profile(path).bgm_muted and V510Profile.load_profile(path).bgm_track == "main_3", "标题配乐快捷按钮保存静音与曲目")
 	_v53_click(game, game.title_btn(3).get_center())
 	check(game.quit_prompt and not game.settings_open, "第四个主按钮打开退出确认")
 	game.free()
@@ -1263,7 +1288,7 @@ func _test_v60_media(tmp: String) -> void:
 	for dir in [sfx, bgm, secondary]:
 		check(DirAccess.make_dir_recursive_absolute(dir) == OK, "创建临时素材目录")
 	var fx := sfx.path_join("shoot.wav")
-	var song := bgm.path_join("starlight.wav")
+	var song := bgm.path_join("main_1.wav")
 	var lower := secondary.path_join("shoot.wav")
 	_v60_wav(fx, 8000, 1, 8)
 	_v60_wav(lower, 44100, 2, 16)
@@ -1274,6 +1299,8 @@ func _test_v60_media(tmp: String) -> void:
 	var original_muted := V510Audio.muted
 	var original_bgm_muted := V510Audio.bgm_muted
 	var original_track := V510Audio.selected_bgm
+	var original_mode := V510Audio.bgm_title_mode
+	V510Audio.bgm_title_mode = "loop"
 	if audio.headless:
 		# 用无头音频驱动验证播放器切换，保持真实设备和用户音量设置不变。
 		audio.headless = false
@@ -1284,14 +1311,14 @@ func _test_v60_media(tmp: String) -> void:
 		audio.players.append(player)
 		V510Audio.muted = false
 		V510Audio.bgm_muted = false
-		V510Audio.selected_bgm = "starlight"
+		V510Audio.selected_bgm = "main_1"
 	audio.current_bgm = "title"
 	audio.last_played.shoot = 12
 	V510Audio.reload_custom_audio(audio, roots)
 	var info := V510Audio.sample_info("shoot")
-	var track := V510Audio.bgm_info("starlight")
+	var track := V510Audio.bgm_info("main_1")
 	var wav: AudioStreamWAV = V510Audio._cache.shoot
-	var music: AudioStreamWAV = V510Audio._bgm_cache.starlight
+	var music: AudioStreamWAV = V510Audio._bgm_cache.main_1
 	check(info.source == "custom" and info.path == fx and is_equal_approx(info.duration_sec,0.1) and audio.last_played.is_empty(), "自定义根目录优先级与播放器刷新")
 	check(wav.format == AudioStreamWAV.FORMAT_8_BITS and not wav.stereo and wav.data[0] == 0 and V510Audio.sample_bytes("shoot") == 800, "8位单声道偏移与扩展块跳过")
 	check(track.source == "custom" and track.path == song and music.stereo and music.mix_rate == 16000 and music.loop_mode == AudioStreamWAV.LOOP_FORWARD
@@ -1301,7 +1328,7 @@ func _test_v60_media(tmp: String) -> void:
 	check(V510Audio._cache.shoot.mix_rate == 32000 and V510Audio._cache.shoot != wav, "同路径替换立即生效")
 	var ogg := _v60_silence()
 	var ogg_fx := sfx.path_join("shoot.ogg")
-	var ogg_bgm := bgm.path_join("starlight.ogg")
+	var ogg_bgm := bgm.path_join("main_1.ogg")
 	for path in [ogg_fx,ogg_bgm]:
 		var file := FileAccess.open(path, FileAccess.WRITE)
 		file.store_buffer(ogg)
@@ -1309,11 +1336,11 @@ func _test_v60_media(tmp: String) -> void:
 	V510Audio.reload_custom_audio(audio, roots)
 	check(V510Audio.sample_info("shoot").path == ogg_fx and V510Audio._cache.shoot is AudioStreamOggVorbis
 		and not V510Audio._cache.shoot.loop and V510Audio.sample_bytes("shoot") == ogg.size(), "同目录优先 Vorbis，音效不循环")
-	check(V510Audio.bgm_info("starlight").path == ogg_bgm and V510Audio._bgm_cache.starlight is AudioStreamOggVorbis
-		and V510Audio._bgm_cache.starlight.loop and V510Audio._bgm_cache.combat == V510Audio._bgm_cache.starlight, "Vorbis 配乐循环和兼容别名")
+	check(V510Audio.bgm_info("main_1").path == ogg_bgm and V510Audio._bgm_cache.main_1 is AudioStreamOggVorbis
+		and V510Audio._bgm_cache.main_1.loop and V510Audio._bgm_cache.starlight == V510Audio._bgm_cache.main_1, "Vorbis 配乐循环和兼容别名")
 	if DisplayServer.get_name() == "headless":
 		audio.play("shoot")
-		check(audio.players[0].stream == V510Audio._cache.shoot and audio.bgm_player.stream == V510Audio._bgm_cache.starlight, "音效池与在播配乐同步切换 Vorbis")
+		check(audio.players[0].stream == V510Audio._cache.shoot and audio.bgm_player.stream == V510Audio._bgm_cache.main_1, "音效池与在播配乐同步切换 Vorbis")
 	for path in [ogg_fx,ogg_bgm]:
 		check(DirAccess.remove_absolute(path) == OK, "清理临时 Vorbis")
 	var bad := FileAccess.open(fx, FileAccess.WRITE)
@@ -1324,21 +1351,22 @@ func _test_v60_media(tmp: String) -> void:
 	for path in [fx,song,lower]:
 		check(DirAccess.remove_absolute(path) == OK, "移除测试音频")
 	V510Audio.reload_custom_audio(audio, roots)
-	check(V510Audio.sample_info("shoot").source == "builtin" and V510Audio.bgm_info("starlight").source == "builtin" and V510Audio.sample_bytes("graze") > 0, "删除自定义音频后回退且兼容擦弹音")
+	check(V510Audio.sample_info("shoot").source == "builtin" and V510Audio.bgm_info("main_1").source == "builtin" and V510Audio.sample_bytes("graze") > 0, "删除自定义音频后回退且兼容擦弹音")
 	var ids := {}
 	for item in V510Audio.SFX_CATALOG:
 		ids[item.id] = true
 		check(item.has_all(["name","category","trigger","play_mode","rec_dur","min_gap_ms","pitch_range","anim_tag"])
 			and V510Audio.sample_bytes(item.id) > 0 and V510Audio.sample_info(item.id).duration_sec > 0, "试听台目录与合成兜底 " + item.id)
-	check(ids.size() == 26 and V510Audio.SFX_CATALOG.size() == 26, "26组音效无重复")
+	check(ids.size() == 29 and V510Audio.SFX_CATALOG.size() == 29, "29组音效无重复")
 	if DisplayServer.get_name() == "headless":
-		check(audio.players[0].stream == null and audio.bgm_player.stream == V510Audio._bgm_cache.starlight, "回退后播放器不保留旧资源")
+		check(audio.players[0].stream == null and audio.bgm_player.stream == V510Audio._bgm_cache.main_1, "回退后播放器不保留旧资源")
 	audio.set_bgm("")
 	if is_instance_valid(audio.bgm_player):
 		audio.bgm_player.stream = null
 	V510Audio.muted = original_muted
 	V510Audio.bgm_muted = original_bgm_muted
 	V510Audio.selected_bgm = original_track
+	V510Audio.bgm_title_mode = original_mode
 	audio.free()
 	V510Audio.reload_custom_audio()
 	var data: Dictionary = V57Roster.CHARACTERS[0]
@@ -2898,8 +2926,8 @@ func test_campaign() -> void:
 	check(cheated_p.unlocked_modules.size() == 28 and Profile.is_predict_unlocked(cheated_p) and bool(cheated_p.tutorial_done) and bool(cheated_p.cheat_unlocked), "作弊码 chara 一键解锁全部 28 枚模块、智能预测、成就与教程")
 	if FileAccess.file_exists(tmp_prof_v34):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof_v34))
-	# 4 首轻柔舒缓配乐曲目校验
-	check(Sfx.BGM_TRACKS.size() == 4 and "starlight" in Sfx.bgm_names() and "rain_neon" in Sfx.bgm_names() and "prism_waltz" in Sfx.bgm_names() and "lounge" in Sfx.bgm_names(), "新增 4 首轻柔舒缓可选配乐曲目")
+	# 9 首情境配乐（3 主界面 + 3 战区 + 2 首领 + 1 安全屋）与旧曲名兼容校验
+	check(Sfx.BGM_TRACKS.size() == 3 and Sfx.all_bgm_catalog().size() == 9 and "main_1" in Sfx.bgm_names() and "fight_1" in Sfx.bgm_names() and "boss_1" in Sfx.bgm_names() and "saferoom" in Sfx.bgm_names(), "v0.94 9 首情境配乐曲目全就绪")
 	# 第 21 波新人体验优化验证（v3.5）：货架共振金光预检 + 引导关无空场补怪 + 教学高光分裂索敌试用
 	var res_probe := Circuit.new(0, 0)
 	res_probe.grid.fill(""); res_probe.grid[0] = "枪械"; res_probe.grid[1] = "分裂"
