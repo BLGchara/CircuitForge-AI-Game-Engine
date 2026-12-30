@@ -20,15 +20,22 @@ TOKEN = os.getenv("ANTHROPIC_AUTH_TOKEN", "")
 ONLINE = bool((TOKEN or KEY) and MODEL and parse.urlsplit(BASE).scheme == "https")
 SCHEMA = """为游戏设计弹道芯片。只输出一个 JSON 对象，不要 Markdown。格式
 {"name":"星雨","watts":4,"steps":[{"op":"split","count":5,"angle":60,"ratio":0.3},{"op":"seek"}]}
-name 中文1至5字，watts 整数1至18，steps 为1至6个动作。
-动作按顺序每0.2秒执行，激光光头沿各段实际速度实时推进触发，分裂支路以1.3倍速射出。只可使用如下动作，不得增加字段。
+name 中文1至5字，watts 整数1至18，steps 包含 1 至 6 个玩法动作，还可额外附带至多 1 个 visual 弹幕外观动作（总步数 1 至 7，纯外观芯片也可仅含 1 个 visual）。
+动作按顺序每0.2秒执行，激光光头沿各段实际速度实时推进触发，分裂支路以1.3倍速射出。只可使用如下20种已注册动作，不得增加字段。
 split 必须带 count 整数2至9、angle 总角度1至360度、ratio 每支保留伤害0.05至1，分支乘积不能超过12。
+nova 原地环爆，带 count 整数2至9、ratio 0.05至1（与 split/orbit/dual 的分支乘积不超过12，限一次）。
+bounce 自制弹射 / pierce 自制穿透，各带 count 整数1至4（各限一次）。
 turn 必须带 degrees -180至180，正数顺时针。speed 必须带 factor 0.25至3。
 seek 持续索敌，heavy 重弹，wait 空等一步，这三项不带参数。blast 无参数是命中爆炸属性，最多一次，不占时间步。
 以下属性实体弹与激光均适用，不占时间步，可独立组合，每种限一次。
 star 无参数，主弹为五角星，激光节点为星芒。ammo 带 cost 整数1至8，实体弹为每次耗弹，激光为耗弹倍率。
-orbit 在实体弹终结或激光末端/命中点周期生成环绕小星星，必须带 count 整数2至9、radius 半径16至100像素、rpm 转速15至180转/分钟、seconds 持续0.3至2秒、ratio 单颗伤害倍率0.05至1。默认5颗、52像素、90转/分、1.2秒、0.3。与 split 数量乘积不超过12。不要用 split 代替 orbit。
-只允许组合上面和下面注册的动作，不能编写脚本、新增动作或类别。
+orbit 在实体弹终结或激光末端/命中点周期生成环绕小星星，必须带 count 整数2至9、radius 半径16至100像素、rpm 转速15至180转/分钟、seconds 持续0.3至2秒、ratio 单颗伤害倍率0.05至1。默认5颗、52像素、90转/分、1.2秒、0.3。与 split/nova 数量乘积不超过12。不要用 split 代替 orbit。
+visual 弹幕外观（最多一次，不计入6步玩法上限），带 shape（petal/sword/crescent/blade/crystal/ring/butterfly/note/shuriken/trident）、accent（none/crossguard/halo/aura_arc/core_star/twin_wings）、palette（sakura/jade/ice/gold/amethyst/mint/ink/solar/azure/pearl）、trail_fx（none/petals/sparks/mist/ribbon）、scale（0.75至1.55）、spin（0至8）。
+zone 元素场域（限一次）：trigger（trail/hit/end）、element（ice/fire/poison/void/volt）、effect（slow/dot/pull/shock）、radius（20至88）、seconds（0.8至3.5）、power（0.10至0.55）。
+status 附加状态（不同 kind 最多3种）：kind（chill/burn/poison/vuln/confuse/leech）、seconds（1.0至4.0）、strength（0.10至0.50）。
+motion 特殊轨迹（限一次）：style（boomerang/wave/spiral）、amp（12至72）、freq（1.0至6.0）。
+utility 战术装置（限一次）：kind（turret/convert_shots）、seconds（1.5至4.5）、power（0.20至0.60）。
+只允许组合上述已注册动作，不能编写脚本、新增动作或类别。
 trail 带 tone 为 red、blue、purple、dual 之一。dual 为同时发射红蓝双发/双光束，光幕带穿透与边界反弹。
 fusion 要求同时有 trail，默认 dual。contact 是 body 弹体相撞、cross 拖尾交叉、touch 弹体触尾之一。scope 为 world 世界、gun 同枪、module 同模块、pair 同次配对之一。gain 为伤害和的倍率1至3，默认1.5。range_scale 为射程倍率1至5，默认3。融合后变为穿透反弹的紫色弹或紫激光。
 若需求有多种关键解释，返回 {"question":"简短具体问题","choices":["具体方案一","具体方案二","可选第三方案"]}，提供2到3个能直接选择的中文方案，各不超过36字。优先遵循用户后续选择和补充，不重复询问已明确部分。

@@ -156,6 +156,30 @@ func _initialize() -> void:
 			check(pb.install(1,entry.spec)=="","preset installs: "+entry.spec.name)
 			var pr: Dictionary = bench.run(pb,true)
 			check(pr.frames.size()>1,"preset simulates: "+entry.spec.name)
+	# v0.95 工作台 20 动作与 7 步（6 玩法 + 1 外观）同步校验与实测
+	var seven_step := {
+		"name": "七步剑阵",
+		"watts": 8,
+		"steps": [
+			{"op": "nova", "count": 4, "ratio": 0.35},
+			{"op": "bounce", "count": 2},
+			{"op": "pierce", "count": 2},
+			{"op": "zone", "trigger": "hit", "element": "ice", "effect": "slow", "radius": 44, "seconds": 2.0, "power": 0.35},
+			{"op": "status", "kind": "vuln", "seconds": 2.5, "strength": 0.3},
+			{"op": "motion", "style": "wave", "amp": 24, "freq": 2.5},
+			{"op": "visual", "shape": "sword", "accent": "aura_arc", "palette": "jade", "trail_fx": "ribbon", "scale": 1.1, "spin": 0.0}
+		]
+	}
+	check(Pattern.validate(seven_step) == "", "v0.95 7-step 20-op spec valid")
+	var b7 = bench.baseline(0, false)
+	check(b7.install(1, seven_step) == "", "v0.95 7-step spec installs")
+	var r7: Dictionary = bench.run(b7, true)
+	check(r7.frames.size() > 1 and r7.damage > 0.0, "v0.95 7-step spec simulates with damage")
+	var main_src: String = FileAccess.get_file_as_string(OS.get_environment("FORGE_DIR") + "/main.gd")
+	for op_tag in ["\"visual\":", "\"zone\":", "\"status\":", "\"motion\":", "\"utility\":", "\"nova\":", "\"bounce\":", "\"pierce\":"]:
+		check(main_src.contains(op_tag), "v0.95 main.gd form supports " + op_tag)
+	var viewer_src: String = FileAccess.get_file_as_string(OS.get_environment("FORGE_DIR") + "/viewer.gd")
+	check(viewer_src.contains("draw_custom_bullet") and viewer_src.contains("merge_stacks"), "v0.95 viewer.gd renders visual bullets and burn merge")
 	print("Module checks ",total," / failures ",failed)
 	quit(1 if failed else 0)
 

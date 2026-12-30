@@ -32,11 +32,13 @@
 | `chara/scripts/profile.gd` | 局外持久战绩档案、24 模块三阶渐进解锁表、14 模块智能预测门控、`chara` 全解锁作弊码与 9 项成就 |
 | `chara/scripts/nl_forge.gd` + `forge_modal.gd` | 游戏内纯 GDScript 离线自然语言试制工坊 + `🤖 ECHO 灵感生成` 构筑定制 + 跨局自制芯片库 |
 | `chara/scripts/roster.gd` | 3 位 2D 女性 Q 版机师（星织·棱镜专属激光）与 6 款 2D 机甲敌机/中 Boss/主脑精灵加载、5 难度、3 主题与 8 蓝图 |
-| `chara/scripts/arena.gd` | 战役主循环、状态宿主、空间网格高弹幕碰撞/满上限主发优先、波次奇遇与交互控制 |
-| `chara/scripts/arena_render.gd` | 战区 `SubViewport` 静态地图缓存、铺屏巨像/敌机、两趟合批高密弹幕、HUD 与全量弹窗绘制（无状态委托） |
+| `chara/scripts/arena.gd` | 战役主循环、状态宿主、空间网格高弹幕碰撞/满上限主发优先与核心战斗模拟（4,967 行） |
+| `chara/scripts/arena_render.gd` | 战区 DPI 自适应 `SubViewport` 静态地图缓存、铺屏巨像/敌机、两趟合批高密弹幕、HUD 与全量弹窗绘制（无状态委托） |
 | `chara/scripts/boss_director.gd` | 七大首领机动 AI、招式调度、三大铺屏泰坦失衡击破条与首领危害区（无状态委托） |
 | `chara/scripts/arena_skills.gd` | 三机师 6 套 A/B 主动技属性汇总、充能通知与技能释放/运行期推进（无状态委托） |
-| `chara/tests/smoke.gd` | 游戏本体、关卡、高弹幕/空间网格/满上限防空耗/双轨生存/商店/引导关与沙盒回归测试（5,913 项 + 275 窗口项） |
+| `chara/scripts/arena_input.gd` | 战役全量键鼠输入分发、Esc 分层菜单、4 步教学锁定、改装台/复盘/统计面板点击交互（无状态委托） |
+| `chara/scripts/arena_wave.gd` | 波次编排、10 种特色地形与障碍生成、9 种奇遇事件调度及炸药桶/液氮桶等战场道具引爆（无状态委托） |
+| `chara/tests/smoke.gd` + `chara/tests/suites/*.gd` | 精简回归入口（616 行，支持 `--only core\|mid\|ui\|combat\|modern` 与 `--v510-window`）+ 5 大领域测试套件（~5,900 项 + 275 窗口项） |
 | `CircuitForge/forge.py` | 本机 WebSocket 服务、本地规则解析、多轮澄清逻辑、可选 Anthropic API 请求 |
 | `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（12 Tools + 3 Resources） |
 | `CircuitForge/adapter.py` | 可插拔 `EngineAdapter` 抽象层（`overload-circuit` + 第二验证项目 `tower-defense-demo`） |
@@ -47,9 +49,9 @@
 | `CircuitForge/sandbox.py` | 动态资源隔离、路径穿越防护、动作白名单预检与结构化审计日志 |
 | `CircuitForge/benchmark_suite.py` | 可复现 120 帧压测、能量守恒校验、MCP 延迟与安全攻防评测套件 |
 | `ARCHITECTURE.md` | 面向面试官的系统架构图、6 层安全沙盒说明与实测量化报告 |
-| `CircuitForge/main.gd` | 工作台主入口、表单/JSON 双向同步、防抖校验、试装与单枪撤销 |
+| `CircuitForge/main.gd` | 工作台主入口、20 动作/7 步表单与 JSON 双向同步、防抖校验、试装与单枪撤销 |
 | `CircuitForge/bench.gd` | 场景树外 60 Hz 独立沙盒试射与 10 组组合矩阵报告 |
-| `CircuitForge/viewer.gd` | 裸枪实时交互试射沙盒、试制/裸枪对照、激光开关与模板直选 |
+| `CircuitForge/viewer.gd` | 裸枪实时交互试射沙盒、试制/裸枪对照、自定义外观弹与星环融合渲染、激光开关与模板直选 |
 | `CircuitForge/dialogs.gd` | 多轮澄清弹窗与分类资源库（内置只读 + 本地持久化自建预设） |
 | `CircuitForge/verify.gd` | 工作台模块与预设无头测试 |
 | `CircuitForge/test_forge.py` | Python WebSocket 桥接服务单元测试 |

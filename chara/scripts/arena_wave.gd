@@ -665,6 +665,8 @@ static func _detonate_barrel_tnt(host: Node2D, pp: Vector2) -> void:
 						slammed = true
 						break
 				host.enemies[ei].p = cur_pos
+				if host.advancing_shots and not bool(host.enemies[ei].get("titan", false)):
+					host._enemy_grid.insert(ei, cur_pos, er + 7.0)
 				if slammed:
 					host.enemies[ei]["stun_t"] = maxf(float(host.enemies[ei].get("stun_t", 0.0)), 0.70)
 					host.damage_enemy(ei, 22.0 * host.effective_damage_mult(), cur_pos, "skill")

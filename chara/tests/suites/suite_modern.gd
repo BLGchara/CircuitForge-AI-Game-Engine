@@ -777,5 +777,32 @@ static func _test_v095_perf_and_modularization(ctx: SceneTree) -> void:
 		world.queue_redraw()
 	await ctx.process_frame
 	ctx.check(a.shots.size() == 180 and training.shots.size() == 180, "v0.95 战役与靶场 180 发高密混合弹幕合批渲染无错通过")
+
+	# 5) 静态地图缓存 key 必须包含 terrain_id 与 DPI 缩放，防止同地形名或缩放变化复用脏贴图
+	const ArenaRender = preload("res://scripts/arena_render.gd")
+	const ArenaWave = preload("res://scripts/arena_wave.gd")
+	a.terrain_id = 1
+	a.terrain_name = "测试地形"
+	var key_t1 := ArenaRender._static_map_cache_key(a, 1.0)
+	a.terrain_id = 2
+	var key_t2 := ArenaRender._static_map_cache_key(a, 1.0)
+	var key_dpi := ArenaRender._static_map_cache_key(a, 1.5)
+	ctx.check(key_t1 != key_t2 and key_t2 != key_dpi, "v0.95 静态地图缓存键纳入 terrain_id 与 DPI 缩放")
+
+	# 6) 炸药桶同帧击退同步更新 SpatialGrid，防止后续弹丸同帧漏判新坐标
+	a.obstacles.clear()
+	a.props.clear()
+	a.enemies.clear()
+	var old_ep := Vector2(460.0, 360.0)
+	a.enemies.append({"kind": "drone", "p": old_ep, "v": Vector2.ZERO, "hp": 400.0, "max_hp": 400.0, "radius": 18.0, "elite": "", "flash": 0.0, "burn_t": 0.0, "burn_dps": 0.0, "slow_t": 0.0, "slow_mult": 1.0, "stun_t": 0.0, "titan": false})
+	a._enemy_grid.clear()
+	a._enemy_grid.insert(0, old_ep, 25.0)
+	a.advancing_shots = true
+	ArenaWave._detonate_barrel_tnt(a, old_ep - Vector2(36.0, 0.0))
+	a.advancing_shots = false
+	var new_ep: Vector2 = a.enemies[0].p
+	ctx.check(new_ep.distance_to(old_ep) > 50.0 and (0 in a._enemy_grid.bucket(new_ep)), "v0.95 炸药桶击退同步刷新 SpatialGrid 桶索引")
+	ctx.check(training.CAP == 160 and not a.CHARGE_RULE.is_empty(), "v0.95 保留活常量并清理冗余死常量")
+
 	training.free()
 	a.free()

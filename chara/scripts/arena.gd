@@ -43,10 +43,7 @@ const PanelScript = preload("res://scripts/panel.gd")
 const FIELD := Rect2(26, 66, 1228, 628)
 const TEST_BAY := Rect2(46, 62, 716, 256)
 const CORE_HIT_RADIUS := 7.5
-const CAP := 160
 const MAX_SPLIT_DEPTH := 2
-const MAX_SPARKS := 64
-const MAX_RIPPLES := 20
 const MAX_BURSTS := 14
 const MAX_POPUPS := 22
 const MAX_ENEMY_SHOTS := 140
@@ -708,12 +705,8 @@ func _ready() -> void:
 		_apply_settings(Profile.load_profile(profile_path))
 
 func _exit_tree() -> void:
-	if is_instance_valid(_map_vp):
-		_map_vp.queue_free()
-		_map_vp = null
-		_map_canvas = null
-		_map_cache_key = ""
-		_map_cache_frames = 0
+	_map_cache_key = ""
+	_map_cache_frames = 0
 
 func setup_tutorial() -> void:
 	setup_run(0, 1, 202607)

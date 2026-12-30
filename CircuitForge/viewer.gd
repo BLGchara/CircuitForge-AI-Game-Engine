@@ -240,14 +240,18 @@ func draw_live_sandbox(c: Control) -> void:
 		if b.get("burn_zone", false):
 			var zp := pt(b.center)
 			if AREA.has_point(zp):
-				I.burn_zone(c, zp, float(b.radius) * zoom, float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), sim_elapsed, int(b.get("count", 5)))
+				I.burn_zone(c, zp, float(b.radius) * zoom, float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), sim_elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
 			continue
 		if not sim.FIELD.has_point(b.p):
 			continue
 		var p := pt(b.p)
 		if not AREA.has_point(p):
 			continue
+		var vis: Dictionary = b.get("visual", {})
 		var col: Color = Fusion.COLORS.get(b.tone, I.GOLD if b.star else I.MINT)
+		if not vis.is_empty():
+			col = I.visual_color(vis, col)
+		var screen_trail := []
 		if dense_shots:
 			var tpts := PackedVector2Array()
 			for tp in b.trail:
@@ -261,19 +265,27 @@ func draw_live_sandbox(c: Control) -> void:
 			var last := p
 			for k in range(b.trail.size() - 1, -1, -1):
 				var prev := pt(b.trail[k])
+				if AREA.has_point(prev):
+					screen_trail.append(prev)
 				if AREA.has_point(prev) and AREA.has_point(last):
 					var f := float(k + 1) / maxf(1.0, float(b.trail.size()))
 					c.draw_line(prev, last, Color(col, 0.2 * f), f * (10.0 if b.tone != "" else 7.0), true)
 					c.draw_line(prev, last, Color(col, 0.88 * f), 2.8 * f, true)
 				last = prev
-		var rad := clampf(6.0 * zoom, 4.0, 7.5)
-		if sim.shots.size() <= 44:
-			I.glow(c, p, rad, col)
-		if b.star:
-			c.draw_colored_polygon(Pattern.star_points(p, rad * (1.35 if b.has("center") else 1.95), b.get("phase", sim_elapsed * 4.0)), col)
+			screen_trail.reverse()
+		if not vis.is_empty():
+			var scaled_vis: Dictionary = vis.duplicate()
+			scaled_vis["scale"] = clampf(float(vis.get("scale", 1.0)) * zoom, 0.75, 1.55)
+			I.draw_custom_bullet(c, p, b.v, float(b.damage), scaled_vis, sim_elapsed, dense_shots, Vector2.ZERO, screen_trail)
 		else:
-			c.draw_circle(p, rad * 0.82, col)
-		c.draw_circle(p, rad * 0.36, Color.WHITE)
+			var rad := clampf(6.0 * zoom, 4.0, 7.5)
+			if sim.shots.size() <= 44:
+				I.glow(c, p, rad, col)
+			if b.star:
+				c.draw_colored_polygon(Pattern.star_points(p, rad * (1.35 if b.has("center") else 1.95), b.get("phase", sim_elapsed * 4.0)), col)
+			else:
+				c.draw_circle(p, rad * 0.82, col)
+			c.draw_circle(p, rad * 0.36, Color.WHITE)
 	# 发射机师（2D 二次元 Q 版小人）
 	var Roster = preload("res://scripts/roster.gd")
 	var ch: Dictionary = Roster.CHARACTERS[1 if model == 1 else 0]

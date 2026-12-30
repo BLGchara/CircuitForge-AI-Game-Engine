@@ -409,6 +409,29 @@ class McpServerTest(unittest.TestCase):
         self.assertTrue(nova_val["valid"])
         self.assertEqual(nova_val["estimated_branches"], 5)
 
+    def test_ai_evolver_handles_nova_branches(self):
+        import random
+        import ai_evolver
+
+        self.assertEqual(
+            ai_evolver._estimate_branches([{"op": "trail", "tone": "dual"}, {"op": "nova", "count": 5, "ratio": 0.3}]),
+            10,
+        )
+        over_parent = {
+            "name": "超环爆",
+            "watts": 6,
+            "steps": [
+                {"op": "trail", "tone": "dual"},
+                {"op": "nova", "count": 7, "ratio": 0.3},
+                {"op": "split", "count": 3, "angle": 45, "ratio": 0.4},
+            ],
+        }
+        rng = random.Random(2026)
+        for gen in range(1, 25):
+            child = ai_evolver._mutate_spec(over_parent, rng, max_watts=8, gen=gen)
+            self.assertLessEqual(ai_evolver._estimate_branches(child["steps"]), 12)
+            sandbox.precheck_spec(child)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -54,7 +54,7 @@ def _estimate_branches(steps: list[dict[str, Any]]) -> int:
         op = st.get("op")
         if op == "trail" and st.get("tone") == "dual":
             b *= 2
-        elif op in ("split", "orbit"):
+        elif op in ("split", "orbit", "nova"):
             b *= int(st.get("count", 1))
     return b
 
@@ -78,6 +78,9 @@ def _mutate_spec(parent: dict[str, Any], rng: random.Random, max_watts: int, gen
             st["count"] = max(3, min(7, int(st["count"]) + rng.choice([-1, 1])))
             st["radius"] = max(36, min(84, int(st["radius"]) + rng.choice([-8, 8])))
             st["ratio"] = round(max(0.24, min(0.55, float(st["ratio"]) + rng.choice([-0.04, 0.06]))), 2)
+        elif op == "nova":
+            st["count"] = max(2, min(6, int(st["count"]) + rng.choice([-1, 0, 1])))
+            st["ratio"] = round(max(0.20, min(0.60, float(st["ratio"]) + rng.choice([-0.05, 0.05]))), 2)
         elif op == "fusion":
             st["gain"] = round(max(1.2, min(2.6, float(st["gain"]) + rng.choice([-0.15, 0.2, 0.3]))), 2)
             st["contact"] = rng.choice(["cross", "touch", "body"])
@@ -105,13 +108,17 @@ def _mutate_spec(parent: dict[str, Any], rng: random.Random, max_watts: int, gen
 
     # Enforce DSL branch <= 12 and watts <= max_watts
     while _estimate_branches(steps) > 12 and len(steps) > 1:
+        trimmed = False
         for idx in range(len(steps) - 1, -1, -1):
-            if steps[idx]["op"] in ("split", "orbit"):
+            if steps[idx]["op"] in ("split", "orbit", "nova"):
                 if int(steps[idx]["count"]) > 2:
                     steps[idx]["count"] = int(steps[idx]["count"]) - 1
                 else:
                     steps.pop(idx)
+                trimmed = True
                 break
+        if not trimmed:
+            break
     cand["watts"] = max(2, min(max_watts, max(int(cand["watts"]), 2 + len(steps))))
     base_nm = str(parent.get("name", "进化芯"))[:3]
     cand["name"] = f"{base_nm}G{gen}"[:5]

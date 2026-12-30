@@ -77,21 +77,30 @@ static func _draw_static_map_layer(host: Node2D, c: CanvasItem, mid: Vector2) ->
 	c.draw_rect(host.FIELD, Color(host.theme.wall_edge, 0.48), false, 1.6)
 	Display.brackets(c, host.FIELD, host.theme.wall_edge, 14.0, 2.0)
 
+static func _static_map_cache_key(host: Node2D, dpi := 1.0) -> String:
+	var right_wall_titan = host.is_boss_wave(host.wave) and host.last_boss_id in ["hive_sovereign", "chrono_monolith"]
+	return "%s|%s|%d|%s|%s|%s|%s|%d|%d" % [
+		String(host.theme.id), String(host.theme.code), int(host.terrain_id), host.terrain_name,
+		"1" if host.tutorial_mode else "0", "1" if right_wall_titan else "0",
+		String(host.special_stage.get("id", "")), host.obstacles.hash(),
+		roundi(clampf(dpi, 1.0, 2.0) * 100.0)
+	]
+
 static func draw_scifi_map(host: Node2D, shake_off := Vector2.ZERO) -> void:
 	var mid = host.FIELD.get_center()
 	if host._cover_layout != host.obstacles:
 		_rebuild_cover_meshes(host)
 	var use_cache := DisplayServer.get_name() != "headless" and host.is_inside_tree()
 	if use_cache:
-		var right_wall_titan = host.is_boss_wave(host.wave) and host.last_boss_id in ["hive_sovereign", "chrono_monolith"]
-		var cache_key := "%s|%s|%s|%s|%s|%s|%d" % [
-			String(host.theme.id), String(host.theme.code), host.terrain_name,
-			"1" if host.tutorial_mode else "0", "1" if right_wall_titan else "0",
-			String(host.special_stage.get("id", "")), host.obstacles.hash()
-		]
+		var root_vp := host.get_viewport()
+		var vp_scale := 1.0
+		if root_vp != null:
+			vp_scale = clampf(snappedf(root_vp.get_final_transform().get_scale().x, 0.25), 1.0, 2.0)
+		var cache_key := _static_map_cache_key(host, vp_scale)
+		var target_sz := Vector2i(maxi(1, roundi(host.FIELD.size.x * vp_scale)), maxi(1, roundi(host.FIELD.size.y * vp_scale)))
 		if not is_instance_valid(host._map_vp):
 			var vp := SubViewport.new()
-			vp.size = Vector2i(int(host.FIELD.size.x), int(host.FIELD.size.y))
+			vp.size = target_sz
 			vp.transparent_bg = false
 			vp.disable_3d = true
 			vp.gui_disable_input = true
@@ -102,11 +111,15 @@ static func draw_scifi_map(host: Node2D, shake_off := Vector2.ZERO) -> void:
 			host._map_vp = vp
 			host._map_canvas = canvas
 			canvas.draw.connect(func():
-				if is_instance_valid(host):
-					canvas.draw_set_transform(-host.FIELD.position)
+				if is_instance_valid(host) and is_instance_valid(vp):
+					var sx := float(vp.size.x) / maxf(1.0, host.FIELD.size.x)
+					var sy := float(vp.size.y) / maxf(1.0, host.FIELD.size.y)
+					canvas.draw_set_transform(Vector2(-host.FIELD.position.x * sx, -host.FIELD.position.y * sy), 0.0, Vector2(sx, sy))
 					_draw_static_map_layer(host, canvas, host.FIELD.get_center())
 			)
 		if host._map_cache_key != cache_key:
+			if host._map_vp.size != target_sz:
+				host._map_vp.size = target_sz
 			host._map_cache_key = cache_key
 			host._map_cache_frames = 0
 			host._map_vp.render_target_update_mode = SubViewport.UPDATE_ONCE

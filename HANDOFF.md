@@ -21,11 +21,23 @@
 
 - **更新日期**：2026-12-30
 - **当前更新者**：Antigravity (Gemini 全栈独立交付 `v0.95`)
-- **当前版本**：`v0.95`（架构拆分 + 引擎级高弹幕性能优化与上限扩容：跨端对齐 Python `sandbox.py`「6 玩法 + 1 外观」校验；根治满上限开火空耗弹药并实现主发优先挤出+零出膛退弹兜底；无状态委托拆分 `arena.gd` 减负 `-3,739` 行抽出 `arena_render.gd` / `boss_director.gd` / `arena_skills.gd`；新增 80px 均匀空间网格 `Circuit.SpatialGrid`、3 帧索敌目标缓存、`Fusion.resolve()` 配对哈希+空间分桶、静态地图 `SubViewport` 缓存与两趟合批 GPU 贴图弹幕渲染；三档同屏弹丸上限提升至 **`96 / 160 / 240` 发**，实测战场 240 发满弹幕 P95 耗时从 `17.532 ms` 降至 `9.293–13.436 ms`；新增 `.gitattributes` 统一换行规范与封面 `VER 0.95`；全量门禁 `5913 + 275 + 206 + 8 + 14 + 4` 全部 `0` 失败 + `benchmark_suite.py` `10/10` + RTX 4060 GPU 201 发合批实拍全绿）
+- **当前版本**：`v0.95`（架构深度拆分 + 引擎级高弹幕性能优化、上限扩容、4 处边界修复与 30 场双人格平衡复审：跨端对齐 Python `sandbox.py`「6 玩法 + 1 外观」校验；根治满上限开火空耗弹药并实现主发优先挤出+零出膛退弹兜底；两轮无状态委托拆分将 `arena.gd` 从 `10,016` 行腰斩至 `4,967` 行，抽出 `arena_render.gd` / `boss_director.gd` / `arena_skills.gd` / `arena_input.gd` / `arena_wave.gd`；将 `smoke.gd` 从 `8,420` 行拆为 `616` 行调度器 + `chara/tests/suites/` 5 套件并支持 `--only` 定向快测；新增 80px 空间网格 `Circuit.SpatialGrid`、3 帧索敌缓存、`Fusion.resolve()` 配对哈希+空间分桶、DPI 自适应静态地图 `SubViewport` 缓存与两趟合批 GPU 贴图弹幕渲染；三档同屏弹丸上限提升至 **`96 / 160 / 240` 发**，240 发满弹幕 P95 耗时 `17.532 → 9.293–13.436 ms`；同步外挂工作台 20 动作/7 步与自定义外观弹渲染，修复炸药桶同帧击退网格同步并清理死常量；30 场双人格平衡审计 **`HEALTHY`（0 异常 · 16/16 模块 `OK` · 三机师极差 16.4%）**；全量门禁 `5896 + 275 + 218 + 8 + 15 + 4` 全部 `0` 失败 + `benchmark_suite.py` `10/10` + RTX 4060 1080p 1.5× DPI 实拍全绿）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
+- **第 70 波 · `v0.95` 收口：第二轮大文件拆分（`arena.gd` 降至 4,967 行 + `smoke.gd` 五套件化）、4 处边界修复与新上限 30 场双人格平衡审计（Gemini 独立全栈交付）**：
+  - **大文件第二轮拆分（提交 `594fda0`）**：
+    - `chara/scripts/arena.gd` 再抽出 `arena_input.gd`（568 行，输入/Esc/教学/按钮交互）与 `arena_wave.gd`（863 行，波次/地形/奇遇/道具引爆），`arena.gd` 降至 **`4,967` 行**（相对原 `10,016` 行瘦身 **-50.4%**）；
+    - `chara/tests/smoke.gd`（原 `8,420` 行）拆分为 `616` 行调度入口 + `chara/tests/suites/{suite_core,suite_mid,suite_ui_forge,suite_combat,suite_modern}.gd`（781–2,198 行），100% 保留原有参数并新增 `--only <core|mid|ui|combat|modern>` 分套件秒测。
+  - **4 处边界修复与代码清理**：
+    - **外挂工作台对齐 20 动作/7 步**：`CircuitForge/main.gd` 补齐 `visual/zone/status/motion/utility/nova/bounce/pierce` 表单控件与 7 步紧凑排版；`CircuitForge/viewer.gd` 接入自定义外观弹 `draw_custom_bullet()` 与星环融合层数/闪光渲染；`CircuitForge/forge.py` 更新 `SCHEMA` 至 20 动作 + `1–6` 玩法 + 最多 `1` 外观；`CircuitForge/ai_evolver.py` 将 `nova` 纳入 `_estimate_branches()` 与变异裁剪循环（并加防死循环守卫）；
+    - **静态地图 `SubViewport` 缓存升级**：`arena_render.gd` 提取 `_static_map_cache_key(host, dpi)` 纳入 `terrain_id` 与 DPI 缩放（`1.0×–2.0×` 按 0.25 档对齐），1080p 下以 `1842×942` 锐利烘焙；`arena.gd` `_exit_tree()` 移除子节点冗余 `queue_free()`；
+    - **炸药桶同帧击退同步空间网格**：`arena_wave.gd` `_detonate_barrel_tnt()` 在 `advancing_shots` 期间对击退后的敌机即时刷新 `host._enemy_grid.insert(...)`；
+    - **清理死常量与补齐回归**：移除 `arena.gd` 未使用的 `CAP`/`MAX_SPARKS`/`MAX_RIPPLES` 与 `lab.gd` 未使用的 `MAX_SPARKS`/`MAX_RIPPLES`（保留 `arena.CHARGE_RULE` 与 `lab.CAP`）；在 `suite_modern.gd`、`CircuitForge/verify.gd` 与 `test_mcp.py` 补充全部专项回归。
+  - **新弹幕上限（96/160/240）30 场双人格平衡复审 + RTX 4060 实拍**：
+    - `python CircuitForge/balance_auditor.py --write-report` 全量 30 场复测判定 **`HEALTHY`（0 异常 · 16/16 飞行模块全 `OK` · 8 蓝图 `5.7–12.4 dmg/W` · 三机师拟人 DPS 极差 `16.4%` · 拟人 Diff 3 胜率平滑升至 `33.3%` · 黑市均持 `190.4 G`）**；
+    - RTX 4060 1080p（`1.5×` DPI，`SubViewport 1842×942`）实拍验收地图边框、地形等高线与 201 发合批弹幕像素对齐锐利无偏移。
 - **第 69 波 · `v0.95` 跨端配方校验对齐、满上限防空耗、万行 `arena.gd` 三模块拆分、高弹幕热循环/渲染合批优化与 `96/160/240` 上限扩容（Gemini 独立全栈交付，按 A→B→C 三节点推进）**：
   - **节点 A · 跨端校验与满上限开火根治（提交 `a35b23e`）**：
     - `CircuitForge/sandbox.py` + `mcp_runner.gd` + `test_mcp.py`：`precheck_spec()` 与 `pattern.gd` 完全对齐（允许 `1..6` 玩法 + 最多 `1` 枚 `visual` 总长 `≤7`，兼容单纯 `visual` 芯片，拒绝 7 玩法/双外观），Schema 补齐 `max_dsl_visual_steps: 1` 与 `nova` 分支估算；
@@ -345,17 +357,18 @@
   - `chara/scripts/arena.gd`：敌人改为**分批跃迁传送门入场**（先投前锋、后续按时间或清场节奏分波增援，带传送门预警光柱）；支持 **`R / F` 换弹**；大幅丰富敌方与 Boss 弹幕（重盾堡垒新增裂变子母弹，第 5 回合 Boss 扩展为 6 套花式弹幕：双螺旋星云、裂变子母星弹、三叉预警过载光束、能量莲花瓣环、交错网格弹墙、二阶段追踪弧弹）。
   - `chara/scripts/circuit.gd` / `panel.gd` / `lab.gd`：将「随机装配（`G`）」升级为 **「AI 智能预测（`G`）」**（`predict_best()`），在当前库存、互斥与供电预算内联合优化整枪配件 + 弹道芯片 + Ⅱ 级升级，一键装入理论最大伤害方案，同时靶场/战斗均支持 `R` 换弹。
 
-## 3. 最新基线复测结果（2026-12-27 · v0.59b，全部通过）
+## 3. 最新基线复测结果（2026-12-30 · v0.95，全部通过）
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体 + 主页设置中心/12项持久化/5档音量/跨模式同步/只读仓库/双审核工坊全回归 | `chara/tests/smoke.gd` | `Checks: 4470   Failures: 0`（+ 275 项窗口实机全通过） |
-| 工作台模块与预设校验 | `CircuitForge/verify.gd` | `Module checks 206 / failures 0` |
+| 游戏本体全量回归（5 领域套件，`--only` 可分跑） | `chara/tests/smoke.gd` | `Checks: 5896   Failures: 0`（`core 640 / mid 1653 / ui 2096 / combat 1315 / modern 192`） |
+| 窗口实机设置与战役持久化回归 | `chara/tests/smoke.gd -- --v510-window` | `Window checks: 275   Failures: 0` |
+| 工作台模块、预设与 20 动作/7 步同步校验 | `CircuitForge/verify.gd` | `Module checks 218 / failures 0` |
 | Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
-| MCP 协议 + 15 Tools（含 Live RPC 热更/回滚）+ OS 沙盒测试 | `CircuitForge/test_mcp.py` | `Ran 13 tests ... OK` |
-| 端到端集成检查 | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
-| 战役+无尽（W1–W10）AI 试玩校准（难度 1） | 零式 / 星织 / 绯刃 | W3 中 Boss `21.8–25.7s` · W7 主脑 `11.0–19.8s` · 技能伤害占比 `26.4% / 38.6% / 41.1%` · 无尽平稳冲至 W10 |
-| 极端压力 & OS 级沙盒基准（`benchmark_suite.py`） | 24 束障碍索敌激光 + Live RPC + 10 项攻防 | 激光 `5.44 ms/帧` · 合束误差 `0.000%` · Live RPC 提速 `455.7×` · 攻防 `10/10 (100%)` |
+| MCP 协议 + 15 Tools + OS 沙盒 + 跨端 7 步/`nova` 进化测试 | `CircuitForge/test_mcp.py` | `Ran 15 tests ... OK` |
+| 端到端集成检查（含工作台活表单/沙盒） | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
+| 双人格 30 场全维度平衡审计（新 96/160/240 上限） | `python balance_auditor.py --write-report` | **`HEALTHY`（0 异常 · 16/16 模块 `OK` · 三机师拟人 DPS 极差 `16.4%` · 黑市 `190.4 G`）** |
+| 极端压力 & OS 级沙盒基准（`benchmark_suite.py`） | 240 发满弹幕战场 + 24 束障碍索敌激光 + Live RPC + 10 项攻防 | 240 弹战场 P95 `9.293–13.436 ms` · 合束误差 `0.000%` · Live RPC 提速 `683×` · 攻防 `10/10 (100%)` |
 
 ## 4. 下一阶段可选进阶方向（简历冲刺 / 面试加分）
 

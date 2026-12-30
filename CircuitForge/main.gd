@@ -308,86 +308,118 @@ func show_form(data: Dictionary) -> void:
 	knob(-1,"watts",300,0,117,1,18,1,"W")
 	for i in form.steps.size():
 		var action: Dictionary = form.steps[i]
-		var y: int = (26+25*i) if form.steps.size()>=5 else (35+34*i)
-		form_title("%02d   %s" % [i+1,Pattern.TITLES[action.op]],0,y,113)
+		var step_n: int = form.steps.size()
+		var y: int = (24 + 23 * i) if step_n >= 7 else ((26 + 25 * i) if step_n >= 5 else (35 + 34 * i))
+		var row_h: int = 22 if step_n >= 7 else 25
+		form_title("%02d   %s" % [i+1,Pattern.TITLES[action.op]],0,y,113,row_h)
 		match action.op:
-			"trail": option(i,"tone",Fusion.TONES,130,y)
+			"trail": option(i,"tone",Fusion.TONES,130,y,146,row_h)
 			"fusion":
-				option(i,"contact",Fusion.MODES,119,y)
-				option(i,"scope",Fusion.SCOPES,274,y)
-				if form.steps.size()<=3:
+				option(i,"contact",Fusion.MODES,119,y,146,row_h)
+				option(i,"scope",Fusion.SCOPES,274,y,143,row_h)
+				if step_n<=3:
 					form_title("增伤 / 射程",0,139,108)
 					knob(i,"gain",122,139,127,1,3,0.1,"倍")
 					knob(i,"range_scale",273,139,132,1,5,0.1,"倍")
-			"star": form_title("五角星主弹",125,y,238)
-			"ammo": knob(i,"cost",300,y,117,1,8,1,"发 / 次")
+			"star": form_title("五角星主弹",125,y,238,row_h)
+			"ammo": knob(i,"cost",300,y,117,1,8,1,"发 / 次",row_h)
+			"visual":
+				option(i,"shape",Pattern.RULES.visual.shape,119,y,146,row_h)
+				option(i,"palette",Pattern.RULES.visual.palette,274,y,143,row_h)
+				if step_n<=3:
+					form_title("叠饰 / 尾迹",0,139,108)
+					option(i,"accent",Pattern.RULES.visual.accent,119,139,146,25)
+					option(i,"trail_fx",Pattern.RULES.visual.trail_fx,274,139,143,25)
+			"zone":
+				option(i,"trigger",Pattern.RULES.zone.trigger,119,y,96,row_h)
+				option(i,"element",Pattern.RULES.zone.element,219,y,96,row_h)
+				option(i,"effect",Pattern.RULES.zone.effect,319,y,98,row_h)
+			"status":
+				option(i,"kind",Pattern.RULES.status.kind,119,y,118,row_h)
+				knob(i,"seconds",243,y,82,1.0,4.0,0.1,"s",row_h)
+				knob(i,"strength",331,y,86,10,50,1,"%",row_h)
+			"motion":
+				option(i,"style",Pattern.RULES.motion.style,119,y,116,row_h)
+				knob(i,"amp",241,y,84,12,72,1,"px",row_h)
+				knob(i,"freq",331,y,86,1.0,6.0,0.1,"Hz",row_h)
+			"utility":
+				option(i,"kind",Pattern.RULES.utility.kind,119,y,126,row_h)
+				knob(i,"seconds",251,y,78,1.5,4.5,0.1,"s",row_h)
+				knob(i,"power",335,y,82,20,60,1,"%",row_h)
 			"orbit":
-				knob(i,"count",113,y,80,2,9,1,"颗")
-				knob(i,"radius",200,y,95,16,100,1,"px")
-				knob(i,"rpm",302,y,115,15,180,1,"转/分")
+				knob(i,"count",113,y,80,2,9,1,"颗",row_h)
+				knob(i,"radius",200,y,95,16,100,1,"px",row_h)
+				knob(i,"rpm",302,y,115,15,180,1,"转/分",row_h)
 			"split":
-				knob(i,"count",113,y,92,2,9,1,"发")
-				knob(i,"angle",212,y,93,1,360,1,"°")
-				knob(i,"ratio",312,y,105,5,100,1,"%")
-			"speed": knob(i,"factor",300,y,117,0.25,3,0.01,"倍")
-			"turn": knob(i,"degrees",300,y,117,-180,180,1,"°")
-			"blast": form_title("命中溅射    ·    92 px",125,y,235)
-			"seek": form_title("持续追踪最近目标",125,y,235)
-			"wait": form_title("延后一步",125,y,235)
-			"heavy": form_title("速度 × 0.8    ·    射程 −30 px",125,y,271)
+				knob(i,"count",113,y,92,2,9,1,"发",row_h)
+				knob(i,"angle",212,y,93,1,360,1,"°",row_h)
+				knob(i,"ratio",312,y,105,5,100,1,"%",row_h)
+			"nova":
+				knob(i,"count",113,y,140,2,9,1,"发",row_h)
+				knob(i,"ratio",262,y,155,5,100,1,"%",row_h)
+			"bounce": knob(i,"count",300,y,117,1,4,1,"次",row_h)
+			"pierce": knob(i,"count",300,y,117,1,4,1,"次",row_h)
+			"speed": knob(i,"factor",300,y,117,0.25,3,0.01,"倍",row_h)
+			"turn": knob(i,"degrees",300,y,117,-180,180,1,"°",row_h)
+			"blast": form_title("命中溅射    ·    92 px",125,y,235,row_h)
+			"seek": form_title("持续追踪最近目标",125,y,235,row_h)
+			"wait": form_title("延后一步",125,y,235,row_h)
+			"heavy": form_title("速度 × 0.8    ·    射程 −30 px",125,y,271,row_h)
 
-	if form.steps.size()<=3 and not form.steps.any(func(x): return x.op=="fusion"):
+	if form.steps.size()<=3 and not form.steps.any(func(x): return x.op in ["fusion","visual"]):
 		for action in form.steps:
 			if action.op=="orbit":
 				form_title("命中或到期生成燃烧区  ·  持续 %.1f s  ·  按 %d 簇折算灼烧" % [maxf(float(action.seconds)*2.2,2.4),int(action.count)],0,142,415)
 
-func option(i:int,key:String,options:Dictionary,x:int,y:int) -> void:
+func option(i:int,key:String,options:Dictionary,x:int,y:int,w:int=146,h:int=26) -> void:
 	var picker := OptionButton.new()
 	fields.add_child(picker)
-	style_text(picker,14,TEXT)
+	style_text(picker,13 if h<=22 else 14,TEXT)
 	style_text(picker.get_popup(),15,TEXT)
 	for name in options:
 		picker.add_item(options[name])
-	picker.select(options.keys().find(form.steps[i][key]))
+	picker.select(maxi(0, options.keys().find(form.steps[i][key])))
 	picker.position = Vector2(x,y)
-	picker.size = Vector2(146,26)
+	picker.size = Vector2(w,h)
 	picker.item_selected.connect(func(index):
 		form.steps[i][key] = options.keys()[index]
 		editor.text = JSON.stringify(form,"  ",false)
 		schedule_preview()
 	)
 
-func form_title(value: String, x: int, y: int, w: int) -> void:
+func form_title(value: String, x: int, y: int, w: int, h: int = 26) -> void:
 	var label := Label.new()
 	fields.add_child(label)
-	style_text(label,15,TEXT if x==0 else DIM)
+	style_text(label,13 if h<=22 else 15,TEXT if x==0 else DIM)
 	label.text = value
 	label.position = Vector2(x+6,y)
-	label.size = Vector2(w,26)
+	label.size = Vector2(w,h)
 
-func knob(i: int,key: String,x: int,y: int,w: int,low: float,high: float,inc: float,suffix: String) -> void:
+func knob(i: int,key: String,x: int,y: int,w: int,low: float,high: float,inc: float,suffix: String,h: int = 25) -> void:
 	var control := SpinBox.new()
 	fields.add_child(control)
 	control.min_value = low
 	control.max_value = high
 	control.step = inc
 	control.suffix = suffix
-	var factor := 100 if key=="ratio" else 1
+	var factor := 100 if key in ["ratio","strength","power"] else 1
 	control.value = (form.watts if i<0 else form.steps[i][key])*factor
 	var line := control.get_line_edit()
-	style_text(line,14,MINT)
+	style_text(line,13 if h<=22 else 14,MINT)
 	var bg := box(CODE,LINE)
 	bg.content_margin_top = 1
 	bg.content_margin_bottom = 1
 	bg.content_margin_left = 4
 	line.add_theme_stylebox_override("normal",bg)
 	control.position = Vector2(x,y)
-	control.size = Vector2(w,25)
+	control.size = Vector2(w,h)
 	control.value_changed.connect(func(v):
 		if i<0:
-			form.watts = int(v)
+			form.watts = int(roundi(v))
+		elif key in ["cost","count"]:
+			form.steps[i][key] = int(roundi(v))
 		else:
-			form.steps[i][key] = v/factor
+			form.steps[i][key] = snappedf(v / float(factor), 0.01)
 		editor.text = JSON.stringify(form,"  ",false)
 		schedule_preview()
 	)
@@ -589,6 +621,14 @@ func apply_template_spec(spec: Dictionary, desc_text := "") -> void:
 				"fusion": text.append("融合 "+Fusion.MODES[step.contact]+" "+Fusion.SCOPES[step.scope]+" 伤害倍率 %.2f 射程 %.1f 倍" % [step.gain,step.range_scale])
 				"trail": text.append(Fusion.TONES[step.tone]+"光幕")
 				"split": text.append("分裂%d发，%d度，每发%.0f%%" % [step.count,step.angle,step.ratio*100])
+				"nova": text.append("环爆%d发，每发%.0f%%" % [step.count,step.ratio*100])
+				"bounce": text.append("弹射%d次" % step.count)
+				"pierce": text.append("穿透%d次" % step.count)
+				"visual": text.append("%s%s外观" % [Pattern.RULES.visual.palette.get(step.palette,step.palette),Pattern.RULES.visual.shape.get(step.shape,step.shape)])
+				"zone": text.append("%s%s场域" % [Pattern.RULES.zone.element.get(step.element,step.element),Pattern.RULES.zone.effect.get(step.effect,step.effect)])
+				"status": text.append("附加%s%.1fs" % [Pattern.RULES.status.kind.get(step.kind,step.kind),step.seconds])
+				"motion": text.append("%s轨迹" % Pattern.RULES.motion.style.get(step.style,step.style))
+				"utility": text.append("%s%.1fs" % [Pattern.RULES.utility.kind.get(step.kind,step.kind),step.seconds])
 				"orbit": text.append("%d颗小星星环绕，半径%d，转速%d" % [step.count,step.radius,step.rpm])
 				"ammo": text.append("消耗%d发" % step.cost)
 				"turn": text.append("偏折%d度" % roundi(step.degrees))
