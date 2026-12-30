@@ -108,7 +108,7 @@ var shop_stock: Array = []
 var shop_advisor: Dictionary = {}
 var echo_tips_shown: Dictionary = {}
 var warden_blocks := 0
-var shop_refresh_cost := 15
+var shop_refresh_cost := 8
 var shop_speech := ""
 var shop_buys := 0
 var shop_dummy_flash := 0.0
@@ -207,6 +207,8 @@ var peak_shots_run := 0
 var peak_beams_run := 0
 var debrief_report := {}
 var endless_mode := false
+var endless_overclock_mult := 1.0
+var endless_overclock_stacks := 0
 var newly_unlocked_achs: Array = []
 var last_shards_earned := 0
 var tech_bonuses := {}
@@ -519,6 +521,8 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 		unlocked_modules_cache.clear()
 		predict_unlocked = true
 	damage_mult = float(char_data.damage_mult) * float(diff_data.player_dmg_mult)
+	endless_overclock_mult = 1.0
+	endless_overclock_stacks = 0
 	fire_rate_bonus = 1.0
 	dash_cd_mult = 1.0
 	skill_cd_mult = 1.0
@@ -597,7 +601,7 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	shop_advisor.clear()
 	echo_tips_shown.clear()
 	warden_blocks = 0
-	shop_refresh_cost = 15
+	shop_refresh_cost = 8
 	shop_speech = ""
 	shop_buys = 0
 	shop_dummy_flash = 0.0
@@ -820,7 +824,7 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	elif reward_choices.is_empty():
 		reward_claimed = true
 	if with_shop:
-		shop_refresh_cost = 0 if tech_free_shop_refresh else 15
+		shop_refresh_cost = 0 if tech_free_shop_refresh else 8
 		shop_stock = ShopRoom.build_stock(board, rng, wave, bonus_bps_unlocked, campaign_max_waves(), titan_stack_count(), player_max_hp)
 		refresh_shop_advisor()
 		shop_speech = "欢迎光临黑市！走近战利品、商品、改装台或试制制作台按 F 交互，按 E 可试放技能~"
@@ -1106,7 +1110,7 @@ func hp_to_dmg_bonus() -> float:
 	return ((player_hp + player_armor) / 10.0) * hp_dmg_per_10
 
 func effective_damage_mult() -> float:
-	return damage_mult + (0.08 if is_steady_state() else 0.0) + hp_to_dmg_bonus()
+	return (damage_mult + (0.08 if is_steady_state() else 0.0) + hp_to_dmg_bonus()) * endless_overclock_mult
 
 func effective_move_speed() -> float:
 	var hyper := 1.15 if (phase == "combat" and String(special_stage.get("id", "")) == "hyper_rush") else 1.0
@@ -1132,7 +1136,7 @@ func _buff_summary(d: Dictionary) -> String:
 		["max_hp", "生命上限 +%s"], ["max_armor", "护甲上限 +%s"], ["armor_delay_delta", "回甲等待 %ss"],
 		["heal_total", "回复生命 +%s"], ["move_pct", "移速 +%s%%"],
 		["dash_cd_pct", "冲刺冷却 %s%%"], ["skill_cd_pct", "技能冷却 %s%%"],
-		["lifesteal", "击破回复生命 +%s"], ["hp_spent", "消耗 %s HP"],
+		["lifesteal", "击破回复生命 +%s"], ["hp_spent", "消耗 %s HP"], ["endless_oc_pct", "无尽独立增伤 +%s%%"],
 		["gold", "开局 +%sG"], ["blueprints", "隐藏蓝图 +%s"]
 	]:
 		var value := float(d.get(field[0], 0.0))
@@ -1272,7 +1276,14 @@ func refresh_shop_stock() -> bool:
 		play_sfx("deny", 1.0, 90)
 		return false
 	credits -= shop_refresh_cost
-	shop_refresh_cost = 15 if shop_refresh_cost == 0 else shop_refresh_cost + 5
+	if shop_refresh_cost == 0:
+		shop_refresh_cost = 8
+	elif shop_refresh_cost == 8:
+		shop_refresh_cost = 12
+	elif shop_refresh_cost == 12:
+		shop_refresh_cost = 18
+	else:
+		shop_refresh_cost += 8
 	shop_stock = ShopRoom.build_stock(board, rng, wave, bonus_bps_unlocked, campaign_max_waves(), titan_stack_count(), player_max_hp)
 	refresh_shop_advisor()
 	shop_speech = "刚从星港调来一批新货，快看看有没有合眼缘的！"
@@ -1679,7 +1690,7 @@ func setup_sector_event(w: int) -> void:
 			"timer": oc_dur, "duration": oc_dur, "triggers_left": oc_cap, "max_triggers": oc_cap}
 	else:
 		var bc_cap := 4 if (is_midboss_wave(w) or is_boss_wave(w)) else 3
-		var sr_lim := 28.0 if (is_midboss_wave(w) or is_boss_wave(w)) else 18.0
+		var sr_lim := 28.0 if (is_midboss_wave(w) or is_boss_wave(w)) else (18.0 if w <= 4 else (20.0 if w <= 8 else 22.0))
 		sector_event = {"kind": "bounty_beacon", "name": "信用信标×%d" % bc_cap, "p": pos, "radius": 52.0,
 			"capture_req": 2.0, "capture_t": 0.0, "capturing": false, "reward": 10,
 			"triggers_left": bc_cap, "max_triggers": bc_cap, "speedrun_limit": sr_lim}
@@ -1830,7 +1841,7 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 	var depth := mini(wave, campaign_max_waves())
 	var endless_n := maxi(0, wave - depth)
 	var difficulty_hp := lerpf(1.0, float(diff_data.enemy_hp_mult), diff_wave_ramp(wave))
-	var hp_mult: float = difficulty_hp * (1.0 + (depth - 1) * 0.14) * pow(1.13, endless_n)
+	var hp_mult: float = difficulty_hp * (1.0 + (depth - 1) * 0.14) * pow(1.09, endless_n)
 	var base_hp := 65.0
 	var radius := 19.0
 	var speed := 112.0
@@ -1858,21 +1869,21 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		fire_cd = 1.75
 	elif kind == "commander":
 		var cmd_tier := 1.0 + maxf(0.0, float(depth - 3) * 0.22)
-		base_hp = 720.0 * difficulty_hp * cmd_tier * pow(1.14, endless_n)
+		base_hp = 720.0 * difficulty_hp * cmd_tier * pow(1.10, endless_n)
 		hp_mult = 1.0
 		radius = 34.0
 		speed = 112.0
 		fire_cd = 1.50
 		elite_mod = ""
 	elif kind == "hive_guard":
-		base_hp = 155.0 * difficulty_hp * (1.0 + maxf(0.0, float(depth - 4) * 0.14)) * pow(1.13, endless_n)
+		base_hp = 155.0 * difficulty_hp * (1.0 + maxf(0.0, float(depth - 4) * 0.14)) * pow(1.09, endless_n)
 		hp_mult = 1.0
 		radius = 20.0
 		speed = 122.0
 		fire_cd = 1.55
 		elite_mod = ""
 	elif kind == "chrono_anchor":
-		base_hp = 190.0 * difficulty_hp * (1.0 + maxf(0.0, float(depth - 4) * 0.14)) * pow(1.13, endless_n)
+		base_hp = 190.0 * difficulty_hp * (1.0 + maxf(0.0, float(depth - 4) * 0.14)) * pow(1.09, endless_n)
 		hp_mult = 1.0
 		radius = 21.0
 		speed = 0.0
@@ -1885,7 +1896,7 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 		var b_id := boss_id_for_wave(wave)
 		var b_meta: Dictionary = Roster.BOSS_ARCHETYPES[b_id]
 		var titan_hp_mult := float(b_meta.get("hp_mult", 1.0))
-		base_hp = 2175.0 * difficulty_hp * boss_tier * titan_hp_mult * pow(1.15, endless_n)
+		base_hp = 2175.0 * difficulty_hp * boss_tier * titan_hp_mult * pow(1.11, endless_n)
 		hp_mult = 1.0
 		radius = 60.0 if bool(b_meta.get("titan", false)) else 46.0
 		speed = 74.0 if bool(b_meta.get("titan", false)) else 68.0
@@ -1950,7 +1961,11 @@ func make_enemy(kind: String, pos: Vector2, elite_mod := "") -> Dictionary:
 			"rush_cd":5.8, "rush_warn":0.0, "rush_t":0.0, "rush_rec":0.0,
 			"rush_dir":Vector2.LEFT, "rush_target":pos, "rush_wake_t":0.0,
 			"anchor_idx":0, "anchor_cd":4.6,
-			"blink_cd":4.5, "blink_warn":0.0, "blink_target":pos})
+			"blink_cd":4.5, "blink_warn":0.0, "blink_target":pos,
+			"break_val":0.0, "break_max":100.0, "break_t":0.0, "break_dur":0.0,
+			"break_immune_t":0.0, "break_dmg_taken":0.0, "break_count":0,
+			"break_deep":false, "break_rebooted":false, "mech_streak":0,
+			"seraph_over_cd":5.5, "seraph_over_t":0.0, "seraph_over_nodes":[], "seraph_over_pair":0})
 		if layers > 0:
 			unit.shield_max = roundf(max_h * 0.15)
 			unit.shield_hp = unit.shield_max
@@ -2686,9 +2701,9 @@ func advance_skill_effects(dt: float) -> void:
 						_damage_skill_target(ei, float(vx.dmg), pilot, sp_v, 0.55)
 				if not bool(vx.refunded) and kills > kills_before:
 					vx.refunded = true
-					add_skill_energy(1.5, true)
+					add_skill_energy(1.2, true)
 					dash_cd = 0.0
-					spawn_popup(pilot, "✦ 绯月连斩 +1.5格 · 冲刺刷新!", Display.GOLD, 13)
+					spawn_popup(pilot, "✦ 绯月连斩 +1.2格 · 冲刺刷新!", Display.GOLD, 13)
 				for pi in range(props.size() - 1, -1, -1):
 					if pilot.distance_to(Vector2(props[pi].p)) <= vr + float(props[pi].radius):
 						damage_prop(pi, float(vx.dmg), props[pi].p)
@@ -2754,7 +2769,7 @@ func trigger_skill() -> bool:
 					_hit_sparks(enemy_shots[si].p, 2)
 					enemy_shots.remove_at(si)
 					cleared += 1
-			var arm_gain := 20.0 if is_overcharged else 12.0
+			var arm_gain := 16.0 if is_overcharged else 10.0
 			player_armor = minf(player_max_armor, player_armor + arm_gain)
 			var push_dmg: float = tier.damage * 1.85 * mastery
 			if in_safe and pilot.distance_to(ShopRoom.DUMMY_POS) <= pulse_r + ShopRoom.DUMMY_RADIUS:
@@ -4511,6 +4526,32 @@ func sustain_beam(dt: float) -> void:
 				proc_wait[eid] = 0.45
 				on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
 					ch_lv, plan.armed_level, plan.seek, ch_lv, plan.stack_counts)
+		# 星穹奏者亮金过载翼核激光直击检测（点爆 +30 失衡值）
+		for tj_s in enemies.size():
+			var te_s: Dictionary = enemies[tj_s]
+			if float(te_s.hp) <= 0.0 or String(te_s.get("boss_id", "")) != "starfall_seraph" or float(te_s.get("seraph_over_t", 0.0)) <= 0.0:
+				continue
+			var s_ems := _seraph_emitters(te_s)
+			var s_nodes: Array = te_s.get("seraph_over_nodes", [])
+			for nd in s_nodes:
+				if not bool(nd.get("alive", false)):
+					continue
+				var ni: int = int(nd.get("idx", 0))
+				if ni < 0 or ni >= s_ems.size():
+					continue
+				var em_p: Vector2 = s_ems[ni]
+				var hit_em := false
+				for path in beam.paths:
+					var pts: PackedVector2Array = path.points
+					for pi in range(pts.size() - 1):
+						var cl := Geometry2D.get_closest_point_to_segment(em_p, pts[pi], pts[pi + 1])
+						if cl.distance_to(em_p) <= 24.0:
+							hit_em = true
+							break
+					if hit_em:
+						break
+				if hit_em:
+					_hit_seraph_over_node(te_s, nd, dps * beam_power * used, em_p, "laser")
 		# 巨型泰坦首领装甲翼/舰体激光受击（未直接命中核心时，照射翼展/巨舰舰体同样按 80% 伤害结算）
 		for tj in enemies.size():
 			var te: Dictionary = enemies[tj]
@@ -4541,7 +4582,7 @@ func sustain_beam(dt: float) -> void:
 					break
 			if hit_hull:
 				var h_amt: float = dps * 0.80 * beam_power * used
-				damage_enemy(tj, h_amt, best_pt, "laser", ap_lv, 0.0, plan)
+				damage_enemy(tj, h_amt, best_pt, "laser", ap_lv, 0.0, plan, "hull")
 				var teid: int = int(te.id)
 				if beam_ratio >= 1.0 and float(proc_wait.get(teid, 0.0)) <= 0.000001:
 					proc_wait[teid] = 0.45
@@ -5066,6 +5107,15 @@ func _boss_dead(e: Dictionary) -> void:
 	for shot in enemy_shots:
 		if shot.get("lava", false):
 			shot.lava = false
+	# 无尽模式每击破 1 位终极首领，自动授予独立乘区「无尽超限跃升」与 +2W 供电，支撑冲刺 W30-W40 高层！
+	if endless_mode and is_boss_wave(wave) and phase == "combat":
+		endless_overclock_stacks += 1
+		endless_overclock_mult *= 1.18
+		bonus_watts += 2
+		board.bonus_watts = bonus_watts
+		record_buff("endless_overclock", "无尽超限跃升", "无尽里程碑", Display.EF_YELLOW, {"endless_oc_pct": 18.0, "watts": 2})
+		spawn_popup(pilot + Vector2(0, -34), "⚡ 无尽超限 ×1.18 独立伤 · +2W!", Display.EF_YELLOW, 15)
+		announce("⚡ 无尽首领击破！获得独立超限增伤 ×1.18 与 +2W 供电（累计 ×%.2f）" % endless_overclock_mult, 2.8)
 
 func _prism_nodes(e: Dictionary) -> Array:
 	var nodes := []
@@ -5138,8 +5188,106 @@ func _chrono_pylons(e: Dictionary) -> Array[Vector2]:
 	var px := float(e.p.x) - 24.0
 	return [Vector2(px, mid_y - 196.0), Vector2(px, mid_y + 196.0)]
 
+func _add_titan_break(e: Dictionary, amount: float, pop_pt := Vector2.ZERO) -> void:
+	if not bool(e.get("titan", false)) or float(e.hp) <= 0.0 or amount <= 0.0:
+		return
+	if float(e.get("break_t", 0.0)) > 0.0 or float(e.get("break_immune_t", 0.0)) > 0.0:
+		return
+	var bmax: float = maxf(1.0, float(e.get("break_max", 100.0)))
+	e.break_val = minf(bmax, float(e.get("break_val", 0.0)) + amount)
+	if float(e.break_val) >= bmax - 0.001:
+		_trigger_titan_break(e)
+
+func _trigger_titan_break(e: Dictionary) -> void:
+	var is_deep := int(e.get("mech_streak", 0)) >= 2
+	var dur := 6.0 if is_deep else 4.5
+	e.break_t = dur
+	e.break_dur = dur
+	e.break_val = float(e.get("break_max", 100.0))
+	e.break_dmg_taken = 0.0
+	e.break_rebooted = false
+	e.break_deep = is_deep
+	e.break_count = int(e.get("break_count", 0)) + 1
+	e.mech_streak = 0
+	e.telegraph = 0.0
+	e.seraph_over_t = 0.0
+	e.seraph_over_nodes = []
+	# 击破瞬间清除高危激光预警，并消散机师贴脸敌弹、缓速近身弹幕，创造安全冲锋爆发窗
+	for hi in range(boss_hazards.size() - 1, -1, -1):
+		if String(boss_hazards[hi].get("kind", "")) in ["prism_fan", "molten_cross"]:
+			boss_hazards.remove_at(hi)
+	for si in range(enemy_shots.size() - 1, -1, -1):
+		var d_p := pilot.distance_to(Vector2(enemy_shots[si].p))
+		if d_p <= 115.0:
+			_hit_sparks(enemy_shots[si].p, 2)
+			enemy_shots.remove_at(si)
+		elif d_p <= 280.0:
+			enemy_shots[si].v = Vector2(enemy_shots[si].v) * 0.45
+	hitstop_t = maxf(hitstop_t, 0.075)
+	add_blast_shake(0.28)
+	_shock(e.p, 320.0, Display.EF_YELLOW)
+	spawn_impact_slash(e.p, Display.EF_YELLOW, 88.0)
+	var tag := "⚡ 深度击破 6.0s! +50%" if is_deep else "⚡ 过载击破 4.5s! +50%"
+	spawn_popup(Vector2(minf(float(e.p.x), FIELD.end.x - 175.0), float(e.p.y) - 34.0), tag, Display.EF_YELLOW, 16)
+	announce("✦ %s 进入%s（%.1f 秒停火 · 易伤 +50%%）！" % [String(e.boss_name), "「深度击破瘫痪」" if is_deep else "「过载击破瘫痪」", dur], 2.5)
+	play_sfx("blast", 0.72, 90)
+	play_sfx("fusion", 1.15, 90)
+
+func _seraph_spawn_over_nodes(e: Dictionary) -> void:
+	if float(e.get("break_t", 0.0)) > 0.0 or float(e.get("break_immune_t", 0.0)) > 0.0:
+		return
+	var pairs := [[0, 5], [1, 4], [2, 3]]
+	var p_idx: int = int(e.get("seraph_over_pair", 0)) % pairs.size()
+	e.seraph_over_pair = p_idx + 1
+	var pair_a: Array = pairs[p_idx]
+	var depth := mini(wave, campaign_max_waves())
+	var endless_n := maxi(0, wave - depth)
+	var diff_hp := lerpf(1.0, float(diff_data.enemy_hp_mult), diff_wave_ramp(wave))
+	var node_hp := roundf(155.0 * diff_hp * (1.0 + maxf(0.0, float(depth - 4) * 0.14)) * pow(1.09, endless_n) * pow(1.18, float(endless_tier())))
+	var nodes: Array = []
+	var ems := _seraph_emitters(e)
+	for raw_i in pair_a:
+		var ni: int = int(raw_i)
+		nodes.append({"idx": ni, "hp": node_hp, "max_hp": node_hp, "alive": true, "flash": 0.0})
+		if ni >= 0 and ni < ems.size() and ripples.size() < budget.effective_max_ripples():
+			ripples.append({"p": ems[ni], "life": 0.36, "max_life": 0.36, "radius": 44.0, "color": Display.EF_YELLOW})
+	e.seraph_over_nodes = nodes
+	e.seraph_over_t = 4.5
+	play_sfx("ui", 1.28, 80)
+
+func _hit_seraph_over_node(e: Dictionary, node: Dictionary, dmg: float, hit_pt: Vector2, src: String) -> void:
+	if not bool(node.get("alive", false)) or dmg <= 0.0:
+		return
+	node.hp = maxf(0.0, float(node.hp) - dmg)
+	node.flash = 0.08
+	total_damage += dmg
+	if src == "laser": laser_damage += dmg
+	elif src == "skill": skill_damage += dmg
+	else: proj_damage += dmg
+	if dmg >= (4.0 if src == "laser" else 2.0):
+		spawn_popup(hit_pt, "核−%.0f" % dmg, Display.EF_YELLOW, 12)
+	if float(node.hp) <= 0.001:
+		node.alive = false
+		node.hp = 0.0
+		_shock(hit_pt, 125.0, Display.EF_YELLOW)
+		spawn_impact_slash(hit_pt, Display.EF_YELLOW, 38.0)
+		play_sfx("blast", 1.15, 70)
+		var alive_left := 0
+		for nd in e.get("seraph_over_nodes", []):
+			if bool(nd.get("alive", false)):
+				alive_left += 1
+		if alive_left == 0:
+			e.mech_streak = int(e.get("mech_streak", 0)) + 1
+			e.seraph_over_t = 0.0
+			spawn_popup(hit_pt, "✦ 翼核双破 +30 失衡!", Display.EF_YELLOW, 14)
+		else:
+			spawn_popup(hit_pt, "✦ 翼核击爆 +30 失衡!", Display.GOLD, 13)
+		_add_titan_break(e, 30.0, hit_pt)
+
 func _spawn_hive_guards(e: Dictionary, want_add: int) -> void:
 	var cur := _hive_guards(e).size()
+	if cur > 0:
+		e.mech_streak = 0
 	var room := maxi(0, 4 - cur)
 	var cnt := mini(want_add, room)
 	if cnt <= 0:
@@ -5160,6 +5308,8 @@ func _spawn_hive_guards(e: Dictionary, want_add: int) -> void:
 
 func _spawn_chrono_anchors(e: Dictionary) -> void:
 	var cur := _chrono_anchors(e).size()
+	if cur > 0:
+		e.mech_streak = 0
 	var need := maxi(0, 2 - cur)
 	for k in need:
 		var side := -1.0 if (cur + k) % 2 == 0 else 1.0
@@ -5292,7 +5442,7 @@ func _apply_leech(spec: Dictionary, src: String, is_kill: bool) -> void:
 			add_skill_energy(0.35, true)
 
 func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", armor_pierce := 0,
-		crit_chance := 0.0, spec: Dictionary = {}) -> void:
+		crit_chance := 0.0, spec: Dictionary = {}, hit_zone := "core") -> void:
 	if index < 0 or index >= enemies.size():
 		return
 	var e: Dictionary = enemies[index]
@@ -5302,18 +5452,22 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 	if boss_id == "overmind" and e.phase_invuln > 0.0:
 		spawn_popup(hit_pt, "相位无敌", Display.CYAN, 12)
 		return
+	var break_active := bool(e.get("titan", false)) and float(e.get("break_t", 0.0)) > 0.0
 	var eff_amt := amount * Circuit.incoming_mult(e)
 	if boss_id == "prism_weaver":
 		if not e.nodes_started:
 			_restore_nodes(e)
 		eff_amt *= 1.0 - 0.14 * _prism_nodes(e).size()
 	elif boss_id == "hive_sovereign":
-		if not _hive_guards(e).is_empty():
+		if not break_active and not _hive_guards(e).is_empty():
 			eff_amt *= 0.30
 			if float(e.get("hive_dr_pop_t", 0.0)) <= 0.0:
 				e["hive_dr_pop_t"] = 0.65
 				spawn_popup(hit_pt + Vector2(0, -14), "护卫减伤 -70%", Display.GOLD, 11)
-	if float(e.get("vuln_t", 0.0)) > 0.0:
+	# 击破瘫痪 +50% 易伤与常规小易伤 +25% 取高值不叠乘
+	if break_active:
+		eff_amt *= 1.50
+	elif float(e.get("vuln_t", 0.0)) > 0.0:
 		eff_amt *= 1.25
 	# 直击使用在途弹丸或当前光束的快照，溅射、链跃和技能不重复触发直击加成。
 	var counts: Dictionary = spec.get("stack_counts", {})
@@ -5416,6 +5570,19 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		_apply_leech(spec, src, e.hp <= 0.0001)
 	if boss_id == "cryo_arbiter":
 		_cryo_hit(e, dealt)
+	if bool(e.get("titan", false)) and dealt > 0.0:
+		if break_active:
+			e.break_dmg_taken = float(e.get("break_dmg_taken", 0.0)) + dealt
+			if not bool(e.get("break_rebooted", false)) and float(e.break_dmg_taken) >= float(e.max_hp) * 0.35 and float(e.break_t) > 0.50:
+				e.break_rebooted = true
+				e.break_t = 0.50
+				spawn_popup(Vector2(minf(float(e.p.x), FIELD.end.x - 175.0), float(e.p.y) - 24.0), "⚠ 过载保护 · 紧急重启!", Display.HOT, 14)
+		elif float(e.hp) > 0.0:
+			var zone_stagger := 0.20 if hit_zone == "hull" else 1.0
+			var skill_a_mult := 1.35 if (src == "skill" and String(active_skill_info().branch) == "a") else 1.0
+			var base_stagger := 1.80 if boss_id == "starfall_seraph" else 1.45
+			var stagger_add := (dealt / maxf(1.0, float(e.max_hp))) * 100.0 * base_stagger * zone_stagger * skill_a_mult
+			_add_titan_break(e, stagger_add, hit_pt)
 	e.flash = 0.08
 	total_damage += dealt
 	if src == "laser": laser_damage += dealt
@@ -5449,11 +5616,15 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 				if int(parent.id) == int(e.get("owner_id", -1)) and float(parent.hp) > 0.0:
 					if _hive_guards(parent).is_empty():
 						parent["hive_broken_t"] = 2.4
+						parent.mech_streak = int(parent.get("mech_streak", 0)) + 1
 						_shock(parent.p, 160.0, Display.GOLD)
-						spawn_popup(parent.p, "✦ 护卫全灭 · 全额伤害!", Display.GOLD, 15)
-						announce("✦ 蜂巢护卫已全灭！母舰 70% 减伤解除，快集火输出！", 2.2)
+						spawn_popup(parent.p, "✦ 护盾崩解 · 失衡 +47!", Display.GOLD, 15)
+						announce("✦ 蜂巢护卫已全灭！黄金护盾崩解并大幅推进失衡条！", 2.2)
+						_add_titan_break(parent, 47.0, parent.p)
+					else:
+						_add_titan_break(parent, 22.0, e.p)
 		elif e.kind == "chrono_anchor":
-			# 击破时律锚点：释放广域冰青时间减速波并令方碑易伤 3.5 秒！
+			# 击破时律锚点：释放广域冰青时间减速波、令方碑易伤 3.5 秒并灌入 +28 失衡（连清两轮直触发 6s 深度瘫痪！）
 			_shock(e.p, 210.0, Display.CYAN)
 			for es in enemy_shots:
 				if Vector2(es.p).distance_to(Vector2(e.p)) <= 220.0:
@@ -5461,7 +5632,10 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 			for parent in enemies:
 				if int(parent.id) == int(e.get("owner_id", -1)) and float(parent.hp) > 0.0:
 					parent.vuln_t = maxf(float(parent.get("vuln_t", 0.0)), 3.5)
-					spawn_popup(parent.p, "⏳ 锚点击碎 · 易伤 +25%!", Display.CYAN, 14)
+					if _chrono_anchors(parent).is_empty():
+						parent.mech_streak = int(parent.get("mech_streak", 0)) + 1
+					spawn_popup(parent.p, "⏳ 锚点击碎 · 失衡 +28!", Display.CYAN, 14)
+					_add_titan_break(parent, 28.0, e.p)
 			return
 		kills += 1
 		combo_count += 1
@@ -5955,6 +6129,31 @@ func advance_shots(dt: float) -> void:
 			var e: Dictionary = enemies[j]
 			if e.hp <= 0 or b.source == e.id:
 				continue
+			# 星穹奏者亮金过载翼核优先直击判定（点爆每座 +30 失衡）
+			if String(e.get("boss_id", "")) == "starfall_seraph" and float(e.get("seraph_over_t", 0.0)) > 0.0:
+				var s_ems := _seraph_emitters(e)
+				var s_nodes: Array = e.get("seraph_over_nodes", [])
+				var hit_ov := false
+				for nd in s_nodes:
+					if not bool(nd.get("alive", false)):
+						continue
+					var ni: int = int(nd.get("idx", 0))
+					var ov_id := -(9000 + ni)
+					if ov_id in b.seen or ni < 0 or ni >= s_ems.size():
+						continue
+					if b.p.distance_to(s_ems[ni]) <= 24.0:
+						b.seen.append(ov_id)
+						var ov_imp: float = Circuit.shot_impact_damage(b)
+						_hit_seraph_over_node(e, nd, ov_imp, b.p, String(b.get("damage_src", "proj")))
+						if not _pierce_hit(b, ov_imp):
+							end_shot(i, ov_imp)
+							collided = true
+						hit_ov = true
+						break
+				if collided:
+					break
+				if hit_ov:
+					continue
 			var core_hit: bool = b.p.distance_to(e.p) <= float(e.radius) + 6.0
 			var hull_hit := false
 			if not core_hit and bool(e.get("titan", false)):
@@ -5974,7 +6173,7 @@ func advance_shots(dt: float) -> void:
 			var impact: float = Circuit.shot_impact_damage(b) * (0.80 if hull_hit else 1.0)
 			var damage_src: String = b.get("damage_src", "proj")
 			var is_skill_shot := damage_src == "skill"
-			damage_enemy(j, impact, b.p, damage_src, b.armor_pierce, b.crit_chance, {} if is_skill_shot else b)
+			damage_enemy(j, impact, b.p, damage_src, b.armor_pierce, b.crit_chance, {} if is_skill_shot else b, "hull" if hull_hit else "core")
 			if b.tone == "" and ripples.size() < MAX_RIPPLES:
 				ripples.append({"p": b.p, "life": 0.18, "max_life": 0.18, "radius": 20.0, "color": Display.MINT})
 			if not is_skill_shot:
@@ -6149,6 +6348,8 @@ func _draw_boss_hazards() -> void:
 				draw_arc(hp_pos, dr * 0.56, -elapsed * 1.1, -elapsed * 1.1 + TAU * 0.75, 22, Color("C6F6FF", 0.55), 1.5, true)
 
 func _boss_status(e: Dictionary) -> String:
+	if bool(e.get("titan", false)) and float(e.get("break_t", 0.0)) > 0.0:
+		return ("⚡ 深度击破 %.1fs (+50%%)" if bool(e.get("break_deep", false)) else "⚡ 过载瘫痪 %.1fs (+50%%)") % float(e.break_t)
 	if e.boss_id == "cryo_arbiter" and e.vuln_t > 0.0:
 		return "易伤 +25%% %.1fs" % e.vuln_t
 	match e.boss_id:
@@ -6157,13 +6358,17 @@ func _boss_status(e: Dictionary) -> String:
 		"cryo_arbiter": return "冰冠 %.1fs · 集火打断" % e.charge_t if e.charge_t > 0 else "冰冠冷却 %.1fs" % e.charge_cd
 		"hive_sovereign":
 			var gn := _hive_guards(e).size()
-			return "护卫联结 −70%% 伤（余 %d 台）" % gn if gn > 0 else "破防全额受击 · 下波 %.1fs" % maxf(0.0, float(e.get("hive_cd", 0.0)))
+			var bp := roundi(clampf(float(e.get("break_val", 0.0)) / maxf(1.0, float(e.get("break_max", 100.0))), 0.0, 1.0) * 100.0)
+			return "护卫 −70%% (余%d) · 失衡 %d%%" % [gn, bp] if gn > 0 else "全额受击 · 失衡 %d%%" % bp
 		"starfall_seraph":
-			return "星幕终章 · 极繁弹幕海" if e.phase2 else "八重星幕弹幕"
+			var bp_s := roundi(clampf(float(e.get("break_val", 0.0)) / maxf(1.0, float(e.get("break_max", 100.0))), 0.0, 1.0) * 100.0)
+			if float(e.get("seraph_over_t", 0.0)) > 0.0:
+				return "✦ 翼核过载 %.1fs · 失衡 %d%%" % [float(e.seraph_over_t), bp_s]
+			return "%s · 失衡 %d%%" % ["星幕终章" if e.phase2 else "八重星幕", bp_s]
 		"chrono_monolith":
 			var cp := String(e.get("chrono_phase", "hyper"))
-			var vul := " · 易伤 %.1fs" % e.vuln_t if e.vuln_t > 0.0 else ""
-			return ("⏳ 凝滞反演 %.1fs" if cp == "stasis" else "⚡ 极速相位 %.1fs") % maxf(0.0, float(e.get("chrono_t", 0.0))) + vul
+			var bp_c := roundi(clampf(float(e.get("break_val", 0.0)) / maxf(1.0, float(e.get("break_max", 100.0))), 0.0, 1.0) * 100.0)
+			return ("⏳ 凝滞 %.1fs · 失衡 %d%%" if cp == "stasis" else "⚡ 极速 %.1fs · 失衡 %d%%") % [maxf(0.0, float(e.get("chrono_t", 0.0))), bp_c]
 	if e.phase_invuln > 0.0:
 		return "相位无敌"
 	return "过载盾 %d" % ceili(e.shield_hp) if e.phase2 else "半血相位盾"
@@ -6172,6 +6377,22 @@ func _advance_boss(e: Dictionary, dt: float, fire_dt: float, dir: Vector2) -> vo
 	e.vuln_t = maxf(0.0, e.vuln_t - dt)
 	if e.has("hive_dr_pop_t"):
 		e.hive_dr_pop_t = maxf(0.0, float(e.hive_dr_pop_t) - dt)
+	# 巨型泰坦首领「失衡击破瘫痪」期间彻底停机（不移动、不攻击、不召唤、不推进相位）
+	if bool(e.get("titan", false)):
+		if float(e.get("break_immune_t", 0.0)) > 0.0:
+			e.break_immune_t = maxf(0.0, float(e.break_immune_t) - dt)
+		if float(e.get("break_t", 0.0)) > 0.0:
+			e.break_t = maxf(0.0, float(e.break_t) - dt)
+			if float(e.break_t) <= 0.0:
+				e.break_val = 0.0
+				e.break_max = minf(150.0, float(e.get("break_max", 100.0)) + 25.0)
+				e.break_immune_t = 2.5
+				e.break_dmg_taken = 0.0
+				e.break_deep = false
+				e.break_rebooted = false
+				_shock(e.p, 175.0, e.boss_accent)
+				play_sfx("skill_cast", 0.82, 80)
+			return
 	match e.boss_id:
 		"overmind":
 			if e.phase_invuln > 0.0:
@@ -6214,6 +6435,22 @@ func _advance_boss(e: Dictionary, dt: float, fire_dt: float, dir: Vector2) -> vo
 				e.fire_boost = 1.24
 				_shock(e.p, 260.0, e.boss_accent)
 				announce("✦ 星穹奏者进入「星幕终章」！八重弹幕全面提速！", 2.4)
+			if float(e.get("seraph_over_t", 0.0)) > 0.0:
+				e.seraph_over_t = maxf(0.0, float(e.seraph_over_t) - dt)
+				for nd in e.get("seraph_over_nodes", []):
+					if float(nd.get("flash", 0.0)) > 0.0:
+						nd.flash = maxf(0.0, float(nd.flash) - dt)
+				if float(e.seraph_over_t) <= 0.0:
+					for nd in e.get("seraph_over_nodes", []):
+						if bool(nd.get("alive", false)):
+							e.mech_streak = 0
+							break
+					e.seraph_over_nodes = []
+			else:
+				e.seraph_over_cd = float(e.get("seraph_over_cd", 5.5)) - dt
+				if float(e.seraph_over_cd) <= 0.0:
+					_seraph_spawn_over_nodes(e)
+					e.seraph_over_cd = 10.0
 		"chrono_monolith":
 			e.chrono_t = float(e.get("chrono_t", 8.0)) - dt
 			if String(e.get("chrono_phase", "hyper")) == "hyper":
@@ -6314,6 +6551,8 @@ func _pick_boss_pattern(e: Dictionary, pat_mod: int, dist: float) -> int:
 
 # 七大首领差异化机动 AI 与战术位移技能（告别全体贴右边上下漂浮的木桩行为）
 func _boss_desired_velocity(e: Dictionary, dt: float, dir: Vector2, dist: float) -> Vector2:
+	if bool(e.get("titan", false)) and float(e.get("break_t", 0.0)) > 0.0:
+		return Vector2.ZERO
 	var bid := String(e.get("boss_id", "overmind"))
 	var spd := float(e.speed) * (1.22 if bool(e.phase2) else 1.0)
 	var mid := FIELD.get_center()
@@ -7706,8 +7945,9 @@ func _draw_titan_colossus(e: Dictionary, flash: bool) -> void:
 		return
 	var mid := FIELD.get_center()
 	var ph2 := bool(e.get("phase2", false))
-	var pulse := 0.5 + 0.5 * sin(elapsed * (5.2 if ph2 else 2.8))
-	var hot_fire := float(e.get("fire_cd", 1.0)) < 0.42
+	var is_broken := float(e.get("break_t", 0.0)) > 0.0
+	var pulse := 0.5 + 0.5 * sin(elapsed * (12.0 if is_broken else (5.2 if ph2 else 2.8)))
+	var hot_fire := (not is_broken) and float(e.get("fire_cd", 1.0)) < 0.42
 	match bid:
 		"hive_sovereign":
 			# 1) 满屏高度右侧装甲轨道母舰主舰体（584px 高，阶梯重甲前缘 + 投影）
@@ -7757,8 +7997,8 @@ func _draw_titan_colossus(e: Dictionary, flash: bool) -> void:
 				Display.glow(self, pt + Vector2(-14.0, 0.0), 14.0 if hot_fire else 9.0, mcol)
 				draw_circle(pt + Vector2(-14.0, 0.0), 4.6 if hot_fire else 3.4, mcol)
 				draw_circle(pt + Vector2(-14.0, 0.0), 2.0, Color.WHITE)
-			# 4) 蜂巢护卫存活时：整面满屏高度黄金六边形偏导力场壁（直观标识 -70% 减伤！）
-			if not _hive_guards(e).is_empty():
+			# 4) 蜂巢护卫存活且未瘫痪时：整面满屏高度黄金六边形偏导力场壁（直观标识 -70% 减伤！）
+			if not is_broken and not _hive_guards(e).is_empty():
 				var sx := hr.position.x - 18.0
 				var shield_pts := PackedVector2Array()
 				var steps := 18
@@ -7791,7 +8031,7 @@ func _draw_titan_colossus(e: Dictionary, flash: bool) -> void:
 			var gold_col := Color("FFF4CC") if flash else Color("F5D26B")
 			var spar_dark := Color("3A2C47") if flash else Color("181426")
 			var spar_mid := Color("503C63") if flash else Color("29213D")
-			var flap := sin(elapsed * (3.4 if ph2 else 2.1)) * 7.0
+			var flap := 0.0 if is_broken else sin(elapsed * (3.4 if ph2 else 2.1)) * 7.0
 			# 顶部宏大双星穹光环（轻透圣域光轨，不与密集弹幕争亮度）
 			draw_arc(Vector2(p.x, p.y - 32.0), 252.0, 0.18, PI - 0.18, 64, Color(gold_col, 0.08 + 0.06 * pulse), 9.0, true)
 			draw_arc(Vector2(p.x, p.y - 32.0), 252.0, 0.18, PI - 0.18, 64, Color(gold_col, 0.38), 1.8, true)
@@ -7837,20 +8077,42 @@ func _draw_titan_colossus(e: Dictionary, flash: bool) -> void:
 				draw_colored_polygon(inner_w, Color("221B35") if not flash else Color("4E3E66"))
 				var in_l := inner_w.duplicate(); in_l.append(inner_w[0])
 				draw_polyline(in_l, Color(gold_col, 0.90), 2.0, true)
-			# 2) 六座横铺翼尖发射晶核（清晰指示满屏弹幕发射源）
-			for em in _seraph_emitters(e):
-				var ecol := Color("FFF2C4") if hot_fire else wing_col
-				Display.glow(self, em, 16.0 if hot_fire else 11.0, ecol)
-				draw_arc(em, 11.0, elapsed * 2.5, elapsed * 2.5 + TAU * 0.75, 16, gold_col, 1.8, true)
-				draw_circle(em, 5.2 if hot_fire else 4.0, ecol)
-				draw_circle(em, 2.2, Color.WHITE)
+			# 2) 六座横铺翼尖发射晶核（清晰指示满屏弹幕发射源；亮金过载态可被集火点爆灌入 +30 失衡！）
+			var s_ems_d := _seraph_emitters(e)
+			var ov_map: Dictionary = {}
+			if float(e.get("seraph_over_t", 0.0)) > 0.0:
+				for nd in e.get("seraph_over_nodes", []):
+					if bool(nd.get("alive", false)):
+						ov_map[int(nd.get("idx", -1))] = nd
+			for em_i in s_ems_d.size():
+				var em: Vector2 = s_ems_d[em_i]
+				if ov_map.has(em_i):
+					var nd_d: Dictionary = ov_map[em_i]
+					var n_flash := float(nd_d.get("flash", 0.0)) > 0.0
+					var n_hp_r := clampf(float(nd_d.hp) / maxf(1.0, float(nd_d.max_hp)), 0.0, 1.0)
+					var ov_prog := clampf(float(e.seraph_over_t) / 4.5, 0.0, 1.0)
+					var ocol := Color.WHITE if n_flash else Display.EF_YELLOW
+					Display.glow(self, em, 28.0 + 6.0 * pulse, Display.EF_YELLOW)
+					draw_circle(em, 18.0, Color(Display.EF_YELLOW, 0.22 + 0.12 * pulse))
+					draw_arc(em, 22.0, -PI * 0.5, -PI * 0.5 + TAU * ov_prog, 24, Color(Display.GOLD, 0.90), 2.4, true)
+					draw_arc(em, 16.0, -PI * 0.5, -PI * 0.5 + TAU * n_hp_r, 20, Color("FF5A7A"), 3.2, true)
+					Display.brackets(self, Rect2(em - Vector2(24.0, 24.0), Vector2(48.0, 48.0)), Display.EF_YELLOW, 8.0, 2.0)
+					draw_circle(em, 8.5, ocol)
+					draw_circle(em, 4.0, Color.WHITE)
+				else:
+					var ecol := Color("4C4658") if is_broken else (Color("FFF2C4") if hot_fire else wing_col)
+					Display.glow(self, em, 6.0 if is_broken else (16.0 if hot_fire else 11.0), ecol)
+					draw_arc(em, 11.0, elapsed * 2.5, elapsed * 2.5 + TAU * 0.75, 16, Color(gold_col, 0.35 if is_broken else 1.0), 1.8, true)
+					draw_circle(em, 3.2 if is_broken else (5.2 if hot_fire else 4.0), ecol)
+					if not is_broken:
+						draw_circle(em, 2.2, Color.WHITE)
 			# 3) 中央圣核 100% 瞄准菱框
 			Display.brackets(self, Rect2(p - Vector2(64.0, 64.0), Vector2(128.0, 128.0)), Color(gold_col, 0.56 + 0.24 * pulse), 13.0, 2.0)
 
 		"chrono_monolith":
 			# 1) 盘踞右侧整面天幕的 576px 时轮方尖碑巨壁 + 450px 巨型天文星盘钟面
-			var is_stasis := String(e.get("chrono_phase", "hyper")) == "stasis"
-			var phase_col := Color("FFF4C8") if flash else (Display.EF_YELLOW if is_stasis else Display.CYAN)
+			var is_stasis := is_broken or String(e.get("chrono_phase", "hyper")) == "stasis"
+			var phase_col := Color("FFF4C8") if flash else (Color("707684") if is_broken else (Display.EF_YELLOW if is_stasis else Display.CYAN))
 			var wall_dark := Color("2C3440") if flash else Color("11151D")
 			var wall_mid := Color("424D5C") if flash else Color("1B2230")
 			# 巨型 450px 直径天文钟盘（左侧半球完美嵌入战区内部，绝不溢出右屏边界！）
@@ -7908,6 +8170,16 @@ func _draw_titan_colossus(e: Dictionary, flash: bool) -> void:
 				draw_circle(py, 5.0 if is_stasis else 3.8, Color.WHITE)
 			# 4) 中央 100% 弱点核心瞄准框
 			Display.brackets(self, Rect2(p - Vector2(66.0, 66.0), Vector2(132.0, 132.0)), Color(phase_col, 0.56 + 0.24 * pulse), 14.0, 2.0)
+	# 通用瘫痪过载视觉：暴露核心电弧脉冲与 BREAK 金环
+	if is_broken:
+		draw_circle(p, 74.0, Color(Display.EF_YELLOW, 0.12 + 0.10 * pulse))
+		draw_arc(p, 76.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(float(e.break_t) / maxf(0.1, float(e.break_dur)), 0.0, 1.0), 36, Display.EF_YELLOW, 4.0, true)
+		for sk in 6:
+			var sa := elapsed * 4.2 + float(sk) * TAU / 6.0
+			var sp0 := p + Vector2.from_angle(sa) * 52.0
+			var sp1 := p + Vector2.from_angle(sa + 0.18) * 68.0
+			var sp2 := p + Vector2.from_angle(sa - 0.08) * 84.0
+			draw_polyline(PackedVector2Array([sp0, sp1, sp2]), Color(Display.EF_YELLOW, 0.85), 2.0, true)
 
 func draw_enemy_unit(e: Dictionary) -> void:
 	var p: Vector2 = e.p
@@ -8422,8 +8694,9 @@ func draw_combat_hud() -> void:
 			Display.chamfer_box(self, br, Color("161618", 0.96), Color(1.0, 1.0, 1.0, 0.15), 0.0, 1.2, bcol)
 			label(Vector2(316, 93), "%s  |  %s" % [e.boss_codename, e.boss_name], 13, Display.INK_SLATE, 276)
 			var st_txt := _boss_status(e)
-			var st_col := Display.EF_YELLOW if (float(e.get("charge_t", 0.0)) > 0.0 or float(e.get("phase_invuln", 0.0)) > 0.0 or float(e.get("vuln_t", 0.0)) > 0.0) else Display.CHAMPAGNE_INK
-			draw_rect(Rect2(598, 77, 214, 20), Color("222225"))
+			var is_b_brk := bool(e.get("titan", false)) and float(e.get("break_t", 0.0)) > 0.0
+			var st_col := Display.EF_YELLOW if (is_b_brk or float(e.get("charge_t", 0.0)) > 0.0 or float(e.get("phase_invuln", 0.0)) > 0.0 or float(e.get("vuln_t", 0.0)) > 0.0 or float(e.get("seraph_over_t", 0.0)) > 0.0) else Display.CHAMPAGNE_INK
+			draw_rect(Rect2(598, 77, 214, 20), Color("2D2812") if is_b_brk else Color("222225"))
 			label(Vector2(598, 91), st_txt, 11, st_col, 214)
 			label(Vector2(822, 93), "%d / %d" % [ceili(e.hp), roundi(e.max_hp)], 13, Display.EF_YELLOW, 144)
 			var fill_r := Rect2(316, 102, 648, 9)
@@ -8431,14 +8704,31 @@ func draw_combat_hud() -> void:
 			if e.boss_id == "overmind" and not e.phase2:
 				var hx := fill_r.position.x + fill_r.size.x * 0.5
 				draw_line(Vector2(hx, fill_r.position.y - 2.0), Vector2(hx, fill_r.end.y + 2.0), Display.EF_YELLOW, 2.0)
-			var gauge := float(e.shield_hp) / maxf(1.0, float(e.shield_max))
-			var gcol := Display.CYAN
-			if float(e.get("charge_t", 0.0)) > 0.0:
-				gauge = clampf(float(e.charge_dmg) / maxf(1.0, float(e.max_hp) * 0.08), 0.0, 1.0)
-				gcol = Display.EF_YELLOW
-			if gauge > 0.001 or float(e.get("charge_t", 0.0)) > 0.0:
-				draw_rect(Rect2(316, 114, 648, 3.5), Display.GRID)
-				draw_rect(Rect2(316, 114, 648.0 * clampf(gauge, 0.0, 1.0), 3.5), gcol)
+			if bool(e.get("titan", false)):
+				# 铺屏巨像专属失衡击破条（蓄满 100% 瘫痪停火 4.5s/6.0s，受击 +50%）
+				var brk_r := Rect2(316, 114, 648, 4.5)
+				draw_rect(brk_r, Color("1E1E22"))
+				if is_b_brk:
+					var rem_r := clampf(float(e.break_t) / maxf(0.1, float(e.break_dur)), 0.0, 1.0)
+					draw_rect(Rect2(brk_r.position, Vector2(brk_r.size.x * rem_r, brk_r.size.y)), Display.EF_YELLOW)
+				elif float(e.get("break_immune_t", 0.0)) > 0.0:
+					draw_rect(Rect2(brk_r.position, Vector2(brk_r.size.x * clampf(float(e.break_immune_t) / 2.5, 0.0, 1.0), brk_r.size.y)), Color("5A5D66"))
+				else:
+					var b_ratio := clampf(float(e.get("break_val", 0.0)) / maxf(1.0, float(e.get("break_max", 100.0))), 0.0, 1.0)
+					var b_col := Color("F5A623") if b_ratio < 0.78 else Display.EF_YELLOW
+					draw_rect(Rect2(brk_r.position, Vector2(brk_r.size.x * b_ratio, brk_r.size.y)), b_col)
+				for bk in range(1, 4):
+					var bx := brk_r.position.x + brk_r.size.x * float(bk) * 0.25
+					draw_line(Vector2(bx, brk_r.position.y), Vector2(bx, brk_r.end.y), Color("111113"), 1.2)
+			else:
+				var gauge := float(e.shield_hp) / maxf(1.0, float(e.shield_max))
+				var gcol := Display.CYAN
+				if float(e.get("charge_t", 0.0)) > 0.0:
+					gauge = clampf(float(e.charge_dmg) / maxf(1.0, float(e.max_hp) * 0.08), 0.0, 1.0)
+					gcol = Display.EF_YELLOW
+				if gauge > 0.001 or float(e.get("charge_t", 0.0)) > 0.0:
+					draw_rect(Rect2(316, 114, 648, 3.5), Display.GRID)
+					draw_rect(Rect2(316, 114, 648.0 * clampf(gauge, 0.0, 1.0), 3.5), gcol)
 		elif e.kind == "commander":
 			var cr := Rect2(396, 74, 488, 36)
 			Display.chamfer_box(self, cr, Color("161618", 0.95), Color(1.0, 1.0, 1.0, 0.14), 0.0, 1.1, Display.EF_YELLOW)

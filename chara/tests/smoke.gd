@@ -83,6 +83,7 @@ func run() -> void:
 	await _test_v090_maps()
 	await _test_v091()
 	await _test_v092()
+	await _test_v093()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -2791,7 +2792,7 @@ func test_campaign() -> void:
 	var p_cost0: int = int(dash_arena.shop_stock[0].price)
 	check(dash_arena.buy_shop_item(0) and bool(dash_arena.shop_stock[0].sold) and dash_arena.credits == c_before_buy - p_cost0, "实体商店可成功扣费购买地面商品并标记售罄")
 	var c_before_ref: int = dash_arena.credits
-	check(dash_arena.refresh_shop_stock() and dash_arena.credits == c_before_ref - 15 and not bool(dash_arena.shop_stock[0].sold), "商店支持花费信用点刷新货架")
+	check(dash_arena.refresh_shop_stock() and dash_arena.credits == c_before_ref - 8 and not bool(dash_arena.shop_stock[0].sold), "商店支持花费信用点刷新货架")
 	dash_arena.return_to_shop = true
 	dash_arena.enter_intermission()
 	dash_arena.modify("play")
@@ -4715,7 +4716,7 @@ func _test_v55_schedule(arena: Node2D) -> void:
 		arena.start_wave(last + 5)
 		var endless_boss: Dictionary = arena.make_enemy("boss", arena.pilot)
 		var e_arch_m: float = float(V57Roster.BOSS_ARCHETYPES.get(endless_boss.boss_id, {}).get("hp_mult", 1.0))
-		check(endless_boss.hp == roundf(2175.0 * arena.diff_data.enemy_hp_mult * (1.0 + (last - 7) * 0.12) * pow(1.15, 5) * e_arch_m), "无尽首领耐久从终波起计算")
+		check(endless_boss.hp == roundf(2175.0 * arena.diff_data.enemy_hp_mult * (1.0 + (last - 7) * 0.12) * pow(1.11, 5) * e_arch_m), "无尽首领耐久从终波起计算")
 	const Profile = preload("res://scripts/profile.gd")
 	var path := "user://smoke_v59_smoke_v55_%d.json" % OS.get_process_id()
 	var loss: Dictionary = Profile.record_run({"wave": 10, "diff_level": 5}, path)
@@ -4822,7 +4823,7 @@ func _test_v55_loot(arena: Node2D) -> void:
 	var hp: float = arena.player_hp
 	var armor: float = arena.player_max_armor
 	var dmg: float = arena.damage_mult
-	check(arena.buy_shop_item(4) and not arena.buy_shop_item(4) and arena.credits == 85 - core.price
+	check(arena.buy_shop_item(4) and not arena.buy_shop_item(4) and arena.credits == 92 - core.price
 		and arena.player_max_hp == hp and arena.player_hp == hp and arena.player_max_armor == armor + 5 and is_equal_approx(arena.damage_mult, dmg + 0.08), "复合护甲板仅扣款一次，最大护甲 +5、伤害 +8%，不改生命")
 
 func _test_v55_skills(arena: Node2D) -> void:
@@ -5056,9 +5057,9 @@ func _test_v56_endless_balance(a: Node2D) -> void:
 	for n in [1, 5, 12]:
 		a.wave = 10 + n
 		var pos := Vector2(490, 360)
-		check(a.make_enemy("scout", pos).hp == roundf(65.0 * 1.78 * 2.26 * pow(1.13, n) * pow(1.18, n / 6)), "无尽普通敌机成长")
-		check(a.make_enemy("commander", pos).hp == roundf(720.0 * 1.78 * 2.54 * pow(1.14, n) * pow(1.18, n / 6)), "无尽指挥官成长")
-		check(a.make_enemy("boss", pos).hp == roundf(2175.0 * 1.78 * 1.36 * pow(1.15, n) * pow(1.18, n / 6)), "无尽首领成长")
+		check(a.make_enemy("scout", pos).hp == roundf(65.0 * 1.78 * 2.26 * pow(1.09, n) * pow(1.18, n / 6)), "无尽普通敌机成长")
+		check(a.make_enemy("commander", pos).hp == roundf(720.0 * 1.78 * 2.54 * pow(1.10, n) * pow(1.18, n / 6)), "无尽指挥官成长")
+		check(a.make_enemy("boss", pos).hp == roundf(2175.0 * 1.78 * 1.36 * pow(1.11, n) * pow(1.18, n / 6)), "无尽首领成长")
 	a.wave = 300
 	check(a.eff_enemy_speed_mult() == 2.15 and a.eff_enemy_fire_mult() == 2.45 and a.eff_enemy_dmg_mult() == 2.80, "无尽速度、频率与伤害硬封顶")
 	a.spawn_enemy_bullet(a.pilot, Vector2.LEFT * 100, 10.0, Color.RED)
@@ -6367,7 +6368,7 @@ func _test_v62_wave3() -> void:
 	a.enter_hub(true, false)
 	check(a.shop_refresh_cost == 0, "v6.2 科技树黑市首刷免费 0G")
 	a.credits = 0
-	check(a.refresh_shop_stock() and a.shop_refresh_cost == 15, "v6.2 零金币完成首刷后恢复 15G")
+	check(a.refresh_shop_stock() and a.shop_refresh_cost == 8, "v6.2 零金币完成首刷后恢复 8G 阶梯起步")
 	# 零式 B 分支：离子力场盾（清弹 + 回甲 + 径向纯技能冲击碎针）
 	a.start_wave(2)
 	a.shots.clear()
@@ -6384,7 +6385,7 @@ func _test_v62_wave3() -> void:
 	a.aim = Vector2.RIGHT
 	a.dash_cd = 1.2
 	a.skill_energy = 2.0
-	check(a.trigger_skill() and a.skill_energy >= 1.4 and a.dash_cd == 0.0, "v6.2 绯刃 B 分支疾风连斩击杀返还充能并刷新冲刺")
+	check(a.trigger_skill() and a.skill_energy >= 1.15 and a.dash_cd == 0.0, "v6.2 绯刃 B 分支疾风连斩击杀返还充能并刷新冲刺")
 
 	# 3) Bug #5 + #11：敌我双伤炸药桶（敌弹触发/双刃伤玩家/撞墙晕眩/连锁引爆）+ 液氮桶清弹减速 + 诱饵柱牵引
 	a.setup_run(0, 1, 6203)
@@ -7799,7 +7800,7 @@ func _test_v091() -> void:
 	a.enemy_shots = [{"p": p0_b + Vector2(45, 0), "v": Vector2.LEFT * 120.0, "dmg": 8.0, "r": 5.0, "life": 2.0, "delay": 0.0, "trail": [], "turn_rate": 0.0, "accel": 0.0, "homing_t": 0.0, "split_t": 0.0, "split_n": 0, "bounces": 0, "lava": false}]
 	a.dash_cd = 1.1
 	a.skill_energy = 2.0
-	check(a.trigger_skill() and a.pilot.distance_to(p0_b) < 0.5 and a.skill_vortexes.size() == 1 and a.enemy_shots.is_empty() and a.skill_energy >= 1.4 and a.dash_cd == 0.0, "v0.91 绯刃 B 原地绯月回旋斩削弹斩杀返能刷冲刺")
+	check(a.trigger_skill() and a.pilot.distance_to(p0_b) < 0.5 and a.skill_vortexes.size() == 1 and a.enemy_shots.is_empty() and a.skill_energy >= 1.15 and a.dash_cd == 0.0, "v0.91 绯刃 B 原地绯月回旋斩削弹斩杀返能刷冲刺")
 
 	# 3) 三名大型机械泰坦首领 + 加速指挥官
 	a.setup_run(0, 4, 9104)
@@ -8072,4 +8073,122 @@ func _test_v092() -> void:
 	for _bi in 20:
 		a.sustain_beam(0.05)
 	check(float(ser_l.hp) < l_hp0 and a.plan.laser, "v0.92 专属激光照射炽天使远端翼展同样有效造成 80% 伤害")
+	a.free()
+
+func _test_v093() -> void:
+	const ArenaScript = preload("res://scripts/arena.gd")
+	var a := ArenaScript.new()
+	a.skip_profile_save = true
+	root.add_child(a)
+	a.set_physics_process(false)
+	a.bot_control = true
+
+	# 1) 时律方碑连续两轮全清双锚点 → 触发 6.0s 深度击破（停移动/停火/+50% 不与 vuln 叠乘/35% 单次承伤重启/恢复后上限 125 & 2.5s 免疫）
+	a.setup_run(0, 4, 9301)
+	a.campaign_boss_id = "chrono_monolith"
+	a.start_wave(10)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	var chrono: Dictionary = a.enemies[0]
+	for round_i in 2:
+		a._spawn_chrono_anchors(chrono)
+		for ai in range(a.enemies.size() - 1, -1, -1):
+			if a.enemies[ai].kind == "chrono_anchor":
+				a.damage_enemy(ai, 99999.0, a.enemies[ai].p)
+	check(float(chrono.break_t) >= 5.9 and bool(chrono.break_deep) and int(chrono.break_count) == 1, "v0.93 时律方碑连续两轮清双锚点触发 6.0s 深度击破瘫痪")
+	check(a._boss_desired_velocity(chrono, 0.1, Vector2.LEFT, 320.0) == Vector2.ZERO, "v0.93 击破瘫痪期首领完全停止移动")
+	var c_shots0: int = a.enemy_shots.size()
+	chrono.fire_cd = 0.01
+	a._advance_boss(chrono, 0.5, 0.5, Vector2.LEFT)
+	check(a.enemy_shots.size() == c_shots0 and is_equal_approx(float(chrono.break_t), 5.5), "v0.93 击破瘫痪期首领完全停止攻击与召唤")
+	# 击破 +50% 与 vuln +25% 取高值不叠乘
+	chrono.vuln_t = 3.0
+	var hp_b0: float = float(chrono.hp)
+	a.damage_enemy(0, 100.0, chrono.p)
+	check(is_equal_approx(hp_b0 - float(chrono.hp), 150.0), "v0.93 击破期全机体精确承受 +50% 易伤且不与小易伤叠乘")
+	# 单次瘫痪承伤触及 35% MaxHP 提前触发 0.5s 紧急重启安全阀
+	a.damage_enemy(0, float(chrono.max_hp) * 0.30, chrono.p)
+	check(bool(chrono.break_rebooted) and float(chrono.break_t) <= 0.51, "v0.93 单次击破承伤达 35% MaxHP 触发过载保护紧急重启")
+	# 恢复后抗性递进 100→125 且附带 2.5s 击破免疫
+	a._advance_boss(chrono, 0.6, 0.6, Vector2.LEFT)
+	check(float(chrono.break_t) == 0.0 and is_equal_approx(float(chrono.break_max), 125.0) and float(chrono.break_immune_t) >= 2.4, "v0.93 击破恢复后上限递进至 125 且获得 2.5s 免疫")
+
+	# 2) 蜂巢母舰护卫全灭护盾崩解 +47 失衡，瘫痪期间无视 -70% 护卫减伤
+	a.setup_run(0, 4, 9302)
+	a.campaign_boss_id = "hive_sovereign"
+	a.start_wave(10)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	var hive: Dictionary = a.enemies[0]
+	a._spawn_hive_guards(hive, 2)
+	for gi in range(a.enemies.size() - 1, -1, -1):
+		if a.enemies[gi].kind == "hive_guard":
+			a.damage_enemy(gi, 99999.0, a.enemies[gi].p)
+	check(is_equal_approx(float(hive.break_val), 69.0) and int(hive.mech_streak) == 1, "v0.93 蜂巢母舰清双护卫合计灌入 22+47=69 失衡并累积连破")
+	a._spawn_hive_guards(hive, 1)
+	a._trigger_titan_break(hive)
+	var h_hp0: float = float(hive.hp)
+	a.damage_enemy(0, 100.0, hive.p)
+	check(is_equal_approx(h_hp0 - float(hive.hp), 150.0), "v0.93 母舰击破瘫痪期黄金护盾壁失效直接承受 +50% 易伤")
+
+	# 3) 星穹炽天使（方案 A）过载翼核点射 + 核心 100% 削韧 vs 巨翼 20% 削韧 + A 分支技能 +35% 削韧
+	a.setup_run(0, 4, 9303)
+	a.campaign_boss_id = "starfall_seraph"
+	a.start_wave(10)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	var ser: Dictionary = a.enemies[0]
+	a._seraph_spawn_over_nodes(ser)
+	check(float(ser.seraph_over_t) >= 4.4 and ser.seraph_over_nodes.size() == 2, "v0.93 星穹炽天使点亮 2 座亮金过载翼核")
+	var em0: Vector2 = a._seraph_emitters(ser)[int(ser.seraph_over_nodes[0].idx)]
+	a.shots.clear()
+	a.launch(em0, Vector2.UP * 10.0, {}, 9999.0)
+	a.advance_shots(0.01)
+	check(not bool(ser.seraph_over_nodes[0].alive) and is_equal_approx(float(ser.break_val), 30.0), "v0.93 点爆 1 座过载翼核立灌 +30 失衡")
+	# 核心削韧 100% vs 翼展削韧 20%（精确 5 倍差距）
+	ser.break_val = 0.0
+	a.damage_enemy(0, 500.0, ser.p, "proj", 0, 0.0, {}, "core")
+	var st_core: float = float(ser.break_val)
+	ser.break_val = 0.0
+	a.damage_enemy(0, 500.0, ser.p + Vector2(200, 0), "proj", 0, 0.0, {}, "hull")
+	var st_hull: float = float(ser.break_val)
+	check(st_core > 0.0 and is_equal_approx(st_core, st_hull * 5.0), "v0.93 核心削韧效率精确为远端巨翼的 5 倍（100% vs 20%）")
+	# A 分支主动技额外 +35% 削韧
+	ser.break_val = 0.0
+	a.tech_skill_branch["vanguard"] = "a"
+	a.damage_enemy(0, 500.0, ser.p, "skill", 0, 0.0, {}, "core")
+	var st_sk_a: float = float(ser.break_val)
+	ser.break_val = 0.0
+	a.tech_skill_branch["vanguard"] = "b"
+	a.damage_enemy(0, 500.0, ser.p, "skill", 0, 0.0, {}, "core")
+	var st_sk_b: float = float(ser.break_val)
+	check(is_equal_approx(st_sk_a, st_sk_b * 1.35), "v0.93 进攻型 A 分支技能对巨像失衡条精确享 +35% 额外削韧")
+
+	# 4) 黑市刷新费阶梯递增（8 → 12 → 18 → 26）
+	a.setup_run(0, 1, 9304)
+	a.wave = 3
+	a.enter_hub(true, false)
+	a.credits = 200
+	check(a.shop_refresh_cost == 8, "v0.93 黑市初始刷新费 8G")
+	a.refresh_shop_stock()
+	check(a.shop_refresh_cost == 12, "v0.93 第二次刷新升至 12G")
+	a.refresh_shop_stock()
+	check(a.shop_refresh_cost == 18, "v0.93 第三次刷新升至 18G")
+	a.refresh_shop_stock()
+	check(a.shop_refresh_cost == 26, "v0.93 第四次起按 +8G 递进防无脑刷空黑市")
+
+	# 5) 无尽首领击破触发「无尽超限跃升」（独立全伤 ×1.18 + 2W 供电）
+	a.setup_run(0, 5, 9305)
+	a.endless_mode = true
+	a.start_wave(17)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	var dmg_before_oc: float = a.effective_damage_mult()
+	var w_before_oc: int = a.bonus_watts
+	a.damage_enemy(0, 999999.0, a.enemies[0].p)
+	check(is_equal_approx(a.endless_overclock_mult, 1.18) and is_equal_approx(a.effective_damage_mult(), dmg_before_oc * 1.18) and a.bonus_watts == w_before_oc + 2, "v0.93 无尽首领击破自动触发独立超限增伤 ×1.18 与 +2W 供电")
 	a.free()

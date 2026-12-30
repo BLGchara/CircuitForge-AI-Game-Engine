@@ -622,14 +622,14 @@ const BOSS_ARCHETYPES := {
 	"cryo_arbiter": {"name":"霜穹仲裁者", "codename":"CRYO ARBITER", "accent":Color("75D5FF"),
 		"tag":"冰域 · 冰冠打断", "strategy":"绕开冰域，冰冠蓄力时打掉 8% 生命即可打断并触发易伤。"},
 	"hive_sovereign": {"name":"蜂巢母舰 · 赫拉", "codename":"HIVE SOVEREIGN", "accent":Color("F2B830"),
-		"titan":true, "hp_mult":1.45,
-		"tag":"大型首领 · 护卫联结 −70% 伤", "strategy":"优先清空母舰间断放出的蜂巢护卫；护卫存活时本体减伤 70%，全灭后才承受全额伤害。"},
+		"titan":true, "hp_mult":1.55,
+		"tag":"大型首领 · 护卫联结 −70% 伤", "strategy":"清光护卫解除 70% 减伤并爆灌失衡条；连续两轮全清可触发 6 秒深度瘫痪（+50% 易伤）。"},
 	"starfall_seraph": {"name":"星穹奏者 · 炽翼", "codename":"STARFALL SERAPH", "accent":Color("FF6B9D"),
-		"titan":true, "hp_mult":1.40,
-		"tag":"大型首领 · 八重星幕弹幕海", "strategy":"无锁血高血量纯弹幕巅峰战，识别双螺旋、经纬格栅与花瓣安全走廊稳健走位输出。"},
+		"titan":true, "hp_mult":1.50,
+		"tag":"大型首领 · 八重星幕与过载翼核", "strategy":"瞄准中央核心或点爆周期亮金的 2 座过载翼核快速打满击破条，令其折翼瘫痪并承受 +50% 易伤！"},
 	"chrono_monolith": {"name":"时律方碑 · 克洛诺斯", "codename":"CHRONO MONOLITH", "accent":Color("6CE8FF"),
-		"titan":true, "hp_mult":1.42,
-		"tag":"大型首领 · 极速/凝滞双相位", "strategy":"极速期击破时律锚点令方碑易伤；凝滞期敌弹会悬停并转向再射，看清金色预警线躲避！"}
+		"titan":true, "hp_mult":1.52,
+		"tag":"大型首领 · 双相位与锚点击破", "strategy":"极速期连续两轮全清双锚点可直接打满失衡条触发 6 秒深度停机瘫痪；凝滞期看清金线横闪躲折返！"}
 }
 
 const ENEMY_SPRITES := {
