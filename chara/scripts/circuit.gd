@@ -1351,9 +1351,9 @@ class Events:
 		if mods.cataclysm:
 			scorch(center, true)
 		for color in [Color("7CE8FF"), Color("FF8C4A")]:
-			if world.ripples.size() < world.budget.effective_max_ripples():
-				var life := 0.32 if color.b > color.r else 0.23
-				world.ripples.append({"p": center, "life": life, "max_life": life, "radius": 76.0, "color": color})
+			var life := 0.32 if color.b > color.r else 0.23
+			world.budget.push_ripple(world.ripples, world.budget.effective_max_ripples(),
+				{"p": center, "life": life, "max_life": life, "radius": 76.0, "color": color}, true)
 		return maxf(4.0, base_hit * 0.18)
 
 	func vortex(pos: Vector2, advanced: bool) -> void:
@@ -1365,8 +1365,9 @@ class Events:
 		if not mods.cryo_stun or not (chilled or (mods.thunder_freeze and ailments.has("burn"))):
 			return false
 		target.stun_t = maxf(float(target.get("stun_t", 0.0)), 0.95 if mods.thunder_freeze else 0.55)
-		if mods.thunder_freeze and world.ripples.size() < world.budget.effective_max_ripples():
-			world.ripples.append({"p": pos, "life": 0.25, "max_life": 0.25, "radius": 54.0, "color": Color("7CE8FF")})
+		if mods.thunder_freeze:
+			world.budget.push_ripple(world.ripples, world.budget.effective_max_ripples(),
+				{"p": pos, "life": 0.25, "max_life": 0.25, "radius": 54.0, "color": Color("7CE8FF")}, true)
 		return true
 
 	# 每个目标独立计时，连续激光刷新持续时间，不重置跳伤时钟。

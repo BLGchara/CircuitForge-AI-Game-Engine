@@ -773,7 +773,7 @@ static func draw_field_prop(c: CanvasItem, pr: Dictionary, elapsed: float, font:
 
 	# 1. 区域级前置预警 / 脉冲场（绘制在实体下方）
 	if primed:
-		var f_ratio := clampf(float(pr.get("fuse_t", 0.0)) / 0.38, 0.0, 1.0)
+		var f_ratio := clampf(float(pr.get("fuse_t", 0.0)) / maxf(0.05, float(pr.get("fuse_max_t", 0.38))), 0.0, 1.0)
 		c.draw_circle(pp, 148.0, Color("FF4F66", 0.08 + (1.0 - f_ratio) * 0.09))
 		c.draw_arc(pp, 148.0, 0.0, TAU, 44, Color("FF8C52", 0.80), 2.0, true)
 		c.draw_arc(pp, maxf(18.0, 148.0 * f_ratio), 0.0, TAU, 36, Color("E8D422", 0.94), 2.4, true)

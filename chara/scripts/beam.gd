@@ -11,7 +11,6 @@ const Circuit = preload("res://scripts/circuit.gd")
 const MAX_PATHS := 24
 const MAX_SPLIT_DEPTH := 2
 const MAX_SEGMENTS := 640
-const TURN_RATE := 0.015
 const SEEK_STEP := 14.0
 const SEEK_SWEEP_RATE := 10.5
 const SEEK_SPEED_MULT := 1.45

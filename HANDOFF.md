@@ -35,6 +35,10 @@
     - **静态地图 `SubViewport` 缓存升级**：`arena_render.gd` 提取 `_static_map_cache_key(host, dpi)` 纳入 `terrain_id` 与 DPI 缩放（`1.0×–2.0×` 按 0.25 档对齐），1080p 下以 `1842×942` 锐利烘焙；`arena.gd` `_exit_tree()` 移除子节点冗余 `queue_free()`；
     - **炸药桶同帧击退同步空间网格**：`arena_wave.gd` `_detonate_barrel_tnt()` 在 `advancing_shots` 期间对击退后的敌机即时刷新 `host._enemy_grid.insert(...)`；
     - **清理死常量与补齐回归**：移除 `arena.gd` 未使用的 `CAP`/`MAX_SPARKS`/`MAX_RIPPLES` 与 `lab.gd` 未使用的 `MAX_SPARKS`/`MAX_RIPPLES`（保留 `arena.CHARGE_RULE` 与 `lab.CAP`）；在 `suite_modern.gd`、`CircuitForge/verify.gd` 与 `test_mcp.py` 补充全部专项回归。
+  - **敌我子弹防卡墙、真倒计时进度环、敌弹两趟合批与方案 2 特效池扩容（v0.95 深度精修）**：
+    - **倒计时与预警 100% 同步**：`arena.gd` `spawn_enemy_bullet()` 记录 `split_max_t` / `delay_max` / `stasis_max_t`（并顺带修复原先 `opts` 漏透传 `stasis_t`/`stasis_redirect` 的隐性缺陷）；`arena_render.gd` 将子母重弹（`cluster`）与时律凝滞敌弹（`stasis_t`）由固定空转弧改为真实 `0° → 360°` 进度环（临爆前 `0.18s` 金白快闪），`delay > 0` 蓄力弹升级为平滑收缩红色跃迁预警环；`arena_wave.gd` + `roster.gd` 为连锁 TNT 补 `fuse_max_t = 0.14` 消除引信跳变；`boss_director.gd` 统一织光者子母弹为 `9.5px` 大球并为 `frost_fan`（寒冰青蓝）/ `prism_fan`（棱镜紫青）区分专属光束色与预警收紧梯度，`laser_grid` 补齐两头 `10px` 核心条；
+    - **敌我弹幕彻底根治卡墙/嵌墙/贴镜**：敌弹出生越界自动拉回安全边距、延迟弹落掩体内自动外推，墙面反弹（含玩家 `ricochet` 与 `Fusion.reflect()`）全线改用 `absf / -absf` 法向定向反射，大球（`≥8px`）按半径余量判撞墙/掩体防半嵌入，子母弹未转满撞墙/掩体按方案 A 撞碎消散+留火星与波纹（不隔墙背刺），爆裂点避开掩体；玩家弹射弹陷入掩体自动最短轴逃逸推出；敌我折射镜均改用「法线+反射方向」双重推出；
+    - **热路径加速与方案 2 特效保真扩容**：`arena_render.gd` + `instruments.gd`（新增 `_ensure_disc_tex()`）为 `>36` 发高密敌弹实现两趟合批（Pass 1 单次 `draw_multiline_colors` 按弹种渐隐尾迹 + Pass 2A 锐利圆盘贴图保留暗黑高对比描边与亮白核 + Pass 2B 保留全部花式矢量造型），补齐自定义外观弹全 10 种外形静态顶点缓存；`arena.gd` 敌机/敌弹热循环去开方并修复 `tech_break_nova` 击退网格同步；`sandbox_budget.gd` 扩容标准/高配特效池（`96/144` 火星、`28/40` 波纹）并新增 `push_ripple(..., important=true)` 满池挤出最老残影绝不丢大特效；清理 5 处死常量，全量门禁 `5927 + 275 + 209 + 16` 全绿零脚本报错 + RTX 4060 实机对比图全绿。
   - **移除旧外挂 GUI 工作台与 `Forge.cmd`（按方案 A 零依赖无头化）**：
     - 彻底删除 `chara/Forge.cmd`、`CircuitForge/{forge.py,main.gd,viewer.gd,dialogs.gd,keys.gd,test_forge.py,requirements.txt}`、`CircuitForge/vendor/` 与旧版工作台截图目录 `CircuitForge/docs/`；游戏本体 `chara/` 与游戏内试制工坊/黑市制作台 100% 完整保留；
     - 抽取零第三方依赖的 `CircuitForge/prompt_parser.py` 与纯无头 `CircuitForge/presets.gd`，无缝承接 `mcp_server.py` / `mcp_runner.gd` / `verify.gd` 共享逻辑，并在 `test_mcp.py` 补齐离线解析与多轮澄清单测，整个 `CircuitForge/` 现为 100% Python 标准库零外部包依赖。
@@ -364,7 +368,7 @@
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体全量回归（5 领域套件，`--only` 可分跑） | `chara/tests/smoke.gd` | `Checks: 5896   Failures: 0`（`core 640 / mid 1653 / ui 2096 / combat 1315 / modern 192`） |
+| 游戏本体全量回归（5 领域套件，`--only` 可分跑） | `chara/tests/smoke.gd` | `Checks: 5927   Failures: 0`（含 11 项敌我防卡墙/真进度环/特效扩容专项回归，零脚本报错） |
 | 窗口实机设置与战役持久化回归 | `chara/tests/smoke.gd -- --v510-window` | `Window checks: 275   Failures: 0` |
 | 无头模块、内置预设与 20 动作/7 步校验 | `CircuitForge/verify.gd` | `Module checks 209 / failures 0` |
 | MCP 协议 + 15 Tools + Live RPC + OS 沙盒 + 离线解析测试 | `CircuitForge/test_mcp.py` | `Ran 16 tests ... OK`（纯标准库零依赖） |

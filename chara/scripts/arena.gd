@@ -2821,7 +2821,7 @@ func advance_spawns(dt: float) -> void:
 			enemies.append(unit)
 			if unit.get("boss_id", "") == "prism_weaver":
 				_restore_nodes(unit)
-			ripples.append({"p": sp.p, "life": 0.28, "max_life": 0.28, "radius": 44.0, "color": sp.color})
+			SandboxBudget.push_ripple(ripples, budget.effective_max_ripples(), {"p": sp.p, "life": 0.28, "max_life": 0.28, "radius": 44.0, "color": sp.color}, true)
 			spawn_portals.remove_at(i)
 
 func start_reload() -> void:
@@ -4141,7 +4141,7 @@ func advance_shots(dt: float) -> void:
 					if b.v.dot(mn) > 0.0:
 						mn = -mn
 					b.v = b.v.bounce(mn)
-					b.p = Vector2(hit_m) + b.v.normalized() * 3.0
+					b.p = Vector2(hit_m) + mn * 1.6 + b.v.normalized() * 2.5
 					var mir_mult := 1.40 if String(special_stage.get("id", "")) == "mirror_labyrinth" else 1.15
 					b.damage = float(b.damage) * mir_mult
 					b["mirror_bounces"] = int(b.get("mirror_bounces", 0)) + 1
@@ -4158,11 +4158,37 @@ func advance_shots(dt: float) -> void:
 					var bounce: bool = b.tone != "" or int(b.get("ricochet", 0)) > 0
 					_shot_obstacle_hit(oi, prev_p, b.p, Display.CYAN if bounce else _player_shot_color(b))
 					if bounce:
-						if prev_p.x < rect.position.x or prev_p.x > rect.end.x:
-							b.v.x *= -1.0
+						if prev_p.x < rect.position.x:
+							b.v.x = -absf(float(b.v.x))
+							b.p.x = rect.position.x - 1.5
+						elif prev_p.x > rect.end.x:
+							b.v.x = absf(float(b.v.x))
+							b.p.x = rect.end.x + 1.5
+						elif prev_p.y < rect.position.y:
+							b.v.y = -absf(float(b.v.y))
+							b.p.y = rect.position.y - 1.5
+						elif prev_p.y > rect.end.y:
+							b.v.y = absf(float(b.v.y))
+							b.p.y = rect.end.y + 1.5
 						else:
-							b.v.y *= -1.0
-						b.p = prev_p + b.v * (step * 0.4)
+							# 若起点已在掩体内部（如贴掩体分裂/环爆），按最短逃逸轴推出掩体并定向反弹，杜绝内部无限抽搐
+							var dl := absf(b.p.x - rect.position.x)
+							var dr := absf(rect.end.x - b.p.x)
+							var dt_o := absf(b.p.y - rect.position.y)
+							var db := absf(rect.end.y - b.p.y)
+							var m_pen := minf(minf(dl, dr), minf(dt_o, db))
+							if m_pen == dl:
+								b.p.x = rect.position.x - 1.5
+								b.v.x = -absf(float(b.v.x))
+							elif m_pen == dr:
+								b.p.x = rect.end.x + 1.5
+								b.v.x = absf(float(b.v.x))
+							elif m_pen == dt_o:
+								b.p.y = rect.position.y - 1.5
+								b.v.y = -absf(float(b.v.y))
+							else:
+								b.p.y = rect.end.y + 1.5
+								b.v.y = absf(float(b.v.y))
 						b.bounces += 1
 						refund_bounce_ammo(b)
 						if b.tone == "":
@@ -4187,10 +4213,14 @@ func advance_shots(dt: float) -> void:
 				for eid in b.hit_wait.keys():
 					b.hit_wait[eid] = float(b.hit_wait[eid]) - dt
 		elif not cur_f.has_point(b.p) and int(b.get("ricochet", 0)) > 0:
-			if b.p.x < cur_f.position.x or b.p.x >= cur_f.end.x:
-				b.v.x *= -1.0
-			if b.p.y < cur_f.position.y or b.p.y >= cur_f.end.y:
-				b.v.y *= -1.0
+			if b.p.x < cur_f.position.x:
+				b.v.x = absf(float(b.v.x))
+			elif b.p.x >= cur_f.end.x:
+				b.v.x = -absf(float(b.v.x))
+			if b.p.y < cur_f.position.y:
+				b.v.y = absf(float(b.v.y))
+			elif b.p.y >= cur_f.end.y:
+				b.v.y = -absf(float(b.v.y))
 			b.p = b.p.clamp(cur_f.position + Vector2.ONE * 2.0, cur_f.end - Vector2.ONE * 2.0)
 			refund_bounce_ammo(b)
 			b["ricochet"] = int(b.get("ricochet", 0)) - 1
@@ -4352,6 +4382,18 @@ func spawn_enemy_bullet(p: Vector2, v: Vector2, dmg: float, _col: Color, radius 
 	if enemy_shots.size() >= MAX_ENEMY_SHOTS:
 		return
 	var st: String = String(opts.get("style", "orb"))
+	var delay_v: float = float(opts.get("delay", 0.0))
+	var split_v: float = float(opts.get("split_t", 0.0))
+	var stasis_v: float = float(opts.get("stasis_t", 0.0))
+	var sp_pos: Vector2 = p
+	var edge_pad: float = clampf(radius * 0.65, 2.0, 8.0)
+	if not FIELD.has_point(sp_pos):
+		sp_pos = sp_pos.clamp(FIELD.position + Vector2(edge_pad, edge_pad), FIELD.end - Vector2(edge_pad, edge_pad))
+	if delay_v > 0.0 and not obstacles.is_empty():
+		for ob in obstacles:
+			if Rect2(ob).has_point(sp_pos):
+				sp_pos = push_out_of_obstacles(sp_pos, maxf(radius, 6.0))
+				break
 	# 敌弹统一采用高辨识度「深红/绯红/炽红」敌对威胁色系，与玩家青/蓝/金/紫弹幕彻底区隔
 	var threat_col := Color("FF2B4E")
 	if st == "cluster":
@@ -4363,14 +4405,17 @@ func spawn_enemy_bullet(p: Vector2, v: Vector2, dmg: float, _col: Color, radius 
 	elif st == "petal":
 		threat_col = Color("FF3D5E")
 	enemy_shots.append({
-		"p": p, "v": v * eff_enemy_speed_mult(), "dmg": dmg * eff_enemy_dmg_mult(), "color": threat_col,
-		"delay":float(opts.get("delay", 0.0)), "bounces":int(opts.get("bounces", 0)), "lava":opts.get("lava", false),
+		"p": sp_pos, "v": v * eff_enemy_speed_mult(), "dmg": dmg * eff_enemy_dmg_mult(), "color": threat_col,
+		"delay": delay_v, "delay_max": delay_v,
+		"bounces": int(opts.get("bounces", 0)), "lava": opts.get("lava", false),
 		"r": radius, "life": float(opts.get("life", 4.4)),
 		"turn_rate": float(opts.get("turn_rate", 0.0)),
 		"accel": float(opts.get("accel", 0.0)),
-		"split_t": float(opts.get("split_t", 0.0)),
+		"split_t": split_v, "split_max_t": split_v,
 		"split_n": int(opts.get("split_n", 0)),
 		"homing_t": float(opts.get("homing_t", 0.0)),
+		"stasis_t": stasis_v, "stasis_max_t": stasis_v,
+		"stasis_redirect": bool(opts.get("stasis_redirect", false)),
 		"style": st,
 		"grazed": false,
 		"trail": []
@@ -4495,6 +4540,16 @@ func _detour_velocity(e: Dictionary, desired: Vector2, dt: float) -> Vector2:
 func advance_enemies(dt: float) -> void:
 	_advance_hazards(dt)
 	var fire_rate := eff_enemy_fire_mult()
+	var cpos_e := player_core_pos()
+	var rem_cnt := remaining_enemy_count()
+	var has_tnt := false
+	var has_decoy := false
+	for pr_chk in props:
+		var pk := String(pr_chk.get("kind", ""))
+		if pk == "barrel_tnt" and float(pr_chk.get("fuse_t", 0.0)) <= 0.0:
+			has_tnt = true
+		elif pk == "decoy_beacon" and float(pr_chk.get("active_t", 0.0)) > 0.0:
+			has_decoy = true
 	for e in enemies:
 		if e.hp <= 0.0:
 			continue
@@ -4542,8 +4597,9 @@ func advance_enemies(dt: float) -> void:
 			for other in enemies:
 				if other.id != e.id and other.kind == "scout" and float(other.hp) > 0.0:
 					var dv: Vector2 = Vector2(e.p) - Vector2(other.p)
-					var d_len := dv.length()
-					if d_len > 0.1 and d_len < 85.0:
+					var d_sq := dv.length_squared()
+					if d_sq > 0.01 and d_sq < 7225.0:
+						var d_len := sqrt(d_sq)
 						sep += dv / d_len * ((85.0 - d_len) / 85.0) * 1.15
 			desired_v = (dir * (0.65 if dist > 230 else -0.45) + orbit_dir * 0.9 + sep).normalized() * e.speed
 			e.fire_cd -= fire_dt * fire_rate
@@ -4563,15 +4619,15 @@ func advance_enemies(dt: float) -> void:
 			e.shield_angle = float(e.shield_angle) + clampf(angle_difference(float(e.shield_angle), target_ang), -1.45 * dt, 1.45 * dt)
 			var escort_target: Vector2 = Vector2.ZERO
 			var has_escort := false
-			var best_ally_d := 360.0
+			var best_ally_d_sq := 129600.0
 			for ally in enemies:
 				if ally.id != e.id and float(ally.hp) > 0.0 and String(ally.kind) in ["sniper", "commander", "boss"]:
-					var ad: float = Vector2(e.p).distance_to(Vector2(ally.p))
-					if ad < best_ally_d:
-						best_ally_d = ad
+					var ad_sq: float = Vector2(e.p).distance_squared_to(Vector2(ally.p))
+					if ad_sq < best_ally_d_sq:
+						best_ally_d_sq = ad_sq
 						escort_target = Vector2(ally.p).lerp(pilot, 0.34)
 						has_escort = true
-			if has_escort and Vector2(e.p).distance_to(escort_target) > 26.0:
+			if has_escort and Vector2(e.p).distance_squared_to(escort_target) > 676.0:
 				desired_v = Vector2(e.p).direction_to(escort_target) * e.speed
 			else:
 				var keep_w := dir * (0.7 if dist > 290 else (-0.4 if dist < 190 else 0.0)) + dir.orthogonal() * sin(e.ai_t * 1.1) * 0.85
@@ -4686,25 +4742,38 @@ func advance_enemies(dt: float) -> void:
 			var angle: float = e.ai_t * (5.0 + 8.0 * confusion.strength) + float(e.id % 17)
 			desired_v = Vector2.from_angle(angle) * e.speed
 		elif e.kind not in ["boss", "commander", "courier"]:
-			if not obstacles.is_empty() and (remaining_enemy_count() <= 2 or wave_timer >= 30.0) and e.kind in ["scout", "bastion", "sniper", "warden"]:
+			if not obstacles.is_empty() and (rem_cnt <= 2 or wave_timer >= 30.0) and e.kind in ["scout", "bastion", "sniper", "warden"]:
 				desired_v = _detour_velocity(e, desired_v, dt)
-			for pr in props:
-				if String(pr.get("kind", "")) == "decoy_beacon" and float(pr.get("active_t", 0.0)) > 0.0 and Vector2(e.p).distance_to(Vector2(pr.p)) <= 230.0:
-					desired_v = Vector2(e.p).direction_to(Vector2(pr.p)) * e.speed
-					break
+			if has_decoy:
+				for pr in props:
+					if String(pr.get("kind", "")) == "decoy_beacon" and float(pr.get("active_t", 0.0)) > 0.0 and Vector2(e.p).distance_squared_to(Vector2(pr.p)) <= 52900.0:
+						desired_v = Vector2(e.p).direction_to(Vector2(pr.p)) * e.speed
+						break
 		e.p = push_out_of_obstacles(e.p + desired_v * dt * eff_slow_mult, float(e.radius))
 		# 敌机冲撞危险炸药桶也会磨损其耐久（静默磨损避免 60Hz 擦碰触发高频哒哒音效）
-		for pi in range(props.size() - 1, -1, -1):
-			var pr_b: Dictionary = props[pi]
-			if String(pr_b.get("kind", "")) == "barrel_tnt" and float(pr_b.get("fuse_t", 0.0)) <= 0.0 and Vector2(e.p).distance_to(Vector2(pr_b.p)) < float(e.radius) + float(pr_b.radius):
-				damage_prop(pi, 20.0 * dt, Vector2(pr_b.p), false, true)
-				break
+		if has_tnt:
+			for pi in range(props.size() - 1, -1, -1):
+				var pr_b: Dictionary = props[pi]
+				var t_lim: float = float(e.radius) + float(pr_b.radius)
+				if String(pr_b.get("kind", "")) == "barrel_tnt" and float(pr_b.get("fuse_t", 0.0)) <= 0.0 and Vector2(e.p).distance_squared_to(Vector2(pr_b.p)) < t_lim * t_lim:
+					damage_prop(pi, 20.0 * dt, Vector2(pr_b.p), false, true)
+					break
 		# 接触伤害（以胸口核心点精准判定）
-		if invuln <= 0 and e.kind != "courier" and e.p.distance_to(player_core_pos()) < float(e.radius) + CORE_HIT_RADIUS + 4.0:
+		var c_lim: float = float(e.radius) + CORE_HIT_RADIUS + 4.0
+		if invuln <= 0 and e.kind != "courier" and e.p.distance_squared_to(cpos_e) < c_lim * c_lim:
 			hurt_player(16.0 * eff_enemy_dmg_mult())
 
 func advance_enemy_shots(dt: float) -> void:
 	var to_add := []
+	var cpos := player_core_pos()
+	var has_mirrors := not mirrors.is_empty()
+	var has_obs := not obstacles.is_empty()
+	var has_barrels := false
+	for pr_chk in props:
+		var pk := String(pr_chk.get("kind", ""))
+		if pk == "barrel_tnt" or pk == "barrel_cryo":
+			has_barrels = true
+			break
 	# 液氮桶和破甲脉冲可在命中回调内清弹。按帧初快照推进，只有下标移位时重新定位。
 	var frame_shots := enemy_shots.duplicate()
 	for index in range(frame_shots.size() - 1, -1, -1):
@@ -4715,10 +4784,10 @@ func advance_enemy_shots(dt: float) -> void:
 			if i < 0:
 				continue
 		if s.delay > 0.0:
-			s.delay -= dt
+			s.delay = maxf(0.0, float(s.delay) - dt)
 			continue
 		if float(s.get("stasis_t", 0.0)) > 0.0:
-			s.stasis_t = float(s.stasis_t) - dt
+			s.stasis_t = maxf(0.0, float(s.stasis_t) - dt)
 			if float(s.stasis_t) <= 0.0 and bool(s.get("stasis_redirect", false)):
 				s.stasis_redirect = false
 				var redir := Vector2(s.p).direction_to(pilot)
@@ -4741,7 +4810,7 @@ func advance_enemy_shots(dt: float) -> void:
 			s.v = cur_dir.rotated(clampf(diff_a, -2.4 * dt, 2.4 * dt)) * s.v.length()
 		var prev_p: Vector2 = s.p
 		s.p += s.v * minf(dt, s.life) * _skill_dome_bullet_mult(s.p)
-		if not mirrors.is_empty() and int(s.get("mirror_bounces", 0)) < 2:
+		if has_mirrors and int(s.get("mirror_bounces", 0)) < 2:
 			for m in mirrors:
 				var hit_m = Geometry2D.segment_intersects_segment(prev_p, s.p, Vector2(m.a), Vector2(m.b))
 				if hit_m == null:
@@ -4750,57 +4819,79 @@ func advance_enemy_shots(dt: float) -> void:
 				if s.v.dot(mn) > 0.0:
 					mn = -mn
 				s.v = s.v.bounce(mn)
-				s.p = Vector2(hit_m) + s.v.normalized() * 3.0
+				s.p = Vector2(hit_m) + mn * 2.0 + s.v.normalized() * 2.5
 				s["mirror_bounces"] = int(s.get("mirror_bounces", 0)) + 1
-				if ripples.size() < budget.effective_max_ripples():
-					ripples.append({"p": hit_m, "life": 0.16, "max_life": 0.16, "radius": 20.0, "color": Display.CYAN})
+				SandboxBudget.push_ripple(ripples, budget.effective_max_ripples(), {"p": hit_m, "life": 0.16, "max_life": 0.16, "radius": 20.0, "color": Display.CYAN}, false)
 				_hit_sparks(hit_m, 3)
 				play_sfx("split", 1.30, 80)
 				break
 		s.life = float(s.life) - dt
-		if float(s.split_t) > 0.0:
-			s.split_t = float(s.split_t) - dt
-			if float(s.split_t) <= 0.0:
-				var n: int = maxi(4, int(s.split_n))
-				for k in n:
-					var d := Vector2.from_angle(TAU * k / n + float(elapsed))
-					to_add.append({"p": s.p, "v": d * 215.0, "dmg": 11.0, "col": Display.HOT, "r": 4.8, "opts": {"style": "petal", "life": 3.0}})
-				ripples.append({"p": s.p, "life": 0.22, "max_life": 0.22, "radius": 28.0, "color": Display.GOLD})
-				enemy_shots.remove_at(i)
-				continue
-		var hit_wall := not FIELD.has_point(s.p)
-		if hit_wall and s.bounces > 0:
-			s.bounces -= 1
-			if s.p.x <= FIELD.position.x or s.p.x >= FIELD.end.x:
-				s.v.x *= -1.0
-			if s.p.y <= FIELD.position.y or s.p.y >= FIELD.end.y:
-				s.v.y *= -1.0
-			s.p = Vector2(s.p).clamp(FIELD.position + Vector2.ONE, FIELD.end - Vector2.ONE)
+		var sr: float = float(s.r)
+		var wall_pad: float = clampf(sr * 0.55, 1.0, 6.0) if sr >= 8.0 else 0.0
+		var sp_now: Vector2 = s.p
+		var hit_wall: bool = (sp_now.x < FIELD.position.x + wall_pad or sp_now.x > FIELD.end.x - wall_pad or sp_now.y < FIELD.position.y + wall_pad or sp_now.y > FIELD.end.y - wall_pad)
+		if hit_wall and int(s.bounces) > 0:
+			s.bounces = int(s.bounces) - 1
+			if s.p.x <= FIELD.position.x + wall_pad:
+				s.v.x = absf(float(s.v.x))
+			elif s.p.x >= FIELD.end.x - wall_pad:
+				s.v.x = -absf(float(s.v.x))
+			if s.p.y <= FIELD.position.y + wall_pad:
+				s.v.y = absf(float(s.v.y))
+			elif s.p.y >= FIELD.end.y - wall_pad:
+				s.v.y = -absf(float(s.v.y))
+			var clamp_m := maxf(2.0, wall_pad + 0.5)
+			s.p = Vector2(s.p).clamp(FIELD.position + Vector2(clamp_m, clamp_m), FIELD.end - Vector2(clamp_m, clamp_m))
 			hit_wall = false
-		if not hit_wall:
+		if not hit_wall and has_obs:
+			var ob_pad: float = sr * 0.45 if sr >= 8.0 else 0.0
 			for oi in obstacles.size():
-				if obstacles[oi].has_point(s.p):
+				var ob_r: Rect2 = obstacles[oi]
+				if (ob_r.grow(ob_pad) if ob_pad > 0.0 else ob_r).has_point(s.p):
 					_shot_obstacle_hit(oi, prev_p, s.p, s.get("col", s.get("color", Display.RED)))
 					hit_wall = true
 					break
-		if hit_wall or float(s.life) <= 0:
+		if hit_wall:
+			if s.lava:
+				_zone("lava_zone", s.p, 52.0, 3.5)
+			elif float(s.split_t) > 0.0:
+				# 方案 A：子母重弹未转满前撞墙/撞掩体直接撞碎消散，迸出清晰火星与碎裂小波纹，掩体稳稳挡弹不背刺
+				_hit_sparks(s.p, 6)
+				SandboxBudget.push_ripple(ripples, budget.effective_max_ripples(), {"p": s.p, "life": 0.18, "max_life": 0.18, "radius": 24.0, "color": Color("FF7A3A")}, true)
+			enemy_shots.remove_at(i)
+			continue
+		if float(s.split_t) > 0.0:
+			s.split_t = maxf(0.0, float(s.split_t) - dt)
+			if float(s.split_t) <= 0.0:
+				var bp: Vector2 = push_out_of_obstacles(Vector2(s.p).clamp(FIELD.position + Vector2(12.0, 12.0), FIELD.end - Vector2(12.0, 12.0)), 8.0)
+				var n: int = maxi(4, int(s.split_n))
+				for k in n:
+					var d := Vector2.from_angle(TAU * k / n + float(elapsed))
+					to_add.append({"p": bp, "v": d * 215.0, "dmg": 11.0, "col": Display.HOT, "r": 4.8, "opts": {"style": "petal", "life": 3.0}})
+				SandboxBudget.push_ripple(ripples, budget.effective_max_ripples(), {"p": bp, "life": 0.24, "max_life": 0.24, "radius": 30.0, "color": Display.GOLD}, true)
+				enemy_shots.remove_at(i)
+				continue
+		if float(s.life) <= 0:
 			if s.lava:
 				_zone("lava_zone", s.p, 52.0, 3.5)
 			enemy_shots.remove_at(i)
 			continue
 		# 敌方弹幕同样能击中并引爆战场上的炸药桶与液氮桶！
 		var hit_barrel := false
-		for pi in range(props.size() - 1, -1, -1):
-			var pr_e: Dictionary = props[pi]
-			if String(pr_e.get("kind", "")) in ["barrel_tnt", "barrel_cryo"] and Vector2(s.p).distance_to(Vector2(pr_e.p)) <= float(s.r) + float(pr_e.radius):
-				enemy_shots.remove_at(i)
-				damage_prop(pi, maxf(10.0, float(s.dmg)), Vector2(s.p))
-				hit_barrel = true
-				break
+		if has_barrels:
+			for pi in range(props.size() - 1, -1, -1):
+				var pr_e: Dictionary = props[pi]
+				var pkind_e := String(pr_e.get("kind", ""))
+				var b_lim: float = sr + float(pr_e.radius)
+				if (pkind_e == "barrel_tnt" or pkind_e == "barrel_cryo") and Vector2(s.p).distance_squared_to(Vector2(pr_e.p)) <= b_lim * b_lim:
+					enemy_shots.remove_at(i)
+					damage_prop(pi, maxf(10.0, float(s.dmg)), Vector2(s.p))
+					hit_barrel = true
+					break
 		if hit_barrel:
 			continue
-		var cpos := player_core_pos()
-		if Vector2(s.p).distance_to(cpos) <= float(s.r) + CORE_HIT_RADIUS:
+		var p_lim: float = sr + CORE_HIT_RADIUS
+		if Vector2(s.p).distance_squared_to(cpos) <= p_lim * p_lim:
 			if s.lava:
 				_zone("lava_zone", s.p, 52.0, 3.5)
 			enemy_shots.remove_at(i)
@@ -4840,8 +4931,9 @@ func hurt_player(dmg: float) -> void:
 				if float(e_n.hp) > 0.0 and String(e_n.kind) not in ["boss", "prism_node"] and Vector2(e_n.p).distance_to(pilot) <= 140.0:
 					var kd := pilot.direction_to(Vector2(e_n.p))
 					e_n.p = push_out_of_obstacles(Vector2(e_n.p) + (kd if not kd.is_zero_approx() else Vector2.RIGHT) * 72.0, float(e_n.radius))
-			if ripples.size() < budget.effective_max_ripples():
-				ripples.append({"p": pilot, "life": 0.36, "max_life": 0.36, "radius": 140.0, "color": Display.CYAN})
+					if advancing_shots and not bool(e_n.get("titan", false)):
+						_enemy_grid.insert(ei, e_n.p, float(e_n.radius) + 7.0)
+			SandboxBudget.push_ripple(ripples, budget.effective_max_ripples(), {"p": pilot, "life": 0.36, "max_life": 0.36, "radius": 140.0, "color": Display.CYAN}, true)
 			spawn_popup(pilot + Vector2(0, -18), "⚡ 破甲脉冲清弹!", Display.CYAN, 13)
 	else:
 		player_hp = maxf(0.0, player_hp - dmg)

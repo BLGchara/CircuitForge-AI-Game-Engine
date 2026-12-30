@@ -1487,8 +1487,9 @@ func _shield_hit(j: int, point: Vector2, amount: float, spec: Dictionary, flanke
 				if hp[i] > 0 and Vector2(targets[i]).distance_to(targets[j]) <= 68.0:
 					apply_damage(i, 18.0)
 			if not simulation:
-				ripples.append({"p":targets[j],"life":0.28,"max_life":0.28,"radius":68.0,"color":GOLD})
-				popups.append({"p":point,"text":"✦裂盾震荡!","life":0.55,"max_life":0.55,"color":MINT})
+				SandboxBudget.push_ripple(ripples, budget.effective_max_ripples(), {"p":targets[j],"life":0.28,"max_life":0.28,"radius":68.0,"color":GOLD}, true)
+				if popups.size() < MAX_POPUPS:
+					popups.append({"p":point,"text":"✦裂盾震荡!","life":0.55,"max_life":0.55,"color":MINT})
 	return amount
 
 func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bool, blast: int, shot: Dictionary = {}) -> void:

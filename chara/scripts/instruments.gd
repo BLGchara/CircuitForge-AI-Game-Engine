@@ -36,7 +36,6 @@ const INK_DARK := Color("141414")
 
 # ── 中性暗炭层级与暖金细标（兼容旧常量名，彻底消除刺眼白悬停与冷蓝灰） ──
 const PORCELAIN := Color("EBEBEB")
-const PORCELAIN_SOFT := Color("1F1F21")
 const PORCELAIN_BORDER := Color("38383A")
 const INK_SLATE := Color("F2F2F2")
 const INK_MUTED := Color("949494")
@@ -49,11 +48,11 @@ const CHAMPAGNE := Color("D6BE58")
 const CHAMPAGNE_SOFT := Color("282415")
 const CHAMPAGNE_INK := Color("EAD678")
 const CERULEAN := Color("42C6EA")
-const CERULEAN_SOFT := Color("18262C")
 
 static var _box_sb: StyleBoxFlat = null
 static var _glow_tex: ImageTexture = null
 static var _bullet_tex: ImageTexture = null
+static var _disc_tex: ImageTexture = null
 static var _star_tex: ImageTexture = null
 static var _unit_star: PackedVector2Array = PackedVector2Array()
 static var _contour_cache: Dictionary = {}
@@ -82,6 +81,27 @@ static func _ensure_bullet_tex() -> ImageTexture:
 				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(inv * inv * 0.52, 0.0, 1.0)))
 	_bullet_tex = ImageTexture.create_from_image(img)
 	return _bullet_tex
+
+# 锐利平实抗锯齿圆盘贴图：供敌方高对比黑描边圆弹合批使用（与柔光 _bullet_tex 分工）
+static func _ensure_disc_tex() -> ImageTexture:
+	if _disc_tex != null:
+		return _disc_tex
+	var sz := 32
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half := float(sz - 1) * 0.5
+	for y in sz:
+		var dy := (float(y) - half) / half
+		for x in sz:
+			var dx := (float(x) - half) / half
+			var d := sqrt(dx * dx + dy * dy)
+			if d <= 0.88:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0))
+			elif d < 1.0:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf((1.0 - d) / 0.12, 0.0, 1.0)))
+			else:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.0))
+	_disc_tex = ImageTexture.create_from_image(img)
+	return _disc_tex
 
 static func _ensure_star_tex() -> ImageTexture:
 	if _star_tex != null:
@@ -1570,6 +1590,10 @@ static var _CUSTOM_SWORD := PackedVector2Array([
 	Vector2(15.5, 0.0), Vector2(4.0, -3.2), Vector2(-9.5, -2.4),
 	Vector2(-12.5, 0.0), Vector2(-9.5, 2.4), Vector2(4.0, 3.2)
 ])
+static var _CUSTOM_SWORD_RIM := PackedVector2Array([
+	Vector2(15.5, 0.0), Vector2(4.0, -3.2), Vector2(-9.5, -2.4),
+	Vector2(-12.5, 0.0), Vector2(-9.5, 2.4), Vector2(4.0, 3.2), Vector2(15.5, 0.0)
+])
 static var _CUSTOM_CRESCENT := PackedVector2Array([
 	Vector2(8.5, 0.0), Vector2(4.5, -7.5), Vector2(-3.5, -12.5),
 	Vector2(1.5, -5.5), Vector2(2.8, 0.0), Vector2(1.5, 5.5),
@@ -1580,10 +1604,54 @@ static var _CUSTOM_CRYSTAL := PackedVector2Array([
 	Vector2(11.0, 0.0), Vector2(3.5, -6.2), Vector2(-6.5, -4.8),
 	Vector2(-10.5, 0.0), Vector2(-6.5, 4.8), Vector2(3.5, 6.2)
 ])
+static var _CUSTOM_CRYSTAL_RIM := PackedVector2Array([
+	Vector2(11.0, 0.0), Vector2(3.5, -6.2), Vector2(-6.5, -4.8),
+	Vector2(-10.5, 0.0), Vector2(-6.5, 4.8), Vector2(3.5, 6.2), Vector2(11.0, 0.0)
+])
 static var _CUSTOM_SHURIKEN := PackedVector2Array([
 	Vector2(10.5, 0.0), Vector2(2.404, 2.404), Vector2(0.0, 10.5), Vector2(-2.404, 2.404),
 	Vector2(-10.5, 0.0), Vector2(-2.404, -2.404), Vector2(0.0, -10.5), Vector2(2.404, -2.404)
 ])
+static var _CUSTOM_BUTTERFLY_TOP: Array = [
+	PackedVector2Array([Vector2(1.0, 0.0), Vector2(7.5, 9.5), Vector2(-1.5, 10.5), Vector2(-2.5, 2.5)]),
+	PackedVector2Array([Vector2(1.0, 0.0), Vector2(7.5, -9.5), Vector2(-1.5, -10.5), Vector2(-2.5, -2.5)])
+]
+static var _CUSTOM_BUTTERFLY_BOT: Array = [
+	PackedVector2Array([Vector2(-1.0, 0.0), Vector2(-3.5, 6.8), Vector2(-9.5, 4.2), Vector2(-4.5, 0.0)]),
+	PackedVector2Array([Vector2(-1.0, 0.0), Vector2(-3.5, -6.8), Vector2(-9.5, -4.2), Vector2(-4.5, 0.0)])
+]
+static var _CUSTOM_NOTE_FLAG := PackedVector2Array([Vector2(0.0, -9.5), Vector2(8.5, -6.5), Vector2(6.5, -2.0)])
+static var _CUSTOM_TRIDENT_TIP := PackedVector2Array([Vector2(14.5, 0.0), Vector2(8.5, -2.6), Vector2(8.5, 2.6)])
+static var _CUSTOM_TRIDENT_PRONGS: Array = [
+	PackedVector2Array([Vector2(1.5, 0.0), Vector2(4.0, -6.2), Vector2(10.5, -5.2)]),
+	PackedVector2Array([Vector2(1.5, 0.0), Vector2(4.0, 6.2), Vector2(10.5, 5.2)])
+]
+static var _CUSTOM_TWIN_WINGS: Array = [
+	PackedVector2Array([Vector2(-2.0, -2.5), Vector2(-8.0, -9.5), Vector2(-12.5, -5.0)]),
+	PackedVector2Array([Vector2(-2.0, 2.5), Vector2(-8.0, 9.5), Vector2(-12.5, 5.0)])
+]
+static var _CUSTOM_PETALS: Array = []
+static var _CUSTOM_PETAL_RIMS: Array = []
+
+static func _ensure_custom_petals() -> void:
+	if not _CUSTOM_PETALS.is_empty():
+		return
+	for pi in 5:
+		var a := float(pi) * TAU / 5.0
+		var dir_p := Vector2.from_angle(a)
+		var side_p := dir_p.orthogonal()
+		var pet := PackedVector2Array([
+			dir_p * 1.6,
+			dir_p * 6.2 + side_p * 3.6,
+			dir_p * 10.2 + side_p * 1.8,
+			dir_p * 8.6,
+			dir_p * 10.2 - side_p * 1.8,
+			dir_p * 6.2 - side_p * 3.6
+		])
+		var rim_p := pet.duplicate()
+		rim_p.append(pet[0])
+		_CUSTOM_PETALS.append(pet)
+		_CUSTOM_PETAL_RIMS.append(rim_p)
 
 static func visual_color(vis: Dictionary, fallback := MINT) -> Color:
 	var pk := String(vis.get("palette", ""))
@@ -1636,23 +1704,12 @@ static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: fl
 	c.draw_set_transform(base_offset + p, rot, Vector2(sc, sc))
 	match shape:
 		"petal":
-			# 五瓣樱花（每瓣带精致花瓣微缺口）或单瓣飘樱
+			# 五瓣樱花（预烘焙静态顶点零每帧分配）
+			_ensure_custom_petals()
 			for pi in 5:
-				var a := float(pi) * TAU / 5.0
-				var dir_p := Vector2.from_angle(a)
-				var side_p := dir_p.orthogonal()
-				var pet := PackedVector2Array([
-					dir_p * 1.6,
-					dir_p * 6.2 + side_p * 3.6,
-					dir_p * 10.2 + side_p * 1.8,
-					dir_p * 8.6,
-					dir_p * 10.2 - side_p * 1.8,
-					dir_p * 6.2 - side_p * 3.6
-				])
-				c.draw_colored_polygon(pet, col)
+				c.draw_colored_polygon(_CUSTOM_PETALS[pi], col)
 				if not dense:
-					var rim_p := pet.duplicate(); rim_p.append(pet[0])
-					c.draw_polyline(rim_p, Color(rim, 0.82), 1.0, true)
+					c.draw_polyline(_CUSTOM_PETAL_RIMS[pi], Color(rim, 0.82), 1.0, true)
 			c.draw_circle(Vector2.ZERO, 2.6, core)
 		"sword":
 			# 沿 +X 疾驰的科幻飞剑（长剑脊 + 剑柄 + 寒光刃芯）
@@ -1660,8 +1717,7 @@ static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: fl
 			c.draw_line(Vector2(-10.0, 0.0), Vector2(13.5, 0.0), core, 1.8, true)
 			c.draw_rect(Rect2(-13.5, -1.5, 4.5, 3.0), rim)
 			if not dense:
-				var bo := _CUSTOM_SWORD.duplicate(); bo.append(_CUSTOM_SWORD[0])
-				c.draw_polyline(bo, rim, 1.1, true)
+				c.draw_polyline(_CUSTOM_SWORD_RIM, rim, 1.1, true)
 		"crescent":
 			# 凌厉弧形月牙剑气波（朝 +X 斩出）
 			c.draw_colored_polygon(_CUSTOM_CRESCENT, col)
@@ -1673,35 +1729,30 @@ static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: fl
 		"crystal":
 			c.draw_colored_polygon(_CUSTOM_CRYSTAL, col)
 			if not dense:
-				var ho := _CUSTOM_CRYSTAL.duplicate(); ho.append(_CUSTOM_CRYSTAL[0])
-				c.draw_polyline(ho, rim, 1.2, true)
+				c.draw_polyline(_CUSTOM_CRYSTAL_RIM, rim, 1.2, true)
 			c.draw_circle(Vector2(1.5, 0.0), 2.8, core)
 		"ring":
 			c.draw_circle(Vector2.ZERO, 8.2, Color(col, 0.24))
 			c.draw_arc(Vector2.ZERO, 8.2, 0.0, TAU, 18, col, 2.4, true)
 			c.draw_arc(Vector2.ZERO, 5.4, 0.0, TAU, 14, core, 1.2, true)
 		"butterfly":
-			for sy in [-1.0, 1.0]:
-				var s := float(sy)
-				var top_w := PackedVector2Array([Vector2(1.0, 0.0), Vector2(7.5, -9.5 * s), Vector2(-1.5, -10.5 * s), Vector2(-2.5, -2.5 * s)])
-				var bot_w := PackedVector2Array([Vector2(-1.0, 0.0), Vector2(-3.5, -6.8 * s), Vector2(-9.5, -4.2 * s), Vector2(-4.5, 0.0)])
-				c.draw_colored_polygon(top_w, col)
-				c.draw_colored_polygon(bot_w, Color(rim, 0.88))
+			for wi in 2:
+				c.draw_colored_polygon(_CUSTOM_BUTTERFLY_TOP[wi], col)
+				c.draw_colored_polygon(_CUSTOM_BUTTERFLY_BOT[wi], Color(rim, 0.88))
 			c.draw_line(Vector2(-6.5, 0.0), Vector2(7.5, 0.0), core, 1.8, true)
 		"note":
 			c.draw_circle(Vector2(-3.5, 4.0), 4.2, col)
 			c.draw_circle(Vector2(-3.5, 4.0), 1.8, core)
 			c.draw_line(Vector2(0.0, 4.0), Vector2(0.0, -9.5), rim, 2.2, true)
-			c.draw_polyline(PackedVector2Array([Vector2(0.0, -9.5), Vector2(8.5, -6.5), Vector2(6.5, -2.0)]), col, 2.4, true)
+			c.draw_polyline(_CUSTOM_NOTE_FLAG, col, 2.4, true)
 		"shuriken":
 			c.draw_colored_polygon(_CUSTOM_SHURIKEN, col)
 			c.draw_circle(Vector2.ZERO, 2.6, core)
 		"trident":
 			c.draw_line(Vector2(-11.0, 0.0), Vector2(12.5, 0.0), col, 2.4, true)
-			c.draw_colored_polygon(PackedVector2Array([Vector2(14.5, 0.0), Vector2(8.5, -2.6), Vector2(8.5, 2.6)]), core)
-			for sy in [-1.0, 1.0]:
-				var s := float(sy)
-				c.draw_polyline(PackedVector2Array([Vector2(1.5, 0.0), Vector2(4.0, 6.2 * s), Vector2(10.5, 5.2 * s)]), rim, 1.8, true)
+			c.draw_colored_polygon(_CUSTOM_TRIDENT_TIP, core)
+			for ti in 2:
+				c.draw_polyline(_CUSTOM_TRIDENT_PRONGS[ti], rim, 1.8, true)
 		_:
 			c.draw_circle(Vector2.ZERO, 7.0, col)
 			c.draw_circle(Vector2.ZERO, 3.0, core)
@@ -1722,9 +1773,8 @@ static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: fl
 					var d := Vector2.from_angle(float(k) * PI * 0.25) * 4.5
 					c.draw_line(-d, d, core, 1.2, true)
 			"twin_wings":
-				for sy in [-1.0, 1.0]:
-					var s := float(sy)
-					c.draw_polyline(PackedVector2Array([Vector2(-2.0, 2.5 * s), Vector2(-8.0, 9.5 * s), Vector2(-12.5, 5.0 * s)]), Color(rim, 0.82), 1.6, true)
+				for wi in 2:
+					c.draw_polyline(_CUSTOM_TWIN_WINGS[wi], Color(rim, 0.82), 1.6, true)
 
 	c.draw_set_transform(base_offset)
 

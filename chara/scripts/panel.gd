@@ -5,7 +5,6 @@ const MINT := Display.MINT
 const GOLD := Display.GOLD
 const TEXT := Display.TEXT
 const DIM := Display.DIM
-const LINE := Display.GRID
 const DARK := Display.FIELD
 const BLUE := Display.BLUE
 const DRAG_THRESHOLD := 7.0

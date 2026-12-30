@@ -804,5 +804,74 @@ static func _test_v095_perf_and_modularization(ctx: SceneTree) -> void:
 	ctx.check(new_ep.distance_to(old_ep) > 50.0 and (0 in a._enemy_grid.bucket(new_ep)), "v0.95 炸药桶击退同步刷新 SpatialGrid 桶索引")
 	ctx.check(training.CAP == 160 and not a.CHARGE_RULE.is_empty(), "v0.95 保留活常量并清理冗余死常量")
 
+	# 7) 方案 2 特效池扩容 + push_ripple 满池挤出最老残影（绝不丢大特效且严守上限）
+	const BudgetScript = preload("res://scripts/sandbox_budget.gd")
+	a.budget.set_tier(1)
+	ctx.check(a.budget.effective_max_sparks() == 96 and a.budget.effective_max_ripples() == 28, "v0.95 标准档特效预算扩容至 96 火星 / 28 波纹")
+	a.budget.set_tier(2)
+	ctx.check(a.budget.effective_max_sparks() == 144 and a.budget.effective_max_ripples() == 40, "v0.95 高配档特效预算扩容至 144 火星 / 40 波纹")
+	var test_rips: Array = [
+		{"p": Vector2.ZERO, "life": 0.30, "tag": "mid"},
+		{"p": Vector2.ZERO, "life": 0.05, "tag": "oldest"},
+		{"p": Vector2.ZERO, "life": 0.40, "tag": "fresh"}
+	]
+	BudgetScript.push_ripple(test_rips, 3, {"p": Vector2.ONE, "life": 0.38, "tag": "boss_shock"}, true)
+	ctx.check(test_rips.size() == 3 and String(test_rips[1].tag) == "boss_shock", "v0.95 关键波纹满池顶替剩余寿命最短残影且总数不超限")
+
+	# 8) 敌方子母弹进度环/撞墙消散(方案 A)、凝滞 stasis_t 透传、delay 防卡掩体与墙面法向定向反弹
+	a.obstacles = [Rect2(540, 310, 120, 80)]
+	a.enemy_shots.clear()
+	a.ripples.clear()
+	a.sparks.clear()
+	# 8a. 贴掩体 delay 弹自动推出掩体并保存 delay_max
+	a.spawn_enemy_bullet(Vector2(600, 350), Vector2.LEFT * 180.0, 12.0, Color.RED, 6.0, {"delay": 0.45, "style": "lance"})
+	ctx.check(a.enemy_shots.size() == 1 and not Rect2(540, 310, 120, 80).has_point(a.enemy_shots[0].p) and is_equal_approx(float(a.enemy_shots[0].delay_max), 0.45), "v0.95 延迟敌弹不卡在掩体内部且记录 delay_max")
+	# 8b. stasis_t 与 stasis_redirect 正确从 opts 透传并记录 stasis_max_t
+	a.spawn_enemy_bullet(Vector2(760, 350), Vector2.LEFT * 200.0, 12.0, Color.RED, 6.0, {"style": "lance", "stasis_t": 0.72, "stasis_redirect": true})
+	ctx.check(is_equal_approx(float(a.enemy_shots[-1].stasis_t), 0.72) and is_equal_approx(float(a.enemy_shots[-1].stasis_max_t), 0.72) and bool(a.enemy_shots[-1].stasis_redirect), "v0.95 凝滞敌弹正确透传 stasis_t / stasis_max_t / stasis_redirect")
+	# 8c. 子母重弹未转满先撞掩体按方案 A 撞碎消散+留火星与波纹，不炸出穿墙子母弹
+	a.enemy_shots.clear()
+	a.sparks.clear()
+	a.ripples.clear()
+	a.spawn_enemy_bullet(Vector2(532, 350), Vector2.RIGHT * 240.0, 16.0, Color.GOLD, 10.0, {"split_t": 0.72, "split_n": 6, "style": "cluster"})
+	ctx.check(is_equal_approx(float(a.enemy_shots[0].split_max_t), 0.72), "v0.95 子母重弹记录 split_max_t 对齐真实进度环")
+	a.advance_enemy_shots(1.0 / 60.0)
+	ctx.check(a.enemy_shots.is_empty() and a.sparks.size() > 0 and a.ripples.size() > 0, "v0.95 子母重弹撞掩体撞碎消散不隔墙分裂且迸出火星与波纹")
+	# 8d. 反弹敌弹贴右墙且已朝场内飞时，不会反向吸墙抽搐
+	a.obstacles.clear()
+	a.enemy_shots.clear()
+	a.spawn_enemy_bullet(Vector2(a.FIELD.end.x + 12.0, 350.0), Vector2(-180.0, 0.0), 10.0, Color.RED, 6.0, {"bounces": 1, "style": "petal"})
+	a.advance_enemy_shots(1.0 / 60.0)
+	ctx.check(a.enemy_shots.size() == 1 and float(a.enemy_shots[0].v.x) < 0.0 and a.FIELD.has_point(a.enemy_shots[0].p), "v0.95 贴墙反弹敌弹强制朝场内飞行杜绝反向吸墙")
+	# 8e. 连锁 TNT 记录 fuse_max_t == 0.14（常规为 0.38）
+	a.props = [
+		{"id": 1, "kind": "barrel_tnt", "p": Vector2(460, 360), "hp": 10.0, "max_hp": 10.0, "radius": 19.0, "flash": 0.0, "fuse_t": 0.0, "fuse_max_t": 0.38, "active_t": 0.0},
+		{"id": 2, "kind": "barrel_tnt", "p": Vector2(530, 360), "hp": 10.0, "max_hp": 10.0, "radius": 19.0, "flash": 0.0, "fuse_t": 0.0, "fuse_max_t": 0.38, "active_t": 0.0}
+	]
+	ArenaWave._detonate_barrel_tnt(a, Vector2(460, 360))
+	ctx.check(a.props.size() >= 1 and is_equal_approx(float(a.props[-1].get("fuse_max_t", 0.0)), 0.14), "v0.95 连锁引爆 TNT 记录 fuse_max_t=0.14 消除引信环跳变")
+	# 8f. 玩家反弹弹生在掩体内部时自动逃逸推出并定向反弹，不卡死掩体内部
+	a.obstacles = [Rect2(500, 300, 100, 80)]
+	a.shots.clear()
+	a.launch(Vector2(508, 340), Vector2.RIGHT * 240.0, {"ricochet": 2}, 15.0)
+	a.advance_shots(1.0 / 60.0)
+	ctx.check(a.shots.size() == 1 and not Rect2(500, 300, 100, 80).has_point(a.shots[0].p) and float(a.shots[0].v.x) < 0.0, "v0.95 玩家弹射弹陷入掩体自动最短轴逃逸推出")
+	# 8g. 120 发混合敌弹合批绘制 + 10 种自定义外观弹静态缓存绘制零报错
+	a.obstacles.clear()
+	a.enemies.clear()
+	a.enemy_shots.clear()
+	for ei_s in 120:
+		var est := "cluster" if ei_s % 20 == 0 else ("lance" if ei_s % 11 == 0 else ("petal" if ei_s % 7 == 0 else "orb"))
+		var eopts := {"style": est, "split_t": 0.72, "split_n": 6} if est == "cluster" else ({"style": est, "delay": 0.45} if ei_s % 29 == 0 else ({"style": est, "stasis_t": 0.72, "stasis_redirect": true} if ei_s % 23 == 0 else {"style": est}))
+		a.spawn_enemy_bullet(Vector2(200.0 + float(ei_s % 15) * 60.0, 160.0 + float(ei_s / 15) * 55.0), Vector2.LEFT * 180.0, 12.0, Color.RED, 9.5 if est == "cluster" else 5.5, eopts)
+		a.enemy_shots[-1].trail = [a.enemy_shots[-1].p + Vector2(12, 0), a.enemy_shots[-1].p + Vector2(6, 0)]
+	a.shots.clear()
+	var all_shapes := ["petal", "sword", "crescent", "blade", "crystal", "ring", "butterfly", "note", "shuriken", "trident"]
+	for sh_i in all_shapes.size():
+		a.launch(Vector2(220.0 + float(sh_i) * 52.0, 480.0), Vector2.RIGHT * 240.0, {"visual": {"shape": all_shapes[sh_i], "accent": "twin_wings", "palette": "sakura", "trail_fx": "petals", "scale": 1.0, "spin": 1.2}}, 14.0)
+	a.queue_redraw()
+	await ctx.process_frame
+	ctx.check(a.enemy_shots.size() == 120 and DisplayScript._ensure_disc_tex() != null, "v0.95 120 发混合敌弹两趟合批与全 10 种外观弹静态缓存渲染零报错")
+
 	training.free()
 	a.free()

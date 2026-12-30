@@ -1089,7 +1089,7 @@ static func draw_enemy_unit(host: Node2D, e: Dictionary) -> void:
 		host.draw_colored_polygon(dia, Color("1F122B"))
 		dia.append(dia[0])
 		host.draw_polyline(dia, col, 2.2, true)
-		host.draw_circle(p, 5.5, Display.HOT if float(e.telegraph) > 0 else col)
+		host.draw_circle(p, 5.5, Display.HOT if float(e.get("telegraph", 0.0)) > 0 else col)
 	elif e.kind == "warden":
 		var hex = PackedVector2Array()
 		for k in 6:
@@ -2463,7 +2463,7 @@ static func draw(host: Node2D) -> void:
 			label(host, band_r.get_center() - Vector2(28, -4), "%.1fs" % float(gl.warn_t), 11, Display.GOLD, 56)
 		else:
 			host.draw_rect(band_r, Color(Display.IRIS, 0.34))
-			var core_r = band_r.grow(-10.0) if bool(gl.horiz) else band_r.grow(-10.0)
+			var core_r: Rect2 = band_r.grow_individual(0.0, -10.0, 0.0, -10.0) if bool(gl.horiz) else band_r.grow_individual(-10.0, 0.0, -10.0, 0.0)
 			host.draw_rect(core_r, Color("F0C8FF", 0.85))
 	# 战区可破坏交互机关（风格化 2.5D 道具原画：TNT 爆裂桶 / 液氮罐 / 超导球 / 诱饵柱 / 电容柱 / 晶簇）
 	for pr in host.props:
@@ -2538,48 +2538,109 @@ static func draw(host: Node2D) -> void:
 	for e in host.enemies:
 		draw_enemy_unit(host, e)
 	host._draw_player_shots(host.FIELD, true)
-	# 敌方花式弹幕绘制（统一高对比深黑外描边 + 绯红/炽红敌对威胁色系，彻底区分于玩家弹幕）
-	var dense_es = host.enemy_shots.size() > 36
-	for s in host.enemy_shots:
-		if s.delay > 0.0:
-			host.draw_circle(s.p, s.r + 2.0, Color(Display.RED, 0.6), false, 1.5)
-			continue
-		if float(s.get("stasis_t", 0.0)) > 0.0:
-			var st_dir: Vector2 = Vector2(s.p).direction_to(host.pilot)
-			host.draw_line(s.p, s.p + st_dir * 68.0, Color(Display.EF_YELLOW, 0.58), 1.4, true)
-			host.draw_arc(s.p, float(s.r) + 5.0, host.elapsed * 5.0, host.elapsed * 5.0 + TAU * 0.72, 16, Display.EF_YELLOW, 1.8, true)
+	# 敌方花式弹幕绘制（统一高对比深黑外描边 + 绯红/炽红敌对威胁色系；>36 发时采用两趟合批保画质降 DrawCall）
+	var dense_es: bool = host.enemy_shots.size() > 36
+	var orb_draws: Array = []
+	var special_draws: Array = []
+	if dense_es:
+		# Pass 1：单次 draw_multiline_colors 合批全部敌弹渐变尾迹（按各自弹种配色）
+		var et_pts := PackedVector2Array()
+		var et_cols := PackedColorArray()
+		for s in host.enemy_shots:
+			if float(s.delay) > 0.0:
+				special_draws.append(s)
+				continue
+			var scol: Color = s.color
+			var tr: Array = s.trail
+			var tn: int = tr.size()
+			if tn >= 1:
+				var prev_t: Vector2 = tr[0]
+				for k in range(1, tn):
+					var f := float(k) / float(tn)
+					var cur_t: Vector2 = tr[k]
+					et_pts.append(prev_t)
+					et_pts.append(cur_t)
+					et_cols.append(Color(scol, lerpf(0.14, 0.56, f)))
+					prev_t = cur_t
+				et_pts.append(prev_t)
+				et_pts.append(s.p)
+				et_cols.append(Color(scol, 0.62))
+			var st: String = String(s.style)
+			if st == "orb" and float(s.get("stasis_t", 0.0)) <= 0.0:
+				orb_draws.append(s)
+			else:
+				special_draws.append(s)
+		if not et_pts.is_empty():
+			host.draw_multiline_colors(et_pts, et_cols, 2.6, false)
+		# Pass 2A：连续提交全部普通圆敌弹（同一张锐利圆盘贴图 _disc_tex，完整保留黑描边 + 绯红体 + 亮白核）
+		if not orb_draws.is_empty():
+			var disc_tex: ImageTexture = Display._ensure_disc_tex()
+			var rim_col := Color("26040A", 0.92)
+			var core_col := Color("FFF2F5")
+			for s in orb_draws:
+				var sp: Vector2 = s.p
+				var sr: float = float(s.r)
+				var rr := sr + 2.2
+				var cr := sr * 0.42
+				host.draw_texture_rect(disc_tex, Rect2(sp - Vector2(rr, rr), Vector2(rr * 2.0, rr * 2.0)), false, rim_col)
+				host.draw_texture_rect(disc_tex, Rect2(sp - Vector2(sr, sr), Vector2(sr * 2.0, sr * 2.0)), false, s.color)
+				host.draw_texture_rect(disc_tex, Rect2(sp - Vector2(cr, cr), Vector2(cr * 2.0, cr * 2.0)), false, core_col)
+	var draw_list: Array = special_draws if dense_es else host.enemy_shots
+	for s in draw_list:
 		var scol: Color = s.color
 		var sr: float = float(s.r)
 		var st: String = String(s.style)
-		if dense_es:
-			if s.trail.size() >= 2:
-				var epts = PackedVector2Array(s.trail)
-				epts.append(s.p)
-				host.draw_polyline(epts, Color("FF2D55", 0.44), maxf(1.6, sr * 0.65), false)
-		else:
+		if float(s.delay) > 0.0:
+			var d_max: float = maxf(0.05, float(s.get("delay_max", s.delay)))
+			var d_prog: float = clampf(1.0 - float(s.delay) / d_max, 0.0, 1.0)
+			var d_rad: float = lerpf(sr * 2.35 + 4.0, sr + 1.5, d_prog)
+			host.draw_circle(s.p, sr * lerpf(0.35, 0.72, d_prog), Color(scol, lerpf(0.28, 0.85, d_prog)))
+			host.draw_arc(s.p, d_rad, -PI * 0.5, -PI * 0.5 + TAU * maxf(0.12, d_prog), 18, Color(scol, lerpf(0.45, 0.96, d_prog)), lerpf(1.3, 2.2, d_prog), true)
+			continue
+		if not dense_es:
 			var last_p: Vector2 = s.p
 			for k in range(s.trail.size() - 1, -1, -1):
 				var f: float = float(k + 1) / maxf(1.0, float(s.trail.size()))
 				host.draw_line(last_p, s.trail[k], Color(scol, f * (0.68 if st in ["lance", "homing"] else 0.36)), sr * f * 0.9, true)
 				last_p = s.trail[k]
+		if float(s.get("stasis_t", 0.0)) > 0.0:
+			var st_max: float = maxf(0.05, float(s.get("stasis_max_t", s.stasis_t)))
+			var st_prog: float = clampf(1.0 - float(s.stasis_t) / st_max, 0.0, 1.0)
+			var st_dir: Vector2 = Vector2(s.p).direction_to(host.pilot)
+			var st_urgent: bool = st_prog > 0.80
+			host.draw_line(s.p, s.p + st_dir * lerpf(48.0, 82.0, st_prog), Color(Display.EF_YELLOW, lerpf(0.38, 0.92, st_prog)), lerpf(1.2, 2.2, st_prog), true)
+			host.draw_arc(s.p, sr + 5.2, 0.0, TAU, 16, Color(Display.EF_YELLOW, 0.22), 1.2, true)
+			host.draw_arc(s.p, sr + 5.2, -PI * 0.5, -PI * 0.5 + TAU * maxf(0.03, st_prog), 20, Color("FFF6C4") if st_urgent else Display.EF_YELLOW, 2.2 if st_urgent else 1.8, true)
 		if not dense_es or st == "cluster":
 			Display.glow(host, s.p, sr * (1.45 if st == "cluster" else 1.15), scol)
 		# 深色高对比描边基底，防止叠加在玩家亮青/金色激光上时被吞色
 		if st == "cluster":
-			var pulse_r = sr * (1.0 + 0.16 * sin(host.elapsed * 22.0))
+			var sp_max: float = float(s.get("split_max_t", 0.0))
+			var sp_t: float = float(s.get("split_t", 0.0))
+			var sp_prog: float = clampf(1.0 - sp_t / maxf(0.05, sp_max), 0.0, 1.0) if sp_max > 0.0 else 0.0
+			var urgent: bool = sp_max > 0.0 and sp_t <= 0.18
+			var pulse_r: float = sr * (1.0 + (0.22 if urgent else 0.14) * sin(host.elapsed * (34.0 if urgent else 20.0)))
 			host.draw_circle(s.p, pulse_r + 2.4, Color("26040A", 0.92))
-			host.draw_circle(s.p, pulse_r, scol)
-			host.draw_arc(s.p, pulse_r + 3.5, host.elapsed * 5.0, host.elapsed * 5.0 + PI * 1.4, 20, Color("FFD4D8"), 1.8, true)
-			host.draw_circle(s.p, sr * 0.45, Color("FFF2F5"))
+			host.draw_circle(s.p, pulse_r, Color("FF9A3C") if urgent else scol)
+			var ring_r: float = pulse_r + 4.0
+			if sp_max > 0.0:
+				host.draw_arc(s.p, ring_r, 0.0, TAU, 22, Color("FFD4D8", 0.22), 1.3, true)
+				var arc_col: Color = Color("FFF8DC") if urgent else Color("FFD4D8").lerp(Display.EF_YELLOW, sp_prog * 0.7)
+				host.draw_arc(s.p, ring_r, -PI * 0.5, -PI * 0.5 + TAU * maxf(0.03, sp_prog), 24, arc_col, 2.5 if urgent else 2.0, true)
+			else:
+				host.draw_arc(s.p, ring_r, host.elapsed * 5.0, host.elapsed * 5.0 + PI * 1.4, 20, Color("FFD4D8"), 1.8, true)
+			host.draw_circle(s.p, sr * (0.52 if urgent else 0.45), Color("FFF2F5"))
 		elif st in ["lance", "homing", "petal"]:
 			var fwd: Vector2 = s.v.normalized() if s.v.length_squared() > 0.1 else Vector2.LEFT
-			var side = fwd.orthogonal()
-			var len_f = 2.4 if st == "lance" else (1.85 if st == "homing" else 1.55)
-			var wid_f = 0.55 if st == "lance" else 0.82
-			var poly = PackedVector2Array([s.p + fwd * (sr * len_f), s.p + side * (sr * wid_f), s.p - fwd * (sr * 1.15), s.p - side * (sr * wid_f)])
-			var rim = poly.duplicate(); rim.append(poly[0])
-			host.draw_colored_polygon(poly, scol)
-			host.draw_polyline(rim, Color("24040C", 0.92), 2.0, true)
+			var side := fwd.orthogonal()
+			var len_f := 2.4 if st == "lance" else (1.85 if st == "homing" else 1.55)
+			var wid_f := 0.55 if st == "lance" else 0.82
+			var p0: Vector2 = s.p + fwd * (sr * len_f)
+			var p1: Vector2 = s.p + side * (sr * wid_f)
+			var p2: Vector2 = s.p - fwd * (sr * 1.15)
+			var p3: Vector2 = s.p - side * (sr * wid_f)
+			host.draw_colored_polygon(PackedVector2Array([p0, p1, p2, p3]), scol)
+			host.draw_polyline(PackedVector2Array([p0, p1, p2, p3, p0]), Color("24040C", 0.92), 2.0, not dense_es)
 			host.draw_circle(s.p + fwd * (sr * 0.35), sr * 0.38, Color("FFF2F5"))
 		else:
 			host.draw_circle(s.p, sr + 2.2, Color("26040A", 0.92))

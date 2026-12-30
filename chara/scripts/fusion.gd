@@ -46,9 +46,10 @@ static func reflect(b: Dictionary,field: Rect2) -> void:
 	for axis in 2:
 		var v: float = b.p[axis]
 		if v<field.position[axis] or v>=field.end[axis]:
-			var border: float = field.position[axis] if v<field.position[axis] else field.end[axis]
-			b.p[axis] = minf(2*border-v,field.end[axis]-0.001)
-			b.v[axis] *= -1
+			var low := v<field.position[axis]
+			var border: float = field.position[axis] if low else field.end[axis]
+			b.p[axis] = clampf(2.0*border-v, field.position[axis]+0.001, field.end[axis]-0.001)
+			b.v[axis] = absf(float(b.v[axis])) if low else -absf(float(b.v[axis]))
 			b.bounces += 1
 
 # 跨枪融合可能遇到两份不同的快照。等级取高，同行为只结算一次，

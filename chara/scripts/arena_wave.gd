@@ -201,6 +201,7 @@ static func _make_prop(host: Node2D, kind: String, pos: Vector2, idx_seed: int) 
 		"radius": 19.0 if kind.begins_with("barrel_") else 18.0,
 		"flash": 0.0,
 		"fuse_t": 0.0,
+		"fuse_max_t": 0.38,
 		"active_t": 0.0
 	}
 
@@ -684,6 +685,7 @@ static func _detonate_barrel_tnt(host: Node2D, pp: Vector2) -> void:
 				if float(op.get("fuse_t", 0.0)) <= 0.0:
 					op.hp = 0.0
 					op.fuse_t = 0.14
+					op["fuse_max_t"] = 0.14
 			elif okind == "barrel_cryo":
 				var cp: Vector2 = op.p
 				host.props.remove_at(pi)
@@ -836,6 +838,7 @@ static func damage_prop(host: Node2D, index: int, amount: float, hit_pt: Vector2
 		return
 	if pkind == "barrel_tnt":
 		pr.fuse_t = 0.38
+		pr["fuse_max_t"] = 0.38
 		host.spawn_popup(Vector2(pr.p), "⚠ 即将引爆!", Display.RED, 13)
 		host.play_sfx("deny", 1.35, 60)
 		return

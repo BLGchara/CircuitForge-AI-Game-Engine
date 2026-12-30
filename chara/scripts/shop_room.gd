@@ -16,7 +16,6 @@ const DUMMY_POS := Vector2(165, 118)
 const DUMMY_RADIUS := 24.0
 const WORKBENCH_RECT := Rect2(62, 184, 206, 198)
 const FORGE_STATION_RECT := Rect2(62, 412, 206, 204)
-const FORGE_BUTTON := FORGE_STATION_RECT
 const PORTAL_RECT := Rect2(1036, 272, 176, 224)
 
 # 全部货位与空投舱以商毯中轴 cx = 653 严格居中 3 列对称对齐（469 / 653 / 837，间距 184px）

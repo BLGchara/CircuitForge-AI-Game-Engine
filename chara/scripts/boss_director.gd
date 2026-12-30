@@ -247,8 +247,7 @@ static func _restore_nodes(host: Node2D, e: Dictionary) -> void:
 	e.node_cd = 0.0
 
 static func _shock(host: Node2D, p: Vector2, radius: float, color: Color) -> void:
-	if host.ripples.size() < host.budget.effective_max_ripples():
-		host.ripples.append({"p":p, "life":0.38, "max_life":0.38, "radius":radius, "color":color})
+	host.budget.push_ripple(host.ripples, host.budget.effective_max_ripples(), {"p":p, "life":0.38, "max_life":0.38, "radius":radius, "color":color}, true)
 	host.add_shake(0.18)
 
 static func _phase_shift(host: Node2D, e: Dictionary) -> void:
@@ -298,7 +297,7 @@ static func _ice_speed(host: Node2D) -> float:
 	return 1.0
 
 static func _rays(host: Node2D, kind: String, p: Vector2, angle: float, count: int, gap: float, warn: float, duration: float) -> void:
-	var h = {"kind":kind, "p":p, "angle":angle, "count":count, "gap":gap, "warning":warn,
+	var h = {"kind":kind, "p":p, "angle":angle, "count":count, "gap":gap, "warning":warn, "warn_max":maxf(0.05, warn),
 		"ttl":warn + duration, "lines":[], "spin":0.65 if kind == "molten_cross" else 0.0}
 	_trace_hazard(host, h)
 	host.boss_hazards.append(h)
@@ -364,18 +363,23 @@ static func _draw_boss_hazards(host: Node2D) -> void:
 	for h in host.boss_hazards:
 		if h.has("lines"):
 			var is_warn: bool = float(h.warning) > 0.0
-			var pulse_w: float = 0.45 + 0.45 * absf(sin(host.elapsed * 22.0))
+			var w_prog: float = 1.0 - clampf(float(h.warning) / maxf(0.05, float(h.get("warn_max", 0.85))), 0.0, 1.0)
+			var pulse_w: float = lerpf(0.45, 0.96, w_prog) * (0.72 + 0.28 * absf(sin(host.elapsed * lerpf(16.0, 32.0, w_prog))))
+			var hkind: String = String(h.get("kind", ""))
+			var outer_c := Color("38C8FF") if hkind == "frost_fan" else (Color("9E5CFF") if hkind in ["prism_fan", "reflect_snipe"] else Color("FF4E1A"))
+			var mid_c := Color("7EE8FF") if hkind == "frost_fan" else (Color("58E6FF") if hkind in ["prism_fan", "reflect_snipe"] else Color("FF6B2B"))
+			var core_c := Color("F0FDFF") if hkind == "frost_fan" else (Color("F5FAFF") if hkind in ["prism_fan", "reflect_snipe"] else Color("FFF4D2"))
 			for line in h.lines:
 				var la: Vector2 = line[0]
 				var lb: Vector2 = line[1]
 				if is_warn:
-					host.draw_dashed_line(la, lb, Color("FF7244", 0.78 * pulse_w), 2.4, 10.0)
-					host.draw_line(la, lb, Color("FF3548", 0.24 * pulse_w), 12.0, true)
+					host.draw_line(la, lb, Color(outer_c, lerpf(0.16, 0.34, w_prog) * pulse_w), lerpf(14.0, 5.5, w_prog), true)
+					host.draw_dashed_line(la, lb, Color(mid_c, lerpf(0.58, 0.98, w_prog)), lerpf(1.8, 3.0, w_prog), 10.0)
 				else:
-					host.draw_line(la, lb, Color("FF4E1A", 0.28), 24.0, true)
-					host.draw_line(la, lb, Color("FF6B2B", 0.90), 10.5, true)
-					host.draw_line(la, lb, Color("FFF4D2", 0.96), 3.6, true)
-					Display.glow(host, lb, 13.0, Color("FF7230"))
+					host.draw_line(la, lb, Color(outer_c, 0.28), 24.0, true)
+					host.draw_line(la, lb, Color(mid_c, 0.90), 10.5, true)
+					host.draw_line(la, lb, Color(core_c, 0.96), 3.6, true)
+					Display.glow(host, lb, 13.0, mid_c)
 		else:
 			var lava: bool = h.kind == "lava_zone"
 			var col = Color("FF5C2E") if lava else Color("6ED4FF")
@@ -526,6 +530,7 @@ static func _advance_boss(host: Node2D, e: Dictionary, dt: float, fire_dt: float
 					for es in host.enemy_shots:
 						if float(es.delay) <= 0.0:
 							es["stasis_t"] = 0.85
+							es["stasis_max_t"] = 0.85
 							es["stasis_redirect"] = true
 					_shock(host, e.p, 240.0, Display.EF_YELLOW)
 					host.announce("⏳ 时律方碑启动「凝滞反演」！悬停敌弹即将转向齐射！", 2.2)
@@ -757,9 +762,10 @@ static func _overmind_attack(host: Node2D, e: Dictionary, dt: float, fire_dt: fl
 				e.fire_cd = 1.65
 
 static func _fan(host: Node2D, p: Vector2, dir: Vector2, count: int, gap: float, speed: float, dmg: float, opts: Dictionary) -> void:
+	var rad: float = 10.0 if opts.has("lava") else (9.5 if String(opts.get("style", "")) == "cluster" else 5.5)
 	for i in count:
 		var d = dir.rotated((i - (count - 1) * 0.5) * gap)
-		host.spawn_enemy_bullet(p + d * 40.0, d * speed, dmg, Display.RED, 10.0 if opts.has("lava") else 5.5, opts)
+		host.spawn_enemy_bullet(p + d * 40.0, d * speed, dmg, Display.RED, rad, opts)
 
 static func _ring(host: Node2D, p: Vector2, count: int, speed: float, offset: float, opts: Dictionary = {}) -> void:
 	for i in count:

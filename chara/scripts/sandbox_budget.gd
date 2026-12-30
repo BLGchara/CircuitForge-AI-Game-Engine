@@ -13,12 +13,12 @@ const TIERS := [
 	},
 	{
 		"id": 1, "name": "标准", "desc": "24光/160弹",
-		"max_paths": 24, "max_shots": 160, "max_sparks": 72, "max_ripples": 22,
+		"max_paths": 24, "max_shots": 160, "max_sparks": 96, "max_ripples": 28,
 		"lod_shots": 40, "high_fx": true
 	},
 	{
 		"id": 2, "name": "高配", "desc": "32光/240弹",
-		"max_paths": 32, "max_shots": 240, "max_sparks": 108, "max_ripples": 30,
+		"max_paths": 32, "max_shots": 240, "max_sparks": 144, "max_ripples": 40,
 		"lod_shots": 60, "high_fx": true
 	}
 ]
@@ -67,6 +67,24 @@ func effective_max_sparks() -> int:
 func effective_max_ripples() -> int:
 	var base: int = int(current_tier().max_ripples)
 	return maxi(8, base / 2) if throttled else base
+
+# 关键大特效（热震/裂盾/爆裂/传送门）满池时顶掉剩余寿命最短的旧残影，确保表现零丢失且总数严格封顶。
+static func push_ripple(ripples: Array, cap: int, entry: Dictionary, important := false) -> void:
+	if cap <= 0:
+		return
+	if ripples.size() < cap:
+		ripples.append(entry)
+		return
+	if not important or ripples.is_empty():
+		return
+	var oldest_i := 0
+	var min_life := float(ripples[0].get("life", 0.0))
+	for k in range(1, ripples.size()):
+		var lf := float(ripples[k].get("life", 0.0))
+		if lf < min_life:
+			min_life = lf
+			oldest_i = k
+	ripples[oldest_i] = entry
 
 func effective_lod_shots() -> int:
 	var base: int = int(current_tier().lod_shots)
