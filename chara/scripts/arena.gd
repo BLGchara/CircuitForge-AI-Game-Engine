@@ -2927,7 +2927,7 @@ func settings_handbook_back_btn() -> Rect2:
 	return Rect2(490, 598, 300, 38)
 
 func settings_pref_back_btn() -> Rect2:
-	return Rect2(490, 548, 300, 38)
+	return Rect2(490, 574, 300, 38)
 
 func settings_btn(i: int) -> Rect2:
 	if settings_page == 0:
@@ -2939,23 +2939,26 @@ func settings_btn(i: int) -> Rect2:
 	# 二级偏好设置页（分类清晰：画面与性能 / 音频与手感 / 辅助提示）
 	match i:
 		0: return settings_pref_back_btn()
-		1: return Rect2(392, 206, 242, 36)
-		3: return Rect2(646, 206, 242, 36)
-		4: return Rect2(392, 252, 496, 36)
-		5: return Rect2(392, 330, 242, 36)
-		6: return Rect2(392, 376, 242, 36)
-		2: return Rect2(392, 454, 242, 36)
-		7: return Rect2(646, 454, 242, 36)
+		1: return Rect2(392, 188, 242, 36)
+		3: return Rect2(646, 188, 242, 36)
+		4: return Rect2(392, 234, 496, 36)
+		5: return Rect2(392, 306, 242, 36)
+		6: return Rect2(392, 398, 242, 36)
+		2: return Rect2(392, 470, 242, 36)
+		7: return Rect2(646, 470, 242, 36)
 		8: return settings_menu_btn(2)
 		9: return settings_menu_btn(3)
 		10: return settings_menu_btn(4)
 	return settings_menu_btn(0)
 
 func settings_bgm_btn() -> Rect2:
-	return Rect2(646, 330, 242, 36)
+	return Rect2(646, 306, 242, 36)
+
+func settings_sfx_pack_btn() -> Rect2:
+	return Rect2(392, 352, 496, 36)
 
 func settings_blast_shake_btn() -> Rect2:
-	return Rect2(646, 376, 242, 36)
+	return Rect2(646, 398, 242, 36)
 
 func resonance_mods() -> Dictionary:
 	return Circuit.resonance_mods(plan.get("resonances", []))
@@ -3419,6 +3422,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					if is_instance_valid(sfx):
 						sfx.sync_bgm()
 					play_sfx("ui")
+				elif settings_sfx_pack_btn().has_point(mp):
+					var next_pk := Sfx.toggle_sfx_pack(sfx)
+					_save_settings({"sfx_pack": next_pk})
+					play_sfx("laser_hit_full", 1.0, 0)
 				elif settings_btn(6).has_point(mp):
 					shake_enabled = not shake_enabled
 					if not shake_enabled:
@@ -4412,6 +4419,8 @@ func fire() -> void:
 	play_sfx("shoot_heavy" if board.model == 0 else "shoot", rng.randf_range(0.95, 1.08), 45)
 
 func stop_beam() -> void:
+	if is_instance_valid(sfx) and sfx.has_method("stop_beam_hum"):
+		sfx.stop_beam_hum()
 	if beam_time > 0:
 		if not beam.paths.is_empty():
 			fade_paths = beam.paths.duplicate(true)
@@ -9446,19 +9455,20 @@ func draw_settings_overlay(c: CanvasItem) -> void:
 		c.draw_string(font, Vector2(hb_back.position.x + (5.0 if hb_bh else 0.0), hb_back.position.y + 24), "←  返回暂停菜单  (Esc)", HORIZONTAL_ALIGNMENT_CENTER, hb_back.size.x, 14, Display.INK_DARK)
 		return
 	# 二级偏好设置页（终末地暗炭面板 + 斜线纹带分组头 + 暖黄悬停）
-	var card2 := Rect2(360, 114, 560, 492)
+	var card2 := Rect2(360, 96, 560, 536)
 	Display.porcelain_card(c, card2, Display.EF_YELLOW, 52.0)
-	c.draw_string(font, Vector2(card2.position.x, 148), "偏好设置  |  PREFERENCES", HORIZONTAL_ALIGNMENT_CENTER, card2.size.x, 18, Display.INK_SLATE)
+	c.draw_string(font, Vector2(card2.position.x, 130), "偏好设置  |  PREFERENCES", HORIZONTAL_ALIGNMENT_CENTER, card2.size.x, 18, Display.INK_SLATE)
 	var cur_t: Dictionary = budget.current_tier()
-	Display.section_bar(c, font, 394.0, 886.0, 196.0, "01 画面与性能", "DISPLAY", Display.EF_YELLOW, 12)
-	Display.section_bar(c, font, 394.0, 886.0, 320.0, "02 音频与手感", "AUDIO & FEEL", Display.CHAMPAGNE, 12)
-	Display.section_bar(c, font, 394.0, 886.0, 444.0, "03 辅助提示", "ASSIST", Display.DIM, 12)
+	Display.section_bar(c, font, 394.0, 886.0, 178.0, "01 画面与性能", "DISPLAY", Display.EF_YELLOW, 12)
+	Display.section_bar(c, font, 394.0, 886.0, 296.0, "02 音频与手感", "AUDIO & FEEL", Display.CHAMPAGNE, 12)
+	Display.section_bar(c, font, 394.0, 886.0, 460.0, "03 辅助提示", "ASSIST", Display.DIM, 12)
 	var pref_btns := [
 		[settings_btn(1), "显示：" + ("全屏" if fullscreen else "窗口"), Display.EF_YELLOW],
 		[settings_btn(3), "性能：" + String(cur_t.name), Display.EF_YELLOW],
 		[settings_btn(4), "沙盒性能遥测 (F3)：" + ("开" if show_telemetry else "关"), Display.EF_YELLOW],
-		[settings_btn(5), "程序化音效：" + ("静音" if Sfx.muted else "开"), Display.CHAMPAGNE],
+		[settings_btn(5), "战斗音效：" + ("静音" if Sfx.muted else "开"), Display.CHAMPAGNE],
 		[settings_bgm_btn(), "配乐：静音" if Sfx.bgm_muted else ("♪ " + Sfx.track_label(Sfx.selected_bgm)), Display.CHAMPAGNE if not Sfx.bgm_muted else Display.INK_MUTED],
+		[settings_sfx_pack_btn(), "音效包切换：" + ("✦ 新版科幻音效（点切旧版对比）" if Sfx.sfx_pack == "scifi" else "旧版合成音效（点切新版科幻）"), Display.EF_YELLOW if Sfx.sfx_pack == "scifi" else Display.CERULEAN],
 		[settings_btn(6), "总震屏顿帧：" + ("开" if shake_enabled else "关"), Display.EF_YELLOW],
 		[settings_blast_shake_btn(), "爆炸抖动：" + ("开" if blast_shake_enabled else "关"), Display.CHAMPAGNE if (shake_enabled and blast_shake_enabled) else Display.INK_MUTED],
 		[settings_btn(2), "瞄准引导线：" + ("开" if show_aim_guide else "关"), Display.EF_YELLOW],

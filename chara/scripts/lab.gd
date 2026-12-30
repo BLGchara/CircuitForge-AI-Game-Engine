@@ -1123,6 +1123,8 @@ func fire() -> void:
 		play_sfx("shoot_heavy" if board.model == 0 else "shoot", randf_range(0.95, 1.08), 45)
 
 func stop_beam() -> void:
+	if is_instance_valid(sfx) and sfx.has_method("stop_beam_hum"):
+		sfx.stop_beam_hum()
 	if beam_time>0:
 		if not simulation and not beam.paths.is_empty():
 			fade_paths = beam.paths.duplicate(true)

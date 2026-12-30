@@ -8,8 +8,20 @@ extends Node
 const MIX_RATE := 22050
 const POOL_SIZE := 10
 const CUSTOM_SFX_DIR := "res://assets/audio/sfx"
+const SCIFI_SFX_DIR := "res://assets/audio/sfx_scifi"
 const CUSTOM_BGM_DIR := "res://assets/audio/bgm"
 const USER_AUDIO_ROOT := "user://custom_audio"
+# 新版 CC0 科幻音效包按条精调增益（dB），避免爆炸过响或激光压过命中音
+const SCIFI_GAIN_DB := {
+	"shoot": -1.5, "shoot_heavy": -2.0, "laser_tick": -4.0,
+	"laser_hit": -3.5, "laser_hit_full": -2.5, "split": -2.5,
+	"fusion": -2.0, "hit": -2.0, "shield_block": -1.5,
+	"kill": -3.5, "blast": -2.0, "dash": -2.0, "reload": -1.5,
+	"hurt": 0.0, "ui": 0.5, "coin": -1.5, "buy": -1.0, "deny": -1.0,
+	"combo": -1.5, "victory": -1.0, "frost_trail": -3.5,
+	"armor_break": 0.5, "armor_regen": -1.5, "barrel_boom": -2.5,
+	"skill_cast": -2.0, "tech_unlock": -1.0
+}
 # rec_dur 以秒为单位，pitch_range 是推荐的最小/最大播放倍率。
 const SFX_CATALOG := [
 	{"id":"shoot", "name":"轻型开火", "category":"武器", "trigger":"轻型实弹出膛", "play_mode":"单次",
@@ -76,6 +88,7 @@ const BGM_TRACKS := [
 static var muted := false
 static var bgm_muted := false
 static var selected_bgm := "starlight"
+static var sfx_pack := "scifi" # "scifi" = 新版 CC0 科幻音效包 | "classic" = 旧版程序化合成音效
 static var sfx_level := 0.8
 static var bgm_level := 0.8
 static var volume_db := -6.5
@@ -83,11 +96,17 @@ static var bgm_volume_db := -18.0
 static var _cache: Dictionary = {}
 static var _bgm_cache: Dictionary = {}
 static var _builtin_sfx := {}
+static var _scifi_sfx := {}
+static var _scifi_paths := {}
+static var _scifi_loaded := false
+static var _scifi_beam_loop: AudioStream = null
 static var _builtin_bgm := {}
 static var _sfx_info := {}
 static var _bgm_info := {}
 
 var players: Array[AudioStreamPlayer] = []
+var beam_player: AudioStreamPlayer
+var beam_hold_t := 0.0
 var bgm_player: AudioStreamPlayer
 var current_bgm := ""
 var pool_idx := 0
@@ -99,6 +118,11 @@ static func apply_audio_prefs(data: Dictionary, node: Node = null) -> void:
 	muted = bool(data.get("sfx_muted", false))
 	bgm_muted = bool(data.get("bgm_muted", false))
 	selected_bgm = String(data.get("bgm_track", "starlight"))
+	var want_pack := String(data.get("sfx_pack", "scifi"))
+	if want_pack not in ["scifi", "classic"]:
+		want_pack = "scifi"
+	if want_pack != sfx_pack:
+		set_sfx_pack(want_pack, node)
 	sfx_level = clampf(float(data.get("sfx_volume", 0.8)), 0.2, 1.0)
 	bgm_level = clampf(float(data.get("bgm_volume", 0.8)), 0.2, 1.0)
 	volume_db = lerpf(-20.0, -2.0, clampf((sfx_level - 0.2) / 0.8, 0.0, 1.0))
@@ -109,6 +133,11 @@ static func apply_audio_prefs(data: Dictionary, node: Node = null) -> void:
 		player.volume_db = volume_db
 		if muted and player.playing:
 			player.stop()
+	if is_instance_valid(node.beam_player):
+		node.beam_player.volume_db = volume_db + float(SCIFI_GAIN_DB.get("laser_tick", -4.0))
+		if muted and node.beam_player.playing:
+			node.beam_player.stop()
+			node.beam_hold_t = 0.0
 	if is_instance_valid(node.bgm_player):
 		node.bgm_player.volume_db = bgm_volume_db
 	node.sync_bgm()
@@ -123,15 +152,73 @@ func _ready() -> void:
 			p.volume_db = volume_db
 			add_child(p)
 			players.append(p)
+		beam_player = AudioStreamPlayer.new()
+		beam_player.volume_db = volume_db + float(SCIFI_GAIN_DB.get("laser_tick", -4.0))
+		add_child(beam_player)
 		bgm_player = AudioStreamPlayer.new()
 		bgm_player.volume_db = bgm_volume_db
 		add_child(bgm_player)
+
+func _process(dt: float) -> void:
+	if beam_hold_t > 0.0:
+		beam_hold_t -= dt
+		if beam_hold_t <= 0.0:
+			stop_beam_hum()
+
+func stop_beam_hum() -> void:
+	beam_hold_t = 0.0
+	if is_instance_valid(beam_player) and beam_player.playing:
+		beam_player.stop()
+
+static func _ensure_scifi_pack() -> void:
+	if _scifi_loaded:
+		return
+	_scifi_loaded = true
+	for item in SFX_CATALOG:
+		var id := String(item.id)
+		var abs_p := ProjectSettings.globalize_path(SCIFI_SFX_DIR.path_join(id + ".ogg"))
+		if FileAccess.file_exists(abs_p):
+			var st := _load_ogg_file(abs_p, false)
+			if st and st.get_length() > 0.0:
+				_scifi_sfx[id] = st
+				_scifi_paths[id] = abs_p
+	var loop_p := ProjectSettings.globalize_path(SCIFI_SFX_DIR.path_join("laser_tick.ogg"))
+	if FileAccess.file_exists(loop_p):
+		_scifi_beam_loop = _load_ogg_file(loop_p, true)
+
+static func pack_label(pack := "") -> String:
+	var p := sfx_pack if pack == "" else pack
+	return "新版科幻" if p == "scifi" else "旧版合成"
+
+static func set_sfx_pack(pack: String, node: Node = null) -> String:
+	sfx_pack = "classic" if pack == "classic" else "scifi"
+	_cache.clear()
+	_sfx_info.clear()
+	ensure_samples()
+	var active := []
+	if is_instance_valid(node):
+		active.append(node)
+	elif Engine.get_main_loop() is SceneTree:
+		active = Engine.get_main_loop().get_nodes_in_group("circuit_audio")
+	for audio_node in active:
+		audio_node.last_played.clear()
+		if audio_node.has_method("stop_beam_hum"):
+			audio_node.stop_beam_hum()
+		for player in audio_node.players:
+			player.stop()
+			player.stream = null
+	return sfx_pack
+
+static func toggle_sfx_pack(node: Node = null) -> String:
+	return set_sfx_pack("classic" if sfx_pack == "scifi" else "scifi", node)
 
 static func ensure_samples(roots: Array = []) -> void:
 	if not _cache.is_empty():
 		return
 	if _builtin_sfx.is_empty():
 		_build_samples()
+	if roots.is_empty():
+		_ensure_scifi_pack()
 	_populate(_cache, _sfx_info, _builtin_sfx, false, roots)
 
 static func _build_samples() -> void:
@@ -263,8 +350,10 @@ static func _populate(cache: Dictionary, info: Dictionary, builtin: Dictionary, 
 				dir = dir.path_join(folder)
 			if dir != "":
 				dirs.append(dir)
+	var allow_scifi := (not music) and roots.is_empty() and sfx_pack == "scifi"
 	for id in builtin:
 		var stream: AudioStream = builtin[id]
+		var src := "builtin"
 		var path := ""
 		for dir in dirs:
 			for ext in [".ogg", ".wav"]:
@@ -282,11 +371,16 @@ static func _populate(cache: Dictionary, info: Dictionary, builtin: Dictionary, 
 				if loaded and loaded.get_length() > 0.0:
 					stream = loaded
 					path = candidate
+					src = "custom"
 					break
 			if path != "":
 				break
+		if src == "builtin" and allow_scifi and _scifi_sfx.has(id):
+			stream = _scifi_sfx[id]
+			path = String(_scifi_paths.get(id, ""))
+			src = "scifi"
 		cache[id] = stream
-		info[id] = {"id":id, "source":"builtin" if path == "" else "custom",
+		info[id] = {"id":id, "source":src,
 			"path":path, "duration_sec":stream.get_length()}
 
 static func ensure_custom_dirs() -> Dictionary:
@@ -322,6 +416,8 @@ static func reload_custom_audio(node: Node = null, override_roots: Array = []) -
 		active = Engine.get_main_loop().get_nodes_in_group("circuit_audio")
 	for audio_node in active:
 		audio_node.last_played.clear()
+		if audio_node.has_method("stop_beam_hum"):
+			audio_node.stop_beam_hum()
 		for player in audio_node.players:
 			player.stop()
 			player.stream = null
@@ -701,6 +797,26 @@ func play(kind: String, pitch := 1.0, min_gap_ms := 40) -> void:
 	ensure_samples()
 	if muted or not _cache.has(kind):
 		return
+	var src_kind := String(_sfx_info.get(kind, {}).get("source", "builtin"))
+	# 新版科幻激光采用专属连续无缝循环声道，彻底告别旧版 125ms 断续电锯音
+	if kind == "laser_tick" and min_gap_ms > 0 and src_kind == "scifi" and _scifi_beam_loop != null:
+		var now_b := Time.get_ticks_msec()
+		var prev_b: int = int(last_played.get(kind, -9999))
+		if now_b - prev_b >= min_gap_ms:
+			last_played[kind] = now_b
+			play_count += 1
+		if headless or not is_instance_valid(beam_player):
+			return
+		beam_hold_t = 0.22
+		var target_p := clampf(pitch, 0.80, 1.36)
+		beam_player.volume_db = volume_db + float(SCIFI_GAIN_DB.get("laser_tick", -4.0))
+		if beam_player.stream != _scifi_beam_loop or not beam_player.playing:
+			beam_player.stream = _scifi_beam_loop
+			beam_player.pitch_scale = target_p
+			beam_player.play()
+		else:
+			beam_player.pitch_scale = lerpf(beam_player.pitch_scale, target_p, 0.28)
+		return
 	var now := Time.get_ticks_msec()
 	var prev: int = int(last_played.get(kind, -9999))
 	if now - prev < min_gap_ms:
@@ -713,7 +829,8 @@ func play(kind: String, pitch := 1.0, min_gap_ms := 40) -> void:
 	pool_idx = (pool_idx + 1) % players.size()
 	p.stream = _cache[kind]
 	p.pitch_scale = clampf(pitch, 0.65, 1.50)
-	p.volume_db = volume_db
+	var trim_db := float(SCIFI_GAIN_DB.get(kind, 0.0)) if src_kind == "scifi" else 0.0
+	p.volume_db = volume_db + trim_db
 	p.play()
 
 static func sample_names() -> Array:

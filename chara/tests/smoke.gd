@@ -94,7 +94,7 @@ const V510Audio = preload("res://scripts/sfx.gd")
 const V510Prefs := {
 	"fullscreen": true, "perf_tier": 0, "show_telemetry": true,
 	"bgm_track": "rain_neon", "bgm_muted": true, "bgm_volume": 0.6,
-	"sfx_muted": true, "sfx_volume": 1.0, "show_aim_guide": false,
+	"sfx_muted": true, "sfx_volume": 1.0, "sfx_pack": "classic", "show_aim_guide": false,
 	"shake_enabled": false, "blast_shake_enabled": false, "guide_enabled": true
 }
 
@@ -113,7 +113,7 @@ func _v510_profile(path: String, backup: String) -> void:
 		"future_field": ["保留"]
 	}
 	var defaults := V510Profile.empty_data()
-	check(V510Profile.SETTINGS_KEYS.size() == 12 and V510Prefs.has_all(V510Profile.SETTINGS_KEYS), "设置白名单仅包含指定十二项")
+	check(V510Profile.SETTINGS_KEYS.size() == 13 and V510Prefs.has_all(V510Profile.SETTINGS_KEYS), "设置白名单仅包含指定十三项")
 	check(V510Profile.save_profile(old, path), "创建无设置项的旧档")
 	_v510_check_settings(V510Profile.load_profile(path), defaults, "旧档回填默认值")
 	var patch := V510Prefs.duplicate()
@@ -184,7 +184,7 @@ func _v510_layout(game: Node2D) -> void:
 		check(Rect2(0, 0, 1280, 720).encloses(title_rects[ti]), "标题控件在屏内 %d" % ti)
 		for tj in range(ti + 1, title_rects.size()):
 			check(not title_rects[ti].intersects(title_rects[tj]), "标题控件无重叠 %d 与 %d" % [ti, tj])
-	check(game.SETTINGS_ITEMS.size() == 22, "左导航设置页全部交互区域可定位")
+	check(game.SETTINGS_ITEMS.size() == 23, "左导航设置页全部交互区域可定位")
 	for ti in game.SETTINGS_TABS.size():
 		var tr: Rect2 = game.settings_tab_rect(ti)
 		check(game.SETTINGS_NAV_RECT.encloses(tr), "左导航标签在导航栏内 %d" % ti)
@@ -401,8 +401,9 @@ func _test_v510_title_settings_and_persistence() -> void:
 	for id in ["sfx_minus", "sfx_plus", "sfx_plus"]:
 		_v510_item(game, id)
 	check(game.title_sfx.play_count == before + 3 and game.title_sfx.last_played.has("ui"), "快速调节音效每档即时试听")
+	_v510_item(game, "sfx_pack")
 	_v510_item(game, "sfx_muted")
-	_v510_check_settings(V510Profile.load_profile(path), V510Prefs, "主页全部十二项落盘")
+	_v510_check_settings(V510Profile.load_profile(path), V510Prefs, "主页全部十三项落盘")
 	_v510_item(game, "newcomer")
 	check(V510Profile.is_newcomer_state(game.profile_data) and FileAccess.file_exists(backup), "设置页切换新人")
 	_v510_check_settings(game.profile_data, V510Prefs, "设置页切档")
@@ -8191,4 +8192,21 @@ func _test_v093() -> void:
 	var w_before_oc: int = a.bonus_watts
 	a.damage_enemy(0, 999999.0, a.enemies[0].p)
 	check(is_equal_approx(a.endless_overclock_mult, 1.18) and is_equal_approx(a.effective_damage_mult(), dmg_before_oc * 1.18) and a.bonus_watts == w_before_oc + 2, "v0.93 无尽首领击破自动触发独立超限增伤 ×1.18 与 +2W 供电")
+
+	# 6) 新版 CC0 科幻音效包（26/26 全装填 + 连续无缝激光声道）与旧版合成音即时切换对比
+	V510Audio.set_sfx_pack("scifi", a.sfx)
+	var scifi_ok := 0
+	for item in V510Audio.SFX_CATALOG:
+		var info := V510Audio.sample_info(String(item.id))
+		if String(info.get("source", "")) == "scifi" and float(info.get("duration_sec", 0.0)) > 0.0:
+			scifi_ok += 1
+	check(scifi_ok == V510Audio.SFX_CATALOG.size() and V510Audio._scifi_beam_loop != null and V510Audio._scifi_beam_loop.loop, "v0.93b 全部 26 组新版 CC0 科幻音效完整加载且激光启用无缝循环")
+	# 切回旧版程序化合成音即时生效
+	V510Audio.set_sfx_pack("classic", a.sfx)
+	check(String(V510Audio.sample_info("laser_tick").get("source", "")) == "builtin" and String(V510Audio.sample_info("shoot").get("source", "")) == "builtin", "v0.93b 切换旧版合成包即时回退全部程序化合成音")
+	# 局内暂停偏好页可直接切换新旧音效包
+	a.settings_open = true
+	a.settings_page = 1
+	_v53_click(a, a.settings_sfx_pack_btn().get_center())
+	check(V510Audio.sfx_pack == "scifi" and String(V510Audio.sample_info("laser_tick").get("source", "")) == "scifi", "v0.93b 局内暂停偏好页支持一键秒切新版科幻与旧版合成")
 	a.free()
