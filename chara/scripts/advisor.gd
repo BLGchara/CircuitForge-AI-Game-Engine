@@ -353,8 +353,13 @@ static func recommend_shop(board: Circuit, stock: Array, credits: int, hp_ratio:
 				score = 88.0 if can_afford and board.limit() >= 20 else 66.0
 				reason = "材料齐备，合成后本局永久常驻复用！" if can_afford else "需先备齐对应普通模块或万能核心再合成。"
 			"watts":
-				score = 82.0 if board.power() >= board.limit() - 2 else 68.0
-				reason = "当前供电接近满载（%d/%dW），扩容 +2W 能立刻塞入更多芯片！" % [board.power(), board.limit()]
+				var w_add := int(it.get("watts", 2))
+				if w_add >= 6:
+					score = 92.0
+					reason = "金色稀品「纯电能」直接扩容 +%dW（当前 %d/%dW），轻松驾驭高瓦试制与重型回路！" % [w_add, board.power(), board.limit()]
+				else:
+					score = 82.0 if board.power() >= board.limit() - 2 else 68.0
+					reason = "当前供电 %d/%dW，扩容 +%dW 能装入更多芯片！" % [board.power(), board.limit(), w_add]
 			"dmg":
 				score = 80.0
 				reason = "星弧与主动技伤害 +%d%%。" % roundi(float(it.dmg_add) * 100.0)

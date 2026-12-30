@@ -961,8 +961,39 @@ static func _test_v70_polish_and_economy(ctx: SceneTree) -> void:
 	a.wildcard_cores = 1
 	ctx.check(a.blueprint_craft_status(frost_spec).ok and a.purchase_custom_blueprint(frost_spec, frost_bal.price), "v7.0 备齐穿甲+万能核心+金币成功合成霜痕")
 	ctx.check(a.wildcard_cores == 0 and int(a.board.owned.get("穿甲", 0)) == 0 and not a.board.grid.has("穿甲") and a.blueprints.size() == 1, "v7.0 合成精准扣除万能核心与已装穿甲模块并自动同步电路板")
+	_test_pure_energy(ctx, a)
 	a.queue_free()
 	await ctx.process_frame
+
+static func _test_pure_energy(ctx: SceneTree, a: Node2D) -> void:
+	const ShopRoom = preload("res://scripts/shop_room.gd")
+	const Advisor = preload("res://scripts/advisor.gd")
+	const Display = preload("res://scripts/instruments.gd")
+	var gold := ShopRoom.pure_energy_item(3)
+	ctx.check(gold.name == "纯电能" and gold.kind == "watts" and gold.watts == 6 and gold.color == Display.GOLD
+		and gold.tag == "金色稀品" and gold.rarity == gold.tag and gold.price == 85 and not gold.sold, "纯电能第 3 波默认价格与金色品质")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6406
+	var rolls := 0
+	var valid := true
+	for i in 120:
+		var slot: Dictionary = ShopRoom.generate_stock(a.board, rng, 3)[3]
+		if slot.name == "纯电能":
+			rolls += 1
+			valid = valid and slot.pos == ShopRoom.ITEM_SPOTS[3] and slot.price >= 76 and slot.price <= 94
+		valid = valid and ShopRoom.generate_stock(a.board, rng, 2)[3].name != "纯电能"
+		valid = valid and ShopRoom.generate_stock(a.board, rng, 8)[3].kind in ["blood_pact", "endless_core"]
+	ctx.check(rolls > 0 and rolls < 120 and valid, "纯电能按波次进入第四货位，保留无尽与血契优先级")
+	var battery := {"kind":"watts","watts":2,"price":36}
+	var advice := Advisor.recommend_shop(a.board, [battery, gold], 200, 1.0, 3)
+	ctx.check(advice.index == 1 and advice.affordable and "纯电能" in advice.reason and "+6W" in advice.reason, "ECHO 优先推荐金色扩容")
+	ctx.check("+2W" in Advisor.recommend_shop(a.board, [battery], 200, 1.0, 3).reason, "普通电池仍显示自身扩容量")
+	a.shop_stock[3] = gold
+	var before: int = a.bonus_watts
+	var limit: int = a.board.limit()
+	var credits: int = a.credits
+	ctx.check(a.buy_shop_item(3) and a.bonus_watts == before + 6 and a.board.limit() == limit + 6
+		and gold.sold and a.credits == credits - gold.price and not a.buy_shop_item(3), "战役实购纯电能同步提升 6W 并防重复扣款")
 
 static func _v81_board(ctx: SceneTree, parts: Array, laser := false) -> Circuit:
 	var board = Circuit.new(int(laser))

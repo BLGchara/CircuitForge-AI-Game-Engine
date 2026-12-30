@@ -9,6 +9,81 @@ const Pattern = preload("res://scripts/pattern.gd")
 const Profile = preload("res://scripts/profile.gd")
 const ApiAuditor = preload("res://scripts/api_auditor.gd")
 
+# 渲染器会重设画布变换。把缩放放在子节点上，让两层弹体、光晕和尾迹共用同一倍率。
+class BulletPreviewBox extends Control:
+	var visuals: Array = []
+	var star := false
+	var elapsed := 0.0
+	var sprite := Control.new()
+	const TRAIL := [Vector2(-22, 0), Vector2(-17, 0), Vector2(-12, 0), Vector2(-7, 0)]
+
+	func _init() -> void:
+		name = "BulletPreviewBox"
+		size = Vector2(104, 104)
+		clip_contents = true
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sprite.position = size * 0.5
+		sprite.scale = Vector2.ONE * 2.3
+		add_child(sprite)
+		sprite.draw.connect(_draw_bullet)
+		visibility_changed.connect(func(): set_process(is_visible_in_tree()))
+
+	func update_steps(steps: Array) -> void:
+		visuals = steps.filter(func(s): return s.op == "visual")
+		star = steps.any(func(s): return s.op == "star")
+		sprite.queue_redraw()
+
+	func _process(dt: float) -> void:
+		if is_visible_in_tree():
+			elapsed += dt
+			sprite.queue_redraw()
+
+	func _draw() -> void:
+		var bounds := Rect2(Vector2.ZERO, size)
+		draw_rect(bounds, Color("101317"))
+		for i in range(1, 8):
+			var offset := 13.0 * i + 0.5
+			var tint := Color(Display.MINT, 0.25) if i == 4 else Color(Color.WHITE, 0.065)
+			draw_line(Vector2(offset, 0), Vector2(offset, size.y), tint)
+			draw_line(Vector2(0, offset), Vector2(size.x, offset), tint)
+		draw_rect(bounds.grow(-0.5), Color(Display.MINT, 0.36), false, 1.0)
+		for axis in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+			draw_line(size * 0.5 + axis * 40, size * 0.5 + axis * 47, Display.MINT, 1.0)
+
+	func _draw_bullet() -> void:
+		if not visuals.is_empty():
+			Display.draw_custom_bullet_layers(sprite, Vector2.ZERO, Vector2.RIGHT, 6.0, visuals, elapsed, false, Vector2.ZERO, TRAIL)
+		elif star:
+			Display.glow(sprite, Vector2.ZERO, 10.0, Display.GOLD)
+			sprite.draw_colored_polygon(Display.fast_star_points(Vector2.ZERO, 9.0, elapsed * 2.0), Display.GOLD)
+		else:
+			Display.glow(sprite, Vector2.ZERO, 9.0, Display.MINT)
+			sprite.draw_circle(Vector2.ZERO, 5.0, Display.MINT)
+			sprite.draw_circle(Vector2.ZERO, 3.0, Color.WHITE)
+
+const CORE_PARAMS := [
+	["damage", "mult", "💥 伤害倍率", 1.0],
+	["speed", "factor", "⚡ 弹速与射程", 1.0],
+	["ammo", "cost", "🔋 单发耗弹", 1.0],
+	["visual", "scale", "📐 子弹尺寸", 1.0],
+	["visual", "spin", "🌀 自转速度", 0.0]
+]
+const QUICK_BLOCKS := {
+	"寒冰路径":{"op":"zone","element":"ice","trigger":"trail","effect":"slow","radius":34,"seconds":2.0,"power":0.4},
+	"牵引路径":{"op":"zone","element":"void","trigger":"trail","effect":"pull","radius":34,"seconds":2.0,"power":0.4},
+	"雷电终点":{"op":"zone","element":"volt","trigger":"end","effect":"shock","radius":60,"seconds":2.0,"power":0.4},
+	"分裂":{"op":"split","count":3,"angle":45,"ratio":0.42},
+	"环爆":{"op":"nova","count":4,"ratio":0.36},
+	"燃烧状态":{"op":"status","kind":"burn","seconds":2.0,"strength":0.3},
+	"破甲易伤":{"op":"status","kind":"vuln","seconds":2.0,"strength":0.3},
+	"弹射":{"op":"bounce","count":2},
+	"穿透":{"op":"pierce","count":2},
+	"蛇形轨迹":{"op":"motion","style":"wave","amp":24,"freq":2.0},
+	"浮游炮":{"op":"utility","kind":"turret","seconds":3.0,"power":0.35}
+}
+const VISUAL_ATTRS := {"shape":"外形","palette":"配色","accent":"叠饰","trail_fx":"尾迹"}
+
 var name_input := LineEdit.new()
 var api_button: Button
 var api_path := ApiAuditor.CONFIG_PATH
@@ -37,13 +112,20 @@ var card := Panel.new()
 var input := LineEdit.new()
 var preview_scroll: ScrollContainer
 var preview_lbl: Label
+var watts_lbl: Label
+var bullet_preview := BulletPreviewBox.new()
+var tune_title: Label
+var core_sliders := {}
+var visual_buttons := {}
+var layer_btn: Button
+var second_visual_btn: Button
+var editing_layer := 0
 var tune_panel := Panel.new()
 var tune_scroll := ScrollContainer.new()
 var tune_content := Control.new()
 var tune_visual_btn: Button
 var tune_rebalance_btn: Button
 var working_spec: Dictionary = {}
-var _rebuilding_sliders := false
 var alternative_btn: Button
 var status_lbl: Label
 var forge_tab: Button
@@ -119,13 +201,18 @@ func _button(parent: Control, caption: String, rect: Rect2, color: Color, callba
 
 func _label(parent: Control, caption: String, rect: Rect2, color: Color, size_px := 14) -> Label:
 	var l := Label.new()
-	l.text = caption
 	l.position = rect.position
-	l.size = rect.size
 	l.add_theme_font_override("font", host.font)
 	l.add_theme_font_size_override("font_size", size_px)
 	l.add_theme_color_override("font_color", color)
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# 固定参数栏使用单行；先给标签实际宽度，避免初次换行按零宽度撑高热区。
+	if parent == tune_panel or parent == tune_content:
+		l.clip_text = true
+		l.max_lines_visible = 1
+	else:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size = rect.size
+	l.text = caption
 	parent.add_child(l)
 	return l
 
@@ -153,26 +240,36 @@ func _ready() -> void:
 		container.size = Vector2(952, 478)
 		card.add_child(container)
 	status_lbl = _label(card, "", Rect2(24, 578, 450, 54), Display.MINT, 13)
-	_field(forge_page, name_input, "自命名(选填)", Rect2(0, 0, 148, 46), 5)
-	_field(forge_page, input, NlForge.EXAMPLES[4], Rect2(160, 0, 636, 46), 300)
-	_button(forge_page, "📖 术语手册", Rect2(808, 0, 144, 46), Display.CYAN, show_glossary)
-	for field in [name_input, input]:
-		field.text_changed.connect(func(_t): refresh_parse())
+	_field(forge_page, name_input, "自命名(选填)", Rect2(0, 0, 148, 40), 5)
+	_field(forge_page, input, NlForge.EXAMPLES[4], Rect2(160, 0, 636, 40), 300)
+	_button(forge_page, "📖 术语手册", Rect2(808, 0, 144, 40), Display.CYAN, show_glossary)
+	input.text_changed.connect(func(_t): refresh_parse())
+	name_input.text_changed.connect(_on_name_changed)
 	var captions := ["炎星爆裂", "折光绕柱", "星环雨", "紫晶融合", "五向环爆", "寒冰路径"]
 	for i in captions.size():
-		_button(forge_page, "模板 · " + captions[i], Rect2(i * 125, 60, 118, 38), Display.CYAN, _use_prompt.bind(NlForge.EXAMPLES[i]))
-	_button(forge_page, "🤖 ECHO 灵感生成", Rect2(750, 60, 202, 38), Display.GOLD, _inspire)
-	preview_lbl = _report_area(forge_page, Rect2(0, 106, 952, 342))
+		_button(forge_page, "模板 · " + captions[i], Rect2(i * 125, 46, 118, 34), Display.CYAN, _use_prompt.bind(NlForge.EXAMPLES[i]))
+	_button(forge_page, "🎲 ECHO 创意随机", Rect2(750, 46, 202, 34), Display.GOLD, _inspire)
+	watts_lbl = _label(forge_page, "", Rect2(0, 86, 952, 34), Display.MINT, 16)
+	watts_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	watts_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	preview_lbl = _report_area(forge_page, Rect2(0, 126, 840, 104))
 	preview_scroll = preview_lbl.get_parent() as ScrollContainer
+	bullet_preview.position = Vector2(848, 126)
+	forge_page.add_child(bullet_preview)
 	_build_tune_panel()
-	alternative_btn = _button(forge_page, "✨ 采纳近似平替", Rect2(694, 452, 258, 38), Display.MINT, _adopt_alternative)
+	alternative_btn = _button(forge_page, "✨ 采纳近似平替", Rect2(694, 440, 258, 38), Display.MINT, _adopt_alternative)
 	alternative_btn.hide()
 	auto_save.text = "购买时同步保存至局外仓库"
-	auto_save.position = Vector2(0, 458)
+	auto_save.position = Vector2(726, 86)
+	auto_save.size = Vector2(226, 34)
 	auto_save.add_theme_font_override("font", host.font)
+	auto_save.add_theme_font_size_override("font_size", 13)
 	forge_page.add_child(auto_save)
 	save_btn = _button(card, "保存到仓库", Rect2(478, 576, 226, 46), Display.GOLD, save_current_to_library)
 	install_btn = _button(card, "", Rect2(716, 576, 260, 46), Display.MINT, _primary)
+	install_btn.clip_text = true
+	status_lbl.max_lines_visible = 3
+	status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 
 func _field(parent: Control, edit: LineEdit, hint: String, rect: Rect2, limit: int) -> void:
 	edit.position = rect.position
@@ -200,22 +297,47 @@ func _report_area(parent: Control, rect: Rect2) -> Label:
 	return label
 
 func _build_tune_panel() -> void:
-	tune_panel.position = Vector2(0, 294)
-	tune_panel.size = Vector2(952, 154)
-	var tp_sb := _box(Display.SURFACE_SUB, Color(1.0, 1.0, 1.0, 0.14), 2)
-	tp_sb.border_width_top = 2
-	tp_sb.border_color = Color(Display.EF_YELLOW, 0.72)
-	tune_panel.add_theme_stylebox_override("panel", tp_sb)
+	tune_panel.position = Vector2(0, 236)
+	tune_panel.size = Vector2(952, 242)
+	tune_panel.add_theme_stylebox_override("panel", _box(Display.SURFACE_SUB, Color(Color.WHITE, 0.14)))
 	forge_page.add_child(tune_panel)
-	_label(tune_panel, "🎛 实时参数微调 · 拖动滑条即刻 36 帧重测（纯外观 0W 免费）", Rect2(10, 4, 520, 22), Display.EF_YELLOW, 12)
-	tune_visual_btn = _button(tune_panel, "✨ 定制弹幕外观 (0W)", Rect2(620, 3, 174, 24), Display.IRIS, toggle_visual_step)
-	tune_visual_btn.add_theme_font_size_override("font_size", 11)
-	tune_rebalance_btn = _button(tune_panel, "🤖 AI 自动调平", Rect2(802, 3, 140, 24), Display.GOLD, _trigger_rebalance)
-	tune_rebalance_btn.add_theme_font_size_override("font_size", 11)
-	tune_scroll.position = Vector2(6, 30)
-	tune_scroll.size = Vector2(940, 118)
+	tune_title = _label(tune_panel, "", Rect2(12, 8, 552, 22), Display.EF_YELLOW, 13)
+	tune_visual_btn = _button(tune_panel, "", Rect2(598, 5, 184, 26), Display.IRIS, toggle_visual_step)
+	tune_rebalance_btn = _button(tune_panel, "🤖 AI 自动调平", Rect2(790, 5, 152, 26), Display.GOLD, _trigger_rebalance)
+
+	# 核心滑条保持同一实例，首次拖动插入动作时不丢失鼠标捕获。
+	for i in CORE_PARAMS.size():
+		var param: Array = CORE_PARAMS[i]
+		var x := 14 + 188 * i
+		_label(tune_panel, param[2], Rect2(x, 34, 114, 22), Display.TEXT, 13)
+		var value_lbl := _label(tune_panel, "", Rect2(x + 114, 34, 58, 22), Display.EF_YELLOW, 13)
+		value_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		var slider := _slider(tune_panel, Rect2(x, 59, 172, 20), param[0], param[1])
+		core_sliders[param[1]] = {"slider":slider, "label":value_lbl}
+		slider.value_changed.connect(_on_core_changed.bind(param[0], param[1]))
+
+	layer_btn = _button(tune_panel, "", Rect2(10, 84, 112, 28), Display.IRIS, _switch_layer)
+	for i in VISUAL_ATTRS.size():
+		var attr: String = VISUAL_ATTRS.keys()[i]
+		visual_buttons[attr] = _button(tune_panel, "", Rect2(128 + i * 158, 84, 152, 28), Display.IRIS, _cycle_current_layer.bind(attr))
+	second_visual_btn = _button(tune_panel, "", Rect2(760, 84, 182, 28), Display.IRIS, toggle_second_visual)
+
+	var x_pos := 10
+	for title in QUICK_BLOCKS:
+		var width := 35 + 14 * String(title).length()
+		var pill := _button(tune_panel, "+ " + title, Rect2(x_pos, 119, width, 27), Display.DIM, quick_add.bind(title))
+		pill.add_theme_font_size_override("font_size", 12)
+		for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var style := pill.get_theme_stylebox(state) as StyleBoxFlat
+			style.set_corner_radius_all(14)
+			style.content_margin_left = 4
+			style.content_margin_right = 4
+		x_pos += width + 5
+
+	tune_scroll.position = Vector2(8, 152)
+	tune_scroll.size = Vector2(936, 82)
 	tune_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	tune_scroll.add_theme_stylebox_override("panel", _box(Display.FIELD, Color(1.0, 1.0, 1.0, 0.08), 2))
+	tune_scroll.add_theme_stylebox_override("panel", _box(Display.FIELD, Color(Color.WHITE, 0.08)))
 	tune_panel.add_child(tune_scroll)
 	tune_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tune_scroll.add_child(tune_content)
@@ -241,161 +363,263 @@ func _style_slider(slider: HSlider) -> void:
 func _param_step_size(key: String) -> float:
 	if key in ["count", "cost", "angle", "degrees", "radius", "rpm", "amp"]:
 		return 1.0
-	if key in ["ratio", "power", "strength", "scale"]:
+	if key in ["mult", "factor", "scale", "ratio", "power", "strength"]:
 		return 0.05
-	return 0.1
+	return 0.2 if key == "spin" else 0.1
 
-func _format_param_value(key: String, val: float, lo: float, hi: float) -> String:
+func _format_param_value(key: String, val: float) -> String:
 	if key in ["ratio", "power", "strength"]:
-		return "%d%% [%d–%d%%]" % [roundi(val * 100.0), roundi(lo * 100.0), roundi(hi * 100.0)]
+		return "%d%%" % roundi(val * 100.0)
 	if key == "seconds":
-		return "%.1fs [%.1f–%.1f]" % [val, lo, hi]
-	if key in ["count", "cost"]:
-		return "%d [%d–%d]" % [roundi(val), roundi(lo), roundi(hi)]
+		return "%.1fs" % val
+	if key in ["count", "cost", "radius", "rpm", "amp"]:
+		return str(roundi(val))
 	if key in ["angle", "degrees"]:
-		return "%d° [%d–%d]" % [roundi(val), roundi(lo), roundi(hi)]
-	if key in ["radius", "rpm", "amp"]:
-		return "%d [%d–%d]" % [roundi(val), roundi(lo), roundi(hi)]
-	if key in ["factor", "gain", "range_scale", "scale"]:
-		return "×%.2f [%.2f–%.2f]" % [val, lo, hi]
-	return "%.1f [%.1f–%.1f]" % [val, lo, hi]
+		return "%d°" % roundi(val)
+	if key in ["factor", "gain", "range_scale", "scale", "mult"]:
+		return "×%.2f" % val
+	return "%.1f" % val
 
-func _find_visual_step_idx(spec: Dictionary) -> int:
-	var steps: Array = spec.get("steps", [])
+func _slider(parent: Control, rect: Rect2, op: String, key: String) -> HSlider:
+	var span: Array = Pattern.RULES[op][key]
+	var slider := HSlider.new()
+	slider.position = rect.position
+	slider.size = rect.size
+	slider.min_value = span[0]
+	slider.max_value = span[1]
+	slider.step = _param_step_size(key)
+	slider.scrollable = false
+	slider.tooltip_text = "%s　%s – %s" % [Pattern.PARAM_NAMES[key], _format_param_value(key, span[0]), _format_param_value(key, span[1])]
+	_style_slider(slider)
+	parent.add_child(slider)
+	return slider
+
+func _step_index(op: String, occurrence := 0) -> int:
+	var steps: Array = working_spec.get("steps", [])
 	for i in steps.size():
-		if steps[i] is Dictionary and String(steps[i].get("op", "")) == "visual":
-			return i
+		if steps[i].op == op:
+			if occurrence == 0:
+				return i
+			occurrence -= 1
 	return -1
 
+func _refresh_pinned_controls() -> void:
+	var first := _step_index("visual")
+	var second := _step_index("visual", 1)
+	var layers := 2 if second >= 0 else (1 if first >= 0 else 0)
+	var gameplay: int = working_spec.steps.size() - layers
+	tune_title.text = "参数微调   /   36 帧实时试射      玩法 %d/12   ·   外观 %d/2" % [gameplay, layers]
+	tune_rebalance_btn.disabled = not review.get("tuned_audit", {}).get("ok", false)
+	for param in CORE_PARAMS:
+		var idx := _step_index(param[0])
+		var key: String = param[1]
+		var item: Dictionary = core_sliders[key]
+		var val: float = working_spec.steps[idx][key] if idx >= 0 else param[3]
+		item.slider.set_value_no_signal(val)
+		item.label.text = _format_param_value(key, val)
+		item.slider.editable = idx >= 0 or param[0] == "visual" or gameplay < Pattern.MAX_GAMEPLAY_STEPS
+	tune_visual_btn.text = "＋ 定制弹幕外观" if first < 0 else "✕ 移除主体外观"
+	tune_visual_btn.disabled = first >= 0 and (gameplay == 0 or second >= 0)
+	second_visual_btn.text = "✕ 移除第 2 层" if second >= 0 else "＋ 叠加第 2 层外观"
+	second_visual_btn.disabled = first < 0
+	if second < 0:
+		editing_layer = 0
+	layer_btn.text = "第 %d 层  ⇄" % (editing_layer + 1) if second >= 0 else ("主体外观" if first >= 0 else "标准弹体")
+	layer_btn.disabled = second < 0
+	var selected := second if editing_layer == 1 else first
+	var vis: Dictionary = working_spec.steps[selected] if selected >= 0 else {}
+	for attr in VISUAL_ATTRS:
+		var option := str(Pattern.RULES.visual[attr].get(vis.get(attr, ""), "—"))
+		if attr == "shape" and vis.get("shape") == "custom":
+			option = vis.get("label", option)
+		var btn: Button = visual_buttons[attr]
+		btn.text = "%s · %s ▸" % [VISUAL_ATTRS[attr], option]
+		btn.clip_text = true
+		btn.tooltip_text = btn.text
+		btn.disabled = first < 0 or (editing_layer == 1 and attr == "trail_fx")
+
+func _effect_name(step: Dictionary) -> String:
+	match step.op:
+		"zone":
+			var element: String = "牵引" if step.effect == "pull" else Pattern.RULES.zone.element[step.element]
+			return element + {"trail":"路径", "hit":"命中", "end":"终点"}[step.trigger]
+		"motion": return Pattern.RULES.motion.style[step.style]
+		"utility", "status": return Pattern.RULES[step.op].kind[step.kind]
+		"visual": return "第 2 层"
+	return Pattern.TITLES[step.op]
+
 func _rebuild_tune_controls() -> void:
-	_rebuilding_sliders = true
 	for ch in tune_content.get_children():
 		tune_content.remove_child(ch)
 		ch.queue_free()
-	var can_tune := not working_spec.is_empty() and working_spec.get("steps") is Array and not _teaching() and not busy
-	tune_panel.visible = can_tune
-	if is_instance_valid(preview_scroll):
-		preview_scroll.size.y = 182.0 if can_tune else 342.0
-	if not can_tune:
-		_rebuilding_sliders = false
+	tune_panel.visible = not working_spec.is_empty() and not _teaching() and not busy
+	preview_scroll.size.y = 104 if tune_panel.visible else (306 if alternative_btn.visible else 352)
+	if not tune_panel.visible:
 		return
-	var vis_idx := _find_visual_step_idx(working_spec)
-	var steps: Array = working_spec.steps
-	var non_vis_count := 0
-	for st in steps:
-		if st is Dictionary and String(st.get("op", "")) != "visual":
-			non_vis_count += 1
-	tune_visual_btn.text = "✕ 移除外观 (0W)" if (vis_idx >= 0 and non_vis_count >= 1) else ("✦ 外观已启用 (0W)" if vis_idx >= 0 else "✨ 定制弹幕外观 (0W)")
-	tune_visual_btn.disabled = (vis_idx >= 0 and non_vis_count == 0)
-	tune_rebalance_btn.disabled = (review.get("audit_status", "") != "overpowered")
-	var y_cursor := 6.0
-	if vis_idx >= 0:
-		var vs: Dictionary = steps[vis_idx]
-		var vr: Dictionary = Pattern.RULES.visual
-		var attrs := [["shape", "外形", 224.0], ["palette", "配色", 214.0], ["accent", "叠饰", 224.0], ["trail_fx", "尾迹", 224.0]]
-		var vx := 8.0
-		for info in attrs:
-			var akey: String = info[0]
-			var albl: String = info[1]
-			var aw: float = info[2]
-			var cur_name: String = str(vr[akey].get(vs.get(akey, ""), ""))
-			var vb := _button(tune_content, "%s: %s ▸" % [albl, cur_name], Rect2(vx, y_cursor, aw, 26), Display.IRIS, cycle_visual_attr.bind(akey))
-			vb.add_theme_font_size_override("font_size", 11)
-			vx += aw + 6.0
-		y_cursor += 32.0
-	var slider_items: Array = []
-	for si in steps.size():
-		var st: Dictionary = steps[si]
-		var op := String(st.get("op", ""))
-		if not Pattern.RULES.has(op):
+	_refresh_pinned_controls()
+	var idx := 0
+	for si in working_spec.steps.size():
+		var step: Dictionary = working_spec.steps[si]
+		if step.op in ["damage", "speed", "ammo", "visual"] and si == _step_index(step.op):
 			continue
-		var rules: Dictionary = Pattern.RULES[op]
+		var rules: Dictionary = Pattern.RULES[step.op]
 		for key in rules:
-			if rules[key] is Dictionary or not st.has(key):
+			if rules[key] is Dictionary:
 				continue
-			var span: Array = rules[key]
-			slider_items.append({"si": si, "op": op, "key": key, "lo": float(span[0]), "hi": float(span[1]), "val": float(st[key])})
-	if slider_items.is_empty():
-		_label(tune_content, "当前配方仅含无参动作 · 可点右上角「✨ 定制弹幕外观 (0W)」自由换装，或直接装入试射。", Rect2(12, y_cursor + 8, 900, 26), Display.DIM, 12)
-		y_cursor += 38.0
-	else:
-		var col_w := 452.0
-		for idx in slider_items.size():
-			var it: Dictionary = slider_items[idx]
-			var col := idx % 2
-			var row := idx / 2
-			var rx := 8.0 + float(col) * (col_w + 10.0)
-			var ry := y_cursor + float(row) * 30.0
-			var title_s := "%s · %s" % [Pattern.TITLES.get(it.op, it.op), Pattern.PARAM_NAMES.get(it.key, it.key)]
-			_label(tune_content, title_s, Rect2(rx, ry + 3, 134, 22), Display.EF_YELLOW if it.op == "visual" else Display.TEXT, 11)
-			var sl := HSlider.new()
-			sl.position = Vector2(rx + 136, ry + 5)
-			sl.size = Vector2(182, 18)
-			sl.min_value = it.lo
-			sl.max_value = it.hi
-			sl.step = _param_step_size(it.key)
-			sl.value = it.val
-			_style_slider(sl)
-			tune_content.add_child(sl)
-			var val_lbl := _label(tune_content, _format_param_value(it.key, it.val, it.lo, it.hi), Rect2(rx + 322, ry + 3, 128, 22), Display.EF_YELLOW, 11)
-			sl.value_changed.connect(_on_slider_changed.bind(int(it.si), String(it.key), float(it.lo), float(it.hi), val_lbl))
-		y_cursor += float(ceili(float(slider_items.size()) / 2.0)) * 30.0 + 6.0
-	tune_content.custom_minimum_size = Vector2(924, maxf(108.0, y_cursor))
-	_rebuilding_sliders = false
+			var x := 302 * (idx % 3)
+			var y := 4 + 25 * floori(idx / 3.0)
+			var title := "%s · %s" % [_effect_name(step), Pattern.PARAM_NAMES[key]]
+			_label(tune_content, title, Rect2(x, y + 2, 132, 22), Display.TEXT, 12)
+			var slider := _slider(tune_content, Rect2(x + 132, y, 109, 22), step.op, key)
+			slider.value = step[key]
+			var value_lbl := _label(tune_content, _format_param_value(key, step[key]), Rect2(x + 245, y + 2, 51, 22), Display.EF_YELLOW, 12)
+			slider.value_changed.connect(_on_effect_changed.bind(si, key, slider, value_lbl))
+			idx += 1
+	if idx == 0:
+		var hint := _label(tune_content, "点击上方 ＋ 添加玩法，随后可在这里调整范围、持续时间和威力。", Rect2(0, 24, 900, 28), Display.DIM, 13)
+		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tune_content.custom_minimum_size = Vector2(0, maxf(74, 4 + ceili(idx / 3.0) * 25))
 
-func _on_slider_changed(new_val: float, step_idx: int, key: String, lo: float, hi: float, val_lbl: Label) -> void:
-	if _rebuilding_sliders or not _can_create():
+func _on_core_changed(value: float, op: String, key: String) -> void:
+	if not _can_tune():
 		return
-	var whole := key in ["count", "cost"]
-	var v: Variant = clampi(roundi(new_val), roundi(lo), roundi(hi)) if whole else snappedf(clampf(new_val, lo, hi), 0.01)
-	if is_instance_valid(val_lbl):
-		val_lbl.text = _format_param_value(key, float(v), lo, hi)
-	tune_param(step_idx, key, v, false)
+	var idx := _step_index(op)
+	if idx >= 0:
+		tune_param(idx, key, value, false)
+	else:
+		var step := _new_visual() if op == "visual" else {"op":op}
+		step[key] = roundi(value) if key == "cost" else snappedf(value, 0.01)
+		_append_step(step, false)
+
+func _on_effect_changed(value: float, idx: int, key: String, slider: HSlider, label: Label) -> void:
+	if not _can_tune():
+		return
+	if tune_param(idx, key, value, false):
+		label.text = _format_param_value(key, value)
+	else:
+		slider.set_value_no_signal(working_spec.steps[idx][key])
+
+func _can_tune() -> bool:
+	return _can_create() and not _teaching() and not working_spec.is_empty()
+
+func _new_visual() -> Dictionary:
+	return {"op":"visual","shape":"crystal","accent":"none","palette":"ice","trail_fx":"none","scale":1.0,"spin":0.0}
+
+func _append_step(step: Dictionary, rebuild := true) -> bool:
+	var candidate := working_spec.duplicate(true)
+	candidate.steps.append(step)
+	return _commit_edit(candidate, rebuild)
+
+# 终审通过或可调平时才替换。拒绝重复效果、超限分支或不可合成的材料需求时保留原件。
+func _commit_edit(candidate: Dictionary, rebuild: bool) -> bool:
+	var src := String(review.get("audit_source", "local"))
+	var note := String(review.get("ai_note", ""))
+	if "参数已手调" not in note:
+		note = (note + " 参数已手调并经本机 36 帧实时重测。").strip_edges()
+	var audited := NlForge.audit_spec(candidate, _wave(), src, note)
+	if not audited.has("spec"):
+		status_lbl.text = audited.error
+		status_lbl.add_theme_color_override("font_color", Display.RED)
+		_refresh_pinned_controls()
+		return false
+	audited.prompt = input.text.strip_edges()
+	audited.prompt_hash = NlForge.prompt_hash(audited.spec.name, audited.prompt)
+	working_spec = audited.spec.duplicate(true)
+	review = audited
+	_render_review(rebuild)
+	return true
+
+func quick_add(title: String) -> bool:
+	if not _can_tune() or not QUICK_BLOCKS.has(title):
+		return false
+	if not _append_step(QUICK_BLOCKS[title].duplicate(true)):
+		return false
+	_reveal_last_effect()
+	return true
+
+func _reveal_last_effect() -> void:
+	var last := tune_content.get_child(-1) as Control
+	await get_tree().process_frame
+	if is_instance_valid(last) and last.get_parent() == tune_content:
+		tune_scroll.ensure_control_visible(last)
 
 func tune_param(step_idx: int, key: String, value: Variant, rebuild := true) -> bool:
-	if not _can_create() or working_spec.is_empty() or not (working_spec.get("steps") is Array):
+	if not _can_tune() or step_idx < 0 or step_idx >= working_spec.steps.size():
 		return false
-	if step_idx < 0 or step_idx >= working_spec.steps.size():
+	var candidate := working_spec.duplicate(true)
+	var step: Dictionary = candidate.steps[step_idx]
+	if not Pattern.RULES[step.op].has(key):
 		return false
-	var step: Dictionary = working_spec.steps[step_idx]
-	var op := String(step.get("op", ""))
-	if not Pattern.RULES.has(op) or not Pattern.RULES[op].has(key):
-		return false
-	var rule: Variant = Pattern.RULES[op][key]
-	if rule is Dictionary:
+	var rule: Variant = Pattern.RULES[step.op][key]
+	if step.op == "visual" and key == "shape" and NlForge.CUSTOM_SHAPES.has(value):
+		var prototype: Dictionary = NlForge.CUSTOM_SHAPES[value]
+		step.shape = "custom"
+		step.label = prototype.label
+		step.primitives = prototype.primitives.duplicate(true)
+	elif rule is Dictionary:
 		if not rule.has(str(value)):
 			return false
 		step[key] = str(value)
+		if key == "shape" and value != "custom":
+			step.erase("label")
+			step.erase("primitives")
 	else:
-		var whole := key in ["count", "cost"]
-		var lo := float(rule[0])
-		var hi := float(rule[1])
-		step[key] = clampi(roundi(float(value)), roundi(lo), roundi(hi)) if whole else snappedf(clampf(float(value), lo, hi), 0.01)
-	_re_audit_working_spec(rebuild)
-	return true
+		var bounded := clampf(float(value), float(rule[0]), float(rule[1]))
+		step[key] = roundi(bounded) if key in ["count", "cost"] else snappedf(bounded, 0.01)
+	return _commit_edit(candidate, rebuild)
 
-func cycle_visual_attr(attr: String) -> bool:
-	if not _can_create() or working_spec.is_empty():
+func _switch_layer() -> void:
+	if _can_tune() and _step_index("visual", 1) >= 0:
+		editing_layer = 1 - editing_layer
+		_refresh_pinned_controls()
+
+func _cycle_current_layer(attr: String) -> void:
+	cycle_visual_attr(attr, editing_layer)
+
+func cycle_visual_attr(attr: String, layer_index := 0) -> bool:
+	if not _can_tune() or not VISUAL_ATTRS.has(attr):
 		return false
-	var vi := _find_visual_step_idx(working_spec)
-	if vi < 0 or not Pattern.RULES.visual.has(attr):
+	var vi := _step_index("visual", layer_index)
+	if vi < 0:
 		return false
 	var opts: Array = Pattern.RULES.visual[attr].keys()
-	var cur := String(working_spec.steps[vi].get(attr, opts[0]))
-	var nxt := String(opts[(opts.find(cur) + 1) % opts.size()])
-	return tune_param(vi, attr, nxt, true)
+	var step: Dictionary = working_spec.steps[vi]
+	var cur: String = step[attr]
+	if attr == "shape":
+		opts.erase("custom")
+		opts.append_array(NlForge.CUSTOM_SHAPES.keys())
+		if cur == "custom":
+			for id in NlForge.CUSTOM_SHAPES:
+				if NlForge.CUSTOM_SHAPES[id].label == step.get("label"):
+					cur = id
+					break
+	return tune_param(vi, attr, opts[(opts.find(cur) + 1) % opts.size()])
 
 func toggle_visual_step() -> bool:
-	if not _can_create() or working_spec.is_empty() or not (working_spec.get("steps") is Array):
+	if not _can_tune():
 		return false
-	var vi := _find_visual_step_idx(working_spec)
-	if vi >= 0:
-		if working_spec.steps.size() <= 1:
-			return false
-		working_spec.steps.remove_at(vi)
-	else:
-		working_spec.steps.append({"op":"visual","shape":"petal","accent":"none","palette":"sakura","trail_fx":"petals","scale":1.05,"spin":2.4})
-	_re_audit_working_spec(true)
+	var vi := _step_index("visual")
+	if vi < 0:
+		return _append_step(_new_visual())
+	if working_spec.steps.size() == 1:
+		return false
+	var candidate := working_spec.duplicate(true)
+	candidate.steps.remove_at(vi)
+	return _commit_edit(candidate, true)
+
+func toggle_second_visual() -> bool:
+	if not _can_tune() or _step_index("visual") < 0:
+		return false
+	var second := _step_index("visual", 1)
+	if second >= 0:
+		var candidate := working_spec.duplicate(true)
+		candidate.steps.remove_at(second)
+		return _commit_edit(candidate, true)
+	editing_layer = 1
+	var overlay := {"op":"visual","shape":"ring","accent":"halo","palette":"gold","trail_fx":"none","scale":1.0,"spin":1.8}
+	if not _append_step(overlay):
+		return false
+	_reveal_last_effect()
 	return true
 
 func _trigger_rebalance() -> void:
@@ -408,18 +632,15 @@ func _trigger_rebalance() -> void:
 		review.prompt_hash = NlForge.prompt_hash(review.spec.name, review.prompt)
 		_render_review(true)
 
-func _re_audit_working_spec(rebuild_sliders := true) -> void:
-	var src := String(review.get("audit_source", "local"))
-	var base_note := String(review.get("ai_note", ""))
-	if "参数已手调" not in base_note:
-		base_note = (base_note + " 参数已手调并经本机 36 帧实时重测。").strip_edges()
-	var audited := NlForge.audit_spec(working_spec, _wave(), src, base_note)
-	if audited.has("spec"):
-		audited.prompt = input.text.strip_edges()
-		audited.prompt_hash = NlForge.prompt_hash(audited.spec.name, audited.prompt)
-		working_spec = audited.spec.duplicate(true)
-	review = audited
-	_render_review(rebuild_sliders)
+func _on_name_changed(new_name: String) -> void:
+	# 手调动作并不写回原文，改名时直接复审现有动作，避免重解析丢失滑条和快捷玩法。
+	if not _can_tune() or review.get("prompt", "") != input.text.strip_edges():
+		refresh_parse()
+		return
+	var candidate := working_spec.duplicate(true)
+	candidate.name = NlForge.resolve_name(new_name, input.text, "自制芯")
+	submitted = _signature()
+	_commit_edit(candidate, false)
 
 func _teaching() -> bool:
 	return mode == "shop" and host.tutorial_mode
@@ -437,8 +658,8 @@ func _use_prompt(prompt: String) -> void:
 
 func _inspire() -> void:
 	if _can_create():
-		synth_seq += 1
 		var syn := NlForge.synthesize_for_board(host.board, synth_seq)
+		synth_seq += 1
 		if syn.ok:
 			_use_prompt(syn.prompt)
 			status_lbl.text = syn.rationale
@@ -794,6 +1015,8 @@ func _matching_entry() -> Dictionary:
 func refresh_parse() -> void:
 	if not _can_create():
 		return
+	editing_layer = 0
+	tune_scroll.scroll_vertical = 0
 	submitted = _signature()
 	var existing := _matching_entry()
 	if not _teaching() and NlForge.is_entry_usable(existing):
@@ -827,7 +1050,26 @@ func _adopt_alternative() -> void:
 	working_spec = review.spec.duplicate(true)
 	_render_review(true)
 
-const BOUNDARY_GUIDE := "玩法 1–6 步 · 总分支 ≤ 12 · 同屏峰值 ≤ 48 颗 · 单体 ≤ ×3.10 · 群伤 ≤ ×3.60 · 附加状态 ≤ 3 种 · 纯外观 0W 免费"
+const BOUNDARY_GUIDE := "玩法 1–12 步 + 外观 0–2 层 · 同级效果 ≤ 3 · 总分支 ≤ 12 · 峰值 ≤ 48 颗 · 单模块 ≤ 64W · 尺寸与威力自动联动定瓦"
+
+func _refresh_preview() -> void:
+	bullet_preview.update_steps(working_spec.get("steps", []))
+	var free_w := maxi(0, host.board.limit() - host.board.power())
+	var supply := "自由靶场无限供电" if host.board.unlimited else "当前可用 %d W" % free_w
+	var watts := int(review.get("unclamped_watts", review.get("watts", 0)))
+	var color := Display.MINT
+	if not review.ok or watts > Pattern.MAX_MODULE_WATTS:
+		color = Display.RED
+	elif not host.board.unlimited and watts > free_w:
+		color = Display.GOLD
+		supply += " · 供电不足"
+	var amount := "%d W" % watts if watts > 0 else "待核定"
+	var ratios := "单体 ×%.2f · 群伤 ×%.2f" % [review.single_ratio, review.aoe_ratio] if review.has("single_ratio") else "单体 — · 群伤 —"
+	watts_lbl.text = "⚡ AI 核定功耗：%s / 64 W上限 ｜ %s ｜ %s" % [amount, ratios, supply]
+	watts_lbl.size.x = 720 if auto_save.visible else 952
+	watts_lbl.add_theme_color_override("font_color", color)
+	watts_lbl.add_theme_stylebox_override("normal", _box(Color(color, 0.08), color, 2, color))
+	watts_lbl.tooltip_text = BOUNDARY_GUIDE
 
 func _render_review(rebuild_sliders := true) -> void:
 	parsed_spec = {}
@@ -859,7 +1101,7 @@ func _render_review(rebuild_sliders := true) -> void:
 	elif review.audit_status == "overpowered":
 		if working_spec.is_empty() and review.has("spec"):
 			working_spec = review.spec.duplicate(true)
-		preview_lbl.text = "\n⚠ 超出平衡边界　" + review.error + "\n📐 边界条件　" + BOUNDARY_GUIDE + _report(review) + "\n" + review.changes_text
+		preview_lbl.text = "⚠ 超出平衡边界　" + review.error + "\n📐 " + BOUNDARY_GUIDE + _report(review) + "\n" + review.changes_text
 		install_btn.visible = review.tuned_audit.ok
 		install_btn.disabled = false
 		install_btn.text = "🤖 采纳 AI 自动调平"
@@ -879,7 +1121,7 @@ func _render_review(rebuild_sliders := true) -> void:
 				session_reviews.erase(session_reviews.keys()[0])
 			session_reviews[submitted] = review.duplicate(true)
 		parsed_spec = review.spec.duplicate(true)
-		preview_lbl.text = _report(review)
+		preview_lbl.text = _report(review).trim_prefix("\n")
 		status_lbl.add_theme_color_override("font_color", Display.MINT)
 		var saved: bool = NlForge.is_entry_usable(existing) and existing.spec_hash == review.spec_hash
 		status_lbl.text = "同名同文已过审并保存，无需重复申请。" if saved else "已过审 · 可直接拖动下方滑条微调，或保存/装入。"
@@ -916,10 +1158,12 @@ func _render_review(rebuild_sliders := true) -> void:
 			working_spec = {}
 		preview_lbl.text = "\n❌ 未通过审核\n\n原因　" + review.error + "\n📐 边界条件　" + BOUNDARY_GUIDE
 		status_lbl.text = "请调整参数或描述，保持在边界条件以内。"
+	_refresh_preview()
+	install_btn.tooltip_text = install_btn.text
 	if rebuild_sliders:
 		_rebuild_tune_controls()
-	elif is_instance_valid(tune_rebalance_btn):
-		tune_rebalance_btn.disabled = (review.get("audit_status", "") != "overpowered")
+	else:
+		_refresh_pinned_controls()
 
 func _primary() -> void:
 	if not _can_create() or submitted != _signature() or install_btn.disabled:
@@ -1035,7 +1279,7 @@ func show_glossary() -> void:
 	intro.add_theme_stylebox_override("panel", _box(Display.FIELD, Display.GRID))
 	subdialog.add_child(intro)
 	_label(intro, "玩家写　名称（可选）＋ 动作、数量、角度或倍率\n示例　子弹过去后原地变成五颗子弹向外射击", Rect2(18, 18, 460, 62), Display.TEXT)
-	_label(intro, "AI 决定　翻译动作、实射调平、功耗与价格\n上限　6 步，分裂、环爆、星环与双发乘积 ≤ 12", Rect2(496, 18, 440, 62), Display.GOLD)
+	_label(intro, "AI 实射 36 帧核定功耗，单枚上限 64W\n玩法最多 12 步，外观最多 2 层，总分支 ≤ 12", Rect2(496, 18, 440, 62), Display.GOLD)
 	glossary_btns.clear()
 	for i in NlForge.GLOSSARY.size():
 		var entry: Dictionary = NlForge.GLOSSARY[i]

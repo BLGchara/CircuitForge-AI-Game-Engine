@@ -337,6 +337,50 @@ class McpServerTest(unittest.TestCase):
         self.assertGreaterEqual(len(sc["module_audit_heavy"]["flight_modules"]), 9)
         self.assertEqual(len(sc["character_parity"]), 3)
 
+    def test_custom_primitive_guard(self):
+        circle = dict(kind="circle", tone="main", x=-12, y=12, r=10, mirror_y=True)
+        poly = dict(kind="poly", tone="dark", pts=[[-12, 12], [0, 0], [8, 1]])
+        vis = dict(op="visual", shape="custom", accent="none", palette="ice", trail_fx="mist",
+                   spin=0, scale=1.55, label="雪爪")
+        spec = dict(name="雪爪", watts=64, steps=[dict(vis, primitives=[
+            circle, poly, dict(kind="rect", tone="rim", x=0, y=0, w=1.2, h=20, rot=3.15),
+            dict(kind="capsule", tone="core", x=10, y=0, len=19, r=7, rot=-3.15),
+        ])])
+        sandbox.precheck_spec(spec)
+        self.assertTrue(mcp_server.run_godot_action({"action": "validate", "spec": spec})["valid"])
+        self.assertEqual(sandbox.MAX_JSON_BYTES, 32768)
+        for parts in ([], [circle] * 9, [dict(circle, x=12.1)], [dict(circle, tone="#FF0011")],
+                      [dict(poly, pts=[[0, 0]] * 9)], [dict(poly, pts=[[0, 1], [0, 2], ["5", 1]])],
+                      [dict(poly, pts=[[0, 0]] * 2)], [dict(circle, mirror_y=1)], [dict(circle, extra=True)],
+                      [dict(circle, kind="path")], [dict(circle, x=True)], [dict(circle, r=float("nan"))],
+                      [dict(circle, x=float("inf"))], [dict(circle, r=0.79)],
+                      [dict(kind="capsule", tone="core", x=0, y=0, len=10, r=7.1)],
+                      [dict(kind="rect", tone="rim", x=0, y=0, w=1, h=5)]):
+            with self.subTest(parts=parts), self.assertRaises(sandbox.SandboxError):
+                sandbox.precheck_spec(dict(spec, steps=[dict(vis, primitives=parts)]))
+        for bad in [vis, dict(vis, primitives=[circle], label="123456789"), dict(vis, primitives=[circle], label="a\n")]:
+            with self.assertRaises(sandbox.SandboxError):
+                sandbox.precheck_spec(dict(spec, steps=[bad]))
+
+    def test_vector_prompt_and_multi_effects(self):
+        import prompt_parser
+        spec = prompt_parser.local("「重击」超大光环叠加金色拳头，沿途寒冰路径和牵引路径，终点雷池，蛇形和回旋，伤害1.8倍，64W")
+        self.assertEqual(spec["watts"], 64)
+        self.assertEqual([s["effect"] for s in spec["steps"] if s["op"] == "zone"], ["slow", "pull", "shock"])
+        self.assertEqual([s["style"] for s in spec["steps"] if s["op"] == "motion"], ["wave", "boomerang"])
+        self.assertEqual([s["shape"] for s in spec["steps"] if s["op"] == "visual"], ["ring", "custom"])
+        self.assertIn({"op": "damage", "mult": 1.8}, spec["steps"])
+        self.assertTrue(mcp_server.run_godot_action({"action": "validate", "spec": spec})["valid"])
+        for recipe in prompt_parser._prototypes().values():
+            result = prompt_parser.local(recipe["label"])
+            self.assertEqual(result["steps"][0]["primitives"], recipe["primitives"])
+        light = prompt_parser.local("迷你小猫爪，省电一点")
+        self.assertEqual(light["steps"][0]["scale"], 0.8)
+        self.assertIn({"op": "damage", "mult": 0.75}, light["steps"])
+        for bad in ["伤害1.5倍，65W", "等待" * 13, "猫爪，爱心，钥匙", "沿途寒冰路径和命中寒冰"]:
+            with self.assertRaises(ValueError):
+                prompt_parser.local(bad)
+
     def test_visual_and_gameplay_step_limits_match_engine(self):
         visual = {
             "op": "visual",
@@ -376,32 +420,31 @@ class McpServerTest(unittest.TestCase):
         self.assertFalse(val_vis["isError"], val_vis["structuredContent"])
         self.assertTrue(val_vis["structuredContent"]["valid"], val_vis["structuredContent"])
 
-        # 3) 7 gameplay steps (0 visual) must be rejected by BOTH Python precheck and Godot validate
-        seven_gameplay = {"name": "越界七步", "watts": 6, "steps": [*gameplay_six, {"op": "heavy"}]}
-        with self.assertRaisesRegex(sandbox.SandboxError, "玩法动作最多 6 步"):
-            sandbox.precheck_spec(seven_gameplay)
-        self.assertTrue(mcp_server.call_tool("validate_module_spec", {"spec": seven_gameplay})["isError"])
-        engine_seven = mcp_server.run_godot_action({"action": "validate", "spec": seven_gameplay})
-        self.assertFalse(engine_seven["valid"])
+        zones = [
+            dict(op="zone", element=element, effect=effect, trigger="trail", power=0.4, radius=34, seconds=2)
+            for element, effect in (("ice", "slow"), ("void", "pull"), ("volt", "shock"))
+        ]
+        gameplay = [*gameplay_six, *zones, {"op": "damage", "mult": 1.8}, {"op": "heavy"}, {"op": "wait"}]
+        full = dict(name="双层", watts=64, steps=[*gameplay, visual, visual])
+        for good in (full, dict(full, steps=[visual, visual]), dict(full, steps=zones)):
+            sandbox.precheck_spec(good)
+            self.assertTrue(mcp_server.run_godot_action({"action": "validate", "spec": good})["valid"])
+        for bad in (dict(full, watts=65), dict(full, watts=4.5), dict(full, steps=[]),
+                    dict(full, steps=gameplay + [{"op": "wait"}]), dict(full, steps=[visual] * 3),
+                    dict(full, steps=[zones[0], dict(zones[0], trigger="end")]),
+                    dict(full, steps=[{"op": "damage", "mult": 3.01}]),
+                    dict(full, steps=[{"op": "nova", "count": 7, "ratio": 0.25}, {"op": "trail", "tone": "dual"}])):
+            with self.subTest(spec=bad):
+                with self.assertRaises(sandbox.SandboxError):
+                    sandbox.precheck_spec(bad)
+                self.assertFalse(mcp_server.run_godot_action({"action": "validate", "spec": bad})["valid"])
 
-        # 4) 2 visual steps must be rejected by BOTH Python precheck and Godot validate
-        two_visuals = {"name": "双外观", "watts": 2, "steps": [{"op": "seek"}, visual, visual]}
-        with self.assertRaisesRegex(sandbox.SandboxError, "visual 外观动作最多允许 1 个"):
-            sandbox.precheck_spec(two_visuals)
-        self.assertTrue(mcp_server.call_tool("validate_module_spec", {"spec": two_visuals})["isError"])
-        engine_two_vis = mcp_server.run_godot_action({"action": "validate", "spec": two_visuals})
-        self.assertFalse(engine_two_vis["valid"])
-
-        # 5) Empty steps and 8 total steps rejected
-        with self.assertRaises(sandbox.SandboxError):
-            sandbox.precheck_spec({"name": "空步", "watts": 1, "steps": []})
-        with self.assertRaises(sandbox.SandboxError):
-            sandbox.precheck_spec({"name": "八步", "watts": 6, "steps": [*gameplay_six, {"op": "heavy"}, visual]})
-
-        # 6) Schema exposes max_dsl_visual_steps and nova branches are counted
         schema = mcp_server.call_tool("get_engine_schema", {})["structuredContent"]
-        self.assertEqual(schema["limits"]["max_dsl_steps"], 6)
-        self.assertEqual(schema["limits"]["max_dsl_visual_steps"], 1)
+        self.assertEqual(schema["limits"]["max_dsl_steps"], 12)
+        self.assertEqual(schema["limits"]["max_dsl_gameplay_steps"], 12)
+        self.assertEqual(schema["limits"]["max_dsl_visual_steps"], 2)
+        self.assertEqual(schema["limits"]["max_watts"], 64)
+        self.assertEqual(schema["dsl_rules"]["damage"]["mult"], [0.5, 3.0])
         nova_val = mcp_server.call_tool(
             "validate_module_spec",
             {"spec": {"name": "环爆", "watts": 5, "steps": [{"op": "nova", "count": 5, "ratio": 0.3}]}},

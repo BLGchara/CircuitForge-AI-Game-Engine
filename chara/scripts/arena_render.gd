@@ -2190,10 +2190,10 @@ static func _draw_player_shots(host: Node2D, bounds_rect: Rect2, allow_lod: bool
 			if b.has("center") and not bounds_rect.has_point(b.p):
 				continue
 			var is_skill_shot = bool(b.get("pure_skill", false)) or String(b.get("damage_src", "")) == "skill"
-			var vis: Dictionary = b.get("visual", {})
+			var vis: Array = Circuit.Events.traits(b, "visual")
 			var color = _player_shot_color(host, b)
 			if not is_skill_shot and not vis.is_empty() and String(b.get("tone", "")) == "":
-				color = Display.visual_color(vis, color)
+				color = Display.visual_color(vis[0], color)
 			var tcol := Color(color, 0.64 if b.tone != "" else 0.52)
 			var prev_pt := Vector2.ZERO
 			var has_prev := false
@@ -2244,9 +2244,9 @@ static func _draw_player_shots(host: Node2D, bounds_rect: Rect2, allow_lod: bool
 		for sd in special_draws:
 			var b: Dictionary = sd[0]
 			var is_skill_shot: bool = sd[2]
-			var vis: Dictionary = sd[3]
+			var vis: Array = sd[3]
 			if not is_skill_shot and not vis.is_empty():
-				Display.draw_custom_bullet(host, b.p, b.v, float(b.damage), vis, host.elapsed, true, Vector2.ZERO, b.trail)
+				Display.draw_custom_bullet_layers(host, b.p, b.v, float(b.damage), vis, host.elapsed, true, Vector2.ZERO, b.trail)
 			else:
 				var s_fwd: Vector2 = b.v.normalized() if Vector2(b.v).length_squared() > 0.1 else Vector2.RIGHT
 				var s_side = s_fwd.orthogonal()
@@ -2263,10 +2263,10 @@ static func _draw_player_shots(host: Node2D, bounds_rect: Rect2, allow_lod: bool
 		if b.has("center") and not bounds_rect.has_point(b.p):
 			continue
 		var is_skill_shot = bool(b.get("pure_skill", false)) or String(b.get("damage_src", "")) == "skill"
-		var vis: Dictionary = b.get("visual", {})
+		var vis: Array = Circuit.Events.traits(b, "visual")
 		var color = _player_shot_color(host, b)
 		if not is_skill_shot and not vis.is_empty() and String(b.get("tone", "")) == "":
-			color = Display.visual_color(vis, color)
+			color = Display.visual_color(vis[0], color)
 		var last: Vector2 = b.p
 		for k in range(b.trail.size() - 1, -1, -1):
 			if bounds_rect.has_point(b.trail[k]) and bounds_rect.has_point(last):
@@ -2277,7 +2277,7 @@ static func _draw_player_shots(host: Node2D, bounds_rect: Rect2, allow_lod: bool
 		if effect > 0.0:
 			host.draw_arc(b.p, lerpf(21.0, 6.0, effect), 0, TAU, 16, Color(color, effect * 0.9), 1.8, true)
 		if not is_skill_shot and not vis.is_empty():
-			Display.draw_custom_bullet(host, b.p, b.v, float(b.damage), vis, host.elapsed, false, Vector2.ZERO, b.trail)
+			Display.draw_custom_bullet_layers(host, b.p, b.v, float(b.damage), vis, host.elapsed, false, Vector2.ZERO, b.trail)
 			continue
 		if is_skill_shot:
 			var s_fwd: Vector2 = b.v.normalized() if Vector2(b.v).length_squared() > 0.1 else Vector2.RIGHT

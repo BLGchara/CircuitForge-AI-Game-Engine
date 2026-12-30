@@ -35,6 +35,12 @@ static func _step_module_name(step: Dictionary) -> String:
 				return "引力"
 	return ""
 
+# 命中面积由最大图层决定，两层共用同一个判定与功耗修正。
+static func _size_watts(steps: Array) -> int:
+	var visuals := steps.filter(func(s): return s is Dictionary and s.get("op") == "visual")
+	var scale := Circuit.visual_scale(visuals)
+	return maxi(1, roundi((scale - 1.0) * 8.0)) if scale > 1.05 else (-1 if scale < 0.9 else 0)
+
 # 计算试制芯片的真实合成配方与组件功耗：
 # 1) 引用普通弹道模块的效果，累加对应模块真实功耗，并在购买时消耗对应模块；
 # 2) 非普通模块独有效果（星环/元素场/环爆/状态/轨迹/装置/红蓝融合）由紫色「万能核心」替代（每枚替代 1–2 个独有效果，红蓝融合占 2 点权重）。
@@ -97,8 +103,12 @@ static func crafting_recipe(spec: Dictionary, wave := 3) -> Dictionary:
 					unique_watts += 1
 			"star":
 				unique_watts += 1
-			"visual":
-				pass # 纯视觉弹幕外观 0W 免费，不耗任何模块或万能核心
+			"damage":
+				var mult := float(st.mult)
+				unique_watts += roundi((mult - 1.0) * 8.0)
+				if mult > 1.0:
+					unique_weight += 1
+					unique_ops.append("威能倍率")
 			"ammo":
 				unique_watts -= mini(2, maxi(0, int(st.get("cost", 1)) - 1))
 	var wildcards := ceili(float(unique_weight) / 2.0)
@@ -110,8 +120,10 @@ static func crafting_recipe(spec: Dictionary, wave := 3) -> Dictionary:
 			modules[mod_k] = Circuit.MAX_SAME_MODULE
 			wildcards += excess
 			overflow_converted += excess
+	var size_watts := _size_watts(steps)
+	unique_watts += size_watts
 	var component_watts := maxi(0, ref_watts + unique_watts)
-	var eff_watts := clampi(maxi(6, maxi(component_watts, int(spec.get("watts", 6)))), 6, 16)
+	var eff_watts := clampi(maxi(component_watts, int(spec.get("watts", 4))), 4, Pattern.MAX_MODULE_WATTS)
 	var scale := 1.0 + maxf(0.0, float(wave - 3)) * 0.06
 	var price := roundi((20.0 + float(eff_watts) * 4.5 + float(wildcards) * 8.0) * scale)
 	var parts_arr := PackedStringArray()
@@ -131,6 +143,7 @@ static func crafting_recipe(spec: Dictionary, wave := 3) -> Dictionary:
 		"unique_ops": unique_ops,
 		"ref_watts": ref_watts,
 		"unique_watts": unique_watts,
+		"size_watts": size_watts,
 		"component_watts": component_watts,
 		"price": price,
 		"parts_text": parts_text,
@@ -152,11 +165,15 @@ static func audit_purchase_conditions(recipe: Dictionary, watts: int, _wave := 3
 		ok = false
 		reason = "所需万能核心 %d 枚（边界：持有上限 ≤ %d 枚），请精简独有效果" % [wc, WILDCARD_CORE_CAP]
 		notes.append(reason)
-	if mod_total + wc > 8:
+	if watts < 1 or watts > Pattern.MAX_MODULE_WATTS:
 		ok = false
-		reason = "单次合成材料 %d 件（边界：最多 ≤ 8 件），请精简配方步骤" % (mod_total + wc)
+		reason = "单模块功耗须为 1 至 64W"
 		notes.append(reason)
-	var min_wave := 6 if (watts >= 11 or wc >= 2) else 3
+	if mod_total + wc > 14:
+		ok = false
+		reason = "单次合成材料 %d 件（边界：最多 14 件），请精简配方步骤" % (mod_total + wc)
+		notes.append(reason)
+	var min_wave := 6 if (watts >= 20 or wc >= 3) else 3
 	if ok:
 		notes.append("条件可达 · 仅限制作台合成 · 万能核心可 1:1 抵扣任意缺失模块")
 	return {
@@ -176,7 +193,8 @@ const EXAMPLES := [
 
 const GLOSSARY := [
 	{"op":"star","name":"星形","category":"形态","summary":"将弹丸外形切换为星形。","params":"无参数","example":"星形子弹","insert_snippet":"星形"},
-	{"op":"visual","name":"弹幕外观","category":"形态","summary":"自由定制弹丸外形、配色、叠饰与尾迹（樱花瓣、飞剑、月牙剑气、蝴蝶、音符等），纯外观 0W 免费不耗核心。","params":"10种外形 · 10种配色 · 6种叠饰 · 5种尾迹 · 缩放 0.75–1.55","example":"樱花瓣，樱粉，飘瓣","insert_snippet":"樱花瓣，樱粉"},
+	{"op":"visual","name":"弹幕外观","category":"形态","summary":"自由定制弹丸外形、配色、叠饰与尾迹（樱花瓣、飞剑、月牙剑气、蝴蝶、音符等），缩放影响命中范围与功耗。","params":"两层内置或矢量外形 · 10种配色 · 6种叠饰 · 5种尾迹 · 缩放 0.75–1.55","example":"樱花瓣，樱粉，飘瓣","insert_snippet":"樱花瓣，樱粉"},
+	{"op":"damage","name":"威能倍率","category":"形态","summary":"同时调整实弹伤害与激光每秒伤害。","params":"0.50–3.00 倍","example":"伤害1.8倍","insert_snippet":"伤害1.8倍"},
 	{"op":"heavy","name":"重弹","category":"形态","summary":"提高单发伤害，降低弹速和射程。","params":"无参数","example":"重弹，加速1.5倍","insert_snippet":"重弹"},
 	{"op":"speed","name":"变速","category":"轨迹","summary":"调节弹速与射程，悬停按慢速处理。","params":"倍率 0.25–3","example":"减速0.4倍","insert_snippet":"加速1.5倍"},
 	{"op":"turn","name":"偏折","category":"轨迹","summary":"正角度顺时针，负角度逆时针。","params":"角度 −180–180°","example":"偏折-20度","insert_snippet":"偏折20度"},
@@ -200,6 +218,7 @@ const GLOSSARY := [
 # 仅评估白名单中的动作。命名和手写功耗不影响定价。
 static func _struct_score(spec: Dictionary) -> float:
 	var power_score := 2.0
+	var damage_mult := 1.0
 	var branches := 1
 	for step in spec.get("steps", []):
 		var delta := 0.0
@@ -227,11 +246,11 @@ static func _struct_score(spec: Dictionary) -> float:
 			"heavy": delta = 1.0
 			"speed": delta = -0.3 if step.factor < 1.0 else 0.9 * (float(step.factor) - 1.0)
 			"star": delta = 0.5
-			"visual": delta = 0.0
+			"damage": damage_mult = float(step.mult)
 			"turn": delta = 0.4
 			"ammo": delta = -minf(1.2, 0.4 * float(step.cost - 1))
 		power_score += delta
-	return power_score
+	return power_score * damage_mult + _size_watts(spec.steps)
 
 # 只缓存与弹道相关的测量值。命名、来源、波次和外接说明不共享。
 static var _measurements := {}
@@ -300,14 +319,17 @@ static func evaluate_balance(spec: Dictionary, wave := 3) -> Dictionary:
 	if data.is_empty():
 		return {"error": "裸枪对照实射失败。"}
 	var structure := _struct_score(spec)
-	var sim_score := 2.0 + clampf((data.aoe_ratio - 1.0) * 3.8 + (data.single_ratio - 1.0) * 1.6, 0.0, 12.0)
+	var size_watts := _size_watts(spec.steps)
+	var sim_score := 2.0 + maxf(0.0, (data.aoe_ratio - 1.0) * 3.8 + (data.single_ratio - 1.0) * 1.6) + size_watts
 	var raw_blend: float = structure * 0.4 + sim_score * 0.6
 	var floor_score: float = structure * 0.85
 	var floored: bool = data.mod_total_dmg <= 0.001 and raw_blend < floor_score
-	var score: float = floor_score if floored else raw_blend
+	var weighted := floor_score if floored else raw_blend
+	var score := maxf(4.0 + size_watts, weighted)
 	var base_recipe := crafting_recipe(spec, wave)
 	var comp_watts: int = int(base_recipe.component_watts)
-	var watts := clampi(maxi(comp_watts, roundi(score)), 6, 16)
+	var unclamped_watts := maxi(4, maxi(comp_watts, roundi(score)))
+	var watts := clampi(unclamped_watts, 4, Pattern.MAX_MODULE_WATTS)
 	var calibrated := spec.duplicate()
 	calibrated.watts = watts
 	var recipe := crafting_recipe(calibrated, wave)
@@ -321,8 +343,10 @@ static func evaluate_balance(spec: Dictionary, wave := 3) -> Dictionary:
 	var comp_tag := "组件定瓦 %dW（引用 %dW + 独有 %dW）" % [comp_watts, int(recipe.ref_watts), int(recipe.unique_watts)]
 	var purchase_audit := audit_purchase_conditions(recipe, watts, wave)
 	var bd_note := ("%s · 结构 %.2f × 85%% 保底（36 帧未触靶防压价）＝ %.2f 分 · 波次 ×%.2f" % [comp_tag, structure, score, scale]) if floored else ("%s · 结构 %.2f × 40%% ＋ 实射 %.2f × 60%% ＝ %.2f 分 · 波次 ×%.2f" % [comp_tag, structure, sim_score, score, scale])
+	if weighted < score:
+		bd_note = "%s · 估值 %.2f · 基础功耗与尺寸保底 %.2f 分 · 波次 ×%.2f" % [comp_tag, weighted, score, scale]
 	data.merge({"struct_score": structure, "sim_score": sim_score, "blended_score": score, "score": score,
-		"watts": watts, "component_watts": comp_watts, "recipe": recipe, "purchase_audit": purchase_audit,
+		"watts": watts, "unclamped_watts": unclamped_watts, "component_watts": comp_watts, "recipe": recipe, "purchase_audit": purchase_audit,
 		"price": price, "wave": wave, "innovation": grade, "grade": grade, "single_use": false, "breakdown": bd_note})
 	return data
 
@@ -342,10 +366,8 @@ static func _review(spec: Dictionary, wave: int, source: String, note: String) -
 		failures.append("同屏峰值 %d 颗（上限 ≤ 48 颗）" % int(report.peak_shots))
 	if report.sim_ms > 25.0:
 		failures.append("沙盒耗时 %.1f ms（上限 ≤ 25.0 ms）" % float(report.sim_ms))
-	if report.aoe_ratio > 3.60:
-		failures.append("三靶群伤 ×%.2f（上限 ≤ ×3.60）" % float(report.aoe_ratio))
-	if report.single_ratio > 3.10:
-		failures.append("主靶单体 ×%.2f（上限 ≤ ×3.10）" % float(report.single_ratio))
+	if report.unclamped_watts > Pattern.MAX_MODULE_WATTS:
+		failures.append("实测功耗 %dW（上限 64W）" % int(report.unclamped_watts))
 	var over := not failures.is_empty()
 	var reason := "、".join(failures) + "，可拖动下方滑条微调或点 AI 自动调平。" if over else ""
 	var result := report.duplicate()
@@ -367,17 +389,37 @@ static func auto_balance_spec(spec: Dictionary, wave := 3, source := "local", ai
 	var copy := spec.duplicate(true)
 	var review := _review(copy, wave, source, ai_note)
 	var changes := PackedStringArray()
-	for i in 4:
+	for i in 8:
 		if review.audit_status != "overpowered":
 			break
 		var before := spec_hash(copy)
+		var zone_count := 0
+		var gameplay := 0
 		for step in copy.steps:
-			if step.op in ["split", "nova", "orbit"]:
-				step.ratio = maxf(0.05, float(step.ratio) * 0.72)
-				step.count = maxi(2, int(step.count) - 1)
-			elif step.op == "fusion":
-				step.gain = maxf(1.0, float(step.gain) * 0.85)
-		if (before == spec_hash(copy) or i == 3) and copy.steps.size() < 6 and not copy.steps.any(func(s): return s.op == "ammo"):
+			if step.op != "visual":
+				gameplay += 1
+			match step.op:
+				"split", "nova", "orbit":
+					step.ratio = maxf(0.05, float(step.ratio) * 0.72)
+					step.count = maxi(2, int(step.count) - 1)
+				"fusion":
+					step.gain = maxf(1.0, float(step.gain) * 0.85)
+				"damage":
+					if step.mult > 1.0:
+						step.mult = maxf(1.0, snappedf(float(step.mult) * 0.80, 0.01))
+				"visual":
+					if step.scale > 1.05:
+						step.scale = maxf(1.0, snappedf(float(step.scale) - 0.15, 0.01))
+				"zone":
+					zone_count += 1
+					step.radius = maxi(20, roundi(float(step.radius) * 0.85))
+					step.power = maxf(0.10, snappedf(float(step.power) * 0.8, 0.01))
+		if i >= 2 and zone_count > 1:
+			for k in range(copy.steps.size()-1, -1, -1):
+				if copy.steps[k].op == "zone":
+					copy.steps.remove_at(k)
+					break
+		if before == spec_hash(copy) and gameplay < Pattern.MAX_GAMEPLAY_STEPS and not copy.steps.any(func(s): return s.op == "ammo"):
 			copy.steps.append({"op":"ammo","cost":2})
 		if before == spec_hash(copy):
 			break
@@ -444,15 +486,18 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 			"star": effects.append("弹体变为星形")
 			"visual":
 				var vr: Dictionary = Pattern.RULES.visual
-				var sh_n: String = str(vr.shape.get(step.shape, "定制弹"))
+				var sh_n: String = str(step.get("label", vr.shape.get(step.shape, "定制弹")))
 				var pa_n: String = str(vr.palette.get(step.palette, "樱粉"))
-				title = "外观·%s%s(0W)" % [pa_n, sh_n]
+				title = "外观·%s%s" % [pa_n, sh_n]
 				var vbits := PackedStringArray(["%s配色%s" % [pa_n, sh_n]])
 				if String(step.accent) != "none":
 					vbits.append("叠饰「%s」" % str(vr.accent.get(step.accent, "")))
 				if String(step.trail_fx) != "none":
 					vbits.append("尾迹「%s」" % str(vr.trail_fx.get(step.trail_fx, "")))
-				effects.append("弹幕外观定制为" + "、".join(vbits) + "（纯外观 0W 免费）")
+				effects.append("弹幕外观定制为" + "、".join(vbits) + "，缩放×%s" % step.scale)
+			"damage":
+				title = "威能×%s" % step.mult
+				effects.append("实弹与激光伤害×%s" % step.mult)
 			"turn":
 				title = "偏折%d°" % step.degrees
 				effects.append("偏折改变航向")
@@ -461,7 +506,8 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 				effects.append("每次射击消耗%d发" % step.cost)
 			"wait": effects.append("延后执行后续动作")
 		chain.append(title)
-	return {"name": spec.name, "watts": int(balance.watts), "price": int(balance.price),
+	# 已安装快照按其实际扣电显示，避免把官方固定功耗替换成新试制估价。
+	return {"name": spec.name, "watts": int(spec.watts), "price": int(balance.price),
 		"recipe": balance.recipe, "recipe_text": String(balance.recipe.summary),
 		"purchase_audit": balance.get("purchase_audit", {}),
 		"rarity": "✨ 紫色试制", "single_use": false,
@@ -471,7 +517,7 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 
 static func balance_summary(balance: Dictionary) -> String:
 	var rec_s := String(balance.get("recipe_text", balance.get("recipe", {}).get("summary", "🪙%dG" % int(balance.price))))
-	return "AI 定瓦：%dW（含引用模块功耗，最低 6W）｜ 合成成本：%s" % [int(balance.watts), rec_s]
+	return "AI 定瓦：%dW（含引用模块功耗，最低 4W）｜ 合成成本：%s" % [int(balance.watts), rec_s]
 
 # 官方蓝图来自只读的内置资源，不创建玩家存档，也不占用 MAX_SAVED。
 static func default_library() -> Array:
@@ -633,13 +679,16 @@ const NOVA_RX := "原地(?:变成|炸出)|环爆|向外散射|变成(?=\\s*\\d+\
 const ACTION_RX := WAIT_RX + "|" + NOVA_RX + "|原地停住|悬停|慢速|弹射|反弹|穿透|穿刺|分裂|偏折|加速|减速|索敌|追踪|重弹|爆炸"
 const UNSUPPORTED := "永久|吸引|穿墙|附着|追踪玩家|召唤|传导|冰冻|冻结|秒杀|无敌|隐身|传染|分身"
 const ORBIT_RX := "环绕|星环|圆环|公转|小星星|燃烧|灼烧|火焰区"
-const ZONE_RX := "(?:(?:沿途|沿路|飞行时|飞行中|路径上?|轨迹上?|在?命中点?|终点|末端)?(?:时|后)?(?:留下|铺设|形成|释放|生成|产生)?(?:寒冰|冰霜|冰道|结冰|火焰(?!区)|炽炎|毒雾|毒气|剧毒(?=场域|路径|轨迹|区域|池)|引力黑洞|黑洞|引力场|虚空引力|雷池|雷电|闪电)(?:路径|轨迹|减速带?|带|场域|区域|池|圈)?|(?:沿途|沿路|飞行时|飞行中|路径上?|轨迹上?|在?命中点?|终点|末端)(?:时|后)?(?:留下|铺设|形成|释放|生成|产生)(?:元素)?(?:场域|区域|地带|领域|池|圈)|(?:留下|铺设|形成|释放|生成|产生)(?:元素)?(?:场域|区域|地带|领域))"
-const STATUS_RX := "(?:命中后?)?(?:附加|施加|使)?(?:寒缓|点燃|灼伤|中毒|剧毒|破甲易伤|(?<!减速)易伤|混乱|微量汲取|汲取|吸血)|(?:命中后?|附加|施加)燃烧"
+const ZONE_RX := "(?:(?:沿途|沿路|飞行时|飞行中|路径上?|轨迹上?|在?命中点?|终点|末端)?(?:时|后)?(?:留下|铺设|形成|释放|生成|产生)?(?:寒冰|冰霜|冰道|结冰|火焰(?!区)|炽炎|毒雾|毒气|剧毒(?=场域|路径|轨迹|区域|池)|引力黑洞|黑洞|引力场|虚空引力|牵引(?=路径|轨迹|场域|区域|带)|雷池|雷电(?!弹)|闪电(?=路径|轨迹|场域|区域|池))(?:路径|轨迹|减速带?|带|场域|区域|池|圈)?|(?:沿途|沿路|飞行时|飞行中|路径上?|轨迹上?|在?命中点?|终点|末端)(?:时|后)?(?:留下|铺设|形成|释放|生成|产生)(?:元素)?(?:场域|区域|地带|领域|池|圈)|(?:留下|铺设|形成|释放|生成|产生)(?:元素)?(?:场域|区域|地带|领域))"
+const STATUS_RX := "(?:命中后?)?(?:附加|施加|使)?(?:寒缓|点燃|灼伤|中毒|剧毒|破甲(?:易伤)?|(?<!减速)易伤|混乱|微量汲取|汲取|吸血)|(?:命中后?|附加|施加)燃烧"
 const MOTION_RX := "回旋飞镖|回旋折返|回旋弹?|蛇形波浪|蛇形弹?|波浪弹?|螺旋展开|螺旋弹?"
 const UTILITY_RX := "(?:召唤|生成|部署)?(?:迷你)?浮游炮|(?:转化|转换|反制)(?:敌方弹幕|敌弹)"
 const TIME_RX := "(?:持续(?:时间)?(?:为)?)?\\s*(\\d+(?:\\.\\d+)?)\\s*秒"
 const POWER_RX := "(?:减速|降低移速|移动速度降低|移速降低|强度|威力|功率)(?:敌机|敌人|目标)?\\s*(?:为|至)?\\s*(\\d+(?:\\.\\d+)?)\\s*[%％]"
-const FILLER := "子弹|弹丸|激光|射出|射击|发射|过去|飞|以后|之后|然后|并且|同时|自动|原地|变成|化作|成为|生成|产生|形成|留下|释放|外观|外形|样式|样子|风格|质感|色调|颜色|色彩|像|一样|一般|似的|向外|四周|四面八方|周围|敌人|敌机|目标|命中|到达|终点|造成|伤害|效果|每发|每颗|单颗|一次|每次|让|把|会|的|了|和|与|及"
+const DAMAGE_RX := "(?:伤害|威力|威能)(?:倍率)?(?:为|改为|改成)?\\s*(\\d+(?:\\.\\d+)?)\\s*[倍xX×]"
+const DAMAGE_WORDS := [["超高伤|毁天灭地|极致伤害",2.2],["伤害猛一点|高伤|很痛|强力",1.6],["轻伤|省电一点",0.75]]
+const SIZE_WORDS := [["超大|巨无霸",1.55],["大一点|巨大|巨型|大号|大(?=子弹|弹丸)",1.40],["小巧|迷你",0.80]]
+const FILLER := "叠加|叠在|叠一层|叠层|底层|上层|顶层|下层|外层|内层|子弹|弹丸|激光|射出|射击|发射|过去|飞|以后|之后|然后|并且|同时|自动|原地|变成|化作|成为|生成|产生|形成|留下|释放|外观|外形|样式|样子|风格|质感|色调|颜色|色彩|像|一样|一般|似的|向外|四周|四面八方|周围|敌人|敌机|目标|命中|到达|终点|造成|伤害|效果|每发|每颗|单颗|一次|每次|让|把|会|的|了|和|与|及"
 
 static func _strip(pattern: String, text: String) -> String:
 	var rx := RegEx.new()
@@ -670,7 +719,7 @@ static func _event_step(token: String, group: String) -> Dictionary:
 			if _regex_first("寒冰|冰霜|冰道|结冰", token): element = "ice"
 			elif _regex_first("火焰|炽炎", token): element = "fire"
 			elif "毒" in token: element = "poison"
-			elif _regex_first("引力|黑洞", token): element = "void"
+			elif _regex_first("引力|黑洞|牵引", token): element = "void"
 			elif _regex_first("雷|闪电", token): element = "volt"
 			var trigger := "hit"
 			if _regex_first("终点|末端", token): trigger = "end"
@@ -683,7 +732,7 @@ static func _event_step(token: String, group: String) -> Dictionary:
 			var kind := "chill"
 			if "毒" in token: kind = "poison"
 			elif _regex_first("点燃|灼伤|燃烧", token): kind = "burn"
-			elif "易伤" in token: kind = "vuln"
+			elif "易伤" in token or "破甲" in token: kind = "vuln"
 			elif "混乱" in token: kind = "confuse"
 			elif _regex_first("汲取|吸血", token): kind = "leech"
 			return {"op":group,"kind":kind,"strength":0.30,"seconds":2.0, "_sec_set": false}
@@ -693,6 +742,9 @@ static func _event_step(token: String, group: String) -> Dictionary:
 	return {"op":group,"kind":"turret" if "炮" in token else "convert_shots","seconds":3.0,"power":0.35}
 
 static func _extract_events(words: String) -> Dictionary:
+	var wide := "范围大一点" in words
+	var lasting := "持久一点" in words
+	words = words.replace("范围大一点", "").replace("持久一点", "")
 	var rx := RegEx.new()
 	rx.compile("(?<zone>"+ZONE_RX+")|(?<status>"+STATUS_RX+")|(?<motion>"+MOTION_RX+")|(?<utility>"+UTILITY_RX+")")
 	var markers := rx.search_all(words)
@@ -710,6 +762,12 @@ static func _extract_events(words: String) -> Dictionary:
 				group = key
 				break
 		var step := _event_step(token, group)
+		if group == "zone" and not steps.is_empty() and steps[-1].op == "zone" and step.trigger == "hit" and "命中" not in token:
+			var joiner := words.substr(markers[i-1].get_end(), marker.get_start() - markers[i-1].get_end()).strip_edges()
+			if joiner in ["和", "与", "及", "、"]:
+				step.trigger = steps[-1].trigger
+				if step.trigger == "trail":
+					step.radius = 34
 		var stop := markers[i+1].get_start() if i+1 < markers.size() else words.length()
 		var args := words.substr(marker.get_end(), stop - marker.get_end())
 		var next := _regex_first(ORBIT_RX + "|分裂|环爆|偏折|加速|索敌|穿透|重弹|融合", args)
@@ -761,13 +819,9 @@ static func _extract_events(words: String) -> Dictionary:
 	for si in steps.size():
 		if steps[si].op == "status":
 			status_indices.append(si)
-	var zone_idx := -1
-	for si in steps.size():
-		if steps[si].op == "zone":
-			zone_idx = si
-			break
-	if zone_idx >= 0:
-		var z: Dictionary = steps[zone_idx]
+	for z in steps:
+		if z.op != "zone":
+			continue
 		if bool(z.get("_generic", false)):
 			var has_chill := status_indices.any(func(idx): return steps[idx].kind == "chill")
 			var has_poison := status_indices.any(func(idx): return steps[idx].kind == "poison")
@@ -805,7 +859,8 @@ static func _extract_events(words: String) -> Dictionary:
 			if covered != "":
 				for k in range(steps.size() - 1, -1, -1):
 					if steps[k].op == "status" and steps[k].kind == covered:
-						steps.remove_at(k)
+						steps[k]["_covered"] = true
+						status_indices.erase(k)
 						notes.append("「%s」已自动并入%s场域（单芯片附加状态上限 %d 种）" % [Pattern.RULES.status.kind[covered], Pattern.RULES.zone.element[z.element], Pattern.MAX_DISTINCT_STATUS])
 						break
 	# 将共享持续时间/减速强度同步给未显式标注参数的同类状态
@@ -819,13 +874,100 @@ static func _extract_events(words: String) -> Dictionary:
 		for st in steps:
 			if st.op == "status" and st.kind == "chill":
 				st.strength = clampf(shared_slow, float(lim_str[0]), float(lim_str[1]))
+	steps = steps.filter(func(s): return not s.get("_covered", false))
 	for st in steps:
+		if st.op == "zone":
+			if wide:
+				st.radius = minf(88.0, float(st.radius) * 1.35)
+			if lasting:
+				st.seconds = minf(3.5, float(st.seconds) + 1.0)
 		st.erase("_generic")
 		st.erase("_sec_set")
 		st.erase("_pow_set")
 	return {"steps":steps, "rest":rest, "notes":notes}
 
-# 0W 免费纯外观 IR 离线解析器：支持樱花瓣、飞剑/剑气、月牙、蝴蝶、音符、手里剑、三叉戟等 10×10×6×5 组合视觉意象
+# 本段常量保留 JSON 格式，供离线工具只读共享图元数据。
+const CUSTOM_SHAPES := {
+	"fist":{"label":"铁拳","aliases":"拳头|铁拳|重拳|拳影","palette":"gold","primitives":[
+		{"kind":"rect","tone":"dark","x":-8,"y":0,"w":6,"h":13},
+		{"kind":"rect","tone":"rim","x":-9,"y":0,"w":2,"h":14},
+		{"kind":"rect","tone":"main","x":0,"y":0,"w":13,"h":15},
+		{"kind":"circle","tone":"rim","x":6.9,"y":2.1,"r":2.25,"mirror_y":true},
+		{"kind":"circle","tone":"rim","x":6.1,"y":6.3,"r":2.25,"mirror_y":true},
+		{"kind":"capsule","tone":"dark","x":-1,"y":-5.5,"len":7,"r":2.55,"rot":-0.54},
+		{"kind":"capsule","tone":"core","x":-1,"y":-6.6,"len":7,"r":2.1,"rot":-0.54},
+		{"kind":"capsule","tone":"rim","x":-1,"y":3.6,"len":5,"r":1}]},
+	"paw":{"label":"猫爪","aliases":"猫爪|肉垫|爪印","palette":"sakura","primitives":[
+		{"kind":"circle","tone":"main","x":0,"y":2.5,"r":5.6},
+		{"kind":"circle","tone":"main","x":-4.2,"y":5,"r":4.4},
+		{"kind":"circle","tone":"main","x":4.2,"y":5,"r":4.4},
+		{"kind":"circle","tone":"rim","x":-9.3,"y":-2,"r":2.8},
+		{"kind":"circle","tone":"rim","x":-3.5,"y":-7.2,"r":3.2},
+		{"kind":"circle","tone":"rim","x":3.5,"y":-7.2,"r":3.2},
+		{"kind":"circle","tone":"rim","x":9.3,"y":-2,"r":2.8},
+		{"kind":"circle","tone":"core","x":-2.2,"y":1,"r":1.5}]},
+	"heart":{"label":"爱心","aliases":"爱心|心形|桃心","palette":"sakura","primitives":[
+		{"kind":"circle","tone":"main","x":-3.8,"y":-4.8,"r":5.9,"mirror_y":true},
+		{"kind":"poly","tone":"main","pts":[[-7,-1],[0,-9.35],[12,0],[0,9.35],[-7,1]]},
+		{"kind":"capsule","tone":"core","x":-5,"y":-7,"len":3,"r":1.2,"rot":-0.7}]},
+	"bolt":{"label":"闪电","aliases":"闪电|雷霆|雷电弹","palette":"gold","primitives":[
+		{"kind":"poly","tone":"main","pts":[[1,-12],[9,-12],[2,-2],[9,-2],[-7,12],[-2,2],[-9,2]]},
+		{"kind":"poly","tone":"core","pts":[[3,-10],[-2,0],[4,0],[-4,7],[-1,1],[-6,1]]}]},
+	"shield":{"label":"盾牌","aliases":"盾牌|圣盾|铁盾","palette":"ice","primitives":[
+		{"kind":"poly","tone":"rim","pts":[[-10,-8],[0,-11],[10,-8],[9,3],[6,8],[0,12],[-6,8],[-9,3]]},
+		{"kind":"poly","tone":"dark","pts":[[-8,-6],[0,-9],[8,-6],[7,3],[0,10],[-7,3]]},
+		{"kind":"rect","tone":"main","x":0,"y":-2,"w":13,"h":3},
+		{"kind":"rect","tone":"core","x":0,"y":-0.5,"w":3,"h":14}]},
+	"gear":{"label":"齿轮","aliases":"齿轮|机轮","palette":"solar","primitives":[
+		{"kind":"capsule","tone":"main","x":0,"y":0,"len":20,"r":2.3},
+		{"kind":"capsule","tone":"main","x":0,"y":0,"len":20,"r":2.3,"rot":1.57},
+		{"kind":"capsule","tone":"main","x":0,"y":0,"len":20,"r":2.3,"rot":0.785,"mirror_y":true},
+		{"kind":"circle","tone":"rim","x":0,"y":0,"r":9.2},
+		{"kind":"circle","tone":"dark","x":0,"y":0,"r":6.5},
+		{"kind":"circle","tone":"main","x":0,"y":0,"r":4.1},
+		{"kind":"circle","tone":"core","x":0,"y":0,"r":1.9}]},
+	"rocket":{"label":"火箭","aliases":"火箭|导弹|飞弹","palette":"azure","primitives":[
+		{"kind":"poly","tone":"rim","pts":[[-6,3],[-12,0],[-6,-3]]},
+		{"kind":"circle","tone":"core","x":-9,"y":0,"r":1.65},
+		{"kind":"poly","tone":"main","pts":[[-1,-3],[-9,-9],[-7,-3]],"mirror_y":true},
+		{"kind":"rect","tone":"dark","x":-6.6,"y":0,"w":2.4,"h":8.2},
+		{"kind":"rect","tone":"rim","x":-0.25,"y":0,"w":10.5,"h":8.8},
+		{"kind":"poly","tone":"main","pts":[[5,-4.4],[12,0],[5,4.4]]},
+		{"kind":"circle","tone":"dark","x":1,"y":0,"r":2.85},
+		{"kind":"circle","tone":"core","x":1,"y":0,"r":1.7}]},
+	"fan":{"label":"折扇","aliases":"折扇|铁扇|羽扇","palette":"amethyst","primitives":[
+		{"kind":"poly","tone":"main","pts":[[-10,0],[2,-12],[8,-9],[11,-4],[11,4],[8,9],[2,12]]},
+		{"kind":"capsule","tone":"rim","x":-3,"y":-5.6,"len":16,"r":1,"rot":-0.72,"mirror_y":true},
+		{"kind":"capsule","tone":"rim","x":0,"y":-2.5,"len":18,"r":0.85,"rot":-0.3,"mirror_y":true},
+		{"kind":"capsule","tone":"core","x":0,"y":0,"len":19,"r":0.85},
+		{"kind":"circle","tone":"dark","x":-9,"y":0,"r":2.7},
+		{"kind":"circle","tone":"core","x":-9,"y":0,"r":1.4}]},
+	"cross":{"label":"十字星","aliases":"十字星|十字架|圣印","palette":"pearl","primitives":[
+		{"kind":"rect","tone":"main","x":0,"y":0,"w":5.5,"h":20},
+		{"kind":"rect","tone":"main","x":0,"y":-1,"w":20,"h":5.5},
+		{"kind":"poly","tone":"dark","pts":[[0,-9],[2,-3],[8,-1],[2,1],[0,8],[-2,1],[-8,-1],[-2,-3]]},
+		{"kind":"poly","tone":"core","pts":[[0,-6],[1,-2],[5,-1],[1,0],[0,5],[-1,0],[-5,-1],[-1,-2]]}]},
+	"crown":{"label":"皇冠","aliases":"皇冠|王冠","palette":"gold","primitives":[
+		{"kind":"poly","tone":"main","pts":[[-11,-7],[-5,0],[0,-10],[5,0],[11,-7],[8,7],[-8,7]]},
+		{"kind":"rect","tone":"rim","x":0,"y":7,"w":17,"h":3},
+		{"kind":"circle","tone":"core","x":-11,"y":-7,"r":1.7},
+		{"kind":"circle","tone":"core","x":0,"y":-10,"r":2},
+		{"kind":"circle","tone":"core","x":11,"y":-7,"r":1.7},
+		{"kind":"circle","tone":"dark","x":0,"y":2,"r":2.8},
+		{"kind":"circle","tone":"core","x":0,"y":2,"r":1.4}]},
+	"fang":{"label":"狼牙","aliases":"骨刺|尖牙|狼牙","palette":"ice","primitives":[
+		{"kind":"poly","tone":"main","pts":[[-11,-6],[-4,-2],[4,-1],[12,-6],[7,3],[-1,8],[-9,9],[-12,5]]},
+		{"kind":"poly","tone":"core","pts":[[-8,6],[0,3],[6,0],[10,-4],[6,2],[0,6]]},
+		{"kind":"capsule","tone":"rim","x":-10,"y":1,"len":9,"r":1.5,"rot":1.55}]},
+	"key":{"label":"钥匙","aliases":"钥匙|秘钥|密钥","palette":"gold","primitives":[
+		{"kind":"rect","tone":"main","x":2,"y":0,"w":19,"h":3.8},
+		{"kind":"rect","tone":"rim","x":9,"y":3,"w":3,"h":7},
+		{"kind":"rect","tone":"rim","x":4,"y":2.5,"w":2.8,"h":5},
+		{"kind":"circle","tone":"rim","x":-6.3,"y":0,"r":6.4},
+		{"kind":"circle","tone":"dark","x":-6.3,"y":0,"r":3.6},
+		{"kind":"circle","tone":"core","x":-8,"y":-3.6,"r":1.15}]}
+}
+
 const VISUAL_SHAPES := [
 	["petal", "樱花瓣|樱花|落樱|桃花瓣?|梅花瓣?|花瓣"],
 	["crescent", "月牙剑气|月牙斩|剑气波?|弯月|月牙|半月|弦月"],
@@ -866,51 +1008,64 @@ const VISUAL_TRAILS := [
 
 static func _extract_visual(words: String) -> Dictionary:
 	var rest := words
-	var shape := ""
-	var palette := ""
+	var shapes := []
+	var palettes := []
 	var accent := "none"
 	var trail_fx := "none"
-	var matched := false
-	var saw_sword := false
-	var saw_aura := false
-	for pair in VISUAL_SHAPES:
-		var m := _regex_first(pair[1], rest)
-		if m != null:
-			matched = true
-			if pair[0] == "sword": saw_sword = true
-			if pair[0] == "crescent" and "剑气" in m.get_string(): saw_aura = true
-			if shape == "":
-				shape = pair[0]
-			rest = _strip(pair[1], rest)
-	# 「像剑一样的剑气」同时含剑形与剑气 → 飞剑主体 + 剑气弧叠饰 + 剑光带尾迹
-	if saw_sword and saw_aura:
-		shape = "sword"
-		accent = "aura_arc"
-	for pair in VISUAL_PALETTES:
-		if _regex_first(pair[1], rest) != null:
-			matched = true
-			if palette == "":
-				palette = pair[0]
-			rest = _strip(pair[1], rest)
+	var size_override := 0.0
+	for pair in SIZE_WORDS:
+		if _regex_first(pair[0], rest):
+			size_override = pair[1]
+			rest = _strip(pair[0], rest)
 	for pair in VISUAL_ACCENTS:
-		if _regex_first(pair[1], rest) != null:
-			matched = true
+		if _regex_first(pair[1], rest):
 			accent = pair[0]
 			rest = _strip(pair[1], rest)
 	for pair in VISUAL_TRAILS:
-		if _regex_first(pair[1], rest) != null:
-			matched = true
+		if _regex_first(pair[1], rest):
 			trail_fx = pair[0]
 			rest = _strip(pair[1], rest)
-	if not matched:
-		return {"step": {}, "rest": words}
+	# 用一次有序扫描保留玩家写下的底层、顶层及配色顺序。
+	var tokens := VISUAL_SHAPES.duplicate()
+	for key in CUSTOM_SHAPES:
+		tokens.append([key, CUSTOM_SHAPES[key].aliases])
+	var shape_count := tokens.size()
+	tokens.append_array(VISUAL_PALETTES)
+	var alternatives := PackedStringArray()
+	for pair in tokens:
+		alternatives.append("(" + pair[1] + ")")
+	var rx := RegEx.new()
+	rx.compile("|".join(alternatives))
+	for m in rx.search_all(rest):
+		for i in tokens.size():
+			if m.get_string(i + 1) != "":
+				if i < shape_count:
+					shapes.append(tokens[i][0])
+				else:
+					palettes.append(tokens[i][0])
+				break
+	rest = rx.sub(rest, "", true)
+	if "sword" in shapes and "crescent" in shapes and "剑气" in words and not _regex_first("叠|层", words):
+		shapes.erase("crescent")
+		accent = "aura_arc"
+	if shapes.is_empty():
+		if palettes.is_empty() and accent == "none" and trail_fx == "none" and size_override == 0.0:
+			return {"steps":[], "step":{}, "rest":words}
+		shapes.append("crystal" if size_override > 0.0 else "")
+	var layers := []
+	for i in shapes.size():
+		var palette := "" if palettes.is_empty() else String(palettes[mini(i, palettes.size()-1)])
+		layers.append(_visual_step(shapes[i], palette, accent if i == 0 else "none", trail_fx if i == 0 else "none", size_override))
+	return {"steps":layers, "step":layers[0], "rest":rest}
+
+static func _visual_step(shape: String, palette: String, accent: String, trail_fx: String, size_override: float) -> Dictionary:
 	# 缺省维度按意象自动美学配对
 	if shape == "":
 		shape = "petal" if (palette == "sakura" or trail_fx == "petals") else ("sword" if trail_fx == "ribbon" else "crystal")
 	var default_pal := {"petal":"sakura", "sword":"jade", "crescent":"jade", "blade":"azure", "crystal":"ice",
 		"ring":"gold", "butterfly":"amethyst", "note":"gold", "shuriken":"azure", "trident":"gold"}
 	if palette == "":
-		palette = str(default_pal.get(shape, "sakura"))
+		palette = str(CUSTOM_SHAPES[shape].palette) if CUSTOM_SHAPES.has(shape) else str(default_pal.get(shape, "sakura"))
 	if accent == "none":
 		if shape == "sword": accent = "crossguard"
 		elif shape == "crescent": accent = "aura_arc"
@@ -925,12 +1080,37 @@ static func _extract_visual(words: String) -> Dictionary:
 	var scale := 1.15 if shape in ["sword", "crescent", "trident"] else (1.08 if shape in ["butterfly", "note"] else 1.04)
 	var spin := 2.4 if shape == "petal" else (6.0 if shape == "shuriken" else (1.8 if shape == "ring" else (0.8 if shape == "note" else 0.0)))
 	var step := {"op":"visual", "shape":shape, "accent":accent, "palette":palette, "trail_fx":trail_fx, "scale":scale, "spin":spin}
-	return {"step": step, "rest": rest}
+	if CUSTOM_SHAPES.has(shape):
+		var prototype: Dictionary = CUSTOM_SHAPES[shape]
+		step.shape = "custom"
+		step.label = prototype.label
+		step.primitives = prototype.primitives.duplicate(true)
+		step.scale = 1.0
+		if shape == "gear":
+			step.spin = 3.0
+	if size_override > 0.0:
+		step.scale = size_override
+	return step
+
+static func _extract_damage(words: String) -> Dictionary:
+	var mult := 0.0
+	# 旧融合配方的“伤害”专指融合增益，避免基础伤害再乘一次。
+	var fusion := _regex_first("融合|合体|红蓝合|合并成紫", words) != null
+	var explicit := _regex_first(DAMAGE_RX, words)
+	if explicit and not (fusion and explicit.get_string().begins_with("伤害")):
+		mult = snappedf(clampf(float(explicit.get_string(1)), 0.5, 3.0), 0.01)
+		words = words.erase(explicit.get_start(), explicit.get_end() - explicit.get_start())
+	for pair in DAMAGE_WORDS:
+		if _regex_first(pair[0], words):
+			if mult == 0.0:
+				mult = pair[1]
+			words = _strip(pair[0], words)
+	return {"mult":mult, "rest":words}
 
 static func detect_unknown_terms(text: String) -> PackedStringArray:
 	var ev := _extract_events(_normalize_cn_digits(_strip(NAME_RX, text)))
 	var vis := _extract_visual(ev.rest)
-	return _unknown_rest(vis.rest)
+	return _unknown_rest(_extract_damage(vis.rest).rest)
 
 static func _unknown_rest(words: String) -> PackedStringArray:
 	var terms := PackedStringArray()
@@ -957,7 +1137,7 @@ static func _unknown_rest(words: String) -> PackedStringArray:
 
 # 玩家可见的说明不回显模型标识符。逐词翻译，避免 op 破坏其他单词或组合字段。
 const FIELD_NAMES := {
-	"fallback_spec":"近似配方",
+	"fallback_spec":"近似配方", "custom":"矢量定制", "label":"标签", "primitives":"图元", "mirror_y":"镜像",
 	"ice":"寒冰", "fire":"炽炎", "poison":"剧毒", "void":"虚空引力", "volt":"雷电", "hit":"命中", "end":"终点",
 	"dot":"持续灼毒", "pull":"牵引聚怪", "shock":"周期感电", "chill":"寒缓", "burn":"燃烧", "vuln":"破甲易伤",
 	"confuse":"混乱", "leech":"微量汲取", "boomerang":"回旋折返", "wave":"蛇形波浪", "spiral":"螺旋展开",
@@ -1048,14 +1228,16 @@ static func _parse_local(prompt: String, custom_name: String, wave: int) -> Dict
 		return {"ok": false, "audit_status":"rejected", "error": "请输入 1 至 300 字的中文模块描述。"}
 	var events := _extract_events(_normalize_cn_digits(_strip(NAME_RX, raw)))
 	var vis := _extract_visual(events.rest)
-	var unknown := _unknown_rest(vis.rest)
+	var damage := _extract_damage(vis.rest)
+	var unknown := _unknown_rest(damage.rest)
 	if not unknown.is_empty():
 		return {"ok": false, "audit_status":"needs_external", "unknown_terms":unknown,
 			"error":"本地暂时无法实现「%s」。可保存草稿或申请外接审核。" % sanitize_player_text("、".join(unknown))}
 	var steps: Array = events.steps
-	if not vis.step.is_empty():
-		steps.append(vis.step)
-	var words: String = vis.rest
+	steps.append_array(vis.steps)
+	if damage.mult > 0.0:
+		steps.append({"op":"damage", "mult":damage.mult})
+	var words: String = damage.rest
 
 	if _regex_first("星形|星型|五角星|星星弹|星状", words) != null:
 		steps.append({"op": "star"})
@@ -1160,6 +1342,8 @@ static func _parse_local(prompt: String, custom_name: String, wave: int) -> Dict
 		fallback = str({"petal":"落樱芯", "sword":"飞剑芯", "crescent":"剑气芯", "blade":"利刃芯",
 			"crystal":"棱晶芯", "ring":"光轮芯", "butterfly":"灵蝶芯", "note":"律动芯",
 			"shuriken":"星镖芯", "trident":"海戟芯"}.get(sh_key, "外观芯"))
+	if vis.step.has("label") and fallback == "外观芯":
+		fallback = vis.step.label + "芯"
 	var name := resolve_name(custom_name, raw, fallback)
 	var spec := {"name":name, "watts":6, "steps":steps}
 	var constraint := Pattern.validate(spec)
@@ -1174,35 +1358,61 @@ static func _parse_local(prompt: String, custom_name: String, wave: int) -> Dict
 		audit.summary = "「%s」 %s\n%s" % [name, describe_spec(audit.spec).chain_text, balance_summary(audit)]
 	return audit
 
-# ECHO 语境感知自动灵感芯片合成器：读取玩家当前枪械类型、剩余电力余量与已有共振，一键量身定制可装入的高协同试制芯片。
+# 首轮为手调灵感，后续按点击序号轮换外观、场域、机制和倍率。激光优先光路与落点效果。
+const CREATIVE_SHAPES := [
+	"「破甲铁拳」金色拳头", "「绯樱猫爪」樱粉猫爪", "「天雷神盾」冰蓝盾牌", "「星虹折扇」星紫折扇",
+	"「心跳」樱粉爱心", "「雷光」暖金闪电", "「夜巡」星紫齿轮", "「焰尾」琥珀火箭",
+	"「星印」月白十字星", "「王权」金色皇冠", "「寒牙」冰蓝狼牙", "「秘门」青玉钥匙",
+	"「花月」樱花瓣叠加月牙", "「环剑」光环叠加飞剑", "「极光」蝶翼叠加棱晶", "「逐浪」湛蓝三叉戟"
+]
+const CREATIVE_ZONES := ["寒冰路径","终点雷池","牵引路径","命中毒雾","终点引力黑洞","火焰路径","沿途寒冰路径和牵引路径"]
+const CREATIVE_EXTRAS := ["蛇形，穿透2次","回旋折返","螺旋展开，索敌","分裂3发，40度，每发42%","环爆4颗","反弹2次","命中燃烧和破甲","转化敌弹"]
+const CREATIVE_LASER := ["穿透2次","分裂3发，30度，每发42%","索敌，爆炸","命中寒缓和破甲","召唤浮游炮","环爆4颗","转化敌弹"]
+const CREATIVE_DAMAGE := ["伤害1.5倍","强力","威力1.2倍","轻伤","高伤","威力1.1倍"]
+const CREATIVE_PROMPTS := [
+	"「破甲铁拳」金色拳头，沿途寒冰路径和牵引路径，伤害1.5倍",
+	"「绯樱猫爪」樱粉猫爪，蛇形，穿透2次，命中燃烧和破甲",
+	"「天雷神盾」冰蓝盾牌，原地环爆5颗，终点雷池和引力黑洞",
+	"「星虹折扇」星紫折扇，红蓝融合，拖尾交叉，伤害1.6倍",
+	"「心跳」樱粉爱心，命中汲取，回旋，伤害1.4倍",
+	"「雷光」暖金闪电，穿透2次，终点雷池，威力1.4倍",
+	"「夜巡」星紫齿轮，反弹2次，沿途寒冰路径，蛇形",
+	"「焰尾」琥珀火箭，索敌，火焰路径，爆炸",
+	"「星印」月白十字星，命中寒缓和破甲，威力1.3倍",
+	"「王权」金色皇冠，召唤浮游炮，转化敌弹",
+	"「寒牙」冰蓝狼牙，寒冰路径，范围大一点，穿透2次",
+	"「秘门」青玉钥匙，牵引路径，终点雷池，伤害1.2倍",
+	"「花月」樱花瓣叠加月牙，螺旋展开，回旋，命中混乱",
+	"「环剑」光环叠加飞剑，分裂3发，36度，每发42%，索敌",
+	"「极光」蝶翼叠加棱晶，蛇形，命中毒雾，持久一点",
+	"「逐浪」湛蓝三叉戟，沿途寒冰路径，牵引路径，终点雷池"
+]
+
+static func _creative_prompt(index: int, laser: bool) -> String:
+	if not laser and index < CREATIVE_PROMPTS.size():
+		return CREATIVE_PROMPTS[index]
+	var extras := CREATIVE_LASER if laser else CREATIVE_EXTRAS
+	# 混合进位枚举整个组合空间，按造型错开其余三个维度。
+	var shape_idx := index % CREATIVE_SHAPES.size()
+	var cycle := floori(float(index) / CREATIVE_SHAPES.size())
+	var zone: String = CREATIVE_ZONES[(shape_idx + cycle) % CREATIVE_ZONES.size()]
+	cycle = floori(float(cycle) / CREATIVE_ZONES.size())
+	var extra: String = extras[(shape_idx + cycle) % extras.size()]
+	cycle = floori(float(cycle) / extras.size())
+	var power: String = CREATIVE_DAMAGE[(shape_idx + cycle) % CREATIVE_DAMAGE.size()]
+	return "%s，%s，%s，%s" % [CREATIVE_SHAPES[shape_idx], zone, extra, power]
+
 static func synthesize_for_board(board, seed_i := 0) -> Dictionary:
-	var p: Dictionary = board.compile_plan()
-	var is_laser: bool = bool(p.get("laser", false))
+	var is_laser := bool(board.compile_plan().laser)
 	var old_custom_w: int = int(board.design.get("watts", 0)) if board.grid.has("试制") else 0
-	var free_w: int = maxi(0, int(board.limit()) - int(board.power()) + old_custom_w)
-	var laser_prompts := [
-		"「光折」分裂3发，44度，每发45%，索敌",
-		"「虹爆」加速1.5倍，分裂3发，46度，每发44%，爆炸",
-		"「紫虹」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍",
-		"「棱切」偏折-18度，加速1.6倍，索敌，爆炸"
-	]
-	var proj_prompts := [
-		"「星爆」星形，分裂3发，48度，每发45%，爆炸",
-		"「星雨」星形，消耗2发，5颗小星星环绕，半径58，转速115，持续1.2秒",
-		"「追猎」加速1.6倍，分裂3发，40度，每发44%，索敌",
-		"「紫星」星形，红蓝融合，弹体触尾，指定弹对，伤害1.8倍，射程3.4倍"
-	]
-	var pool: Array = laser_prompts if is_laser else proj_prompts
-	var chosen: String = String(pool[absi(seed_i) % pool.size()])
-	var parsed: Dictionary = parse(chosen)
-	for offset in range(1, pool.size()):
-		if parsed.ok and parsed.spec.watts <= free_w:
-			break
-		var other: String = pool[(absi(seed_i) + offset) % pool.size()]
-		var candidate := parse(other)
-		if candidate.ok and (not parsed.ok or candidate.spec.watts < parsed.spec.watts):
-			parsed = candidate
-			chosen = other
-	parsed["prompt"] = chosen
+	var free_w := maxi(0, int(board.limit()) - int(board.power()) + old_custom_w)
+	var index := absi(seed_i)
+	var parsed := parse(_creative_prompt(index, is_laser))
+	# 电量不足时保留本次造型，缩减机制，避免连续点击反复给出同一枚低瓦方案。
+	if not parsed.ok or parsed.spec.watts > free_w:
+		var shape: String = CREATIVE_SHAPES[index % CREATIVE_SHAPES.size()]
+		var lean := parse(shape + ("，穿透1次" if is_laser else "，索敌") + ("，小巧" if free_w <= 4 else ""))
+		if lean.ok and (not parsed.ok or lean.spec.watts < parsed.spec.watts):
+			parsed = lean
 	parsed["rationale"] = "ECHO 根据当前【%s · 可用 %dW】自动定制协同配方" % ["激光回路" if is_laser else "实弹回路", free_w]
 	return parsed

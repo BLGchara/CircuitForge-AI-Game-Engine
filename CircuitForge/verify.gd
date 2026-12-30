@@ -29,7 +29,7 @@ func _initialize() -> void:
 	check(board.install(10,design)!="" and board.grid==prev,"offline")
 	board.upgrade(false,1)
 	var big := design.duplicate(true)
-	big.watts = 18
+	big.watts = 64
 	check(board.install(1,big)!="" and board.upgraded(false,1) and board.grid==prev,"overload rolls back")
 	check(board.install(1,design)=="" and board.power()==8 and board.available("分裂")==1,"cost and inventory")
 	check(board.install(2,design)!="","one per board")
@@ -175,8 +175,8 @@ func _initialize() -> void:
 	check(b7.install(1, seven_step) == "", "v0.95 7-step spec installs")
 	var r7: Dictionary = bench.run(b7, true)
 	check(r7.frames.size() > 1 and r7.damage > 0.0, "v0.95 7-step spec simulates with damage")
-	print("Module checks ",total," / failures ",failed)
-	quit(1 if failed else 0)
+	check_engine_upgrade()
+	check_canvas.call_deferred()
 
 func check_replays(bench,stars:Dictionary) -> void:
 	var prism := {"name":"棱镜","watts":4,"steps":[{"op":"split","count":3,"angle":42,"ratio":0.45}]}
@@ -217,3 +217,237 @@ func check_replays(bench,stars:Dictionary) -> void:
 	var ring:Dictionary = bench.run(star_gun,true)
 	check(ring.frames[45].dots.size()==1 and not ring.frames[45].dots[0][5] and ring.frames[61].dots.size()==1 and ring.frames[61].dots[0][5] and ring.frames[150].dots.size()==1 and ring.frames[-1].dots.is_empty(),"timed extended burn zone")
 	check(ring.frames[61].dots[0][0]==ring.frames[62].dots[0][0] and ring.frames[61].dots[0][4]!=ring.frames[62].dots[0][4],"stationary burn zone rotates flame phase")
+
+const Forge = preload("res://scripts/nl_forge.gd")
+const Display = preload("res://scripts/instruments.gd")
+const Beam = preload("res://scripts/beam.gd")
+
+func check_engine_upgrade() -> void:
+	var zones := [
+		{"op":"zone","trigger":"trail","element":"ice","effect":"slow","radius":34,"seconds":2,"power":0.4},
+		{"op":"zone","trigger":"trail","element":"void","effect":"pull","radius":34,"seconds":2,"power":0.4},
+		{"op":"zone","trigger":"end","element":"volt","effect":"shock","radius":60,"seconds":2,"power":0.4}]
+	var motions := [{"op":"motion","style":"wave","freq":2,"amp":24},
+		{"op":"motion","style":"spiral","freq":3,"amp":12},{"op":"motion","style":"boomerang","freq":2,"amp":24}]
+	var utilities := [{"op":"utility","kind":"turret","seconds":3,"power":0.35},
+		{"op":"utility","kind":"convert_shots","seconds":3,"power":0.35}]
+	var statuses := [{"op":"status","kind":"chill","seconds":2,"strength":0.3},
+		{"op":"status","kind":"burn","seconds":2,"strength":0.3},{"op":"status","kind":"vuln","seconds":2,"strength":0.3}]
+	var gameplay := zones + motions + utilities + statuses + [{"op":"damage","mult":1.8}]
+	var base := {"op":"visual","shape":"ring","accent":"none","palette":"ice","trail_fx":"sparks","scale":0.8,"spin":1.2}
+	var custom := Forge._visual_step("fist","gold","none","sparks",1.55)
+	var spec := {"name":"双层","steps":gameplay + [base, custom],"watts":64}
+	check(Pattern.validate(spec) == "", "12 + 2 / 64 W")
+	check(Pattern.validate({"name":"外观","steps":[base,custom],"watts":1}) == "", "pure layers")
+	var bad := spec.duplicate()
+	bad.watts = 65
+	check(Pattern.validate(bad) != "", "65 W")
+	for steps in [gameplay + [{"op":"wait"}], [base,base,base], [zones[0],zones[0]], [motions[0],motions[0]],
+			[statuses[0],statuses[0]], [utilities[0],utilities[0]], [{"op":"damage","mult":1},{"op":"damage","mult":1}],
+			zones + [zones[0].merged({"effect":"dot"},true)], statuses + [statuses[0].merged({"kind":"poison"},true)],
+			[{"op":"nova","count":7,"ratio":0.3},{"op":"trail","tone":"dual"}]]:
+		bad = spec.merged({"steps":steps}, true)
+		check(Pattern.validate(bad) != "", "step, duplicate or branch limit")
+	for value in [[0.1,0.5],[1.234,1.23],[3.001,3.0]]:
+		bad.steps = [{"op":"damage","mult":value[0]}]
+		var fixed: Dictionary = Pattern.clamp_spec(bad).spec
+		check(is_equal_approx(fixed.steps[0].mult, value[1]) and Pattern.validate(fixed) == "", "damage clamping")
+	check_geometry(custom)
+	var board := Circuit.new()
+	board.unlimited = true
+	board.clear_layer(false)
+	var before := board.compile_plan()
+	check(board.install(1,spec) == "", "full installation")
+	var plan := board.compile_plan()
+	check(is_equal_approx(plan.damage, before.damage * 1.8) and is_equal_approx(plan.dps, before.dps * 1.8)
+			and is_equal_approx(plan.damage_mult,1.8), "projectile + laser damage multiplier")
+	check(plan.zones == zones and plan.statuses == statuses and plan.motions == motions and plan.utilities == utilities
+			and plan.visuals == [base, custom] and plan.shot_scale == 1.55, "full compiled arrays")
+	for pair in [["zone","zones"],["status","statuses"],["motion","motions"],["utility","utilities"],["visual","visuals"]]:
+		check(plan[pair[0]] == plan[pair[1]][0], "singular compatibility " + pair[0])
+	check(is_equal_approx(Circuit.shot_hit_radius(plan), 9.3) and Circuit.shot_hit_radius({}) == 6.0
+			and is_equal_approx(Circuit.shot_hit_radius({"visual":{"scale":0.1}}),4.5), "shot radius bounds")
+	var arena_script := preload("res://scripts/arena.gd")
+	var enemy_grid := arena_script.EnemyGrid.new()
+	enemy_grid.insert_enemy(0,Vector2(178,200),10.0)
+	enemy_grid.insert(1,Vector2(178,200),10.0 + 7.0)
+	check(enemy_grid.bucket(Vector2(159,200)) == [0,1], "normal and knockback grid padding")
+	check_runtime(plan)
+	check_forge()
+
+func check_geometry(custom: Dictionary) -> void:
+	if "--preview" in OS.get_cmdline_user_args():
+		var sheet := Image.create(256,192,false,Image.FORMAT_RGBA8)
+		sheet.fill(Color("303947"))
+		var index := 0
+		for key in Forge.CUSTOM_SHAPES:
+			var layer := Forge._visual_step(key,"","none","none",1)
+			var baked := Display._bake_visual_image(layer)
+			sheet.blend_rect(baked,Rect2i(0,0,64,64),Vector2i(index%4, index/4)*64)
+			index += 1
+		sheet.resize(768,576,Image.INTERPOLATE_NEAREST)
+		print("ATLAS ", Marshalls.raw_to_base64(sheet.save_png_to_buffer()))
+	var circle := {"kind":"circle","tone":"main","x":0,"y":4,"r":2,"mirror_y":true}
+	var spec := {"name":"边界","watts":1,"steps":[custom.duplicate(true)]}
+	var vis: Dictionary = spec.steps[0]
+	vis.erase("primitives")
+	check(Pattern.validate(spec) != "", "missing geometry")
+	var nine := []
+	nine.resize(9)
+	nine.fill(circle)
+	for parts in [[], nine, [circle.merged({"x":13}, true)], [circle.merged({"tone":"#ff0011"}, true)],
+			[circle.merged({"x":INF}, true)], [circle.merged({"y":NAN}, true)], [circle.merged({"mirror_y":1},true)],
+			[circle.merged({"rot":1})], [circle.merged({"unknown":1})], [{"kind":"path","tone":"main"}],
+			[{"kind":"poly","tone":"core","pts":[[0,0],[1,0],[1,1],[0,1],[0,2],[0,3],[0,4],[0,5],[1,6]]}],
+			[{"kind":"poly","tone":"core","pts":[[0,0],[1,0],[0,"1"]]}], [{"kind":"poly","tone":"core","pts":[[0,0],[1,0]]}],
+			[{"kind":"rect","tone":"core","x":0,"y":0,"w":1.2,"h":4,"rot":3.16}],
+			[{"kind":"capsule","tone":"rim","x":0,"y":0,"r":8,"len":2}]]:
+		vis.primitives = parts
+		check(Pattern.validate(spec) != "" and Pattern.validate(Pattern.clamp_spec(spec).spec) != "", "malformed vector")
+	vis.primitives = [circle]
+	vis.label = "矢量\n图元一二三四五六"
+	check(Pattern.validate(spec) != "" and Pattern.validate(Pattern.clamp_spec(spec).spec) == "", "sanitized label")
+	vis.label = "镜像"
+	var img := Display._bake_visual_image(vis)
+	check(img.get_size() == Vector2i(64,64) and img.get_pixel(32,23).a > 0.99 and img.get_pixel(32,40).a > 0.99
+			and img.get_pixel(0,0).a == 0.0 and img.get_pixel(32,32).a == 0.0, "mirrored centers and transparent gap")
+	check(img.get_pixel(36,23).r < img.get_pixel(32,23).r and img.get_pixel(37,23).a > 0.0
+			and img.get_pixel(37,23).a < 0.92, "outline + smooth alpha")
+	var tex := Display.get_custom_visual_texture(vis)
+	check(tex != null and tex.get_width() == 64 and tex == Display.get_custom_visual_texture(vis.duplicate(true)), "headless cache hit")
+	for i in 65:
+		vis.primitives = [circle.merged({"x":float(i)/4.0 - 8.0},true)]
+		Display.get_custom_visual_texture(vis)
+	check(Display._custom_prim_tex_cache.size() == 64, "bounded texture cache")
+	for key in Forge.CUSTOM_SHAPES:
+		var prototype: Dictionary = Forge.CUSTOM_SHAPES[key]
+		var result := Forge.parse(prototype.label)
+		check(result.ok and result.spec.steps[0].primitives == prototype.primitives and Pattern.validate(result.spec) == "", "prototype " + key)
+		if result.ok:
+			var layer: Dictionary = result.spec.steps[0]
+			check(Display.get_custom_visual_texture(layer) != null and Display._bake_visual_image(layer).get_used_rect().size.x > 20, "baked " + key)
+
+func check_runtime(plan: Dictionary) -> void:
+	var lab = load("res://scenes/lab.tscn").instantiate()
+	lab.simulation = true
+	lab.plan = plan
+	var origin := Vector2(300,300)
+	var velocity := Vector2(200,0)
+	lab.launch(origin,velocity,plan)
+	var shot: Dictionary = lab.shots[0]
+	check(shot.zones == plan.zones and shot.utilities.size() == 2 and shot.motions.size() == 3 and shot.visuals.size() == 2, "launch trait arrays")
+	var displacement := Vector2.ZERO
+	for motion in plan.motions:
+		var single := shot.duplicate(true)
+		single.motions = []
+		single.motion = motion
+		Circuit.advance_shot(single,0.05)
+		displacement += single.p - origin
+	Circuit.advance_shot(shot,0.05)
+	check(Circuit.returning_shot(shot) and shot.p.is_equal_approx(origin + displacement - velocity * 0.1), "one forward movement plus three offsets")
+	shot.p = origin + Vector2(43,0)
+	lab.events.trail(lab, shot, origin)
+	check(lab.events.zones.size() == 2 and is_equal_approx(shot.zone_distance,1.0), "shared stride spawns both trails")
+	lab.events.impact(lab,shot,"hit",10)
+	lab.events.impact(lab,shot,"end",10)
+	check(lab.events.zones.size() == 3 and lab.events.turrets.size() == 1 and lab.ripples.size() == 1, "end zone, utilities once")
+	lab.events.reset()
+	lab.ripples.clear()
+	var trace := Beam.new()
+	trace.tips.append({"complete":true,"p":origin,"scale":1.0})
+	var override := {"zones":[plan.zone],"zone":plan.zones[-1]}
+	check(Circuit.Events.traits(override, "zone")[0].trigger == "end", "legacy single-slot replacement")
+	lab.events.beam_events(lab,trace,plan,10)
+	check(lab.events.zones.size() == 3 and lab.events.turrets.size() == 1 and lab.ripples.size() == 1, "all beam effects")
+	lab.events.reset()
+	trace.paths.append({"points":PackedVector2Array([origin, origin + Vector2(1000,0)])})
+	var long_beam := {"zones":plan.zones.duplicate(true)}
+	long_beam.zones[2].trigger = "trail"
+	lab.events.beam_events(lab,trace,long_beam,10)
+	for op in long_beam.zones:
+		check(lab.events.zones.any(func(z): return z.effect == op.effect), "long beam retains " + op.effect)
+	Circuit.split_shot_into(lab.shots,shot,[0.0,0.4],8,2)
+	check(lab.shots[1].visuals == plan.visuals and lab.shots[1].shot_scale == 1.55 and lab.shots[1].motions == plan.motions, "split arrays")
+	lab.shots.clear()
+	for tone in ["red","blue"]:
+		var spec := plan.merged({"tone":tone,"pair":1,"rule":{"scope":"pair","contact":"body","gain":1.5,"range_scale":2}}, true)
+		lab.launch(origin,velocity,spec)
+		lab.shots[-1].trail = [origin - velocity * 0.01]
+	Circuit.resolve_fusions(lab)
+	var purple: Dictionary = lab.shots[0]
+	check(lab.shots.size() == 1 and purple.tone == "purple" and purple.zones == plan.zones and purple.motions == plan.motions
+			and purple.visuals == plan.visuals and purple.utilities == plan.utilities and purple.shot_scale == 1.55 and purple.zone == plan.zone, "fusion arrays")
+	lab.plan = lab.board.compile_plan()
+	lab.events.reset()
+	lab.targets = [origin,Vector2(500,300),Vector2(550,300)]
+	for test in [[1.0,24.0,true],[1.0,25.0,false],[1.55,25.0,true],[0.75,23.0,false]]:
+		lab.shots.clear()
+		lab.hp = [75.0,0.0,0.0]
+		lab.launch(origin + Vector2(-1,test[1]),velocity,{"shot_scale":test[0]})
+		lab.advance_shots(0.005)
+		check((lab.hp[0] < 75.0) == test[2], "real scaled target distance " + str(test))
+	lab.free()
+
+func check_forge() -> void:
+	var compound := Forge.parse("沿途寒冰路径，牵引路径，终点雷池，范围大一点，持久一点，回旋和蛇形和螺旋，召唤浮游炮和转化敌弹，威力2倍")
+	check(compound.ok and compound.spec.steps.size() == 9 and compound.spec.steps[0].radius > 34 and compound.spec.steps[1].seconds > 2
+			and compound.spec.steps[2].trigger == "end" and compound.spec.steps[-1].mult == 2, "multi-event prompt " + compound.get("error",""))
+	for pair in [["高伤",1.6],["超高伤",2.2],["省电一点",0.75],["伤害1.8倍",1.8]]:
+		var result := Forge.parse(pair[0])
+		check(result.ok and is_equal_approx(result.spec.steps[0].mult,pair[1]), "damage wording " + pair[0])
+	var big := Forge.parse("超大光环叠加金色拳头")
+	var small := Forge.parse("小巧猫爪")
+	var normal := Forge.parse("猫爪")
+	var crystal := Forge.parse("大子弹")
+	check(big.ok and big.spec.steps.size() == 2 and big.spec.steps[0].shape == "ring" and big.spec.steps[1].label == "铁拳"
+			and big.recipe.size_watts == 4 and big.watts > normal.watts, "two layers, scale priced once")
+	check(small.ok and small.recipe.size_watts == -1 and small.spec.steps[0].scale == 0.8 and normal.watts == 4, "small discount and floor")
+	check(crystal.ok and crystal.spec.steps[0].shape == "crystal" and crystal.spec.steps[0].scale == 1.4, "implicit crystal")
+	var high := {"name":"密集","watts":4,"steps":[{"op":"split","count":9,"angle":1,"ratio":1.0}]}
+	var approved := Forge.audit_spec(high)
+	check(approved.ok and approved.single_ratio > 3.1 and approved.watts > 16 and approved.watts <= 64, "price high DPS without old rejection")
+	high.steps.append({"op":"damage","mult":3.0})
+	var over := Forge.audit_spec(high)
+	check(over.audit_status == "overpowered" and over.unclamped_watts > 64 and over.tuned_audit.ok and over.tuned_spec.steps[1].mult < 3, "64W tuning")
+	for laser in [false,true]:
+		var board := Circuit.new()
+		board.innate_laser = laser
+		board.bonus_watts = 64
+		var last := ""
+		for i in 32:
+			var prompt := Forge._creative_prompt(i,laser)
+			var syn := Forge.synthesize_for_board(board,i)
+			check(syn.ok and syn.prompt == prompt and syn.prompt != last and Pattern.validate(syn.spec) == "", "ECHO " + prompt + " " + syn.get("error",""))
+			last = syn.get("prompt","")
+
+# 实际 CanvasItem 绘制入口。无头驱动只验证指令提交与缓存复用，不测 GPU 帧率。
+class DrawProbe extends Node2D:
+	var visuals: Array
+	var draws := 0
+	var elapsed_usec := 0
+
+	func _draw() -> void:
+		var start := Time.get_ticks_usec()
+		for i in 240:
+			var p := Vector2(32 + 52 * (i % 20), 32 + 52 * (i / 20))
+			Display.draw_custom_bullet_layers(self, p, Vector2.RIGHT, 15.0, visuals, 0.5, true)
+			draws += 1
+		elapsed_usec = Time.get_ticks_usec() - start
+		Display.draw_custom_bullet_layers(self, Vector2(24,24), Vector2.UP, 10.0,
+			[Forge._visual_step("ring","jade","halo","none",1.2),visuals[0]], 0.5)
+
+func check_canvas() -> void:
+	var probe := DrawProbe.new()
+	probe.visuals = [Forge._visual_step("fist","gold","none","none",1.2), Forge._visual_step("rocket","ice","none","none",1.0)]
+	for layer in probe.visuals:
+		Display.get_custom_visual_texture(layer)
+	var size_before := Display._custom_prim_tex_cache.size()
+	root.add_child(probe)
+	await process_frame
+	await process_frame
+	check(probe.draws >= 240 and Display._custom_prim_tex_cache.size() == size_before, "240 cached two-layer CanvasItem draws")
+	if "--preview" in OS.get_cmdline_user_args():
+		print("240 x 2 cached CPU submission: ",probe.elapsed_usec," us")
+	probe.free()
+	print("Module checks ",total," / failures ",failed)
+	quit(1 if failed else 0)

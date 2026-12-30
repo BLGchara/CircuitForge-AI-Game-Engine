@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Pattern = preload("res://scripts/pattern.gd")
+const Fusion = preload("res://scripts/fusion.gd")
 const CUSTOM := "试制"
 const MAX_GUN_PARTS := 5
 const MAX_PER_GUN_SECTION := 2
@@ -1036,7 +1037,62 @@ const MAX_ZONES := 14
 const MAX_VOID_ZONES := 2
 const ZONE_SPACING := 42.0
 
+const TRAIT_ARRAYS := {"zone":"zones", "motion":"motions", "utility":"utilities", "visual":"visuals"}
+const NO_TRAITS := []
+
+static func visual_scale(visuals: Array) -> float:
+	var scale := 1.0 if visuals.is_empty() else 0.75
+	for vis in visuals:
+		scale = maxf(scale, float(vis.get("scale", 1.0)))
+	return clampf(scale, 0.75, 1.55)
+
+static func shot_hit_radius(b: Dictionary) -> float:
+	if b.has("shot_scale"):
+		return 6.0 * clampf(float(b.shot_scale), 0.75, 1.55)
+	return 6.0 * visual_scale(Events.traits(b, "visual"))
+
+static func init_shot_traits(shot: Dictionary, spec: Dictionary) -> void:
+	Fusion.init_traits(shot, spec)
+	for key in TRAIT_ARRAYS:
+		var items := Events.traits(spec, key)
+		if not items.is_empty():
+			# 融合器按红弹优先选整组参数，解包后单数键仍是原始首项。
+			items = items[0].get("_layers", items)
+			shot[key] = items[0]
+		shot[TRAIT_ARRAYS[key]] = items
+	if not shot.statuses.is_empty():
+		shot.status = shot.statuses[0]
+	if not shot.motions.is_empty():
+		shot.motion_origin = shot.p
+		shot.motion_life = shot.life
+	shot.shot_scale = float(spec.shot_scale) if spec.has("shot_scale") else visual_scale(shot.visuals)
+
+# 旧 Fusion.merged_traits 浅复制每组首项。仅在配对期间封装多层快照，不污染配方或跨枪拼接。
+static func resolve_fusions(world) -> void:
+	var wrapped := []
+	for b in world.shots:
+		if b.tone != "red" and b.tone != "blue":
+			continue
+		for key in TRAIT_ARRAYS:
+			var items: Array = b.get(TRAIT_ARRAYS[key], NO_TRAITS)
+			if items.size() > 1:
+				wrapped.append([b, key, b[key]])
+				b[key] = items[0].duplicate()
+				b[key]._layers = items
+	Fusion.resolve(world)
+	for entry in wrapped:
+		entry[0][entry[1]] = entry[2]
+
 class Events:
+	static func traits(source: Dictionary, key: String) -> Array:
+		var items: Array = source.get(TRAIT_ARRAYS[key], NO_TRAITS)
+		# 旧调用方可在编译后直接替换单槽字典。多层时始终以完整列表为准。
+		if items.size() > 1 or not source.has(key) or source[key].is_empty():
+			return items
+		if items.is_empty() or not is_same(items[0], source[key]):
+			return [source[key]]
+		return items
+
 	const SOUNDS := {"ice":"frost_trail", "fire":"blast", "void":"fusion", "volt":"laser_hit", "poison":"hit"}
 	const TICKS := {"dot":[0.30, 8.4], "shock":[0.45, 5.4], "slow":[0.35, 2.8], "pull":[0.40, 1.65]}
 	const DOT_TICKS := {"burn":8.0, "poison":6.8}
@@ -1139,49 +1195,59 @@ class Events:
 		return true
 
 	func trail(world, b: Dictionary, start: Vector2) -> void:
-		var op: Dictionary = b.zone
-		if op.get("trigger") != "trail":
-			return
+		# 所有沿途场域使用同一固定间距，每种从同一帧起点独立铺设。
 		var length := start.distance_to(b.p)
-		var offset := ZONE_SPACING - float(b.get("zone_distance", 0.0))
-		var created := false
-		while offset <= length and length > 0.0:
-			created = spawn_zone(start.lerp(b.p, offset / length), op) or created
-			offset += ZONE_SPACING
-		b.zone_distance = ZONE_SPACING + length - offset
-		if created:
-			world.play_sfx(SOUNDS[op.element], 1.0, 120)
+		var distance := float(b.get("zone_distance", 0.0))
+		for op in Events.traits(b, "zone"):
+			if op.trigger != "trail":
+				continue
+			var offset := ZONE_SPACING - distance
+			var created := false
+			while offset <= length and length > 0.0:
+				created = spawn_zone(start.lerp(b.p, offset / length), op) or created
+				offset += ZONE_SPACING
+			b.zone_distance = ZONE_SPACING + length - offset
+			if created:
+				world.play_sfx(SOUNDS[op.element], 1.0, 120)
 
-	# 同一母弹的装置只触发一次。装置发射的子弹无事件词条，不能递归生成装置。
+	# 装置只在第一处命中或终点部署一轮，装置弹无事件词条。
 	func impact(world, b: Dictionary, event: String, damage: float) -> void:
-		var zone: Dictionary = b.get("zone", {})
-		if zone.get("trigger") == event and spawn_zone(b.p, zone):
-			world.play_sfx(SOUNDS[zone.element], 1.0, 120)
-		if not b.get("utility", {}).is_empty() and not b.get("deployed", false):
-			b.deployed = true
-			deploy(world, b.p, b.utility, damage)
+		for zone in Events.traits(b, "zone"):
+			if zone.trigger == event and spawn_zone(b.p, zone):
+				world.play_sfx(SOUNDS[zone.element], 1.0, 120)
+		if not b.get("deployed", false):
+			for op in Events.traits(b, "utility"):
+				b.deployed = true
+				deploy(world, b.p, op, damage)
 
 	func beam_events(world, trace, plan: Dictionary, damage: float, prop_count := 0) -> void:
-		var zone: Dictionary = plan.get("zone", {})
-		if beam_wait <= 0.000001 and not zone.is_empty():
-			var points: PackedVector2Array = trace.zone_points(zone.trigger, prop_count)
-			var created := false
-			for point in points:
-				created = spawn_zone(point, zone) or created
-			if not points.is_empty():
-				beam_wait = 0.20
-			if created:
-				world.play_sfx(SOUNDS[zone.element], 1.0, 120)
-		if device_wait > 0.000001 or plan.get("utility", {}).is_empty():
+		if beam_wait <= 0.000001:
+			var layers := Events.traits(plan, "zone")
+			# 超长光路均匀抽样，避免最后一种场域一次挤掉前面所有场域。
+			var quota := floori(float(MAX_ZONES) / maxi(1, layers.size()))
+			for zone in layers:
+				var points: PackedVector2Array = trace.zone_points(zone.trigger, prop_count)
+				var created := false
+				for i in mini(points.size(), quota):
+					var idx := i if points.size() <= quota else roundi(float(i) * (points.size() - 1) / (quota - 1))
+					created = spawn_zone(points[idx], zone) or created
+				if not points.is_empty():
+					beam_wait = 0.20
+				if created:
+					world.play_sfx(SOUNDS[zone.element], 1.0, 120)
+		var utilities := Events.traits(plan, "utility")
+		if device_wait > 0.000001 or utilities.is_empty():
 			return
 		for hit in trace.contacts:
 			if hit.target >= prop_count:
-				deploy(world, hit.point, plan.utility, damage * hit.scale)
+				for op in utilities:
+					deploy(world, hit.point, op, damage * hit.scale)
 				device_wait = 0.8
 				return
 		for tip in trace.tips:
 			if tip.complete:
-				deploy(world, tip.p, plan.utility, damage * tip.scale)
+				for op in utilities:
+					deploy(world, tip.p, op, damage * tip.scale)
 				device_wait = 0.8
 				return
 
@@ -1447,42 +1513,55 @@ static func incoming_mult(target: Dictionary) -> float:
 	return (1.18 if float(target.get("chill_vuln_t", 0.0)) > 0.0 else 1.0) * (1.0 + float(vuln.get("strength", 0.0)))
 
 static func returning_shot(b: Dictionary) -> bool:
-	return b.get("motion", {}).get("style") == "boomerang"
+	for motion in Events.traits(b, "motion"):
+		if motion.style == "boomerang":
+			return true
+	return false
 
-# 偏移用两帧相位之差计算，保留原有射程、分裂、反射和转向预算。
+# 保留旧调用入口。速度与射程只推进一次，各附加轨迹按两帧相位差叠加。
 static func move_shot(b: Dictionary, step: float) -> void:
-	var motion: Dictionary = b.motion
-	if motion.is_empty():
+	advance_shot(b, step)
+
+static func advance_shot(b: Dictionary, step: float) -> void:
+	var motions := Events.traits(b, "motion")
+	if motions.is_empty():
 		b.p += b.v * step
 		return
 	var t := float(b.flight_time)
-	var phase := TAU * float(motion.freq)
-	var amp := float(motion.amp)
 	var heading: Vector2 = b.v.normalized()
 	var next := t + step
 	var duration := maxf(0.001, b.motion_life)
-	match motion.style:
-		"boomerang":
-			var turn := duration * 0.52
-			if not b.boomerang_done and next >= turn:
-				b.boomerang_done = true
-				b.seen.clear()
-				b.hit_wait.clear()
-				b.v = -b.v
-			var delta := next / duration
-			var scale := clampf((0.52 - delta) * (4.0 + motion.freq), -1.35, 1.0)
-			if b.boomerang_done:
-				b.v = b.p.direction_to(b.motion_origin) * maxf(1.0, b.v.length())
-				b.p = b.p.move_toward(b.motion_origin, b.v.length() * absf(scale) * step)
-				if b.p.is_equal_approx(b.motion_origin):
-					b.remaining = 0.0
-			else:
-				b.p += b.v * scale * step + heading.orthogonal() * amp * 0.25 * (sin(PI * next / turn) - sin(PI * t / turn))
-		"wave":
-			b.p += b.v * step + heading.orthogonal() * amp * (sin(next * phase) - sin(t * phase))
-		"spiral":
-			var orbit := Vector2.from_angle(next * phase) * next - Vector2.from_angle(t * phase) * t
-			b.p += b.v * step + orbit.rotated(heading.angle()) * amp / duration
+	var offset := Vector2.ZERO
+	var returning := false
+	for motion in motions:
+		var phase := TAU * float(motion.freq)
+		var amp := float(motion.amp)
+		match motion.style:
+			"boomerang":
+				returning = true
+				var turn := duration * 0.52
+				if not b.boomerang_done and next >= turn:
+					b.boomerang_done = true
+					b.seen.clear()
+					b.hit_wait.clear()
+					b.v = -b.v
+				var scale := clampf((0.52 - next / duration) * (4.0 + motion.freq), -1.35, 1.0)
+				if b.boomerang_done:
+					b.v = b.p.direction_to(b.motion_origin) * maxf(1.0, b.v.length())
+					b.p = b.p.move_toward(b.motion_origin, b.v.length() * absf(scale) * step)
+					if b.p.is_equal_approx(b.motion_origin):
+						b.remaining = 0.0
+						return
+				else:
+					b.p += b.v * scale * step + heading.orthogonal() * amp * 0.25 * (sin(PI * next / turn) - sin(PI * t / turn))
+			"wave":
+				offset += heading.orthogonal() * amp * (sin(next * phase) - sin(t * phase))
+			"spiral":
+				var orbit := Vector2.from_angle(next * phase) * next - Vector2.from_angle(t * phase) * t
+				offset += orbit.rotated(heading.angle()) * amp / duration
+	if not returning:
+		b.p += b.v * step
+	b.p += offset
 
 static func beam_dps(plan: Dictionary, ratio: float) -> float:
 	var charged: bool = ratio >= 0.98 and int(plan.get("stack_counts", {}).get("延时", 0)) >= 3
@@ -1537,7 +1616,8 @@ static func launch_nova(launch: Callable, origin: Vector2, parent: Dictionary, d
 	var child := {"nova_child": true, "nova": {}, "shard": laser, "seek": shot_seek_level(parent)}
 	if laser and "索敌Ⅱ" in parent.get("steps", []):
 		child.seek = maxi(2, child.seek)
-	for key in ["star", "blast", "chain_lightning", "ricochet", "armor_pierce", "crit_chance", "pierce", "stack_counts"]:
+	for key in ["star", "blast", "chain_lightning", "ricochet", "armor_pierce", "crit_chance", "pierce", "stack_counts",
+			"zone", "zones", "status", "statuses", "motion", "motions", "utility", "utilities", "visual", "visuals", "shot_scale"]:
 		if parent.has(key):
 			child[key] = parent[key]
 	var speed := SPEED * (1.8 if laser else 1.0)
@@ -1601,9 +1681,13 @@ func compile_plan() -> Dictionary:
 	var rule := {}
 	var cost := 1
 	var orbit := {}
-	var visual := {}
-	var events := {"zone":{}, "status":{}, "motion":{}, "utility":{}}
-	var events_statuses := []
+	var visuals: Array = []
+	var custom_damage_mult := 1.0
+	var events_zones: Array = []
+	var events_statuses: Array = []
+	var events_motions: Array = []
+	var events_utilities: Array = []
+	var events := {"zone":events_zones, "status":events_statuses, "motion":events_motions, "utility":events_utilities}
 	var nova := {}
 	var custom_pierce := 0
 	var muzzle_speed := (240.0 if model==1 else SPEED) + (100 if gun.has("高速") else 0)
@@ -1629,7 +1713,10 @@ func compile_plan() -> Dictionary:
 						star = true
 						continue
 					if action.op=="visual":
-						visual = action.duplicate()
+						visuals.append(action.duplicate(true))
+						continue
+					if action.op == "damage":
+						custom_damage_mult *= clampf(float(action.mult), 0.5, 3.0)
 						continue
 					if action.op=="ammo":
 						cost = int(action.cost)
@@ -1643,13 +1730,8 @@ func compile_plan() -> Dictionary:
 					if action.op=="pierce":
 						custom_pierce += int(action.count)
 						continue
-					if action.op == "status":
-						if events.status.is_empty():
-							events.status = action.duplicate()
-						events_statuses.append(action.duplicate())
-						continue
 					if action.op in Pattern.EVENTS:
-						events[action.op] = action.duplicate()
+						events[action.op].append(action.duplicate())
 						continue
 					if action.op=="orbit":
 						orbit = action.duplicate()
@@ -1750,10 +1832,11 @@ func compile_plan() -> Dictionary:
 	var heavy_mode := gun.has("慢射")
 	var rapid_mode := gun.has("速射")
 	var slow_bonus := 6 if model == 1 else 8
-	var eff_damage: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * ray_scale * float(CORE_DMG_MULT[c_idx])
+	var shot_scale := visual_scale(visuals)
+	var eff_damage: float = custom_damage_mult * float(base_damage + (slow_bonus if heavy_mode else 0)) * ray_scale * float(CORE_DMG_MULT[c_idx])
 	var base_interval := 0.35 if model == 1 else 0.43
 	var interval: float = base_interval * (0.80 if rapid_mode else (1.30 if heavy_mode else 1.0)) * float(CORE_INTERVAL_MULT[c_idx])
-	var dps: float = float(base_damage + (slow_bonus if heavy_mode else 0)) * 2.0 * (1.20 if rapid_mode else (0.92 if heavy_mode else 1.0)) * ray_scale * float(CORE_LASER_DPS_MULT[c_idx])
+	var dps: float = custom_damage_mult * float(base_damage + (slow_bonus if heavy_mode else 0)) * 2.0 * (1.20 if rapid_mode else (0.92 if heavy_mode else 1.0)) * ray_scale * float(CORE_LASER_DPS_MULT[c_idx])
 	if laser:
 		dps *= turn_base_damage_mult(turn_level, turn_boosted) * ricochet_base_damage_mult(ricochet_stacks)
 	var split_count := 0
@@ -1781,8 +1864,13 @@ func compile_plan() -> Dictionary:
 		"burn_level":burn_level, "burn_boosted":burn_boosted,
 		"leech_level":leech_level,
 		"gravity_level":gravity_level, "gravity_boosted":gravity_boosted,
-		"laser":laser, "speed":muzzle_speed, "pierce":pierce, "nova":nova, "visual":visual,
-		"zone":events.zone, "status":events.status, "statuses":events_statuses, "motion":events.motion, "utility":events.utility,
+		"laser":laser, "speed":muzzle_speed, "pierce":pierce, "nova":nova,
+		"shot_scale":shot_scale, "damage_mult":custom_damage_mult,
+		"visuals":visuals, "visual":visuals[0] if not visuals.is_empty() else {},
+		"zones":events_zones, "zone":events_zones[0] if not events_zones.is_empty() else {},
+		"statuses":events_statuses, "status":events_statuses[0] if not events_statuses.is_empty() else {},
+		"motions":events_motions, "motion":events_motions[0] if not events_motions.is_empty() else {},
+		"utilities":events_utilities, "utility":events_utilities[0] if not events_utilities.is_empty() else {},
 		"capacity":capacity, "reload":RELOAD[c_idx]*(0.75 if gun.has("快换") else 1.0),
 		"interval":interval, "core":c_idx,
 		"damage":eff_damage, "first":gun.has("首击"), "last":gun.has("尾弹"),

@@ -2,6 +2,10 @@ extends RefCounted
 # 主界面设置持久化、窗口校验、试制工坊、双审核 API 与 v0.57–v0.60 回归测试套件
 
 const Circuit = preload("res://scripts/circuit.gd")
+const OVER_WATTS := {"name":"满幅","watts":4,"steps":[
+	{"op":"split","count":9,"angle":1,"ratio":1.0}, {"op":"damage","mult":3.0}
+]}
+
 static func _v510_check_settings(ctx: SceneTree, actual: Dictionary, expected: Dictionary, stage: String) -> void:
 	for key in ctx.V510Prefs:
 		ctx.check(actual.has(key) and actual[key] == expected[key], stage + " · " + key)
@@ -287,14 +291,93 @@ static func _v510_window(ctx: SceneTree) -> void:
 	ctx._v53_key(arena, KEY_ESCAPE)
 	ctx._v53_key(arena, KEY_ESCAPE)
 	ctx._v53_key(arena, KEY_F3)
+	arena.wave = 3
+	arena.enter_shop()
+	arena.nl_modal.library_path = prefix + "_library.json"
+	arena.nl_modal.api_path = prefix + "_api.json"
+	arena.nl_modal.input.text = "分裂9发，1度，每发100%"
+	arena.open_shop_forge()
+	await _v510_frame(ctx)
+	ctx.check(arena.nl_modal.auto_save.is_visible_in_tree() and "供电不足" in arena.nl_modal.watts_lbl.text, "实机黑市核定功耗与同步保存同屏显示")
+	_check_forge_layout(ctx, arena.nl_modal.forge_page, "黑市试制")
+	arena.nl_modal.close_modal()
 	game.show_title()
 	ctx.check(not game.profile_data.show_telemetry and game.profile_data.bgm_muted and not game.title_sfx.bgm_player.playing, "返回标题读取战役最新音乐和 F3 设置")
+	game.launch_lab()
+	game.active_mode.set_physics_process(false)
+	await _forge_window(ctx, game.active_mode.nl_modal, prefix)
 	game.free()
 	ctx.check(DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK, "清理窗口测试档案")
 	# 节点释放后留出混音周期，等待音频线程回收切曲时已停止的播放实例。
 	await ctx.create_timer(0.3).timeout
 	print("Window checks: ",ctx.total,"   Failures: ",ctx.failed)
 	ctx.quit(1 if ctx.failed else 0)
+
+static func _check_forge_layout(ctx: SceneTree, parent: Control, area: String) -> void:
+	var occupied := []
+	var bounds := Rect2(Vector2.ZERO, parent.size)
+	var errors := PackedStringArray()
+	for c in parent.get_children():
+		if not c is Control or not c.visible:
+			continue
+		var rect: Rect2 = c.get_rect()
+		if not bounds.encloses(rect) or occupied.any(func(other): return rect.intersects(other)):
+			errors.append(str(c.get("text"), " ", rect))
+		occupied.append(rect)
+	ctx.check(errors.is_empty(), area + " 控件在边界内且互不重叠 " + " / ".join(errors))
+
+static func _forge_window(ctx: SceneTree, modal: CanvasLayer, prefix: String) -> void:
+	const Display = preload("res://scripts/instruments.gd")
+	modal.library_path = prefix + "_library.json"
+	modal.api_path = prefix + "_api.json"
+	modal.input.text = "拳头型子弹"
+	modal.open_modal("lab")
+	modal.core_sliders.spin.slider.value = 2.4
+	await _v510_frame(ctx)
+	var elapsed: float = modal.bullet_preview.elapsed
+	var tex := Display.get_custom_visual_texture(modal.bullet_preview.visuals[0])
+	ctx.check(tex.get_image().get_pixel(32, 32).a > 0.99, "实机回读铁拳纹理中心不透明")
+	# 通过窗口的控件命中检测拖动，首帧插入动作后仍应持续接收拖拽事件。
+	var slider: HSlider = modal.core_sliders.mult.slider
+	var start := slider.get_global_rect().get_center()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = start
+	var motion := InputEventMouseMotion.new()
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	motion.relative = Vector2(38, 0)
+	motion.position = start + motion.relative
+	ctx.root.gui_disable_input = false
+	ctx.root.push_input(click, true)
+	var pressed_watts: int = modal.review.watts
+	ctx.root.push_input(motion, true)
+	var release := click.duplicate() as InputEventMouseButton
+	release.position = motion.position
+	release.pressed = false
+	ctx.root.push_input(release, true)
+	ctx.root.gui_disable_input = true
+	ctx.check(pressed_watts > 4 and modal.review.watts > pressed_watts and modal.working_spec.steps.size() == 2
+		and modal.working_spec.steps[1].op == "damage" and modal.working_spec.steps[1].mult > 2.0, "窗口拖动伤害滑条连续定瓦且只新增一个动作")
+	slider.value = 1.0
+	for title in ["寒冰路径","牵引路径","雷电终点","分裂"]:
+		modal.quick_add(title)
+	await _v510_frame(ctx)
+	await _v510_frame(ctx)
+	ctx.check(modal.bullet_preview.elapsed > elapsed and modal.bullet_preview.is_visible_in_tree(), "实机预览持续推进动画")
+	_check_forge_layout(ctx, modal.forge_page, "工坊页面")
+	_check_forge_layout(ctx, modal.tune_panel, "固定参数栏")
+	_check_forge_layout(ctx, modal.tune_content, "滚动效果栏")
+	ctx.check(modal.tune_scroll.scroll_vertical > 0, "新增玩法后自动滚到末尾参数")
+	modal.toggle_second_visual()
+	await _v510_frame(ctx)
+	_check_forge_layout(ctx, modal.tune_panel, "双层外观")
+	_check_forge_layout(ctx, modal.tune_content, "双层参数")
+	modal._use_prompt("伤害3倍，分裂9发，1度，每发100%，铁拳")
+	await _v510_frame(ctx)
+	_check_forge_layout(ctx, modal.forge_page, "超瓦试制")
+	_check_forge_layout(ctx, modal.tune_panel, "超瓦参数栏")
+	modal.close_modal()
 
 static func _v510_frame(ctx: SceneTree) -> void:
 	await ctx.process_frame
@@ -396,6 +479,7 @@ static func test_v59(ctx: SceneTree) -> void:
 	_test_v59_api_auditor_protocol_and_double_lock(ctx, api)
 	_test_v59_glossary_and_modal_subdialogs(ctx, training)
 	await _v59_local_http(ctx, training)
+	_test_forge_controls(ctx, training)
 	a.free()
 	training.free()
 	for file in [path, api]:
@@ -523,21 +607,28 @@ static func _test_v59_colloquial_and_unknown_terms(ctx: SceneTree) -> void:
 	for term in ["黑洞","回旋","闪电","雷电","毒雾","吸血"]:
 		var res = ctx.V57Forge.parse("分裂3发并且永久"+term+"敌人")
 		ctx.check(not res.ok and res.audit_status == "needs_external" and "永久" in res.unknown_terms, "已支持的能力也不允许永久生效 " + term)
-	ctx.check(not ctx.V57Forge.parse("等待等待等待等待等待等待等待").ok, "超过六步不能静默截断")
+	# 分散到四种模块，避免同款超出三枚后折算的万能核心先达到持有上限。
+	var twelve = "等待偏折加速重弹".repeat(3)
+	var full = ctx.V57Forge.parse(twelve)
+	var excess = ctx.V57Forge.parse(twelve + "等待")
+	ctx.check(full.ok and full.spec.steps.size() == 12 and not excess.ok and "最多 12 步" in excess.error, "允许十二步，第十三步不能静默截断")
 
 static func _test_v59_sandbox_audit_pricing_and_autobalance(ctx: SceneTree) -> void:
 	var before = Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
 	var base = ctx.V57Forge.parse("星形")
 	var strong = ctx.V57Forge.parse("分裂三发，2度，每发95%")
 	ctx.check(strong.ok and strong.frames == 36 and strong.base_single_dmg == 15 and strong.mod_single_dmg > 40 and strong.peak_shots == 3 and strong.sim_ms > 0, "三靶裸枪与试制实射")
-	var sim = 2.0 + clampf((strong.aoe_ratio - 1.0)*3.8 + (strong.single_ratio - 1.0)*1.6,0,12)
-	var exp_w = clampi(maxi(int(strong.component_watts), roundi(strong.struct_score*0.4+sim*0.6)), 6, 16)
+	var sim = 2.0 + maxf(0.0, (strong.aoe_ratio - 1.0)*3.8 + (strong.single_ratio - 1.0)*1.6)
+	var exp_w = clampi(maxi(int(strong.component_watts), roundi(strong.struct_score*0.4+sim*0.6)), 4, 64)
 	ctx.check(strong.watts == exp_w and strong.price > base.price and not strong.single_use and not ctx.V57Roster.is_single_use_blueprint(strong.spec), "实射与组件定瓦公式（含引用模块功耗）且永久常驻")
-	var high = ctx.V57Forge.audit_spec(ctx.V59High)
-	ctx.check(is_equal_approx(high.single_ratio,9.0) and ctx.V59High.steps[0].count == 9, "高强度样本实测为九倍，原配方不被改写")
-	ctx.check(not high.ok and high.audit_status == "overpowered" and high.single_ratio > 3.1 and high.tuned_audit.ok, "超限方案给出调平复审")
-	var tune = ctx.V57Forge.auto_balance_spec(ctx.V59High)
-	ctx.check(tune.ok and tune.audit.grade in ["S","A","B"] and tune.spec.steps[0].count < 9 and tune.spec.steps[0].ratio < 1.0 and tune.changes_text != "", "迭代收敛且不修改原件")
+	var dense = ctx.V57Forge.audit_spec(ctx.V59High)
+	ctx.check(dense.ok and is_equal_approx(dense.single_ratio, 9.0) and dense.watts > 16 and dense.watts <= 64, "九倍单体伤害按连续功耗定价")
+	var high = ctx.V57Forge.audit_spec(OVER_WATTS)
+	ctx.check(not high.ok and high.audit_status == "overpowered" and high.unclamped_watts > 64 and high.watts == 64 and high.tuned_audit.ok, "真实超瓦方案给出调平复审")
+	var tune = ctx.V57Forge.auto_balance_spec(OVER_WATTS)
+	ctx.check(tune.ok and tune.audit.audit_status == "approved" and tune.audit.unclamped_watts <= 64 and tune.audit.peak_shots <= 48
+		and tune.audit.grade in ["S","A","B"] and tune.spec.steps[0].count < 9 and tune.spec.steps[0].ratio < 1.0
+		and tune.spec.steps[1].mult < 3.0 and tune.changes_text != "" and OVER_WATTS.steps[0].count == 9 and OVER_WATTS.steps[1].mult == 3.0, "迭代收敛且不修改原件")
 	ctx.check(ctx.V57Forge.audit_spec({"steps":[]}).audit_status == "rejected", "无效 DSL 不进入实测")
 	var cached = ctx.V57Forge.audit_spec(strong.spec, 9)
 	ctx.check(cached.sim_ms == strong.sim_ms and cached.price > strong.price and cached.spec_hash.length() == 64, "实射缓存独立于波次与报价")
@@ -557,7 +648,7 @@ static func _test_v59_warehouse_permissions_and_drafts(ctx: SceneTree, a: Node2D
 	var good = ctx.V57Forge.parse("「测试」反弹2次")
 	ctx.check(ctx.V57Forge.save_blueprint(good.spec, good.prompt, path, good).ok, "保存审核元数据")
 	var unknown = ctx.V57Forge.parse("分裂3发并且永久冰冻敌人")
-	ctx.check(not ctx.V57Forge.save_blueprint(good.spec, "永久冰冻", path).ok and not ctx.V57Forge.save_blueprint(ctx.V59High, "", path).ok, "存储层拒绝本地未知文本与超标件")
+	ctx.check(not ctx.V57Forge.save_blueprint(good.spec, "永久冰冻", path).ok and not ctx.V57Forge.save_blueprint(OVER_WATTS, "", path).ok, "存储层拒绝本地未知文本与超标件")
 	ctx.check(ctx.V57Forge.save_draft("寒霜","分裂3发并且永久冰冻敌人", unknown.unknown_terms, path).ok, "保存文本草稿")
 	var lib = ctx.V57Forge.load_library(path)
 	ctx.check(lib.size() == 2 and lib[0].spec.is_empty() and lib[0].audit_source == "none" and not ctx.V57Forge.is_entry_usable(lib[0]) and ctx.V57Forge.is_entry_usable(lib[1]), "草稿与成品双态互斥")
@@ -593,8 +684,11 @@ static func _test_v59_warehouse_permissions_and_drafts(ctx: SceneTree, a: Node2D
 	buttons = _v59_buttons(ctx, shop.lib_row)
 	ctx.check(not buttons.has("载入编辑") and not buttons.has("删除") and buttons.has("查看详情") and buttons["未审核·不可合成"].disabled, "黑市草稿不可合成且无编辑")
 	shop._load_item(shop.saved_library[0], true)
-	ctx.check(a.blueprints.is_empty() and a.credits == 1000 and not a.purchase_custom_blueprint(ctx.V59High, 6), "黑市拒绝草稿与超标件")
+	ctx.check(a.blueprints.is_empty() and a.credits == 1000 and not a.purchase_custom_blueprint(OVER_WATTS, 6), "黑市拒绝草稿与超标件")
 	shop.show_forge()
+	shop._use_prompt("分裂9发，1度，每发100%")
+	ctx.check(shop.review.ok and shop.review.watts > a.board.limit() - a.board.power() and "当前可用" in shop.watts_lbl.text
+		and shop.watts_lbl.get_theme_color("font_color") == shop.Display.GOLD, "黑市合规但当前供电不足时标金")
 	shop._use_prompt("分裂3发并且永久冰冻敌人")
 	ctx.check(not shop.apply_to_host() and shop.install_btn.text == "🌐 申请外接审核", "未知意图禁止购买")
 	shop.close_modal()
@@ -606,7 +700,7 @@ static func _test_v59_warehouse_permissions_and_drafts(ctx: SceneTree, a: Node2D
 	ctx.check(modal.is_open and modal.lib_row.visible, "草稿不能通过直接调用装入")
 	modal._load_item(modal.saved_library[0],false)
 	ctx.check(modal.name_input.text == "寒霜" and modal.save_btn.disabled and not modal.apply_to_host(), "草稿回填可改，重复保存禁用")
-	modal._use_prompt("分裂9发，2度，每发100%")
+	modal._use_prompt("伤害3倍，分裂9发，1度，每发100%")
 	ctx.check(not modal.apply_to_host() and "调平" in modal.install_btn.text, "调平前禁试射")
 	modal._primary()
 	ctx.check(modal.review.ok and not modal.save_current_to_library() and modal.save_current_to_library(), "采纳调平与二次确认覆盖")
@@ -643,10 +737,11 @@ static func _test_v59_api_auditor_protocol_and_double_lock(ctx: SceneTree, path:
 	var model = {"approved":true,"spec":{"name":"建议","watts":1,"steps":[ctx.V59Nova]},"rationale":"用环爆表现散射"}
 	var response = _v59_response(ctx, "```json\n" + JSON.stringify(model) + "\n```")
 	var verified = ctx.V59Api.parse_and_verify_audit_response(0,200,response,"小雨","散射",4)
-	ctx.check(verified.ok and verified.audit_source == "api" and verified.spec.name == "小雨" and verified.spec.watts >= 6 and verified.ai_note == model.rationale and verified.frames == 36, "外接代码围栏、命名和本地终审")
+	ctx.check(verified.ok and verified.audit_source == "api" and verified.spec.name == "小雨" and verified.spec.watts >= 4
+		and verified.spec.watts == ctx.V57Forge.evaluate_balance(verified.spec).watts and verified.ai_note == model.rationale and verified.frames == 36, "外接代码围栏、命名和本地终审")
 	model.spec.steps = [{"op":"not_allowed"}]
 	ctx.check(ctx.V59Api.parse_and_verify_audit_response(0,200,_v59_response(ctx, JSON.stringify(model)),"","",3).audit_status == "rejected", "外接非法动作被本地拒绝")
-	model.spec = ctx.V59High
+	model.spec = OVER_WATTS
 	var over = ctx.V59Api.parse_and_verify_audit_response(0,200,_v59_response(ctx, JSON.stringify(model)),"小雨","散射",4)
 	ctx.check(not over.ok and over.audit_status == "overpowered" and over.tuned_audit.ok and over.tuned_audit.audit_source == "api", "外接超标调平并保留来源")
 	model.approved = false
@@ -710,6 +805,77 @@ static func _v59_local_http(ctx: SceneTree, training: Node2D) -> void:
 	modal.close_modal()
 	mock.stop()
 
+static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
+	var modal: CanvasLayer = training.nl_modal
+	training.board = Circuit.new()
+	training.board.unlimited = true
+	modal.name_input.text = ""
+	modal.input.text = "拳头型子弹"
+	modal.open_modal("lab")
+	var preview: Control = modal.bullet_preview
+	ctx.check(modal.review.ok and preview.is_visible_in_tree() and preview.size == Vector2(104, 104)
+		and preview.visuals[0].label == "铁拳" and not preview.get_rect().intersects(modal.preview_scroll.get_rect()), "打开工坊直接预览矢量铁拳")
+	var labels: Array = modal.tune_panel.find_children("*", "Label", true, false).map(func(l): return l.text)
+	var buttons := _v59_buttons(ctx, modal.forge_page)
+	ctx.check(modal.tune_panel.find_children("*", "HSlider", true, false).size() == 5 and "💥 伤害倍率" in labels and "📐 子弹尺寸" in labels, "纯外观也有五项手感滑条")
+	ctx.check("0W" not in str(buttons.keys()) + modal.watts_lbl.text + modal.BOUNDARY_GUIDE and "64 W上限" in modal.watts_lbl.text
+		and "自由靶场无限供电" in modal.watts_lbl.text and modal.watts_lbl.get_theme_color("font_color") == modal.Display.MINT, "靶场实时功耗条与外观按钮无免费标记")
+	var core: Dictionary = modal.core_sliders
+	for limits in [["mult",0.5,3.0,0.05], ["factor",0.25,3.0,0.05], ["cost",1,8,1], ["scale",0.75,1.55,0.05], ["spin",0,8,0.2]]:
+		var control: HSlider = core[limits[0]].slider
+		ctx.check(control.min_value == limits[1] and control.max_value == limits[2] and is_equal_approx(control.step, limits[3]), "核心参数范围与步长 " + limits[0])
+	var initial: int = modal.review.watts
+	core.mult.slider.value = 1.6
+	core.mult.slider.value = 2.0
+	ctx.check(modal.review.ok and modal.working_spec.steps.size() == 2 and modal.working_spec.steps[1] == {"op":"damage","mult":2.0}
+		and modal.review.watts > initial and ("%d W" % modal.review.watts) in modal.watts_lbl.text, "连续拖动只插入一个伤害动作并实时定瓦")
+	core.mult.slider.value = 1.0
+	core.factor.slider.value = 1.5
+	core.cost.slider.value = 3
+	ctx.check(modal.review.ok and modal.working_spec.steps[1].mult == 1.0 and modal.working_spec.steps[2].factor == 1.5 and modal.working_spec.steps[3].cost == 3, "伤害回中、弹速与耗弹自动插入")
+	initial = modal.review.watts
+	core.scale.slider.value = 1.5
+	core.spin.slider.value = 4.0
+	ctx.check(preview.visuals[0].scale == 1.5 and preview.visuals[0].spin == 4.0 and modal.review.watts > initial, "尺寸与自转即时更新实弹预览和定瓦")
+	buttons["+ 寒冰路径"].pressed.emit()
+	ctx.check(modal.review.ok and modal.review.frames == 36 and modal.working_spec.steps[-1] == ctx.V60Ice
+		and modal.tune_content.find_children("*", "HSlider", true, false).size() == 3
+		and modal.tune_content.get_children().any(func(c): return c is Label and c.text == "寒冰路径 · 半径"), "快捷玩法自动重测并生成专属滑条")
+	var steps: Array = modal.working_spec.steps.duplicate(true)
+	modal.name_input.text = "寒铁"
+	modal.name_input.text_changed.emit(modal.name_input.text)
+	ctx.check(modal.review.ok and modal.parsed_spec.name == "寒铁" and modal.parsed_spec.steps == steps, "改名后保留手调数值与新增路径")
+	var prior: String = modal.review.spec_hash
+	ctx.check(not modal.quick_add("寒冰路径") and modal.review.spec_hash == prior and modal.working_spec == modal.review.spec, "重复场域拒绝后保持有效配方")
+	buttons["＋ 叠加第 2 层外观"].pressed.emit()
+	ctx.check(preview.visuals.size() == 2 and preview.visuals[1].shape == "ring" and modal.tune_content.find_children("*", "HSlider", true, false).size() == 5, "第二层加入环与独立尺寸自转")
+	modal.visual_buttons.shape.pressed.emit()
+	ctx.check(preview.visuals[1].shape == "butterfly" and preview.visuals[0].label == "铁拳", "第二层单独切换外形")
+	modal.second_visual_btn.pressed.emit()
+	ctx.check(preview.visuals.size() == 1 and modal.cycle_visual_attr("shape") and preview.visuals[0].label == "猫爪", "移除第二层后主体从铁拳切换猫爪")
+	var seen := {}
+	for i in 10 + ctx.V57Forge.CUSTOM_SHAPES.size():
+		var vis: Dictionary = preview.visuals[0]
+		seen[vis.get("label", vis.shape)] = true
+		ctx.check(modal.review.ok and (vis.shape == "custom") == vis.has("primitives") and modal.cycle_visual_attr("shape"), "内置与矢量切换不残留图元 %d" % i)
+	ctx.check(seen.size() == 10 + ctx.V57Forge.CUSTOM_SHAPES.size() and seen.has("petal") and seen.has("铁拳"), "外形轮换遍历全部内置和矢量原型")
+	modal._use_prompt("星形")
+	core.spin.slider.value = 2.0
+	ctx.check(modal.working_spec.steps[-1].shape == "crystal" and preview.visuals[0].spin == 2.0, "无外观时调速自动添加棱晶")
+	for title in ["寒冰路径","牵引路径","雷电终点","分裂","环爆","燃烧状态","破甲易伤","弹射","穿透","蛇形轨迹","浮游炮"]:
+		ctx.check(buttons.has("+ " + title) and modal.quick_add(title) and modal.review.frames == 36 and modal.review.ok, "一键叠加并实射 " + title)
+	prior = modal.review.spec_hash
+	ctx.check(not core.mult.slider.editable and not modal.quick_add("分裂") and not modal.tune_param(5, "count", 5)
+		and modal.review.spec_hash == prior and modal.review.spec == modal.working_spec, "满 12 步拒绝新动作与分支超限，保留已审核版本")
+	var prompts := {}
+	for i in 4:
+		buttons["🎲 ECHO 创意随机"].pressed.emit()
+		prompts[modal.input.text] = true
+		ctx.check(ctx.V57Forge.parse(modal.input.text).ok and modal.review.ok and modal.review.frames == 36
+			and not preview.visuals.is_empty() and modal.parsed_spec == modal.working_spec, "ECHO 创意生成联动预览与实射 %d" % i)
+	ctx.check(prompts.size() == 4, "连续创意生成提供不同组合")
+	modal.close_modal()
+
 static func _test_v59_glossary_and_modal_subdialogs(ctx: SceneTree, training: Node2D) -> void:
 	var ops = {}
 	for term in ctx.V57Forge.GLOSSARY:
@@ -717,7 +883,7 @@ static func _test_v59_glossary_and_modal_subdialogs(ctx: SceneTree, training: No
 		ctx.check(term.has_all(["op","name","category","summary","params","example","insert_snippet"]) and ctx.V59Pattern.RULES.has(term.op), "术语字段 " + term.op)
 		var parsed = ctx.V57Forge.parse(term.example)
 		ctx.check(parsed.has("spec") and parsed.spec.steps.any(func(s):return s.op == term.op), "术语例句可编译 " + term.op)
-	ctx.check(ops.size() == 20 and ops.size() == ctx.V59Pattern.RULES.size(), "术语覆盖全部动作")
+	ctx.check(ops.size() == 21 and ops.has("damage") and ops.size() == ctx.V59Pattern.RULES.size(), "术语覆盖全部动作与伤害倍率")
 	var modal: CanvasLayer = training.nl_modal
 	modal.open_modal("lab")
 	modal._use_prompt("星形")
@@ -753,6 +919,7 @@ static func _test_v60_wave1(ctx: SceneTree) -> void:
 	training.nl_modal.api_path = tmp.path_join("api.json")
 	_test_v60_waves(ctx, arena)
 	_test_v60_forge(ctx, training.nl_modal)
+	_test_multi_zone_damage(ctx, arena, training)
 	_test_v60_zones(ctx, arena, training)
 	_test_v60_events(ctx, arena, training)
 	_test_v60_fusion(ctx, arena, training)
@@ -850,10 +1017,13 @@ static func _test_v60_forge(ctx: SceneTree, modal: CanvasLayer) -> void:
 	var poison = ctx.V57Forge.parse("毒雾轨迹")
 	ctx.check(poison.spec.steps[0].trigger == "trail" and poison.spec.steps[0].effect == "dot"
 		and poison.mod_total_dmg > poison.base_total_dmg and poison.min_slow_mult == 1.0, "毒雾路径实测持续伤害，不附送冰缓")
-	for idea in ["雾","寒冰路径和火焰路径","混乱敌人，寒缓，剧毒，命中附加燃烧"]:
+	var ice_fire = ctx.V57Forge.parse("寒冰路径和火焰路径")
+	ctx.check(ice_fire.ok and ice_fire.spec.steps.size() == 2 and ice_fire.spec.steps[0] == ctx.V60Ice
+		and ice_fire.spec.steps[1].element == "fire" and ice_fire.spec.steps[1].effect == "dot", "冰火路径可共存且各自保留效果")
+	for idea in ["雾","寒冰路径和牵引路径和火焰路径和终点雷池","混乱敌人，寒缓，剧毒，命中附加燃烧"]:
 		var proposal = ctx.V57Forge.parse(idea)
 		ctx.check(not proposal.ok and proposal.audit_status == "needs_external" and not proposal.suggestions.is_empty(), "暂不可直接编译时保留审核与建议 " + idea)
-		if "路径" in idea:
+		if "路径" in idea and not proposal.get("suggestions", []).is_empty():
 			ctx.check(proposal.suggestions[0].audit.spec.steps[0] == ctx.V60Ice, "冲突场域优先保留玩家原意中的可行部分")
 	var combined = ctx.V57Forge.parse("毒雾轨迹，混乱敌人，蛇形弹，召唤浮游炮")
 	ctx.check(combined.ok and combined.spec.steps.map(func(s):return s.op) == ["zone","status","motion","utility"], "模板外四组正交动作组合")
@@ -879,7 +1049,7 @@ static func _test_v60_forge(ctx: SceneTree, modal: CanvasLayer) -> void:
 	var reply_data = {"approved":false,"fallback_spec":proposal,"rationale":"无法改变外形，改用void和pull形成牵引并附加poison。"}
 	var reply = ctx.V59Api.parse_and_verify_audit_response(0,200,_v59_response(ctx, JSON.stringify(reply_data)),"冷星",modal.input.text,3)
 	ctx.check(not reply.ok and reply.audit_status == "needs_external" and reply.suggestions.size() == 1 and reply.suggestions[0].audit.frames == 36
-		and reply.suggestions[0].audit.spec.watts >= 6 and not ctx.V57Forge._regex_first("[A-Za-z_]",reply.reason), "外接建议独立终审与去代号")
+		and reply.suggestions[0].audit.spec.watts == ctx.V57Forge.evaluate_balance(proposal, 3).watts and not ctx.V57Forge._regex_first("[A-Za-z_]",reply.reason), "外接建议独立终审与去代号")
 	modal._show_audit_result(reply)
 	ctx.check(modal.save_btn.visible and modal.save_btn.text == "💡 保存创意提案草稿" and modal.alternative_btn.visible and not modal.apply_to_host(), "待确认建议无法直接使用且原案可保存")
 	ctx.check(modal.save_current_to_library() and modal.saved_library[0].prompt == "让首领变成青蛙跳出窗口", "保留原始描述草稿")
@@ -903,6 +1073,50 @@ static func _test_v60_forge(ctx: SceneTree, modal: CanvasLayer) -> void:
 	ctx.check(drafts.size() == 1 and drafts[0].spec.is_empty() and not ctx.V57Forge.is_entry_usable(drafts[0])
 		and ctx.V57Forge.parse(drafts[0].prompt).ok, "退役动作仅保留可重新编译的原文，指纹失配拒收")
 	ctx.check(DirAccess.remove_absolute(modal.library_path) == OK, "清理创意草稿")
+
+static func _test_multi_zone_damage(ctx: SceneTree, arena: Node2D, lab: Node2D) -> void:
+	var parsed = ctx.V57Forge.parse("沿途寒冰路径，沿途牵引路径，伤害1.6倍")
+	ctx.check(parsed.ok and parsed.spec.steps.map(func(s): return s.op) == ["zone", "zone", "damage"]
+		and parsed.spec.steps[0].effect == "slow" and parsed.spec.steps[1].effect == "pull"
+		and is_equal_approx(parsed.spec.steps[2].mult, 1.6), "双路径与独立伤害倍率离线编译")
+	var board := Circuit.new()
+	board.clear_layer(false)
+	board.clear_layer(true)
+	var base_damage: float = board.compile_plan().damage
+	ctx.check(board.install(1, parsed.spec) == "", "双路径试制件通过实际装配")
+	var plan := board.compile_plan()
+	ctx.check(plan.zones.size() == 2 and is_equal_approx(plan.damage, base_damage * 1.6), "双场域与伤害倍率进入开火快照")
+	var point := Vector2(380, 360)
+	arena.setup_run(0, 1, 6051)
+	arena.props.clear()
+	arena.obstacles.clear()
+	arena.mirrors.clear()
+	var control: Dictionary = parsed.spec.duplicate(true)
+	control.steps.pop_back()
+	ctx.check(board.install(1, control) == "", "双路径对照组仅移除伤害倍率")
+	var unscaled := board.compile_plan()
+	for world in [lab, arena]:
+		var tag := "靶场" if world == lab else "战役"
+		var hits := []
+		# 首次覆盖会立刻跳伤。让两组命中前都在场域外，用同场域对照扣除共同的首跳。
+		for shot_plan in [unscaled, plan]:
+			world.shots.clear()
+			world.events.reset()
+			if world == lab:
+				lab.reset_lab()
+				lab.targets[0] = point
+			else:
+				arena.enemies = [arena.make_enemy("scout", point)]
+			var before: float = lab.hp[0] if world == lab else arena.enemies[0].hp
+			world.launch(point - Vector2(110, 0), Vector2(500, 0), shot_plan, shot_plan.damage)
+			world.advance_shots(0.1)
+			var effects: Array = world.events.zones.map(func(z): return z.effect)
+			ctx.check("slow" in effects and "pull" in effects, tag + "同一发弹沿途同时铺设寒冰与牵引")
+			world.advance_shots(0.1)
+			var after: float = lab.hp[0] if world == lab else arena.enemies[0].hp
+			hits.append(before - after)
+		ctx.check(hits[0] >= base_damage and is_equal_approx(hits[1] - hits[0], base_damage * 0.6), tag + "双路径命中精确增加 60% 弹体伤害")
+		world.events.reset()
 
 static func _test_v60_zones(ctx: SceneTree, a: Node2D, t: Node2D) -> void:
 	var p = Vector2(320,360)
@@ -1403,8 +1617,8 @@ static func _test_v57_ai_balance_and_warehouse(ctx: SceneTree, path: String) -> 
 	var lo = ctx.V57Forge.evaluate_balance(low.spec)
 	var md = ctx.V57Forge.evaluate_balance(mid.spec)
 	var hi = ctx.V57Forge.evaluate_balance(high.spec)
-	ctx.check(low.spec.watts == 6 and lo.price == 47 and "最低 6W" in low.summary, "低功耗输入按新合成定价公式校准")
-	ctx.check(mid.spec.watts == md.watts and md.watts >= md.component_watts and hi.watts <= 16 and lo.price <= md.price and md.price < hi.price and ctx.V57Forge.evaluate_balance(mid.spec, 6).price > md.price, "AI 组件定瓦与波次、功耗单调递增")
+	ctx.check(low.spec.watts == 4 and lo.price == 38 and "最低 4W" in low.summary, "低功耗输入按新合成定价公式校准")
+	ctx.check(mid.spec.watts == md.watts and md.watts >= md.component_watts and hi.watts > 16 and hi.watts <= 64 and lo.price <= md.price and md.price < hi.price and ctx.V57Forge.evaluate_balance(mid.spec, 6).price > md.price, "AI 组件定瓦与波次、功耗单调递增")
 	var desc = ctx.V57Forge.describe_spec(mid.spec)
 	ctx.check(desc.chain_text == "星形 → 分裂3发(48°·45%) → 索敌Ⅱ → 爆炸" and "溅射" in desc.effect_text and desc.rarity == "✨ 紫色试制" and not desc.balance_note.is_empty(), "中文链路与实战详情可读")
 	var all_ops = ""
@@ -1416,7 +1630,7 @@ static func _test_v57_ai_balance_and_warehouse(ctx: SceneTree, path: String) -> 
 		ctx.check(word in all_ops, "动作说明 " + word)
 	for i in 8:
 		var syn = ctx.V57Forge.synthesize_for_board(Circuit.new(i % 2), i)
-		ctx.check(syn.ok and syn.spec.watts >= 6 and syn.spec.watts == ctx.V57Forge.evaluate_balance(syn.spec).watts, "ECHO 定瓦 %d" % i)
+		ctx.check(syn.ok and syn.spec.watts >= 4 and syn.spec.watts <= 64 and syn.spec.watts == ctx.V57Forge.evaluate_balance(syn.spec).watts, "ECHO 定瓦 %d" % i)
 	var legacy: Dictionary = mid.spec.duplicate(true)
 	legacy.watts = 1
 	var file = FileAccess.open(path, FileAccess.WRITE)
@@ -1702,7 +1916,7 @@ static func _test_v57_tutorial_forge_step(ctx: SceneTree, a: Node2D) -> void:
 	modal._inspire()
 	var price: int = ctx.V57Forge.evaluate_balance(modal.parsed_spec).price
 	var balance: int = a.credits
-	ctx.check(modal.parsed_spec.watts >= 6 and "AI 定瓦" in modal.preview_lbl.text and "合成成本" in modal.preview_lbl.text, "教学 ECHO 显示定瓦与合成成本")
+	ctx.check(modal.parsed_spec.watts == ctx.V57Forge.evaluate_balance(modal.parsed_spec).watts and "AI 定瓦" in modal.preview_lbl.text and "合成成本" in modal.preview_lbl.text, "教学 ECHO 显示定瓦与合成成本")
 	ctx.check(modal.apply_to_host() and a.tutorial.forged_blueprint and a.tutorial.stage == 5 and a.credits == balance - price, "制作合成后推进到毕业演练")
 	ctx.check(a.blueprints.size() == 1 and ctx.V57Forge.load_library(modal.library_path)[0].spec.name == a.blueprints[0].name and not a.can_use_forge(), "教学双仓入库且合成仅一次")
 	a.damage_prop(0, 25.0, a.props[0].p)

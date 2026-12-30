@@ -269,7 +269,15 @@ var overload_esc_warned := false
 var show_aim_guide := true
 var high_fx := true
 var budget := SandboxBudget.new()
-var _enemy_grid := Circuit.SpatialGrid.new()
+# ArenaWave 的 TNT 击退仍按旧版半径 + 7 提交，统一补足到 12px。
+class EnemyGrid extends Circuit.SpatialGrid:
+	func insert(idx: int, p: Vector2, rad: float) -> void:
+		super.insert(idx, p, rad + (12.0 - 7.0))
+
+	func insert_enemy(idx: int, p: Vector2, radius: float) -> void:
+		super.insert(idx, p, radius + 12.0)
+
+var _enemy_grid := EnemyGrid.new()
 var _map_vp: SubViewport = null
 var _map_canvas: Node2D = null
 var _map_cache_key := ""
@@ -3150,7 +3158,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage := 15.0
 		"homing_active": false, "homing_target_pos": Vector2.ZERO, "homing_strength": 0.0,
 		"trail": [], "effect": 0.0, "pierce": spec.get("pierce", 0), "seen": [], "tracking": sk_lv >= 2, "split_depth": 0
 	}
-	Fusion.init_traits(shot_d, spec)
+	Circuit.init_shot_traits(shot_d, spec)
 	if source != -1:
 		shot_d.seen.append(source)
 	shots.append(shot_d)
@@ -4047,7 +4055,7 @@ func advance_shots(dt: float) -> void:
 			if bool(ej.get("titan", false)):
 				titan_indices.append(j)
 			else:
-				_enemy_grid.insert(j, ej.p, float(ej.radius) + 7.0)
+				_enemy_grid.insert_enemy(j, ej.p, float(ej.radius))
 	for i in range(shots.size() - 1, -1, -1):
 		var b: Dictionary = shots[i]
 		if b.tone != "":
@@ -4091,20 +4099,21 @@ func advance_shots(dt: float) -> void:
 			if b.life <= 0.000001:
 				shots.remove_at(i)
 			continue
+		var b_rad := Circuit.shot_hit_radius(b)
 		if b.has("center"):
 			b.phase += b.omega * minf(b.life, dt)
 			b.p = b.center + Vector2.from_angle(b.phase) * b.radius
 			b.life -= dt
 			if cur_f.has_point(b.p):
 				if in_safe and "dummy" not in b.seen:
-					var dlim_o: float = ShopRoom.DUMMY_RADIUS + 6.0
+					var dlim_o: float = ShopRoom.DUMMY_RADIUS + b_rad
 					if b.p.distance_squared_to(ShopRoom.DUMMY_POS) <= dlim_o * dlim_o:
 						b.seen.append("dummy")
 						record_shop_dummy_hit(b.damage, b.p)
 				for j in enemies.size():
 					var e: Dictionary = enemies[j]
 					if e.hp > 0 and (b.seen.is_empty() or e.id not in b.seen):
-						var elim_o: float = float(e.radius) + 6.0
+						var elim_o: float = float(e.radius) + b_rad
 						if b.p.distance_squared_to(e.p) <= elim_o * elim_o:
 							b.seen.append(e.id)
 							damage_enemy(j, b.damage, b.p)
@@ -4122,7 +4131,7 @@ func advance_shots(dt: float) -> void:
 		if b.motion.is_empty():
 			b.p += b.v * step
 		else:
-			Circuit.move_shot(b, step)
+			Circuit.advance_shot(b, step)
 		b.flight_time += step
 		b.life -= step
 		b.remaining -= speed * step
@@ -4237,7 +4246,7 @@ func advance_shots(dt: float) -> void:
 		var collided := false
 		if in_safe:
 			var can_hit: bool = float(b.hit_wait.get("dummy", 0.0)) <= 0.000001 if b.tone != "" else "dummy" not in b.seen
-			var dummy_lim: float = ShopRoom.DUMMY_RADIUS + 6.0
+			var dummy_lim: float = ShopRoom.DUMMY_RADIUS + b_rad
 			if b.source != -999 and can_hit and b.p.distance_squared_to(ShopRoom.DUMMY_POS) <= dummy_lim * dummy_lim:
 				if b.tone != "":
 					b.hit_wait["dummy"] = 0.3
@@ -4274,7 +4283,7 @@ func advance_shots(dt: float) -> void:
 				var pid: int = int(pr.get("id", -10000 - pi))
 				if not b.seen.is_empty() and pid in b.seen:
 					continue
-				var plim: float = float(pr.radius) + 6.0
+				var plim: float = float(pr.radius) + b_rad
 				if b.p.distance_squared_to(Vector2(pr.p)) <= plim * plim:
 					b.seen.append(pid)
 					var impact: float = Circuit.shot_impact_damage(b)
@@ -4315,7 +4324,7 @@ func advance_shots(dt: float) -> void:
 					var ov_id := -(9000 + ni)
 					if (not b.seen.is_empty() and ov_id in b.seen) or ni < 0 or ni >= s_ems.size():
 						continue
-					if b.p.distance_squared_to(s_ems[ni]) <= 576.0:
+					if b.p.distance_squared_to(s_ems[ni]) <= (18.0 + b_rad) * (18.0 + b_rad):
 						b.seen.append(ov_id)
 						var ov_imp: float = Circuit.shot_impact_damage(b)
 						_hit_seraph_over_node(e, nd, ov_imp, b.p, String(b.get("damage_src", "proj")))
@@ -4328,12 +4337,12 @@ func advance_shots(dt: float) -> void:
 					break
 				if hit_ov:
 					continue
-			var elim: float = float(e.radius) + 6.0
+			var elim: float = float(e.radius) + b_rad
 			var core_hit: bool = b.p.distance_squared_to(e.p) <= elim * elim
 			var hull_hit := false
 			if not core_hit and bool(e.get("titan", false)):
 				var hr := _titan_hull_rect(e)
-				hull_hit = hr.size.x > 0.0 and hr.grow(4.0).has_point(b.p)
+				hull_hit = hr.size.x > 0.0 and hr.grow(b_rad - 2.0).has_point(b.p)
 			if not core_hit and not hull_hit:
 				continue
 			if b.tone != "":
@@ -4367,7 +4376,7 @@ func advance_shots(dt: float) -> void:
 	for pending in pending_burns:
 		spawn_orbit_ring(pending.p, pending.damage, pending.op, float(pending.get("origin_mult", 1.0)))
 	pending_burns.clear()
-	Fusion.resolve(self)
+	Circuit.resolve_fusions(self)
 	_advance_events(dt)
 	for i in range(enemies.size() - 1, -1, -1):
 		if enemies[i].hp <= 0:
@@ -4927,7 +4936,7 @@ func hurt_player(dmg: float) -> void:
 					var kd := pilot.direction_to(Vector2(e_n.p))
 					e_n.p = push_out_of_obstacles(Vector2(e_n.p) + (kd if not kd.is_zero_approx() else Vector2.RIGHT) * 72.0, float(e_n.radius))
 					if advancing_shots and not bool(e_n.get("titan", false)):
-						_enemy_grid.insert(ei, e_n.p, float(e_n.radius) + 7.0)
+						_enemy_grid.insert_enemy(ei, e_n.p, float(e_n.radius))
 			SandboxBudget.push_ripple(ripples, budget.effective_max_ripples(), {"p": pilot, "life": 0.36, "max_life": 0.36, "radius": 140.0, "color": Display.CYAN}, true)
 			spawn_popup(pilot + Vector2(0, -18), "⚡ 破甲脉冲清弹!", Display.CYAN, 13)
 	else:

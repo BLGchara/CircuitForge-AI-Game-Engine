@@ -269,12 +269,29 @@ static func _test_v091(ctx: SceneTree) -> void:
 	a._restore_pre_bench_state()
 	ctx.check(is_equal_approx(a.skill_energy, 1.25), "v0.91 退出改装间精确还原进台前技能充能防白嫖")
 
-	# 5) AI 试制工坊：0W 免费纯外观 IR + 多状态 + 泛型场域 + 软钳制 + 滑条实时微调
+	# 5) 试制外观的尺寸定瓦、矢量烘焙、多状态与滑条重测。
 	var sakura = NlForge.parse("樱花子弹")
-	ctx.check(sakura.ok and sakura.spec.steps.size() == 1 and sakura.spec.steps[0].op == "visual" and sakura.spec.steps[0].shape == "petal" and sakura.spec.steps[0].palette == "sakura", "v0.91 樱花子弹本地零门槛编译为 0W 视觉外观")
+	ctx.check(sakura.ok and sakura.spec.steps.size() == 1 and sakura.spec.steps[0].op == "visual" and sakura.spec.steps[0].shape == "petal" and sakura.spec.steps[0].palette == "sakura" and sakura.watts == 4, "樱花子弹按基础功耗核定")
+	var fist = NlForge.parse("拳头型子弹")
+	ctx.check(fist.ok and fist.spec.steps.size() == 1 and fist.spec.steps[0].op == "visual" and fist.spec.steps[0].shape == "custom"
+		and fist.spec.steps[0].label == "铁拳" and ctx.V59Pattern.validate_primitives(fist.spec.steps[0].primitives) == "", "离线铁拳由安全矢量图元构成")
+	var fist_layer: Dictionary = fist.spec.steps[0]
+	var texture := Display.get_custom_visual_texture(fist_layer)
+	# 无头驱动不支持纹理回读，直接验证同一烘焙器的源图。窗口回归另验 GPU 纹理。
+	var pixels := Display._bake_visual_image(fist_layer)
+	ctx.check(texture != null and texture.get_size() == Vector2(64, 64) and pixels.get_pixel(32, 32).a > 0.99
+		and pixels.get_used_rect().size.x > 24 and pixels.get_pixel(0, 0).a == 0.0, "铁拳纹理为 64×64，轮廓外透明且中心不透明")
+	var small: Dictionary = fist.spec.duplicate(true)
+	var large: Dictionary = fist.spec.duplicate(true)
+	small.steps[0].scale = 0.85
+	large.steps[0].scale = 1.50
+	ctx.check(Circuit.shot_hit_radius({"visuals":large.steps}) > Circuit.shot_hit_radius({"visuals":small.steps})
+		and NlForge.evaluate_balance(large).watts > NlForge.evaluate_balance(small).watts, "放大矢量铁拳同时扩大判定与功耗")
 	var base_ps = NlForge.parse("穿透2个，索敌")
 	var sword_ps = NlForge.parse("像剑一样的青色剑气，穿透2个，索敌")
-	ctx.check(sword_ps.ok and sword_ps.spec.steps.any(func(s): return s.op == "visual" and s.shape == "sword" and s.palette == "jade" and s.accent == "aura_arc") and sword_ps.watts == base_ps.watts and sword_ps.price == base_ps.price and int(sword_ps.recipe.wildcards) == int(base_ps.recipe.wildcards), "v0.91 像剑一样的青色剑气外观严格 0W 免费零核心惩罚")
+	ctx.check(sword_ps.ok and sword_ps.spec.steps.any(func(s): return s.op == "visual" and s.shape == "sword" and s.palette == "jade" and s.accent == "aura_arc")
+		and sword_ps.recipe.size_watts == 1 and sword_ps.watts > base_ps.watts and sword_ps.price > base_ps.price
+		and sword_ps.recipe.wildcards == base_ps.recipe.wildcards, "大号青色剑气按尺寸增加功耗和价格，无额外核心")
 	var user_zone = NlForge.parse("子弹路径生成场域，寒缓，剧毒，易伤，持续4秒，减速40%，混乱敌人")
 	ctx.check(user_zone.ok and user_zone.spec.steps.size() == 4 and user_zone.spec.steps[0].op == "zone" and is_equal_approx(float(user_zone.spec.steps[0].seconds), 3.5) and is_equal_approx(float(user_zone.spec.steps[0].power), 0.40) and "3.5" in user_zone.ai_note, "v0.91 泛型场域总-分语法与三状态组合本地完美过审并自动 4.0→3.5 软钳制")
 	var api_clamp_resp = ctx._v59_response(JSON.stringify({"approved":true,"spec":{"name":"霜径","watts":6,"steps":[{"op":"zone","trigger":"trail","element":"ice","effect":"slow","radius":36,"seconds":4.0,"power":0.40}]},"rationale":"沿途生成寒冰路径"}))
@@ -290,9 +307,12 @@ static func _test_v091(ctx: SceneTree) -> void:
 	fm._use_prompt("分裂3发，48度，每发45%")
 	ctx.check(fm.tune_panel.visible and fm.review.ok, "v0.91 试制工坊展开实时参数微调面板")
 	var w_before_vis: int = int(fm.review.watts)
-	ctx.check(fm.toggle_visual_step() and int(fm.review.watts) == w_before_vis, "v0.91 一键附加弹幕外观不增加 1W 功耗")
+	ctx.check(fm.toggle_visual_step() and fm.working_spec.steps[-1].scale == 1.0 and int(fm.review.watts) == w_before_vis, "标准尺寸棱晶不改变功耗")
 	ctx.check(fm.cycle_visual_attr("shape") and fm.cycle_visual_attr("palette") and fm.review.ok, "v0.91 实时轮换外观外形与配色即时生效")
-	ctx.check(fm.tune_param(0, "count", 9) and fm.tune_param(0, "angle", 2) and fm.tune_param(0, "ratio", 1.0) and fm.review.audit_status == "overpowered" and "上限" in fm.preview_lbl.text, "v0.91 滑条拉爆数值即时触发超标边界提示")
+	ctx.check(fm.tune_param(0, "count", 9) and fm.tune_param(0, "angle", 1) and fm.tune_param(0, "ratio", 1.0) and fm.review.ok, "密集九发在新功耗上限内可试射")
+	fm.core_sliders.mult.slider.value = 3.0
+	ctx.check(fm.review.audit_status == "overpowered" and fm.review.unclamped_watts > 64 and "上限" in fm.preview_lbl.text
+		and ("%d W" % fm.review.unclamped_watts) in fm.watts_lbl.text and fm.watts_lbl.get_theme_color("font_color") == Display.RED, "滑条超瓦立即标红并显示实际功耗")
 	fm._trigger_rebalance()
 	ctx.check(fm.review.ok and fm.save_current_to_library(), "v0.91 一键 AI 自动调平并成功持久化至仓库")
 	var saved_v091 = NlForge.load_library(tmp_lib)
@@ -379,6 +399,16 @@ static func _test_v092(ctx: SceneTree) -> void:
 	# 4) 带立绘的「机师图鉴」与「敌机与 7 大首领图鉴」完整覆盖并可无错绘制
 	ctx.check(Handbook.CATEGORIES.size() == 8 and Handbook.CATEGORIES[6].name == "机师图鉴" and Handbook.CATEGORIES[7].name == "敌机图鉴", "v0.92 手册新增 07 机师图鉴 与 08 敌机图鉴")
 	ctx.check(Handbook.CATEGORIES[6].topics.size() == 3 and Handbook.CATEGORIES[7].topics.size() == 9, "v0.92 覆盖 3 名机师与常规敌机+指挥官+7 大首领")
+	var topics := {}
+	for category in Handbook.CATEGORIES:
+		for topic in category.topics:
+			topics[topic.title] = topic
+	var limits: Array = topics["全场场域数量限制"].points
+	ctx.check("14 块" in limits[0][1] and "最早" in limits[0][1] and "引力黑洞" in limits[1][0] and "2 座" in limits[1][1]
+		and "3 层" in limits[1][1] and "星焰燃烧区" in limits[2][0] and "6 座" in limits[2][1] and "4 层" in limits[2][1], "手册区分全场场域名额和叠层上限")
+	var forge_text := str(topics["试制工坊与高瓦构筑"])
+	for term in ["12 个玩法动作", "2 层外观", "3 种不同子效果", "36 帧", "真实命中", "64W", "纯电能", "+6W"]:
+		ctx.check(term in forge_text, "手册试制说明包含 " + term)
 	for ci in [6, 7]:
 		for tp in Handbook.CATEGORIES[ci].topics:
 			ctx.check(tp.has("portrait") and not Dictionary(tp.portrait).is_empty(), "v0.92 图鉴条目携带 2D 立绘引用 " + String(tp.title))
@@ -591,16 +621,18 @@ static func _test_v094_cap_fire_and_validation(ctx: SceneTree) -> void:
 	const LabScene = preload("res://scenes/lab.tscn")
 	const PatternScript = preload("res://scripts/pattern.gd")
 
-	# 1) Pattern.validate：确认 6 玩法 + 1 外观合法、7 玩法与 2 外观非法
+	# 1) 同时抵达动作、外观和功耗边界，再逐项越界。
 	var vis = {"op": "visual", "shape": "sword", "accent": "aura_arc", "palette": "jade", "trail_fx": "ribbon", "scale": 1.1, "spin": 0.0}
 	var six_ops = [
 		{"op": "star"}, {"op": "ammo", "cost": 2}, {"op": "speed", "factor": 1.3},
 		{"op": "turn", "degrees": 15}, {"op": "seek"}, {"op": "blast"}
 	]
-	ctx.check(PatternScript.validate({"name": "七步外观", "watts": 6, "steps": six_ops + [vis]}) == "", "v0.94 6玩法+1外观通过 Pattern.validate")
+	var full_ops = six_ops + [{"op":"damage","mult":1.6},{"op":"heavy"},{"op":"wait"},{"op":"pierce","count":1},{"op":"bounce","count":2},ctx.V60Ice]
+	ctx.check(PatternScript.validate({"name":"满配","watts":64,"steps":full_ops + [vis, vis]}) == "", "12 玩法 + 2 外观与 64W 同时合法")
 	ctx.check(PatternScript.validate({"name": "纯外观", "watts": 1, "steps": [vis]}) == "", "v0.94 单纯外观通过 Pattern.validate")
-	ctx.check(PatternScript.validate({"name": "七玩法", "watts": 6, "steps": six_ops + [{"op": "heavy"}]}) != "", "v0.94 7玩法动作被 Pattern.validate 拒绝")
-	ctx.check(PatternScript.validate({"name": "双外观", "watts": 2, "steps": [{"op": "seek"}, vis, vis]}) != "", "v0.94 2个外观动作被 Pattern.validate 拒绝")
+	ctx.check("12 步" in PatternScript.validate({"name":"十三步","watts":64,"steps":full_ops + [{"op":"wait"}]}), "第 13 个玩法动作越界")
+	ctx.check("2 层" in PatternScript.validate({"name":"三外观","watts":4,"steps":[vis, vis, vis]}), "第 3 层外观越界")
+	ctx.check("功耗" in PatternScript.validate({"name":"超瓦","watts":65,"steps":full_ops}), "65W 原始配方越界")
 
 	# 2) 满 84 发上限时主发优先挤出次生残弹 + 零出膛不扣弹药/不触发换弹/不播枪声（战役 & 靶场双端）
 	var a = ArenaScript.new()

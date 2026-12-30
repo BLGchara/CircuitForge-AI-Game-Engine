@@ -77,6 +77,15 @@ static func item_cap_notice(board, blueprints: Array, item: Dictionary, wildcard
 static func build_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7, titan_count := 0, cur_max_hp := 999.0) -> Array:
 	return generate_stock(board, rng, wave, include_bonus_bps, max_waves, titan_count, cur_max_hp)
 
+static func pure_energy_item(wave := 3, rng: RandomNumberGenerator = null) -> Dictionary:
+	return {
+		"id": "boost", "kind": "watts", "watts": 6, "name": "纯电能",
+		"tag": "金色稀品", "rarity": "金色稀品", "color": Display.GOLD,
+		"price": roundi((rng.randi_range(68, 84) if rng != null else 76) * (1.0 + maxf(0.0, float(wave - 2) * 0.12))),
+		"desc": "高纯度超导能源核：星弧核心供电上限永久 +6 W，可驾驭高瓦重型试制模块。",
+		"pos": ITEM_SPOTS[3], "sold": false
+	}
+
 static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include_bonus_bps := false, max_waves := 7, titan_count := 0, cur_max_hp := 999.0) -> Array:
 	var items: Array = []
 	var scale := 1.0 + maxf(0.0, float(wave - 2) * 0.12)
@@ -160,7 +169,7 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 		"sold": false
 	})
 
-	# 4. 固定左下角摊位（ITEM_SPOTS[3]）：10% 低概率刷新「🩸 黑市血契」，其余 90% 正常售卖强化与遗物
+	# 4. 左下角摊位优先判定血契与无尽微核，战役第 3 波起再抽取纯电能。
 	var b_item := {"id": "boost", "pos": ITEM_SPOTS[3], "sold": false, "tag": "机体强化", "color": Display.GOLD if wave > max_waves else Display.CYAN}
 	if rng.randf() < 0.10:
 		b_item.merge({
@@ -171,6 +180,8 @@ static func generate_stock(board, rng: RandomNumberGenerator, wave: int, include
 	elif wave > max_waves:
 		b_item.merge({"kind":"endless_core", "name":"无尽过载微核", "price":90,
 			"desc":"伤害 +9%（超过 2 倍后 +5%），最大生命 +18，回复 48 生命。"})
+	elif wave >= 3 and rng.randf() < 0.18:
+		b_item = pure_energy_item(wave, rng)
 	elif wave >= 3 and rng.randf() < 0.08:
 		b_item.merge({
 			"kind": "shield_cap", "name": "相位护盾电容", "price": roundi(rng.randi_range(44, 58) * scale),

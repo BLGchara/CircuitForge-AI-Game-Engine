@@ -1307,8 +1307,13 @@ static func test_campaign(ctx: SceneTree) -> void:
 	var bad_nl: Dictionary = NlForge.parse("召唤黑洞穿墙秒杀全部敌人")
 	ctx.check(not bad_nl.ok and bad_nl.error != "", "离线自然语言工坊拒绝未注册越权效果")
 	var fuse_nl: Dictionary = NlForge.parse("「紫晶链」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍，7W")
-	print("v5.9 fusion ",fuse_nl.audit_status," ",fuse_nl.get("single_ratio",0), " ",fuse_nl.get("changes_text",""))
-	ctx.check(fuse_nl.spec.steps[-1].op == "fusion" and fuse_nl.audit_status == "overpowered" and fuse_nl.tuned_audit.ok and is_equal_approx(fuse_nl.tuned_audit.single_ratio, 2.89), "离线自然语言工坊支持红蓝融合配方编译")
+	ctx.check(fuse_nl.ok and fuse_nl.audit_status == "approved" and fuse_nl.spec.steps[-1].op == "fusion"
+		and is_equal_approx(fuse_nl.spec.steps[-1].gain, 1.7) and is_equal_approx(fuse_nl.single_ratio, 3.4)
+		and fuse_nl.watts <= 64 and not fuse_nl.has("tuned_audit"), "红蓝融合以 1.7 倍增益原样过审，不再按旧单体倍率调平")
+	var overload_nl: Dictionary = NlForge.parse("伤害3倍，分裂9发，1度，每发100%")
+	ctx.check(not overload_nl.ok and overload_nl.audit_status == "overpowered" and overload_nl.unclamped_watts > 64
+		and overload_nl.tuned_audit.ok and overload_nl.tuned_audit.unclamped_watts <= 64
+		and NlForge.audit_spec(overload_nl.tuned_spec).ok, "离线工坊对真实超瓦组合自动调平并通过复审")
 	# 第 11 波迭代验证：自定义试制芯片跨局持久化库（加载重验白名单防御篡改）+ 战役整备页离线工坊集成
 	var tmp_lib = "user://smoke_v59_smoke_custom_bps_%d.json" % OS.get_process_id()
 	var save_res: Dictionary = NlForge.save_blueprint(ok_nl.spec, ok_nl.prompt, tmp_lib)

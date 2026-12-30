@@ -1290,7 +1290,7 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 		"life":spec.get("life",Circuit.LIFETIME),"remaining":spec.get("distance",Circuit.SPEED*Circuit.LIFETIME),
 		"homing_active": false, "homing_target_pos": Vector2.ZERO, "homing_strength": 0.0,
 		"trail":[],"effect":0.0,"pierce":spec.get("pierce",0),"seen":[],"tracking":sk_lv >= 2,"split_depth":0}
-	Fusion.init_traits(shot_d, spec)
+	Circuit.init_shot_traits(shot_d, spec)
 	if source != -1:
 		shot_d.seen.append(source)
 	shots.append(shot_d)
@@ -1585,8 +1585,9 @@ func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
 	b.life -= dt
 	b.p = b.center+Vector2.from_angle(b.phase)*b.radius
 	if FIELD.has_point(b.p):
+		var orbit_limit := 20.0 + Circuit.shot_hit_radius(b)
 		for j in targets.size():
-			if hp[j]>0 and (b.seen.is_empty() or j not in b.seen) and b.p.distance_squared_to(targets[j])<=676.0:
+			if hp[j]>0 and (b.seen.is_empty() or j not in b.seen) and b.p.distance_squared_to(targets[j]) <= orbit_limit * orbit_limit:
 				b.seen.append(j)
 				var tangent := Vector2.from_angle(b.phase+PI/2.0)
 				strike(j,b.p,tangent,b.damage,false,0)
@@ -1669,7 +1670,7 @@ func advance_shots(dt: float) -> void:
 		if b.motion.is_empty():
 			b.p += b.v * step
 		else:
-			Circuit.move_shot(b, step)
+			Circuit.advance_shot(b, step)
 		b.flight_time += step
 		b.life -= step
 		b.remaining -= speed*step
@@ -1696,8 +1697,10 @@ func advance_shots(dt: float) -> void:
 			process_chip(b)
 		var expired: bool = b.life<=0.000001 or b.remaining<=0.001
 		var collided := false
+		var b_rad := Circuit.shot_hit_radius(b)
+		var hit_limit := 18.0 + b_rad
 		for j in targets.size():
-			if hp[j]<=0 or b.source==j or b.p.distance_squared_to(targets[j])>576.0:
+			if hp[j]<=0 or b.source==j or b.p.distance_squared_to(targets[j]) > hit_limit * hit_limit:
 				continue
 			if b.tone != "":
 				if float(b.hit_wait.get(j, 0.0)) > 0.000001:
@@ -1727,7 +1730,7 @@ func advance_shots(dt: float) -> void:
 	for pending in pending_burns:
 		spawn_orbit_ring(pending.p, pending.damage, pending.op, float(pending.get("origin_mult", 1.0)))
 	pending_burns.clear()
-	Fusion.resolve(self)
+	Circuit.resolve_fusions(self)
 	_advance_events(dt)
 
 func _panel_needs_redraw(dt: float, hovered_panel: bool, dragging: bool) -> bool:
@@ -1880,7 +1883,7 @@ func _draw() -> void:
 			if b.has("center") and not FIELD.has_point(b.p):
 				continue
 			var color := GOLD if b.source>=0 or b.armed else MINT
-			var vis: Dictionary = b.get("visual", {})
+			var vis: Array = Circuit.Events.traits(b, "visual")
 			var is_skill_shot := bool(b.get("pure_skill", false)) or String(b.get("damage_src", "")) == "skill"
 			if b.get("shard", false):
 				color = Display.CYAN
@@ -1891,7 +1894,7 @@ func _draw() -> void:
 			if b.tone!="":
 				color = Fusion.COLORS[b.tone]
 			elif not is_skill_shot and not vis.is_empty():
-				color = Display.visual_color(vis, color)
+				color = Display.visual_color(vis[0], color)
 			var tcol := Color(color, 0.70 if b.tone != "" else 0.54)
 			var prev_pt := Vector2.ZERO
 			var has_prev := false
@@ -1938,7 +1941,7 @@ func _draw() -> void:
 				draw_circle(b.p,size*0.32,PAPER)
 		for vd in vis_draws:
 			var b: Dictionary = vd[0]
-			Display.draw_custom_bullet(self, b.p, b.v, float(b.damage), vd[1], elapsed, true, Vector2.ZERO, b.trail)
+			Display.draw_custom_bullet_layers(self, b.p, b.v, float(b.damage), vd[1], elapsed, true, Vector2.ZERO, b.trail)
 	else:
 		for b in shots:
 			if b.get("burn_zone", false):
@@ -1947,7 +1950,7 @@ func _draw() -> void:
 			if b.has("center") and not FIELD.has_point(b.p):
 				continue
 			var color := GOLD if b.source>=0 or b.armed else MINT
-			var vis: Dictionary = b.get("visual", {})
+			var vis: Array = Circuit.Events.traits(b, "visual")
 			var is_skill_shot := bool(b.get("pure_skill", false)) or String(b.get("damage_src", "")) == "skill"
 			if b.get("shard", false):
 				color = Display.CYAN
@@ -1958,7 +1961,7 @@ func _draw() -> void:
 			if b.tone!="":
 				color = Fusion.COLORS[b.tone]
 			elif not is_skill_shot and not vis.is_empty():
-				color = Display.visual_color(vis, color)
+				color = Display.visual_color(vis[0], color)
 			var last: Vector2 = b.p
 			for k in range(b.trail.size()-1,-1,-1):
 				if FIELD.has_point(b.trail[k]) and FIELD.has_point(last):
@@ -1973,7 +1976,7 @@ func _draw() -> void:
 			if b.effect>0:
 				draw_arc(b.p,18.0-b.effect*70.0,0,TAU,20,Color(color,b.effect*4.2),1.8,true)
 			if not is_skill_shot and not vis.is_empty():
-				Display.draw_custom_bullet(self, b.p, b.v, float(b.damage), vis, elapsed, false, Vector2.ZERO, b.trail)
+				Display.draw_custom_bullet_layers(self, b.p, b.v, float(b.damage), vis, elapsed, false, Vector2.ZERO, b.trail)
 				continue
 			if b.star:
 				var size := 7.0 if b.has("center") else 13.0

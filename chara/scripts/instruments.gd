@@ -1653,6 +1653,121 @@ static func _ensure_custom_petals() -> void:
 		_CUSTOM_PETALS.append(pet)
 		_CUSTOM_PETAL_RIMS.append(rim_p)
 
+# 图元坐标以弹体中心为原点，朝向 +X。缓存只按画材和几何区分，缩放和旋转交给画布。
+const PRIM_PX := 2.067
+const PRIM_CENTER := Vector2(31.5, 31.5)
+const PRIM_OUTLINE := Color("12151C", 0.92)
+static var _custom_prim_tex_cache: Dictionary = {}
+
+static func _polygon_sdf(p: Vector2, pts: PackedVector2Array) -> float:
+	var best := INF
+	var winding := 0
+	var a := pts[-1]
+	for b in pts:
+		var edge := b - a
+		var d := p - a
+		var t := clampf(d.dot(edge) / maxf(edge.length_squared(), 0.000001), 0.0, 1.0)
+		best = minf(best, (d - edge * t).length_squared())
+		if a.y <= p.y and b.y > p.y and edge.cross(d) > 0.0:
+			winding += 1
+		elif a.y > p.y and b.y <= p.y and edge.cross(d) < 0.0:
+			winding -= 1
+		a = b
+	return sqrt(best) * (-1.0 if winding != 0 else 1.0)
+
+# 只遍历图元包围盒。累积并集距离与有序面色，最后在并集描边上合成，内部交界不出黑边。
+static func _raster_primitive(part: Dictionary, paint: Color, distances: PackedFloat32Array, fills: PackedColorArray) -> void:
+	var pts := PackedVector2Array()
+	var center := Vector2(part.get("x", 0), part.get("y", 0))
+	var rot := float(part.get("rot", 0.0))
+	var axis := Vector2.from_angle(rot)
+	var half_size := Vector2(part.get("w", part.get("len", 0)), part.get("h", 0)) * 0.5
+	var radius := float(part.get("r", 0))
+	var extent := axis.abs() * half_size.x + axis.orthogonal().abs() * half_size.y + Vector2.ONE * radius
+	var bounds := Rect2(center - extent, extent * 2.0)
+	var kind: String = part.kind
+	if kind == "poly":
+		for pair in part.pts:
+			var point := Vector2(pair[0], pair[1])
+			bounds = Rect2(point, Vector2.ZERO) if pts.is_empty() else bounds.expand(point)
+			pts.append(point)
+	var start := (bounds.position * PRIM_PX + PRIM_CENTER - Vector2.ONE * 2.1).floor()
+	var end := (bounds.end * PRIM_PX + PRIM_CENTER + Vector2.ONE * 2.1).ceil()
+	for y in range(maxi(0, int(start.y)), mini(64, int(end.y) + 1)):
+		for x in range(maxi(0, int(start.x)), mini(64, int(end.x) + 1)):
+			var p := (Vector2(x, y) - PRIM_CENTER) / PRIM_PX
+			var d := p - center
+			var sdf: float
+			match kind:
+				"circle":
+					sdf = d.length() - radius
+				"rect":
+					var q := Vector2(axis.dot(d), axis.cross(d)).abs() - half_size
+					sdf = q.max(Vector2.ZERO).length() + minf(maxf(q.x, q.y), 0.0)
+				"capsule":
+					sdf = (d - axis * clampf(axis.dot(d), -half_size.x, half_size.x)).length() - radius
+				_:
+					sdf = _polygon_sdf(p, pts)
+			sdf *= PRIM_PX
+			var idx := y * 64 + x
+			distances[idx] = minf(distances[idx], sdf)
+			if sdf < 0.5:
+				var bevel := 0.22 * smoothstep(-2.0, -0.25, sdf)
+				var fill := paint.lightened(bevel)
+				fill.a = 1.0 - smoothstep(-0.5, 0.5, sdf)
+				fills[idx] = fills[idx].blend(fill)
+
+static func _bake_visual_image(vis: Dictionary) -> Image:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	var pal: Dictionary = VISUAL_PALETTES.get(vis.get("palette", "ice"), VISUAL_PALETTES.ice)
+	var distances := PackedFloat32Array()
+	distances.resize(4096)
+	distances.fill(INF)
+	var fills := PackedColorArray()
+	fills.resize(4096)
+	fills.fill(Color.TRANSPARENT)
+	for part in vis.get("primitives", []):
+		var paint: Color = pal.get(part.tone, Color(pal.main).darkened(0.58))
+		_raster_primitive(part, paint, distances, fills)
+		if part.get("mirror_y", false):
+			var mirror: Dictionary = part.duplicate(true)
+			if part.kind == "poly":
+				for pt in mirror.pts:
+					pt[1] = -pt[1]
+			else:
+				mirror.y = -part.y
+				if part.has("rot"):
+					mirror.rot = -part.rot
+			_raster_primitive(mirror, paint, distances, fills)
+	for i in 4096:
+		if distances[i] >= 2.1:
+			continue
+		var shell := PRIM_OUTLINE
+		shell.a *= 1.0 - smoothstep(1.1, 2.1, distances[i])
+		img.set_pixel(i % 64, i >> 6, shell.blend(fills[i]))
+	return img
+
+static func get_custom_visual_texture(vis: Dictionary) -> ImageTexture:
+	var prims: Variant = vis.get("primitives", [])
+	var pal_name := String(vis.get("palette", "ice"))
+	var key := pal_name + "|" + JSON.stringify(prims)
+	var cached: ImageTexture = _custom_prim_tex_cache.get(key)
+	if cached != null:
+		return cached
+	if _Pattern.validate_primitives(prims) != "":
+		return null
+	var tex := ImageTexture.create_from_image(_bake_visual_image(vis))
+	if _custom_prim_tex_cache.size() >= 64:
+		_custom_prim_tex_cache.erase(_custom_prim_tex_cache.keys()[0])
+	_custom_prim_tex_cache[key] = tex
+	return tex
+
+# 预览控件、战役与靶场共享绘制入口。第二层只画主体与叠饰，避免重复尾迹与光晕。
+static func draw_custom_bullet_layers(c: CanvasItem, p: Vector2, v: Vector2, damage: float, visuals: Array,
+		elapsed: float, dense := false, base_offset := Vector2.ZERO, trail: Array = []) -> void:
+	for i in mini(visuals.size(), _Pattern.MAX_VISUAL_STEPS):
+		draw_custom_bullet(c, p, v, damage, visuals[i], elapsed, dense, base_offset, trail, i > 0)
+
 static func visual_color(vis: Dictionary, fallback := MINT) -> Color:
 	var pk := String(vis.get("palette", ""))
 	if VISUAL_PALETTES.has(pk):
@@ -1661,7 +1776,7 @@ static func visual_color(vis: Dictionary, fallback := MINT) -> Color:
 
 # 可组合矢量弹幕渲染器（樱花瓣/飞剑/月牙剑气/利刃/棱晶/光环/蝶翼/音符/手里剑/三叉戟 + 叠饰 + 轻粒子尾迹）
 static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: float, vis: Dictionary,
-		elapsed: float, dense := false, base_offset := Vector2.ZERO, trail: Array = []) -> void:
+		elapsed: float, dense := false, base_offset := Vector2.ZERO, trail: Array = [], overlay := false) -> void:
 	var pal: Dictionary = VISUAL_PALETTES.get(String(vis.get("palette", "ice")), VISUAL_PALETTES.ice)
 	var col: Color = pal.main
 	var rim: Color = pal.rim
@@ -1676,7 +1791,7 @@ static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: fl
 	var r := 9.5 * sc
 
 	# 轻粒子尾迹特效（高密弹幕自动降级以稳帧）
-	if not dense and trail_fx != "none" and not trail.is_empty():
+	if not overlay and not dense and trail_fx != "none" and not trail.is_empty():
 		var step_i := maxi(1, trail.size() / 3)
 		for k in range(0, trail.size(), step_i):
 			var tp: Vector2 = trail[k]
@@ -1698,11 +1813,15 @@ static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: fl
 					if k + 1 < trail.size():
 						c.draw_line(tp, trail[k + 1], Color(rim, frac * 0.65), 2.4 * frac * sc, true)
 
-	if not dense:
+	if not overlay and not dense:
 		glow(c, p, r * 1.15, col)
 
 	c.draw_set_transform(base_offset + p, rot, Vector2(sc, sc))
 	match shape:
+		"custom":
+			var tex := get_custom_visual_texture(vis)
+			if tex != null:
+				c.draw_texture_rect(tex, Rect2(-15.0, -15.0, 30.0, 30.0), false)
 		"petal":
 			# 五瓣樱花（预烘焙静态顶点零每帧分配）
 			_ensure_custom_petals()

@@ -23,7 +23,7 @@ SANDBOX_PRESETS_DIR = _storage / "sandbox_presets"
 SANDBOX_LOGS_DIR = _storage / "sandbox_logs"
 AUDIT_LOG_PATH = SANDBOX_LOGS_DIR / "mcp_audit.jsonl"
 
-MAX_JSON_BYTES = 16384
+MAX_JSON_BYTES = 32768
 MAX_PROMPT_CHARS = 800
 MAX_SIM_TIMEOUT_SEC = 12.0
 MAX_STDOUT_BYTES = 512 * 1024
@@ -31,13 +31,14 @@ MAX_AUDIT_LINES = 500
 MAX_CONCURRENT_SANDBOXES = 4
 DEFAULT_MEMORY_LIMIT_MB = 512
 DEFAULT_MAX_PROCESSES = 4
-MAX_GAMEPLAY_STEPS = 6
-MAX_VISUAL_STEPS = 1
+MAX_GAMEPLAY_STEPS = 12
+MAX_VISUAL_STEPS = 2
+MAX_MODULE_WATTS = 64
 
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_\-\u4e00-\u9fff]{1,32}$")
 ALLOWED_OPS = frozenset(
     {"trail", "fusion", "star", "ammo", "visual", "orbit", "split", "turn", "speed", "seek", "blast", "wait", "heavy",
-     "zone", "status", "motion", "utility", "nova", "bounce", "pierce"}
+     "zone", "status", "motion", "utility", "nova", "bounce", "pierce", "damage"}
 )
 
 
@@ -75,15 +76,69 @@ def resolve_inside(root: Path, relative_name: str) -> Path:
     return candidate
 
 
+_XY = {"x": (-12, 12), "y": (-12, 12)}
+_PRIMITIVES = {
+    "circle": {**_XY, "r": (0.8, 10)},
+    "rect": {**_XY, "w": (1.2, 20), "h": (1.2, 20), "rot": (-3.15, 3.15)},
+    "capsule": {**_XY, "len": (1.2, 20), "r": (0.8, 7), "rot": (-3.15, 3.15)},
+    "poly": {"pts": (-12, 12)},
+}
+_SUBTYPES = {"zone": "effect", "motion": "style", "utility": "kind", "status": "kind"}
+
+
+def _number(value: Any, lo: float, hi: float) -> bool:
+    return type(value) in (int, float) and lo <= value <= hi
+
+
+def _check_visual(step: dict) -> None:
+    label = step.get("label", "")
+    if not isinstance(label, str) or len(label) > 8 or re.search(r"[\x00-\x1f\x7f-\x9f]", label):
+        raise SandboxError("外观标签最多 8 字，不能含控制字符。")
+    if step.get("shape") != "custom" and "primitives" not in step:
+        return
+    parts = step.get("primitives")
+    if not isinstance(parts, list) or not 1 <= len(parts) <= 8:
+        raise SandboxError("矢量定制需要 1 至 8 个图元。")
+    for part in parts:
+        if not isinstance(part, dict) or not isinstance(part.get("kind"), str) or part["kind"] not in _PRIMITIVES:
+            raise SandboxError("图元类型非法。")
+        rules = _PRIMITIVES[part["kind"]]
+        if set(part) - {"kind", "tone", "mirror_y"} - rules.keys():
+            raise SandboxError("图元含未注册字段。")
+        if part.get("tone") not in ("main", "rim", "core", "dark") or type(part.get("mirror_y", False)) is not bool:
+            raise SandboxError("图元色槽或镜像标记非法。")
+        for field, bounds in rules.items():
+            value = part.get(field)
+            if field == "rot" and field not in part:
+                continue
+            if field == "pts":
+                if not isinstance(value, list) or not 3 <= len(value) <= 8 or not all(
+                    isinstance(pt, list) and len(pt) == 2 and all(_number(c, *bounds) for c in pt)
+                    for pt in value
+                ):
+                    raise SandboxError("多边形需要 3 至 8 对合法坐标。")
+            elif not _number(value, *bounds):
+                raise SandboxError(f"图元参数 {field} 缺失或越界。")
+
+
 def precheck_spec(spec: Any) -> None:
     """Fast Python-side static guard before invoking Godot's authoritative Pattern.validate()."""
     if not isinstance(spec, dict):
         raise SandboxError("模块定义必须为 JSON 对象。")
-    encoded = json.dumps(spec, ensure_ascii=False).encode("utf-8")
+    try:
+        encoded = json.dumps(spec, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise SandboxError("模块必须为有限数值和合法 JSON 数据。") from exc
     if len(encoded) > MAX_JSON_BYTES:
         raise SandboxError(f"模块定义超出大小上限（{MAX_JSON_BYTES} 字节）。")
     if set(spec.keys()) != {"name", "watts", "steps"}:
         raise SandboxError("顶层字段仅允许 name、watts、steps。")
+    watts = spec["watts"]
+    if not _number(watts, 1, MAX_MODULE_WATTS) or int(watts) != watts:
+        raise SandboxError("功耗须为 1 至 64 的整数。")
+    seen = {op: set() for op in _SUBTYPES}
+    unique = set()
+    branches = 1
     steps = spec.get("steps")
     if not isinstance(steps, list) or len(steps) < 1:
         raise SandboxError("steps 至少需要 1 个动作。")
@@ -100,9 +155,30 @@ def precheck_spec(spec: Any) -> None:
         if not isinstance(op, str) or op not in ALLOWED_OPS:
             raise SandboxError(f"拒绝未注册动作：{op!r}（严禁注入脚本或未知指令）。")
         if op == "visual":
+            _check_visual(step)
             visual_steps += 1
         else:
             gameplay_steps += 1
+        if op in _SUBTYPES:
+            subtype = step.get(_SUBTYPES[op])
+            if not isinstance(subtype, str) or subtype in seen[op] or len(seen[op]) >= 3:
+                raise SandboxError(f"{op} 最多允许 3 种不同效果，类型不可缺失或重复。")
+            seen[op].add(subtype)
+        if op in ("fusion", "trail", "star", "ammo", "orbit", "blast", "nova", "bounce", "pierce", "damage"):
+            if op in unique:
+                raise SandboxError(f"{op} 只能出现一次。")
+            unique.add(op)
+        if op == "damage" and (set(step) != {"op", "mult"} or not _number(step["mult"], 0.5, 3)):
+            raise SandboxError("威能倍率须为 0.5 至 3。")
+        if op in ("orbit", "split", "nova"):
+            count = step.get("count")
+            if not _number(count, 2, 9) or int(count) != count:
+                raise SandboxError("分支数量须为 2 至 9 的整数。")
+            branches *= int(count)
+        elif op == "trail" and step.get("tone") == "dual":
+            branches *= 2
+        if branches > 12:
+            raise SandboxError("单模块总分支最多 12 支。")
     if visual_steps > MAX_VISUAL_STEPS:
         raise SandboxError(f"visual 外观动作最多允许 {MAX_VISUAL_STEPS} 个。")
     if gameplay_steps > MAX_GAMEPLAY_STEPS:
