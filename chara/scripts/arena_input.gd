@@ -39,23 +39,26 @@ static func settings_btn(host: Node2D, i: int) -> Rect2:
 		1: return Rect2(392, 206, 242, 36)
 		3: return Rect2(646, 206, 242, 36)
 		4: return Rect2(392, 252, 496, 36)
-		5: return Rect2(392, 330, 242, 36)
-		6: return Rect2(392, 376, 242, 36)
-		2: return Rect2(392, 454, 242, 36)
-		7: return Rect2(646, 454, 242, 36)
+		5: return Rect2(392, 314, 158, 34)
+		6: return Rect2(392, 356, 242, 34)
+		2: return Rect2(392, 460, 242, 36)
+		7: return Rect2(646, 460, 242, 36)
 		8: return settings_menu_btn(host, 2)
 		9: return settings_menu_btn(host, 3)
 		10: return settings_menu_btn(host, 4)
 	return settings_menu_btn(host, 0)
 
+static func settings_combat_bgm_btn(host: Node2D) -> Rect2:
+	return Rect2(561, 314, 158, 34)
+
 static func settings_bgm_btn(host: Node2D) -> Rect2:
-	return Rect2(646, 330, 242, 36)
+	return Rect2(730, 314, 158, 34)
 
 static func settings_blast_shake_btn(host: Node2D) -> Rect2:
-	return Rect2(646, 376, 242, 36)
+	return Rect2(646, 356, 242, 34)
 
 static func settings_bgm_vol_btn(host: Node2D, is_plus: bool) -> Rect2:
-	return Rect2(768 if is_plus else 392, 498, 120, 34)
+	return Rect2(768 if is_plus else 392, 398, 120, 32)
 
 static func _stats_click(host: Node2D, mp: Vector2) -> void:
 	if host.stats_close_btn().has_point(mp) or (not host.tutorial_mode and not host.STATS_CARD.has_point(mp)):
@@ -302,6 +305,12 @@ static func handle_input(host: Node2D, event: InputEvent) -> void:
 					host._save_settings({"sfx_muted": Sfx.muted})
 					if not Sfx.muted:
 						host.play_sfx("ui")
+				elif settings_combat_bgm_btn(host).has_point(mp):
+					Sfx.combat_bgm_muted = not Sfx.combat_bgm_muted
+					host._save_settings({"combat_bgm_muted": Sfx.combat_bgm_muted})
+					if is_instance_valid(host.sfx):
+						host.sfx.sync_bgm()
+					host.play_sfx("ui")
 				elif settings_bgm_btn(host).has_point(mp):
 					host._save_settings(Sfx.cycle_bgm())
 					if is_instance_valid(host.sfx):
@@ -310,8 +319,8 @@ static func handle_input(host: Node2D, event: InputEvent) -> void:
 				elif settings_bgm_vol_btn(host, false).has_point(mp) or settings_bgm_vol_btn(host, true).has_point(mp):
 					var step_v = 0.2 if settings_bgm_vol_btn(host, true).has_point(mp) else -0.2
 					var next_v = clampf(roundf((Sfx.bgm_level + step_v) * 5.0) / 5.0, 0.2, 1.0)
-					host._save_settings({"bgm_volume": next_v, "bgm_muted": false})
-					Sfx.apply_audio_prefs({"bgm_volume": next_v, "bgm_muted": false, "sfx_muted": Sfx.muted, "sfx_volume": Sfx.sfx_level, "bgm_track": Sfx.selected_bgm, "bgm_title_mode": Sfx.bgm_title_mode}, host.sfx)
+					host._save_settings({"bgm_volume": next_v, "combat_bgm_muted": false})
+					Sfx.apply_audio_prefs({"bgm_volume": next_v, "bgm_muted": Sfx.bgm_muted, "combat_bgm_muted": false, "sfx_muted": Sfx.muted, "sfx_volume": Sfx.sfx_level, "bgm_track": Sfx.selected_bgm, "bgm_title_mode": Sfx.bgm_title_mode}, host.sfx)
 					host.play_sfx("ui")
 				elif settings_btn(host, 6).has_point(mp):
 					host.shake_enabled = not host.shake_enabled

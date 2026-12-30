@@ -74,9 +74,9 @@ const SFX_CATALOG := [
 
 # 主界面 3 首可选配乐（支持单曲循环 / 顺序轮播）
 const BGM_TRACKS := [
-	{"id": "main_1", "name": "星海序曲", "desc": "主界面 I · 电子吉他与星云节拍"},
-	{"id": "main_2", "name": "静谧回廊", "desc": "主界面 II · 舒缓钢琴与弦乐"},
-	{"id": "main_3", "name": "霓虹极光", "desc": "主界面 III · 赛博氛围电音"}
+	{"id": "main_1", "name": "后摇电吉他", "desc": "主界面 I · 混响电吉他与星云缓拍"},
+	{"id": "main_2", "name": "治愈系钢琴", "desc": "主界面 II · 清澈钢琴与八音盒弦乐"},
+	{"id": "main_3", "name": "未来感电音", "desc": "主界面 III · 宇宙氛围与未来节拍"}
 ]
 
 # 局内 6 首情境专属配乐（按战区阶段 / 首领 / 安全屋自动平滑淡入淡出）
@@ -100,6 +100,7 @@ signal bgm_track_changed(track_id: String)
 
 static var muted := false
 static var bgm_muted := false
+static var combat_bgm_muted := false
 static var selected_bgm := "main_1"
 static var bgm_title_mode := "sequence" # "sequence" (播完切下一首) | "loop" (单曲循环)
 static var sfx_level := 0.8
@@ -182,9 +183,19 @@ static func boss_track_for(boss_id: String, w: int, is_midboss := false) -> Stri
 		_:
 			return "boss_1" if (w % 2 == 1) else "boss_2"
 
+static func is_combat_bgm(track: String) -> bool:
+	var norm := normalize_bgm_id(track)
+	return norm in ["combat", "boss", "shop", "saferoom"] or norm.begins_with("fight_") or norm.begins_with("boss_")
+
+static func is_bgm_track_muted(track: String) -> bool:
+	if track == "":
+		return true
+	return combat_bgm_muted if is_combat_bgm(track) else bgm_muted
+
 static func apply_audio_prefs(data: Dictionary, node: Node = null) -> void:
 	muted = bool(data.get("sfx_muted", false))
 	bgm_muted = bool(data.get("bgm_muted", false))
+	combat_bgm_muted = bool(data.get("combat_bgm_muted", false))
 	selected_bgm = normalize_title_bgm(String(data.get("bgm_track", "main_1")))
 	var mode_raw := String(data.get("bgm_title_mode", "sequence"))
 	bgm_title_mode = "loop" if mode_raw == "loop" else "sequence"
@@ -510,7 +521,7 @@ static func reload_custom_audio(node: Node = null, override_roots: Array = []) -
 			player.stream = null
 		var bgm: AudioStreamPlayer = audio_node.bgm_player
 		var position := bgm.get_playback_position() if is_instance_valid(bgm) and bgm.playing else 0.0
-		if is_instance_valid(bgm) and (bgm_muted or audio_node.current_bgm == ""):
+		if is_instance_valid(bgm) and (is_bgm_track_muted(audio_node.current_bgm) or audio_node.current_bgm == ""):
 			bgm.stream = null
 		audio_node.sync_bgm()
 		if position > 0.0 and bgm.playing and bgm.stream and bgm.stream.get_length() > 0.0:
@@ -887,7 +898,7 @@ func set_bgm(track: String, fade_sec := -1.0) -> void:
 	current_bgm = track
 	ensure_bgm()
 	var resolved := _resolve_bgm_id(track)
-	if bgm_muted or resolved == "":
+	if is_bgm_track_muted(resolved) or resolved == "":
 		active_bgm_id = ""
 		_bgm_fade_dur = 0.0
 		if is_instance_valid(bgm_player) and bgm_player.playing:

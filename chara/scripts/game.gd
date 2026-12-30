@@ -28,7 +28,7 @@ const SETTINGS_TABS := [
 const SETTINGS_ITEM_TABS := {
 	"close": -1, "done": -1, "studio": -1,
 	"fullscreen": 0, "perf_tier": 0, "show_telemetry": 0,
-	"track_prev": 1, "track_next": 1, "bgm_muted": 1, "bgm_title_mode": 1, "bgm_minus": 1, "bgm_plus": 1,
+	"track_prev": 1, "track_next": 1, "bgm_muted": 1, "bgm_title_mode": 1, "combat_bgm_muted": 1, "bgm_minus": 1, "bgm_plus": 1,
 	"sfx_muted": 1, "sfx_minus": 1, "sfx_plus": 1,
 	"show_aim_guide": 2, "shake_enabled": 2, "blast_shake_enabled": 2, "guide_enabled": 2,
 	"api": 3, "newcomer": 3, "cheat": 3, "reset": 3
@@ -42,15 +42,16 @@ const SETTINGS_ITEMS := {
 	"perf_tier": Rect2(424, 250, 684, 96),
 	"show_telemetry": Rect2(424, 362, 684, 82),
 	# Tab 1: 音频与配乐
-	"track_prev": Rect2(742, 156, 40, 42),
-	"track_next": Rect2(1052, 156, 40, 42),
-	"bgm_muted": Rect2(424, 236, 336, 56),
-	"bgm_title_mode": Rect2(772, 236, 336, 56),
-	"bgm_minus": Rect2(742, 309, 38, 38),
-	"bgm_plus": Rect2(1054, 309, 38, 38),
-	"sfx_muted": Rect2(424, 368, 684, 56),
-	"sfx_minus": Rect2(742, 441, 38, 38),
-	"sfx_plus": Rect2(1054, 441, 38, 38),
+	"track_prev": Rect2(742, 154, 40, 42),
+	"track_next": Rect2(1052, 154, 40, 42),
+	"bgm_muted": Rect2(424, 232, 336, 54),
+	"bgm_title_mode": Rect2(772, 232, 336, 54),
+	"combat_bgm_muted": Rect2(424, 294, 336, 54),
+	"sfx_muted": Rect2(772, 294, 336, 54),
+	"bgm_minus": Rect2(742, 366, 38, 38),
+	"bgm_plus": Rect2(1054, 366, 38, 38),
+	"sfx_minus": Rect2(742, 426, 38, 38),
+	"sfx_plus": Rect2(1054, 426, 38, 38),
 	# Tab 2: 手感与辅助
 	"show_aim_guide": Rect2(424, 150, 684, 82),
 	"shake_enabled": Rect2(424, 246, 684, 82),
@@ -471,7 +472,7 @@ func _settings_click(pos: Vector2) -> void:
 			"bgm_title_mode":
 				_save_audio(Sfx.toggle_title_bgm_mode())
 				title_sfx.play("ui")
-			"bgm_muted", "sfx_muted":
+			"bgm_muted", "combat_bgm_muted", "sfx_muted":
 				_save_audio({id: not profile_data[id]})
 				if id == "sfx_muted" and not profile_data.sfx_muted:
 					title_sfx.play("ui", 1.0, 0)
@@ -595,7 +596,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif bgm_badge_btn().has_point(mp):
 				_save_audio(Sfx.cycle_bgm())
 				title_sfx.play("ui")
-				show_toast("♪ 配乐已切换为「%s」" % ("静音" if Sfx.bgm_muted else Sfx.track_label(Sfx.selected_bgm)), 2.2)
+				show_toast("♪ 主页配乐已切换为「%s」（战斗配乐独立控制）" % ("静音" if Sfx.bgm_muted else Sfx.track_label(Sfx.selected_bgm)), 2.2)
 			elif bgm_mode_btn().has_point(mp):
 				_save_audio(Sfx.toggle_title_bgm_mode())
 				title_sfx.play("ui")
@@ -995,7 +996,7 @@ func _settings_wave_volume(bus: String, label: String, mp: Vector2) -> void:
 	var rm := settings_item_rect(minus)
 	var cy := rm.get_center().y
 	var steps := roundi(float(profile_data[bus + "_volume"]) * 5.0)
-	var muted_bus := bool(profile_data[bus + "_muted"])
+	var muted_bus := (bool(profile_data.bgm_muted) and bool(profile_data.get("combat_bgm_muted", false))) if bus == "bgm" else bool(profile_data[bus + "_muted"])
 	var col := Display.INK_MUTED if muted_bus else Display.EF_YELLOW
 	var row_r := Rect2(424, rm.position.y - 6, 684, 50)
 	Display.ef_list_row(self, row_r, row_r.has_point(mp), false, Display.EF_YELLOW)
@@ -1066,29 +1067,31 @@ func _draw_settings(mp: Vector2) -> void:
 
 	elif settings_tab == 1:
 		var track: Dictionary = Sfx.BGM_TRACKS[Sfx.track_index()]
-		var tcard := Rect2(424, 140, 684, 86)
+		var tcard := Rect2(424, 138, 684, 84)
 		Display.ef_panel(self, tcard, Display.EF_YELLOW, false, 72.0, Display.SURFACE_ELEV)
-		txt(Vector2(444, 168), "主界面主题配乐", 16, Display.INK_SLATE)
-		txt(Vector2(444, 190), "3 曲可切 · 战斗 / 首领 / 安全屋自动演进", 12, Display.INK_MUTED)
+		txt(Vector2(444, 166), "主界面主题配乐", 16, Display.INK_SLATE)
+		txt(Vector2(444, 188), "3 种风格可切 · 静音主页不影响战斗配乐", 12, Display.INK_MUTED)
 		for bi in 10:
 			var bh := 4.0 if p.bgm_muted else (5.0 + absf(sin(elapsed * 4.5 + bi * 0.7)) * 14.0)
-			draw_rect(Rect2(444 + bi * 9, 216 - bh, 5, bh), Color("4A4A4E") if p.bgm_muted else Display.EF_YELLOW)
+			draw_rect(Rect2(444 + bi * 9, 214 - bh, 5, bh), Color("4A4A4E") if p.bgm_muted else Display.EF_YELLOW)
 		_settings_btn("track_prev", "◀", Display.EF_YELLOW, mp)
-		txt(Vector2(786, 174), track.name, 16, Display.INK_SLATE, 262)
-		txt(Vector2(786, 195), track.desc, 11, Display.INK_MUTED, 262)
+		txt(Vector2(786, 172), track.name, 16, Display.INK_SLATE, 262)
+		txt(Vector2(786, 193), track.desc, 11, Display.INK_MUTED, 262)
 		_settings_btn("track_next", "▶", Display.EF_YELLOW, mp)
-		_settings_card("bgm_muted", "背景音乐", "", "静音" if p.bgm_muted else "开启", Display.EF_YELLOW, mp, int(not p.bgm_muted))
+		_settings_card("bgm_muted", "主界面配乐", "", "静音" if p.bgm_muted else "开启", Display.EF_YELLOW, mp, int(not p.bgm_muted))
 		var is_loop_mode := String(p.get("bgm_title_mode", "sequence")) == "loop"
 		_settings_card("bgm_title_mode", "主页播完方式", "", "单曲循环 ↻" if is_loop_mode else "顺序轮播 ⇄", Display.EF_YELLOW, mp)
+		var c_muted := bool(p.get("combat_bgm_muted", false))
+		_settings_card("combat_bgm_muted", "战斗与局内配乐", "", "静音" if c_muted else "开启", Display.EF_YELLOW, mp, int(not c_muted))
+		_settings_card("sfx_muted", "战斗与技能音效", "", "静音" if p.sfx_muted else "开启", Display.EF_YELLOW, mp, int(not p.sfx_muted))
 		_settings_wave_volume("bgm", "配乐音量", mp)
-		_settings_card("sfx_muted", "战斗与角色技能音效", "", "静音" if p.sfx_muted else "开启", Display.EF_YELLOW, mp, int(not p.sfx_muted))
 		_settings_wave_volume("sfx", "音效音量", mp)
-		var note_r := Rect2(424, 502, 684, 66)
+		var note_r := Rect2(424, 486, 684, 78)
 		draw_rect(note_r, Color("141416"))
 		draw_rect(note_r, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
 		draw_rect(Rect2(note_r.position.x, note_r.position.y, 3.0, note_r.size.y), Display.CHAMPAGNE)
-		txt(Vector2(442, 526), "局内自适应配乐：战区前 / 中 / 终段自动演进，进出安全屋平滑淡入淡出并续播战区曲", 12, Display.READ_BODY)
-		txt(Vector2(442, 550), "首领战启用 2 首快进高潮燃曲 · 暂停与界面自动轻降配乐避免抢戏", 12, Display.INK_MUTED)
+		txt(Vector2(442, 512), "主页与战斗配乐完全独立：静音主界面配乐后，进入战区 / 首领 / 安全屋仍正常播放局内配乐", 12, Display.READ_BODY)
+		txt(Vector2(442, 536), "战区前 / 中 / 终段自动演进，首领战快进高潮燃曲，进出安全屋平滑续播 · 暂停自动轻降音量", 12, Display.INK_MUTED)
 
 	elif settings_tab == 2:
 		_settings_card("show_aim_guide", "战术瞄准引导线", "在实战与靶场中显示角色至准星的辅助瞄准虚线", "开启" if p.show_aim_guide else "关闭", Display.EF_YELLOW, mp, int(p.show_aim_guide))
@@ -1102,7 +1105,7 @@ func _draw_settings(mp: Vector2) -> void:
 		_settings_card("api", "外接 AI 审核 API 配置", "接入 OpenAI 兼容接口后可审核并合成模板以外的新奇弹道", String(status.text).replace("API ", ""), status.color, mp)
 		_settings_card("newcomer", "新人体验档一键切换", "临时切换至 9 芯片初始档案体验新手流程，原档自动备份随时还原", _newcomer_status().text, Display.EF_YELLOW, mp)
 		_settings_card("cheat", "开发口令 / 作弊码", "输入 chara 一键解锁全部 28 模块、传说蓝图、成就与智能预测", "✓ 已全解锁" if p.cheat_unlocked else "输入口令", Display.CHAMPAGNE, mp)
-		_settings_card("reset", "恢复默认设置", "仅重置以上 13 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 13 项", Display.CHAMPAGNE, mp)
+		_settings_card("reset", "恢复默认设置", "仅重置以上 14 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 14 项", Display.CHAMPAGNE, mp)
 
 	if toast_timer > 0.0:
 		txt(Vector2(154, 632), toast_text, 13, Display.EF_YELLOW, 740)

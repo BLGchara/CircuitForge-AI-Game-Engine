@@ -2123,14 +2123,15 @@ static func draw_settings_overlay(host: Node2D, c: CanvasItem) -> void:
 	c.draw_string(host.font, Vector2(card2.position.x, 148), "偏好设置  |  PREFERENCES", HORIZONTAL_ALIGNMENT_CENTER, card2.size.x, 18, Display.INK_SLATE)
 	var cur_t: Dictionary = host.budget.current_tier()
 	Display.section_bar(c, host.font, 394.0, 886.0, 196.0, "01 画面与性能", "DISPLAY", Display.EF_YELLOW, 12)
-	Display.section_bar(c, host.font, 394.0, 886.0, 320.0, "02 音频与手感", "AUDIO & FEEL", Display.CHAMPAGNE, 12)
-	Display.section_bar(c, host.font, 394.0, 886.0, 444.0, "03 辅助提示", "ASSIST", Display.DIM, 12)
+	Display.section_bar(c, host.font, 394.0, 886.0, 304.0, "02 音频与手感", "AUDIO & FEEL", Display.CHAMPAGNE, 12)
+	Display.section_bar(c, host.font, 394.0, 886.0, 450.0, "03 辅助提示", "ASSIST", Display.DIM, 12)
 	var pref_btns = [
 		[host.settings_btn(1), "显示：" + ("全屏" if host.fullscreen else "窗口"), Display.EF_YELLOW],
 		[host.settings_btn(3), "性能：" + String(cur_t.name), Display.EF_YELLOW],
 		[host.settings_btn(4), "沙盒性能遥测 (F3)：" + ("开" if host.show_telemetry else "关"), Display.EF_YELLOW],
 		[host.settings_btn(5), "战斗音效：" + ("静音" if Sfx.muted else "开"), Display.CHAMPAGNE],
-		[host.settings_bgm_btn(), "配乐：静音" if Sfx.bgm_muted else ("♪ " + Sfx.track_label(Sfx.selected_bgm)), Display.CHAMPAGNE if not Sfx.bgm_muted else Display.INK_MUTED],
+		[host.settings_combat_bgm_btn(), "战斗配乐：" + ("静音" if Sfx.combat_bgm_muted else "开"), Display.CHAMPAGNE if not Sfx.combat_bgm_muted else Display.INK_MUTED],
+		[host.settings_bgm_btn(), "主页：静音" if Sfx.bgm_muted else ("主页·" + Sfx.track_label(Sfx.selected_bgm)), Display.CHAMPAGNE if not Sfx.bgm_muted else Display.INK_MUTED],
 		[host.settings_btn(6), "总震屏顿帧：" + ("开" if host.shake_enabled else "关"), Display.EF_YELLOW],
 		[host.settings_blast_shake_btn(), "爆炸抖动：" + ("开" if host.blast_shake_enabled else "关"), Display.CHAMPAGNE if (host.shake_enabled and host.blast_shake_enabled) else Display.INK_MUTED],
 		[host.settings_btn(2), "瞄准引导线：" + ("开" if host.show_aim_guide else "关"), Display.EF_YELLOW],
@@ -2140,17 +2141,18 @@ static func draw_settings_overlay(host: Node2D, c: CanvasItem) -> void:
 		var r: Rect2 = pb[0]
 		var hov = r.has_point(mp)
 		var fg_p = Display.ef_button(c, r, hov, false, "secondary", pb[2], 5.0)
-		c.draw_string(host.font, Vector2(r.position.x + (4.0 if hov else 0.0), r.position.y + 23), pb[1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 12, fg_p)
+		var fs_p := 11 if r.size.x < 180.0 else 12
+		c.draw_string(host.font, Vector2(r.position.x + (3.0 if hov else 0.0), r.position.y + r.size.y * 0.64), pb[1], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, fs_p, fg_p)
 	var bvm = host.settings_bgm_vol_btn(false)
 	var bvp = host.settings_bgm_vol_btn(true)
 	var bvm_h = bvm.has_point(mp)
 	var bvp_h = bvp.has_point(mp)
 	var bvm_fg = Display.ef_button(c, bvm, bvm_h, false, "secondary", Display.CHAMPAGNE, 4.0)
 	var bvp_fg = Display.ef_button(c, bvp, bvp_h, false, "secondary", Display.CHAMPAGNE, 4.0)
-	c.draw_string(host.font, Vector2(bvm.position.x, bvm.position.y + 22), "− 降低配乐", HORIZONTAL_ALIGNMENT_CENTER, bvm.size.x, 12, bvm_fg)
-	c.draw_string(host.font, Vector2(bvp.position.x, bvp.position.y + 22), "+ 提高配乐", HORIZONTAL_ALIGNMENT_CENTER, bvp.size.x, 12, bvp_fg)
-	var bv_txt = "配乐音量  静音" if Sfx.bgm_muted else ("配乐音量  %d%%" % roundi(Sfx.bgm_level * 100.0))
-	c.draw_string(host.font, Vector2(512, 519), bv_txt, HORIZONTAL_ALIGNMENT_CENTER, 256, 12, Display.INK_MUTED if Sfx.bgm_muted else Display.CHAMPAGNE_INK)
+	c.draw_string(host.font, Vector2(bvm.position.x, bvm.position.y + 21), "− 降低配乐", HORIZONTAL_ALIGNMENT_CENTER, bvm.size.x, 12, bvm_fg)
+	c.draw_string(host.font, Vector2(bvp.position.x, bvp.position.y + 21), "+ 提高配乐", HORIZONTAL_ALIGNMENT_CENTER, bvp.size.x, 12, bvp_fg)
+	var bv_txt = "战斗配乐  静音" if Sfx.combat_bgm_muted else ("配乐音量  %d%%" % roundi(Sfx.bgm_level * 100.0))
+	c.draw_string(host.font, Vector2(512, 419), bv_txt, HORIZONTAL_ALIGNMENT_CENTER, 256, 12, Display.INK_MUTED if Sfx.combat_bgm_muted else Display.CHAMPAGNE_INK)
 	var back_r = host.settings_pref_back_btn()
 	var back_h = back_r.has_point(mp)
 	Display.solid_cta(c, back_r, back_h, Display.EF_YELLOW)

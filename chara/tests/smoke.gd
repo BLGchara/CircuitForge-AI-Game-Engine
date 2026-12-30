@@ -133,7 +133,7 @@ const V510Profile = preload("res://scripts/profile.gd")
 const V510Audio = preload("res://scripts/sfx.gd")
 const V510Prefs := {
 	"fullscreen": true, "perf_tier": 0, "show_telemetry": true,
-	"bgm_track": "main_2", "bgm_title_mode": "loop", "bgm_muted": true, "bgm_volume": 0.4,
+	"bgm_track": "main_2", "bgm_title_mode": "loop", "bgm_muted": true, "combat_bgm_muted": true, "bgm_volume": 0.4,
 	"sfx_muted": true, "sfx_volume": 1.0, "show_aim_guide": false,
 	"shake_enabled": false, "blast_shake_enabled": false, "guide_enabled": true
 }

@@ -1972,6 +1972,9 @@ func settings_btn(i: int) -> Rect2:
 func settings_bgm_btn() -> Rect2:
 	return ArenaInput.settings_bgm_btn(self)
 
+func settings_combat_bgm_btn() -> Rect2:
+	return ArenaInput.settings_combat_bgm_btn(self)
+
 func settings_blast_shake_btn() -> Rect2:
 	return ArenaInput.settings_blast_shake_btn(self)
 

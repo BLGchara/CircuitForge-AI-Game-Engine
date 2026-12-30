@@ -109,7 +109,10 @@ func trigger_preview(entry: Dictionary = {}) -> void:
 	anim_dur = maxf(0.55, minf(1.25, float(item.get("rec_dur", 0.2)) + 0.45))
 	if bool(item.get("is_bgm", false)):
 		active_bgm_preview = String(item.id)
-		Sfx.bgm_muted = false
+		if Sfx.is_combat_bgm(active_bgm_preview):
+			Sfx.combat_bgm_muted = false
+		else:
+			Sfx.bgm_muted = false
 		for bt in Sfx.BGM_TRACKS:
 			if String(bt.id) == active_bgm_preview:
 				Sfx.selected_bgm = active_bgm_preview

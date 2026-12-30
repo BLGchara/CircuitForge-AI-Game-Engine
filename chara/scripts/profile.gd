@@ -7,7 +7,7 @@ const Circuit = preload("res://scripts/circuit.gd")
 const DEFAULT_PATH := "user://overload_profile.json"
 const BACKUP_PATH := "user://overload_profile_backup.json"
 const SETTINGS_KEYS := [
-	"fullscreen", "perf_tier", "show_telemetry", "bgm_track", "bgm_title_mode", "bgm_muted", "bgm_volume",
+	"fullscreen", "perf_tier", "show_telemetry", "bgm_track", "bgm_title_mode", "bgm_muted", "combat_bgm_muted", "bgm_volume",
 	"sfx_muted", "sfx_volume", "show_aim_guide", "shake_enabled", "blast_shake_enabled", "guide_enabled"
 ]
 const GRADE_ORDER := {"B": 1, "A": 2, "S": 3, "S+": 4}
@@ -68,6 +68,7 @@ static func empty_data() -> Dictionary:
 		"bgm_track": "main_1",
 		"bgm_title_mode": "sequence",
 		"bgm_muted": false,
+		"combat_bgm_muted": false,
 		"bgm_volume": 0.6,
 		"sfx_muted": false,
 		"sfx_volume": 0.8,

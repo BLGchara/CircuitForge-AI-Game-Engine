@@ -17,7 +17,7 @@ static func _v510_profile(ctx: SceneTree, path: String, backup: String) -> void:
 		"future_field": ["保留"]
 	}
 	var defaults = ctx.V510Profile.empty_data()
-	ctx.check(ctx.V510Profile.SETTINGS_KEYS.size() == 13 and ctx.V510Prefs.has_all(ctx.V510Profile.SETTINGS_KEYS), "设置白名单仅包含指定十三项")
+	ctx.check(ctx.V510Profile.SETTINGS_KEYS.size() == 14 and ctx.V510Prefs.has_all(ctx.V510Profile.SETTINGS_KEYS), "设置白名单仅包含指定十四项")
 	ctx.check(ctx.V510Profile.save_profile(old, path), "创建无设置项的旧档")
 	_v510_check_settings(ctx, ctx.V510Profile.load_profile(path), defaults, "旧档回填默认值")
 	var patch = ctx.V510Prefs.duplicate()
@@ -88,6 +88,20 @@ static func _v510_audio(ctx: SceneTree) -> void:
 	ctx.check(is_equal_approx(audio._duck_target, -6.5), "v0.94 暂停与界面自动轻降背景音乐 -6.5dB")
 	audio.set_bgm_duck(false)
 	ctx.check(is_equal_approx(audio._duck_target, 0.0), "v0.94 关闭菜单恢复配乐音量")
+	# 主界面配乐与战斗配乐完全独立静音验证
+	ctx.V510Audio.apply_audio_prefs({"bgm_muted": true, "combat_bgm_muted": false, "bgm_track": "main_1"}, audio)
+	audio.set_bgm("title")
+	ctx.check(audio.active_bgm_id == "", "主页配乐静音时不播放主界面配乐")
+	audio.set_bgm("fight_1")
+	ctx.check(audio.active_bgm_id == "fight_1", "静音主界面配乐后，战斗配乐仍正常播放")
+	ctx.V510Audio.apply_audio_prefs({"bgm_muted": false, "combat_bgm_muted": true, "bgm_track": "main_1"}, audio)
+	audio.set_bgm("fight_2")
+	ctx.check(audio.active_bgm_id == "", "静音战斗配乐时不播放战区曲")
+	audio.set_bgm("saferoom")
+	ctx.check(audio.active_bgm_id == "", "静音战斗配乐时不播放安全屋曲")
+	audio.set_bgm("title")
+	ctx.check(audio.active_bgm_id == "main_1", "静音战斗配乐不影响主界面主题配乐")
+	ctx.V510Audio.apply_audio_prefs({"bgm_muted": false, "combat_bgm_muted": false, "bgm_track": "main_1"}, audio)
 	audio.free()
 
 static func _v510_item(ctx: SceneTree, game: Node2D, id: String) -> void:
@@ -107,7 +121,7 @@ static func _v510_layout(ctx: SceneTree, game: Node2D) -> void:
 		ctx.check(Rect2(0, 0, 1280, 720).encloses(title_rects[ti]), "标题控件在屏内 %d" % ti)
 		for tj in range(ti + 1, title_rects.size()):
 			ctx.check(not title_rects[ti].intersects(title_rects[tj]), "标题控件无重叠 %d 与 %d" % [ti, tj])
-	ctx.check(game.SETTINGS_ITEMS.size() == 23, "左导航设置页全部交互区域可定位")
+	ctx.check(game.SETTINGS_ITEMS.size() == 24, "左导航设置页全部交互区域可定位")
 	for ti in game.SETTINGS_TABS.size():
 		var tr: Rect2 = game.settings_tab_rect(ti)
 		ctx.check(game.SETTINGS_NAV_RECT.encloses(tr), "左导航标签在导航栏内 %d" % ti)
@@ -175,10 +189,11 @@ static func _v510_modes(ctx: SceneTree, game: Node2D, path: String) -> void:
 	for i in [1, 2, 3, 4, 5, 6, 7]:
 		ctx._v53_click(arena, arena.settings_btn(i).get_center())
 	ctx._v53_click(arena, arena.settings_blast_shake_btn().get_center())
+	ctx._v53_click(arena, arena.settings_combat_bgm_btn().get_center())
 	ctx._v53_click(arena, arena.settings_bgm_btn().get_center())
 	ctx.check(not arena.fullscreen and arena.show_aim_guide and not arena.show_telemetry and not arena.guide_enabled, "暂停设置即时更新显示与辅助")
 	ctx.check(arena.shake_enabled and arena.blast_shake_enabled and arena.high_fx and arena.beam.max_paths == 24, "暂停设置即时更新手感与预算")
-	ctx.check(not ctx.V510Audio.muted and not ctx.V510Audio.bgm_muted and ctx.V510Audio.selected_bgm == "main_1", "暂停设置恢复音乐与音效")
+	ctx.check(not ctx.V510Audio.muted and not ctx.V510Audio.bgm_muted and not ctx.V510Audio.combat_bgm_muted and ctx.V510Audio.selected_bgm == "main_1", "暂停设置恢复音乐与音效")
 	_v510_check_settings(ctx, ctx.V510Profile.load_profile(path), ctx.V510Prefs, "无头战役禁止回写")
 	arena.setup_tutorial()
 	ctx.check(not arena.guide_enabled and not arena.show_aim_guide and arena.show_telemetry and arena.beam.max_paths == 14 and ctx.V510Audio.muted, "新手关继承偏好并屏蔽重复提示")
@@ -266,7 +281,9 @@ static func _v510_window(ctx: SceneTree) -> void:
 	ctx.check(not saved.shake_enabled and not saved.blast_shake_enabled and saved.guide_enabled, "实机战役保存震屏与辅助")
 	for i in 2:
 		ctx._v53_click(arena, arena.settings_bgm_btn().get_center())
-	ctx.check(ctx.V510Profile.load_profile(path).bgm_muted and not arena.sfx.bgm_player.playing, "实机静音立即停止配乐")
+	ctx.check(ctx.V510Profile.load_profile(path).bgm_muted and arena.sfx.bgm_player.playing, "实机静音主页配乐不中断当前战斗配乐")
+	ctx._v53_click(arena, arena.settings_combat_bgm_btn().get_center())
+	ctx.check(ctx.V510Profile.load_profile(path).combat_bgm_muted and not arena.sfx.bgm_player.playing, "实机静音战斗配乐立即停止局内配乐")
 	ctx._v53_key(arena, KEY_ESCAPE)
 	ctx._v53_key(arena, KEY_ESCAPE)
 	ctx._v53_key(arena, KEY_F3)
@@ -319,6 +336,8 @@ static func _test_v510_title_settings_and_persistence(ctx: SceneTree) -> void:
 	_v510_item(ctx, game, "bgm_title_mode")
 	ctx.check(ctx.V510Audio.bgm_title_mode == "loop", "主页配乐播完模式切换为单曲循环")
 	_v510_item(ctx, game, "bgm_muted")
+	_v510_item(ctx, game, "combat_bgm_muted")
+	ctx.check(ctx.V510Audio.combat_bgm_muted, "战斗与局内配乐独立静音")
 	for id in ["bgm_plus", "bgm_minus", "bgm_minus"]:
 		_v510_item(ctx, game, id)
 	var before: int = game.title_sfx.play_count
@@ -326,7 +345,7 @@ static func _test_v510_title_settings_and_persistence(ctx: SceneTree) -> void:
 		_v510_item(ctx, game, id)
 	ctx.check(game.title_sfx.play_count == before + 3 and game.title_sfx.last_played.has("ui"), "快速调节音效每档即时试听")
 	_v510_item(ctx, game, "sfx_muted")
-	_v510_check_settings(ctx, ctx.V510Profile.load_profile(path), ctx.V510Prefs, "主页全部十三项落盘")
+	_v510_check_settings(ctx, ctx.V510Profile.load_profile(path), ctx.V510Prefs, "主页全部十四项落盘")
 	_v510_item(ctx, game, "newcomer")
 	ctx.check(ctx.V510Profile.is_newcomer_state(game.profile_data) and FileAccess.file_exists(backup), "设置页切换新人")
 	_v510_check_settings(ctx, game.profile_data, ctx.V510Prefs, "设置页切档")
