@@ -1,0 +1,2260 @@
+extends RefCounted
+# 核心电路、靶场弹道、激光追踪、多叠与 v0.10–v0.47 回归测试套件
+
+const Circuit = preload("res://scripts/circuit.gd")
+static func test_board(ctx: SceneTree) -> void:
+	var board = Circuit.new()
+	ctx.check(not board.equip(false,0,"偏折") and not board.rotate_slot(0),"锁定枪械")
+	ctx.check(not board.equip(true,0,"偏折") and not board.equip(false,4,"扇射"),"层间隔离")
+	ctx.check(not board.equip(false,7,"加速"),"不能重复装备")
+	ctx.check(board.equip(false,7,"命散") and board.rotate_slot(7),"命散允许转向")
+	ctx.check(board.compile_plan().steps==["分裂","加速"] and board.compile_plan().armed and int(board.compile_plan().seek)==1,"顺序与属性分离")
+	board.rotate_slot(1)
+	ctx.check(board.compile_plan().steps==["分裂"] and board.compile_plan().idle==3,"跳过离线片段")
+	board.rotate_slot(1)
+	ctx.check(board.dirs[1]!=2,"不允许回到枪械")
+	board = Circuit.new()
+	board.dirs[2] = 2
+	ctx.check(not board.valid_links(),"拒绝双向边")
+	board = Circuit.new()
+	board.dirs[3] = 2
+	ctx.check(not board.valid_links(),"拒绝双输入")
+	board = Circuit.new()
+	board.equip(false,7,"重弹")
+	board.equip(false,6,"偏折")
+	board.dirs[6] = 3
+	ctx.check(not board.valid_links(),"拒绝环路")
+	board.equip(false,2,"")
+	ctx.check(board.available("加速")==1,"卸下归还")
+
+static func test_flight(ctx: SceneTree) -> void:
+	ctx.fresh()
+	ctx.lab.fire()
+	ctx.lab.modify("slot:1")
+	ctx.lab.modify("remove")
+	ctx.check(ctx.lab.plan.steps.is_empty(),"断线")
+	ctx.frames(11)
+	ctx.check(ctx.lab.shots.size()==1 and ctx.lab.shots[0].v.length()==200,"慢速出膛")
+	ctx.frames(1)
+	ctx.check(ctx.lab.shots.size()==3 and ctx.lab.shots[1].index==1,"在途快照和分裂")
+	for shot in ctx.lab.shots:
+		ctx.check(is_equal_approx(shot.damage, 6.0 * 1.24), "分裂每支 6 点，保留发射时聚焦裂变 +24% 快照")
+	ctx.frames(12)
+	for shot in ctx.lab.shots:
+		ctx.check(is_equal_approx(shot.v.length(),300) and shot.index==2,"分裂继承下游加速")
+	ctx.frames(12)
+	ctx.check(ctx.lab.shots.size()==3 and ctx.lab.shots[1].index==2 and int(ctx.lab.shots[1].seek)==1,"常驻索敌不占时序步")
+	ctx.frames(54)
+	ctx.check(ctx.lab.hits==3,"默认三发命中")
+	ctx.fresh()
+	ctx.lab.launch(ctx.lab.pilot,Vector2.RIGHT*200,{"steps":["重弹",{"op":"turn","degrees":20}]})
+	ctx.frames(40)
+	ctx.check(is_equal_approx(ctx.lab.shots[0].damage,18.0) and ctx.lab.shots[0].v.y>0,"重弹 +20% 增伤与试制 turn")
+	ctx.fresh()
+	# 将两侧副靶放在一级命散的新扇形射线上，确保破片确实发生二次命中。
+	ctx.lab.targets[1] = ctx.lab.targets[0] + Vector2.from_angle(-0.52) * 120.0
+	ctx.lab.targets[2] = ctx.lab.targets[0] + Vector2.from_angle(0.52) * 120.0
+	ctx.lab.launch(ctx.lab.pilot,Vector2.RIGHT*200,{"armed":true})
+	ctx.frames(100)
+	ctx.check(ctx.lab.shots.size()==3 and ctx.lab.shots[0].source==0,"命散终点")
+	ctx.frames(65)
+	ctx.check(ctx.lab.hits == 3 and ctx.lab.shots.size() == 1 and not ctx.lab.shots[0].armed, "命散不递归")
+	ctx.fresh()
+	for i in (ctx.lab.CAP + 40):
+		ctx.lab.launch(ctx.lab.pilot,Vector2.RIGHT*200,ctx.lab.plan)
+	ctx.frames(21)
+	ctx.check(ctx.lab.shots.size()==ctx.lab.CAP,"弹丸上限")
+
+static func test_rewards(ctx: SceneTree) -> void:
+	ctx.fresh()
+	for i in 5:
+		ctx.lab.advance_weapon(0.5)
+		ctx.lab.fire()
+	ctx.frames(90)
+	ctx.check(ctx.lab.destroyed==1 and ctx.lab.pickups.size()==1,"实际击破生成掉落")
+	for i in 100:
+		ctx.lab.collect_drops(1.0/60)
+	ctx.check(ctx.lab.board.available("加速")==1 and ctx.lab.pickups.is_empty(),"拾取只结算一次")
+	ctx.lab.modify("slot:1")
+	ctx.lab.modify("part:加速")
+	ctx.check(ctx.lab.board.grid.count("加速")==2 and ctx.lab.board.available("加速")==0,"两枚同类独立装配")
+	ctx.lab.reset_lab()
+	ctx.lab.fire()
+	ctx.frames(40)
+	ctx.check(is_equal_approx(ctx.lab.shots[0].v.length(),450),"两次加速叠乘")
+	ctx.lab.modify("slot:3")
+	ctx.lab.modify("part:加速")
+	ctx.check(ctx.lab.board.grid.count("加速")==2,"禁止第三次占用")
+
+static func test_random(ctx: SceneTree) -> void:
+	var board = Circuit.new()
+	for n in 80:
+		board.random_build(n%2==0)
+		var allowed: bool = board.valid_links() and board.can_fire() and board.compile_plan().idle==0
+		for key in board.owned:
+			allowed = allowed and board.available(key)>=0
+		allowed = allowed and not (board.gun.has("速射") and board.gun.has("慢射"))
+		for i in board.gun.size():
+			allowed = allowed and (board.gun[i]=="" or board.gun[i] in board.options(i))
+		ctx.check(allowed,"随机装配始终合法")
+
+static func test_attributes(ctx: SceneTree) -> void:
+	ctx.fresh()
+	ctx.lab.board.equip(false,2,"延时")
+	ctx.lab.board.equip(false,7,"命散")
+	ctx.lab.modify("play")
+	ctx.check(ctx.lab.plan.armed and int(ctx.lab.plan.seek)==1 and ctx.lab.plan.life==2.5 and ctx.lab.plan.steps==["分裂"],"出膛常驻属性（含索敌/延时/命散）不占时序")
+	ctx.check(ctx.lab.plan.timing[7]==0 and ctx.lab.plan.timing[3]==0 and ctx.lab.plan.timing[1]==1,"时序与面板一致")
+	ctx.lab.fire()
+	ctx.frames(12)
+	ctx.check(ctx.lab.shots.size()==3,"第 12 帧分裂")
+	for b in ctx.lab.shots:
+		ctx.check(b.armed and is_equal_approx(b.life,2.3) and is_equal_approx(b.remaining,460.0),"分裂继承属性、寿命和距离")
+	ctx.lab.reset_lab()
+	ctx.lab.pilot = Vector2(489,361)
+	ctx.lab.fire()
+	ctx.frames(4)
+	ctx.check(ctx.lab.shots.size()==3 and ctx.lab.shots[0].source==0,"0.2 秒前命中也能触发末端命散")
+	ctx.lab.board.rotate_slot(1)
+	var off = ctx.lab.board.compile_plan()
+	ctx.check(not off.armed and off.life==2.0,"离线属性不生效")
+
+static func test_life_range(ctx: SceneTree) -> void:
+	ctx.fresh()
+	ctx.lab.pilot = Vector2(75,180)
+	ctx.lab.board.grid.fill("")
+	ctx.lab.board.grid[0] = "枪械"
+	ctx.lab.modify("play")
+	ctx.lab.fire()
+	ctx.frames(119)
+	ctx.check(ctx.lab.shots.size()==1,"默认存活至 2 秒前")
+	ctx.frames(1)
+	ctx.check(ctx.lab.shots.is_empty(),"默认 2 秒终止")
+	ctx.lab.modify("slot:1")
+	ctx.lab.modify("part:延时")
+	ctx.lab.fire()
+	ctx.frames(149)
+	ctx.check(ctx.lab.shots.size()==1,"延时存活至 2.5 秒前")
+	ctx.frames(1)
+	ctx.check(ctx.lab.shots.is_empty(),"延时后 2.5 秒终止")
+	ctx.lab.board.owned["延时"] += 1
+	ctx.lab.modify("slot:2")
+	ctx.lab.modify("part:延时")
+	ctx.check(ctx.lab.plan.life==3.0 and ctx.lab.plan.steps.is_empty(),"两枚延时叠加")
+	ctx.lab.modify("remove")
+	ctx.lab.modify("slot:1")
+	ctx.lab.modify("part:重弹")
+	ctx.check(is_equal_approx(ctx.lab.plan.reach,298.0),"重弹预览扣除 30 px")
+	ctx.lab.fire()
+	var shot = ctx.lab.shots[0]
+	ctx.frames(12)
+	ctx.check(is_equal_approx(shot.damage,18.0) and is_equal_approx(shot.v.length(),160.0),"重弹按时减速")
+	ctx.frames(110)
+	ctx.check(ctx.lab.shots.is_empty() and absf(shot.p.x-101-298)<0.01,"实际射程与预览一致")
+	ctx.lab.board.owned["重弹"] += 1
+	ctx.lab.modify("slot:2")
+	ctx.lab.modify("part:重弹")
+	ctx.lab.fire()
+	shot = ctx.lab.shots[0]
+	ctx.frames(120)
+	ctx.check(is_equal_approx(shot.damage,21.0) and absf(shot.p.x-101-216.8)<0.01,"两枚重弹减速和距离叠加")
+
+static func test_power(ctx: SceneTree) -> void:
+	ctx.fresh()
+	ctx.lab.board.core = 2
+	ctx.lab.board.equip(true,3,"扩容")
+	ctx.lab.modify("open")
+	ctx.lab.modify("slot:0")
+	ctx.lab.modify("part:扇射")
+	ctx.lab.modify("slot:1")
+	ctx.lab.modify("part:收束")
+	ctx.check(ctx.lab.board.power()==14 and ctx.lab.board.can_fire(),"两层合计恰好 14 W")
+	ctx.lab.modify("part:并排")
+	ctx.check(ctx.lab.board.gun[1]=="收束" and ctx.lab.board.available("并排")==1,"超限替换回滚")
+	ctx.lab.modify("play")
+	ctx.lab.modify("slot:7")
+	ctx.lab.modify("part:重弹")
+	ctx.check(ctx.lab.board.grid[7]=="" and ctx.lab.board.power()==14,"外层超限拒绝")
+	ctx.lab.modify("power")
+	ctx.lab.modify("part:重弹")
+	ctx.check(ctx.lab.board.grid[7]=="重弹" and ctx.lab.board.power()==17,"无限模式可超预算")
+	ctx.lab.modify("slot:6")
+	ctx.lab.modify("part:重弹")
+	ctx.check(ctx.lab.board.grid[6]=="","无限模式仍检查库存")
+	ctx.lab.modify("power")
+	ctx.lab.fire()
+	ctx.check(ctx.lab.shots.is_empty() and not ctx.lab.board.can_fire(),"恢复正常供电后超载锁定")
+	ctx.lab.modify("slot:7")
+	ctx.lab.modify("remove")
+	ctx.lab.fire()
+	ctx.check(ctx.lab.shots.size()==3 and ctx.lab.board.can_fire(),"降至上限后恢复开火")
+
+static func test_gun(ctx: SceneTree) -> void:
+	ctx.fresh()
+	var panel = ctx.lab.get_node("CircuitPanel")
+	ctx.lab.modify("open")
+	ctx.lab.modify(panel.action_at(panel.core_box(1).get_center()))
+	ctx.check(ctx.lab.board.limit()==24 and is_equal_approx(ctx.lab.plan.reload,2.4),"增压核心")
+	ctx.lab.modify("core")
+	ctx.check(ctx.lab.board.limit()==14 and is_equal_approx(ctx.lab.plan.reload,0.85),"轻量核心")
+	ctx.lab.modify("core")
+	ctx.lab.modify("slot:3")
+	ctx.lab.modify("part:扩容")
+	ctx.check(ctx.lab.plan.capacity==14 and ctx.lab.ammo==8,"扩容不白送备弹")
+	ctx.lab.shortcut("upgrade",panel.cell(3))
+	ctx.check(ctx.lab.plan.capacity==20 and ctx.lab.board.power()==12,"扩容升级")
+	ctx.lab.modify("upgrade")
+	ctx.lab.modify("power")
+	ctx.lab.modify("slot:4")
+	ctx.lab.modify("part:快换")
+	ctx.lab.modify("slot:5")
+	ctx.lab.modify("part:尾弹")
+	ctx.check(not ctx.lab.plan.last and "最多安装 2 件" in ctx.lab.board.reason and is_equal_approx(ctx.lab.plan.reload,1.125),"弹匣限两件，拒绝第三件并保留快换")
+	ctx.lab.board.owned["扩容"]+=1
+	ctx.check(not ctx.lab.board.equip(true,4,"扩容") and ctx.lab.board.gun[4]=="快换","同款不能重复")
+	ctx.check(not ctx.lab.board.equip(true,9,"速射"),"不能装错部位")
+	ctx.lab.modify("slot:6")
+	ctx.lab.modify("part:速射")
+	ctx.lab.modify("slot:7")
+	ctx.lab.modify("part:慢射")
+	ctx.check(ctx.lab.board.gun[7]=="" and is_equal_approx(ctx.lab.plan.interval,0.344),"拒绝快慢叠加")
+	ctx.lab.modify("slot:6")
+	ctx.lab.modify("part:慢射")
+	ctx.check(is_equal_approx(ctx.lab.plan.interval,0.559) and is_equal_approx(ctx.lab.plan.damage,23.0),"原槽可替换")
+	ctx.lab.modify("slot:7")
+	ctx.lab.modify("part:首击")
+	ctx.lab.modify("slot:9")
+	ctx.lab.modify("part:高速")
+	ctx.lab.modify("play")
+	ctx.lab.start_reload()
+	ctx.lab.fire()
+	ctx.check(ctx.lab.shots.is_empty(),"换弹时不能射击")
+	ctx.lab.advance_weapon(1.2)
+	ctx.lab.fire()
+	ctx.lab.fire()
+	ctx.check(ctx.lab.ammo==13 and ctx.lab.shots.size()==1 and is_equal_approx(ctx.lab.shots[0].damage,28.75 * 1.24) and ctx.lab.shots[0].v.length()==300,"聚焦裂变叠加首击、初速、冷却")
+	ctx.lab.advance_weapon(0.8)
+	ctx.check(ctx.lab.board.equip(true, 7, "") and ctx.lab.board.equip(true, 4, "尾弹"), "卸首击并用尾弹替换快换")
+	ctx.lab.plan = ctx.lab.board.compile_plan()
+	ctx.lab.ammo = 1
+	ctx.lab.fire()
+	ctx.check(is_equal_approx(ctx.lab.shots.back().damage,29.9 * 1.24) and ctx.lab.ammo==0 and ctx.lab.reload_left>0,"聚焦裂变叠加末发和自动装填")
+	ctx.lab.advance_weapon(1.6)
+	ctx.check(ctx.lab.ammo==14 and ctx.lab.reload_left==0,"换弹结束")
+	ctx.lab.modify("open")
+	ctx.lab.shortcut("remove",panel.cell(3))
+	ctx.check(ctx.lab.plan.capacity==8 and ctx.lab.ammo==8 and ctx.lab.board.gun[3]=="","悬停快拆和裁剪容量")
+
+static func hold_beam(ctx: SceneTree, n: int) -> void:
+	for i in n:
+		ctx.lab.advance_weapon(1.0/60)
+		ctx.lab.sustain_beam(1.0/60)
+
+static func plain_laser(ctx: SceneTree) -> void:
+	ctx.fresh()
+	ctx.lab.board.innate_laser = true
+	ctx.lab.board.grid.fill("")
+	ctx.lab.board.grid[0] = "枪械"
+	ctx.lab.modify("play")
+
+static func test_beam(ctx: SceneTree) -> void:
+	plain_laser(ctx)
+	ctx.check(ctx.lab.plan.reach==300 and ctx.lab.plan.charge==1.2,"光头 250 px/s，基础射程 75%")
+	hold_beam(ctx, 36)
+	ctx.check(absf(ctx.lab.beam.paths[0].points[-1].x-ctx.lab.pilot.x-150)<0.01,"从人物出发，0.6 秒推进 150 px")
+	ctx.check(is_equal_approx(ctx.lab.beam_power,0.625) and is_equal_approx(ctx.lab.beam_width,5.75),"半蓄强度和束宽")
+	hold_beam(ctx, 264)
+	ctx.check(ctx.lab.ammo==1 and ctx.lab.reload_left==0,"小弹匣持续至少 5 秒")
+	hold_beam(ctx, 12)
+	ctx.check(ctx.lab.ammo==0 and ctx.lab.reload_left>0 and ctx.lab.beam.paths.is_empty(),"5.2 秒耗尽后装填")
+	plain_laser(ctx)
+	ctx.lab.targets = [Vector2(390,361),Vector2(330,361),Vector2(270,361)]
+	hold_beam(ctx, 36)
+	ctx.check(ctx.lab.beam.paths[0].points[-1].x==246 and ctx.lab.hp[2]<75 and ctx.lab.hp[1]==75,"碰到最近靶机截断")
+	var partial: float = ctx.lab.hp[2]
+	hold_beam(ctx, 36)
+	ctx.check(ctx.lab.beam_power==1 and ctx.lab.beam_width==10 and ctx.lab.hp[2]<partial and ctx.lab.hp[1]==75,"受阻也能满蓄")
+	partial = ctx.lab.hp[2]
+	hold_beam(ctx, 12)
+	ctx.check(is_equal_approx(partial-ctx.lab.hp[2],6.0),"稳定每秒 30 点")
+	ctx.lab.stop_beam()
+	ctx.check(ctx.lab.beam.paths.is_empty() and ctx.lab.beam_ratio==0,"松开立即收束")
+	hold_beam(ctx, 33)
+	ctx.check(ctx.lab.ammo==5,"松开保留上次零头耗弹")
+	ctx.lab.board.equip(true,10,"穿透")
+	ctx.lab.modify("play")
+	hold_beam(ctx, 72)
+	ctx.check(ctx.lab.hp[1]<75 and ctx.lab.hp[0]==75,"激光只穿透一台")
+	ctx.lab.board.innate_laser = false
+	ctx.lab.modify("play")
+	ctx.lab.reset_lab()
+	ctx.lab.targets = [Vector2(430,361),Vector2(380,361),Vector2(340,361)]
+	ctx.lab.fire()
+	ctx.frames(60)
+	ctx.check(ctx.lab.hp==[75.0,60.0,60.0],"实体弹穿透不重复结算")
+	plain_laser(ctx)
+	ctx.lab.board.equip(false,1,"索敌")
+	ctx.lab.modify("play")
+	ctx.lab.targets[0] = Vector2(430,285)
+	hold_beam(ctx, 1)
+	var first_dir: Vector2 = ctx.lab.pilot.direction_to(ctx.lab.beam.paths[0].points[-1])
+	ctx.check(first_dir.y < 0.0 and absf(first_dir.angle()) <= ctx.lab.beam.SEEK_SWEEP_RATE / 60.0 + 0.00001, "圈内侧靶首帧按扫射角速度牵引")
+	hold_beam(ctx, 64)
+	var locked_tip: Vector2 = ctx.lab.beam.paths[-1].points[-1]
+	ctx.check(int(ctx.lab.plan.seek)==2 and ctx.lab.plan.steps.is_empty() and ctx.lab.plan.timing[1]==0 and ctx.lab.hp[0]<75
+		and absf(locked_tip.distance_to(ctx.lab.targets[0]) - 24.0) < 0.01, "常驻属性索敌激光平滑扫射锁定圈内目标")
+	ctx.lab.targets[1] = Vector2(356,412)
+	var before_tip: Vector2 = ctx.lab.beam.paths[-1].points[-1]
+	hold_beam(ctx, 1)
+	var after_one: Vector2 = ctx.lab.beam.paths[-1].points[-1]
+	ctx.check(ctx.lab.hp[1]==75 and after_one.y>before_tip.y,"切靶时激光平滑摆动而非一帧瞬移")
+	hold_beam(ctx, 14)
+	ctx.check(ctx.lab.hp[1]<75,"快速扫射后精准命中新目标")
+	plain_laser(ctx)
+	ctx.lab.board.equip(false,1,"减速")
+	ctx.lab.modify("play")
+	ctx.check(is_equal_approx(ctx.lab.plan.reach,219),"减速保留前 30 px，仅缩短余下 270 px")
+	hold_beam(ctx, 36)
+	ctx.check(absf(ctx.lab.beam.paths[-1].points[-1].x-ctx.lab.pilot.x-114.0)<0.2,"经过减速后光头实时放慢，不再先伸长再缩水")
+	ctx.lab.board.equip(false,1,"偏折")
+	ctx.lab.board.equip(false,2,"减速")
+	ctx.lab.modify("play")
+	ctx.check(is_equal_approx(ctx.lab.plan.reach,219),"偏折常驻，不延迟减速")
+	plain_laser(ctx)
+	ctx.lab.board.equip(false,1,"重弹")
+	ctx.lab.modify("play")
+	ctx.check(ctx.lab.plan.stages[0].length==30 and is_equal_approx(ctx.lab.plan.reach,216),"重弹仅缩短后段，额外扣 30 px")
+	hold_beam(ctx, 72)
+	ctx.check(is_equal_approx(ctx.lab.beam.paths[-1].points[-1].x,415),"实际缩短与预览一致")
+	plain_laser(ctx)
+	ctx.lab.board.equip(false,1,"分裂")
+	ctx.lab.modify("play")
+	hold_beam(ctx, 7)
+	ctx.check(ctx.lab.beam.paths.size()==1,"到达分裂节点前保持单束")
+	hold_beam(ctx, 1)
+	ctx.check(ctx.lab.beam.paths.size()==4 and is_equal_approx(ctx.lab.beam.paths[0].points[-1].x,229) and is_equal_approx(ctx.lab.beam.paths[1].scale,6.0/15),"经过 30 px 棱镜开始分三束")
+	hold_beam(ctx, 12)
+	var center_len: float = ctx.lab.beam.paths[1].points[0].distance_to(ctx.lab.beam.paths[1].points[-1])
+	var side_len: float = ctx.lab.beam.paths[2].points[0].distance_to(ctx.lab.beam.paths[2].points[-1])
+	ctx.check(center_len<200 and side_len<200 and absf(side_len/center_len-1.3)<0.02,"分裂支路动态推进且为 1.3 倍速射")
+	hold_beam(ctx, 52)
+	ctx.check(is_equal_approx(ctx.lab.beam.paths[1].points[-1].x,499),"满蓄时三支全部延展到位")
+	plain_laser(ctx)
+	ctx.lab.board.equip(false,1,"爆炸")
+	ctx.lab.board.equip(false,2,"命散")
+	ctx.lab.modify("play")
+	ctx.lab.targets = [Vector2(300,361),Vector2(300,430),Vector2(461,361)]
+	hold_beam(ctx, 71)
+	ctx.check(ctx.lab.hp[1]==75 and ctx.lab.shots.is_empty(),"预热不触发爆炸和命散")
+	hold_beam(ctx, 1)
+	ctx.check(ctx.lab.shots.size()==3 and ctx.lab.shots[0].shard and is_equal_approx(ctx.lab.shots[0].v.length(),300.0) and is_equal_approx(ctx.lab.hp[1],72.03) and ctx.lab.hp[2]==75,"满蓄触发邻近溅射和高速光碎命散")
+	hold_beam(ctx, 26)
+	ctx.check(ctx.lab.shots.size()==3,"命中效果限频")
+	hold_beam(ctx, 1)
+	ctx.check(ctx.lab.shots.size()==6,"0.45 秒再触发")
+	# 激光多分支智能分靶：分裂 → 索敌 自动将三支光束分配给三个不同目标
+	plain_laser(ctx)
+	ctx.lab.board.equip(false,1,"分裂")
+	ctx.lab.board.equip(false,2,"索敌")
+	ctx.lab.modify("play")
+	ctx.lab.targets = [Vector2(420,255),Vector2(435,361),Vector2(420,467)]
+	hold_beam(ctx, 72)
+	ctx.check(ctx.lab.hp[0]<75 and ctx.lab.hp[1]<75 and ctx.lab.hp[2]<75,"分裂→索敌三支光束智能分锁三个目标")
+	# 激光模块节点标记校验（偏折/加速/重弹）
+	plain_laser(ctx)
+	ctx.lab.board.equip(false,1,"偏折")
+	ctx.lab.board.equip(false,2,"加速")
+	ctx.lab.board.equip(false,3,"重弹")
+	ctx.lab.modify("play")
+	hold_beam(ctx, 72)
+	var kinds = []
+	for pth in ctx.lab.beam.paths:
+		if pth.node_kind != "":
+			kinds.append(pth.node_kind)
+	ctx.check("turn" not in kinds and "speed_up" in kinds and "heavy" in kinds,"光束路径准确标记每个生效模块节点")
+	# 平行红蓝激光（默认不自动融合）+ 反弹后合成超强紫光 (+35%) + 装「收束」直接出膛融合并继承下游分裂
+	plain_laser(ctx)
+	var fuse_spec = {"name":"紫光","watts":6,"steps":[{"op":"trail","tone":"dual"},{"op":"fusion","contact":"cross","scope":"pair","gain":1.5,"range_scale":3},{"op":"wait"}]}
+	ctx.lab.board.install(1,fuse_spec)
+	ctx.lab.modify("play")
+	hold_beam(ctx, 72)
+	ctx.check(ctx.lab.beam.fused_events.is_empty(),"未装「收束」且直射平行红蓝光不自动合成紫光")
+	# 斜射弹墙：红蓝平行光反弹后交叉合成「超强紫光」(super_fused == true)
+	ctx.lab.reset_lab()
+	ctx.lab.aim = Vector2(0.80, -0.60).normalized()
+	hold_beam(ctx, 72)
+	var bank_scale: float = float(ctx.lab.beam.fused_events[0].scale) if not ctx.lab.beam.fused_events.is_empty() else 0.0
+	var bank_super: bool = (not ctx.lab.beam.fused_events.is_empty()) and bool(ctx.lab.beam.fused_events[0].get("super_fused", false))
+	ctx.check(bank_super and bank_scale > 0.0,"平行红蓝光经墙面反弹后交叉合成更强力的反弹超强紫光")
+	# 装「收束」：直射出膛汇聚直融紫光并完整继承下游分裂芯片
+	ctx.lab.aim = Vector2.RIGHT
+	ctx.lab.board.equip(false,2,"分裂")
+	ctx.lab.board.equip(true,0,"收束")
+	ctx.lab.modify("play")
+	ctx.lab.reset_lab()
+	hold_beam(ctx, 72)
+	var focused_scale: float = float(ctx.lab.beam.fused_events[0].scale) if not ctx.lab.beam.fused_events.is_empty() else 99.0
+	var focused_super: bool = (not ctx.lab.beam.fused_events.is_empty()) and bool(ctx.lab.beam.fused_events[0].get("super_fused", false))
+	var purple_split = false
+	for pth in ctx.lab.beam.paths:
+		if pth.tone == "purple" and pth.split:
+			purple_split = true
+	ctx.check(not ctx.lab.beam.fused_events.is_empty() and not focused_super and bank_scale > focused_scale * 1.30,"装「收束」可出膛直接融合，且反弹合成紫光威力明显更强（+35%）")
+	ctx.check(purple_split,"收束融合先于分裂发生时，紫光束完整继承下游分裂芯片")
+	ctx.fresh()
+	ctx.lab.targets[1] = Vector2(548,294)
+	ctx.lab.strike(0,ctx.lab.targets[0],Vector2.RIGHT,15,false,1)
+	ctx.check(is_equal_approx(ctx.lab.hp[0],56.7) and is_equal_approx(ctx.lab.hp[1],71.7) and ctx.lab.hp[2]==75.0,"实体弹爆炸 22% 平衡溅射")
+	ctx.fresh()
+	ctx.lab.modify("slot:1")
+	ctx.lab.modify("upgrade")
+	ctx.lab.fire()
+	ctx.frames(12)
+	ctx.check(ctx.lab.shots.size()==3 and is_equal_approx(ctx.lab.shots[0].damage,7.0 * 1.24) and is_equal_approx(ctx.lab.shots[2].damage,7.0 * 1.24) and ctx.lab.board.power()==10,"升级分裂、聚焦裂变与功耗")
+	var panel = ctx.lab.get_node("CircuitPanel")
+	ctx.lab.modify(panel.action_at(ctx.lab.weapon_button(1).get_center()))
+	ctx.check(ctx.lab.board.model==1 and ctx.lab.plan.laser and ctx.lab.ammo==12 and ctx.lab.plan.speed==240 and ctx.lab.plan.damage==12,"星弧激光模式独立属性")
+	hold_beam(ctx, 39)
+	ctx.lab.switch_weapon(0)
+	ctx.check(ctx.lab.ammo==7 and ctx.lab.plan.steps[0]=="分裂Ⅱ" and ctx.lab.beam.paths.is_empty(),"切换模式保留弹药与改装")
+	ctx.lab.switch_weapon(1)
+	ctx.check(ctx.lab.ammo==11 and ctx.lab.plan.blast==1,"星弧弹药独立")
+	ctx.check(panel.action_at(panel.shelf(8).get_center())=="fpart:爆炸","爆炸与电力按钮独立（12 模块 6×2 货架）")
+
+static func test_tracking(ctx: SceneTree) -> void:
+	ctx.fresh()
+	var panel = ctx.lab.get_node("CircuitPanel")
+	ctx.lab.shortcut("upgrade",panel.cell(3))
+	ctx.check(int(ctx.lab.plan.seek)==2 and ctx.lab.plan.timing[3]==0 and ctx.lab.board.power()==11,"升级常驻索敌为索敌Ⅱ")
+	ctx.lab.shortcut("upgrade",panel.cell(2))
+	ctx.check(ctx.lab.plan.steps[1]=="加速Ⅱ" and ctx.lab.plan.reach==720 and ctx.lab.board.power()==12,"升级加速")
+	ctx.lab.shortcut("remove",panel.cell(2))
+	ctx.check(not ctx.lab.board.upgraded(false,2) and ctx.lab.board.power()==9,"拆卸退还额外功耗")
+	for level in [1, 2]:
+		ctx.lab.reset_lab()
+		var spec: Dictionary = {"steps": ["索敌Ⅱ" if level == 2 else "索敌"]}
+		ctx.lab.launch(ctx.lab.pilot,Vector2.RIGHT*200,spec)
+		ctx.frames(12)
+		var b: Dictionary = ctx.lab.shots[0]
+		ctx.check(b.seek == level and b.tracking == (level == 2), "定时索敌生效后保留对应等级 %d" % level)
+		ctx.lab.targets[1] = Vector2(230,240)
+		ctx.frames(1)
+		ctx.check(b.homing_active and b.v.y < 0 and b.v.y > -55 and b.v.x > 0, "索敌 %d 级切靶首帧限速转向" % level)
+		ctx.frames(3)
+		ctx.check((b.v.y < -100) == (level == 2), "切靶四帧后Ⅱ级比Ⅰ级更快收口")
+		ctx.frames(45)
+		ctx.check(ctx.lab.hp[1] < 75, "定时索敌 %d 级持续牵引命中新靶" % level)
+
+static func test_v46_proximity_homing(ctx: SceneTree) -> void:
+	ctx.check(Circuit.SEEK_RANGE_T1 == 220.0 and Circuit.SEEK_RANGE_T2 == 340.0, "Ⅰ / Ⅱ 级感知半径为 220 / 340px")
+	var dt: float = 1.0 / 60.0
+	var velocity: Vector2 = Vector2.RIGHT * 200.0
+	for level in [1, 2]:
+		ctx.fresh()
+		ctx.lab.board.clear_layer(false)
+		ctx.lab.board.equip(false, 1, "偏折")
+		ctx.lab.board.equip(false, 2, "索敌")
+		if level == 2:
+			ctx.lab.board.upgrade(false, 2)
+		ctx.lab.modify("play")
+		var muzzle: Vector2 = ctx.lab.pilot + Vector2.RIGHT * 26.0
+		ctx.lab.targets[0] = muzzle + Vector2.from_angle(-0.4) * 420.0
+		ctx.lab.hp = [75.0, 0.0, 0.0]
+		ctx.lab.fire()
+		var shot: Dictionary = ctx.lab.shots[0]
+		ctx.check(shot.seek == level and shot.v == velocity and not shot.homing_active and shot.homing_target_pos == Vector2.ZERO, "索敌 %d 级原向出膛" % level)
+		ctx.frames(16)
+		ctx.check(shot.index == 0 and shot.v == velocity and shot.p.y == muzzle.y and not shot.homing_active and shot.homing_strength == 0.0,
+			"420px 外靶尚未入圈，索敌 %d 级经过偏折仍直飞" % level)
+
+	# 斜距恰为 300px。以每帧推进前的弹心为准，逐帧核对入圈时刻。
+	ctx.fresh()
+	var target: Vector2 = ctx.lab.pilot + Vector2(240, -180)
+	ctx.lab.targets[0] = target
+	ctx.lab.launch(ctx.lab.pilot, velocity, {"seek": 1})
+	var b: Dictionary = ctx.lab.shots[0]
+	var straight: bool = true
+	for _i in 60:
+		if b.p.distance_to(target) <= 220.0:
+			break
+		ctx.frames(1)
+		straight = straight and not b.homing_active and b.v == velocity
+	var entry_dist: float = b.p.distance_to(target)
+	ctx.check(straight and entry_dist <= 220.0 and entry_dist > 216.0, "Ⅰ级实弹接近 300px 侧前方靶时保持直飞直到入圈")
+	ctx.frames(1)
+	ctx.check(b.homing_active and b.homing_target_pos == target and is_equal_approx(b.homing_strength, 1.0 - entry_dist / 220.0)
+		and b.v.y < 0.0 and b.v.y > -12.0, "入圈首帧轻微拉弧并写入目标与接近度")
+	ctx.frames(10)
+	ctx.check(b.v.y < -100.0 and is_equal_approx(b.v.length(), 200.0), "Ⅰ级持续拉弧且保持原速")
+	ctx.frames(65)
+	ctx.check(ctx.lab.hits == 1 and ctx.lab.hp[0] < 75 and ctx.lab.shots.is_empty(), "半路入圈的实弹弯折命中侧靶")
+
+	for level in [1, 2]:
+		var probe: Dictionary = {"p": ctx.lab.pilot, "v": velocity, "seen": [], "seek": level}
+		ctx.lab.targets[0] = probe.p + Vector2(224, -168)
+		ctx.lab.steer_toward_target(probe, dt)
+		ctx.check(probe.homing_active == (level == 2) and (probe.v.y < 0.0) == (level == 2), "280px 侧靶仅在Ⅱ级范围内，当前 %d 级" % level)
+		var radius: float = 340.0 if level == 2 else 220.0
+		probe.p = Vector2(200, 200)
+		ctx.lab.targets[0] = probe.p + Vector2.DOWN * radius
+		probe.v = velocity
+		ctx.lab.steer_toward_target(probe, dt)
+		var edge_rate: float = probe.v.angle() / dt
+		ctx.check(probe.homing_active and is_equal_approx(edge_rate, 6.0 if level == 2 else 3.2), "%d 级边界包含等号且角速度符合外缘值" % level)
+		ctx.lab.targets[0] = probe.p + Vector2.DOWN * (radius * 0.5)
+		probe.v = velocity
+		ctx.lab.steer_toward_target(probe, dt)
+		var mid_rate: float = probe.v.angle() / dt
+		var expected_rate: float = 10.41471 if level == 2 else 5.67144
+		ctx.check(mid_rate > edge_rate and absf(mid_rate - expected_rate) < 0.001 and is_equal_approx(probe.homing_strength, 0.5),
+			"%d 级半径减半后转向吸力按幂曲线增强" % level)
+		ctx.lab.targets[0] = probe.p + Vector2.RIGHT * (radius + 0.1)
+		var previous: Vector2 = probe.v
+		ctx.lab.steer_toward_target(probe, dt)
+		ctx.check(not probe.homing_active and probe.homing_strength == 0.0 and probe.v == previous, "%d 级离圈清空牵引并沿切线直飞" % level)
+
+	ctx.lab.targets[0] = ctx.lab.pilot + Vector2.LEFT * 100.0
+	ctx.lab.launch(ctx.lab.pilot, velocity, {"seek": 2})
+	var reverse: Dictionary = ctx.lab.shots[0]
+	ctx.check(reverse.v == velocity and not reverse.homing_active, "背后有近靶时Ⅱ级实弹也沿原方向出膛")
+	ctx.frames(1)
+	ctx.check(reverse.homing_active and reverse.v.x > 0 and absf(reverse.v.angle()) <= 16.5 * dt, "背后近靶首帧只能限速牵引，不能掉头")
+	ctx.lab.reset_lab()
+
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	ctx.root.add_child(arena)
+	arena.phase = "combat"
+	var pos: Vector2 = Vector2(500, 350)
+	arena.props = [{"id": -1, "hp": 10, "p": pos + Vector2.UP * 280.0}]
+	arena.enemies = [{"id": 1, "hp": 10, "p": pos + Vector2.DOWN * 90.0}]
+	arena.launch(pos, velocity, {"seek": 1, "steps": [{"op": "seek"}]})
+	var round_b: Dictionary = arena.shots[0]
+	arena.steer_toward_target(round_b, dt)
+	ctx.check(round_b.homing_target_pos == arena.enemies[0].p and round_b.v.y > 0, "圈外道具不能抢占圈内敌机")
+	arena.process_chip(round_b)
+	ctx.check(round_b.seek == 2 and round_b.tracking and round_b.homing_target_pos == arena.props[0].p and round_b.v.y < 0 and round_b.v.x > 0,
+		"试制 seek 立即升级Ⅱ级并限速拉向圈内优先道具")
+	round_b.seen.append(-1)
+	arena.enemies[0].hp = 0
+	arena.steer_toward_target(round_b, dt)
+	ctx.check(not round_b.homing_active and not arena.has_live_homing_target(round_b), "已穿透道具和阵亡敌机均不再参与锁定或阻止偏折")
+	arena.free()
+	test_v46_beam_pull(ctx)
+
+static func test_v46_beam_pull(ctx: SceneTree) -> void:
+	var board: Circuit = Circuit.new(1, 1)
+	board.clear_layer(false)
+	board.equip(false, 1, "偏折")
+	board.equip(false, 2, "加速")
+	board.equip(false, 3, "索敌")
+	board.equip(true, 10, "高速")
+	var plan: Dictionary = board.compile_plan()
+	var beam: RefCounted = preload("res://scripts/beam.gd").new()
+	var area: Rect2 = Rect2(26, 66, 1228, 628)
+	var origin: Vector2 = Vector2(480, 360)
+	var behind: Vector2 = origin + Vector2.LEFT * 420.0
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [behind], [100.0], area, true)
+	var straight: bool = true
+	var previous: Vector2 = origin
+	for path in beam.paths:
+		for point in path.points:
+			straight = straight and point.y == origin.y and point.x >= previous.x
+			previous = point
+	ctx.check(plan.seek == 2 and straight and is_equal_approx(previous.x - origin.x, plan.reach) and beam.pull_links.is_empty(),
+		"星织激光背向远靶时全程直射，偏折不打偏且无牵引锚点")
+	var target: Vector2 = origin + Vector2(610, -220)
+	for _i in 12:
+		beam.trace(plan, origin, Vector2.RIGHT, 2.0, [behind, target], [100.0, 100.0], area, false, 1.0 / 60.0, [], [], 1)
+	ctx.check(beam.contacts.size() == 1 and beam.contacts[0].target == 1 and beam.pull_links.size() == 1,
+		"激光越过圈外优先道具，半路入圈弯折命中并记录唯一锚点")
+	if beam.pull_links.size() == 1:
+		var link: Dictionary = beam.pull_links[0]
+		var anchor: Vector2 = link.from
+		var dist: float = anchor.distance_to(target)
+		ctx.check(anchor.x > origin.x + 340.0 and anchor.y == origin.y and dist <= 340.0 and (anchor - Vector2.RIGHT * 14.0).distance_to(target) > 340.0,
+			"星织光头在首个进入 340px 的步进点开始牵引")
+		ctx.check(link.to == target and link.branch_id == 1 and link.tone == "" and is_equal_approx(link.strength, 1.0 - dist / 340.0),
+			"牵引锚点记录正确的终点、分支、色调与接近度")
+		var points: PackedVector2Array = beam.paths[-1].points
+		var idx: int = points.find(anchor)
+		ctx.check(idx > 0 and idx + 1 < points.size() and points[idx - 1].y == origin.y and points[idx + 1].y < origin.y,
+			"入圈前的直线段和入圈后的首段弯折在锚点衔接")
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [behind], [100.0], area)
+	ctx.check(beam.pull_links.is_empty(), "重新追迹后无残留牵引锚点")
+
+	# 定时节点后的 280px 侧靶只在Ⅱ级感知圈内。
+	plan.seek = 0
+	plan.stages = [{"length": 14.0, "chip": "索敌"}, {"length": 14.0, "chip": ""}]
+	var side: Vector2 = origin + Vector2(14, -280)
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [side], [100.0], area, true)
+	ctx.check(beam.pull_links.is_empty() and beam.paths[-1].points[-1].y == origin.y, "定时Ⅰ级激光不锁 280px 侧靶")
+	plan.stages[0].chip = "索敌Ⅱ"
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [side], [100.0], area, true)
+	ctx.check(beam.pull_links.size() == 1 and beam.paths[-1].points[-1].y < origin.y, "定时Ⅱ级激光在节点后立即牵引")
+	beam.reset()
+	ctx.check(beam.pull_links.is_empty(), "收束重置清除牵引锚点")
+
+	# 固定侧靶方向，取半径中点，直接从光路首段量取曲率（弧度 / px）。
+	plan.stages = [{"length": 14.0, "chip": ""}]
+	for level in [1, 2]:
+		plan.seek = level
+		var half_range: float = 170.0 if level == 2 else 110.0
+		var expected_curve: float = 0.094244 if level == 2 else 0.070670
+		beam.trace(plan, origin, Vector2.RIGHT, 2.0, [origin + Vector2.UP * half_range], [100.0], area, true)
+		var delta: Vector2 = beam.paths[0].points[1] - origin
+		ctx.check(absf(-delta.angle() / delta.length() - expected_curve) < 0.00001, "%d 级激光半径中点曲率符合幂曲线" % level)
+
+	# 首帧扫射角有限，背向的圈边目标在第一步后即脱离感知圈。
+	plan.seek = 2
+	plan.stages[0].length = 42.0
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [origin + Vector2(-330, -10)], [100.0], area)
+	var path_pts: PackedVector2Array = beam.paths[0].points
+	ctx.check(beam.pull_links.size() == 1 and int(beam.claimed_targets.get(0, -1)) == 0
+		and path_pts.size() == 2 and path_pts[-1].is_equal_approx(origin + Vector2.RIGHT.rotated(-beam.SEEK_SWEEP_RATE / 60.0) * 42.0),
+		"光头离圈释放已有锁定和分靶占用，沿切线直射并合并共线顶点")
+
+	# 主束已锁定后分裂，中央束沿用原 ID，两个侧枝各自建立锚点。
+	plan.stages = [{"length": 28.0, "chip": "分裂"}, {"length": 100.0, "chip": ""}]
+	beam.trace(plan, origin, Vector2.RIGHT, 2.0, [origin + Vector2(200, 20)], [100.0], area, true)
+	var ids: Array = []
+	for link in beam.pull_links:
+		ids.append(link.branch_id)
+	ids.sort()
+	ctx.check(ids == [1, 2, 3], "分裂后同一分支只留一个牵引锚点")
+	var cut: Vector2 = beam.raw_paths[0].points[1]
+	beam.truncate_branch(1, 0, 0, cut, beam.raw_paths[0].times[1])
+	ctx.check(beam.pull_links.is_empty(), "融合裁剪清除主束及被裁剪子分支的全部牵引锚点")
+
+static func _v47_board(ctx: SceneTree, part: String, copies: int, laser := false) -> Circuit:
+	var board: Circuit = Circuit.new(0, int(laser))
+	board.clear_layer(false)
+	board.owned[part] = 3
+	for slot in range(1, copies + 1):
+		board.equip(false, slot, part)
+	return board
+
+static func test_v47_multi_stack(ctx: SceneTree) -> void:
+	var names: Array = ["超音穿刺", "相位回旋", "泰坦重锤", "蓄势增幅", "时滞重击", "磁暴锁链",
+		"永动跳弹", "裂盾重穿", "核融爆心", "星爆破片", "裂变超频", "高压感电",
+		"绝对零度", "烈焰炼狱", "猩红虹吸", "奇点坍缩"]
+	ctx.check(Circuit.GUN_PARTS.size() == 12 and Circuit.GUN_PARTS.all(func(p): return Circuit.module_collect_cap(p) == 1),
+		"12 款枪械件库存均上限 1")
+	ctx.check(Circuit.FLIGHT_PARTS.size() == 16 and Circuit.STACK_MASTERIES.size() == 16, "16 款弹道芯片均有专精")
+	for i in Circuit.FLIGHT_PARTS.size():
+		var part: String = Circuit.FLIGHT_PARTS[i]
+		ctx.check(Circuit.module_collect_cap(part) == 3 and not Circuit.is_non_stackable_flight(part)
+			and Circuit.PREDICT_MAX_COPY[part] == 2, part + "可收集 3 枚、预测最多 2 枚")
+		var board: Circuit = _v47_board(ctx, part, 3)
+		var full: Dictionary = board.compile_plan()
+		ctx.check(full.stack_counts.get(part) == 3 and full.masteries.size() == 1 and full.masteries[0].part == part
+			and full.masteries[0].name == names[i] and full.masteries[0].color is Color
+			and not full.masteries[0].short.is_empty(), part + "三枚连通生成唯一专精")
+		board.grid[2] = ""
+		var broken: Dictionary = board.compile_plan()
+		ctx.check(broken.stack_counts.get(part) == 1 and broken.masteries.is_empty(), part + "断路后清除专精")
+	for part in ["索敌", "命散"]:
+		var s1: float = _v47_board(ctx, part, 1).evaluate_build_score()
+		var s2: float = _v47_board(ctx, part, 2).evaluate_build_score()
+		var s3: float = _v47_board(ctx, part, 3).evaluate_build_score()
+		ctx.check(s3 > s2 and s2 > s1 and s3 - s2 < s2 - s1, part + "堆叠评分递增且边际收益递减")
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	ctx.root.add_child(arena)
+	arena.setup_run(0, 1, 4700)
+	arena.phase = "combat"
+	arena.props.clear()
+	arena.obstacles.clear()
+	arena.mirrors.clear()
+	arena.enemies.clear()
+	arena.pilot = Vector2(150, 350)
+	ctx.fresh()
+	_test_v47_seek(ctx, arena)
+	_test_v47_shards(ctx, arena)
+	_test_v47_control(ctx, arena)
+	_test_v47_bonuses(ctx, arena)
+	_test_v47_combined_beam(ctx, arena)
+	arena.free()
+	ctx.fresh()
+
+static func _test_v47_seek(ctx: SceneTree, arena: Node2D) -> void:
+	var origin: Vector2 = Vector2(350, 350)
+	var velocity: Vector2 = Vector2.RIGHT * 200.0
+	for level in [1, 2, 3]:
+		var plan: Dictionary = _v47_board(ctx, "索敌", level).compile_plan()
+		var mult: float = [1.0, 1.12, 1.24][level - 1]
+		ctx.check(plan.seek == level and Circuit.seek_range(level) == [220.0, 340.0, 460.0][level - 1]
+			and Circuit.seek_damage_mult(level) == mult, "索敌 %d 阶半径与倍率" % level)
+		ctx.lab.reset_lab()
+		ctx.lab.targets[0] = origin + Vector2(25, 0)
+		ctx.lab.launch(origin, velocity, plan, 10.0)
+		ctx.frames(1)
+		ctx.check(is_equal_approx(ctx.lab.hp[0], 75.0 - 10.0 * mult), "索敌 %d 阶锁定实弹伤害" % level)
+	var upgraded: Circuit = _v47_board(ctx, "索敌", 1)
+	ctx.check(upgraded.upgrade(false, 1) and upgraded.compile_plan().seek == 2, "实弹单枚索敌Ⅱ折算二阶")
+	upgraded.equip(false, 2, "索敌")
+	var combo: Dictionary = upgraded.compile_plan()
+	ctx.check(combo.seek == 3 and combo.stack_counts["索敌"] == 2 and combo.masteries[0].name == "磁暴锁链",
+		"两枚含升级触发磁暴锁链，枚数保持 2")
+	ctx.check(Circuit.shot_seek_level({"tracking": true, "seek": 1}) == 2
+		and Circuit.shot_seek_level({"tracking": true, "seek": 4}) == 3, "tracking 保底二阶、封顶三阶")
+	var probe: Dictionary = {"v": velocity}
+	Circuit.steer_shot(probe, Circuit.homing_hit(origin, origin + Vector2.UP * 230), 3, 0.01)
+	ctx.check(is_equal_approx(-probe.v.angle() / 0.01, lerpf(8.5, 22.0, pow(0.5, 1.15))), "三阶实弹牵引角速度")
+	var target: Vector2 = origin + Vector2(4, 200)
+	arena.enemies = [arena.make_enemy("scout", origin + Vector2(25, 0)), arena.make_enemy("scout", target)]
+	combo.pierce = 1
+	arena.launch(origin, velocity, combo, 10.0)
+	var shot: Dictionary = arena.shots[0]
+	var hp0: float = arena.enemies[0].hp
+	arena.advance_shots(0.02)
+	ctx.check(shot.pierce == 0 and shot.seen.size() == 1 and shot.v.is_equal_approx(Vector2.DOWN * 200.0)
+		and shot.homing_target_pos == target and is_equal_approx(hp0 - arena.enemies[0].hp, 12.4), "穿透当帧转锁侧方次靶")
+	arena.shots.clear()
+	arena.enemies.clear()
+	ctx.lab.reset_lab()
+	ctx.lab.targets = [origin + Vector2(25, 0), target, origin + Vector2(480, 0)]
+	ctx.lab.launch(origin, velocity, combo, 10.0)
+	shot = ctx.lab.shots[0]
+	ctx.lab.advance_shots(0.02)
+	ctx.check(shot.v.is_equal_approx(Vector2.DOWN * 200.0) and shot.homing_active, "靶场穿透当帧转锁")
+	ctx.lab.hp[1] = 0.0
+	ctx.lab.retarget(shot)
+	ctx.check(not shot.homing_active and shot.v.is_equal_approx(Vector2.DOWN * 200.0), "转锁跳过阵亡、已命中及 460px 以外目标")
+	ctx.lab.shots.clear()
+	var beam: RefCounted = preload("res://scripts/beam.gd").new()
+	for n in [1, 2]:
+		var laser: Dictionary = _v47_board(ctx, "索敌", n, true).compile_plan()
+		ctx.check(laser.seek == n + 1 and laser.masteries.size() == n - 1, "星织 %d 枚索敌额外提升一阶" % n)
+		beam.trace(laser, origin, Vector2.RIGHT, 2.0, [origin + Vector2.UP * 400], [75], arena.FIELD, true)
+		ctx.check(beam.pull_links.size() == n - 1 and (n == 1 or beam.pull_links[0].seek_level == 3),
+			"星织 %d 枚索敌对 400px 侧靶牵引元数据" % n)
+		laser.pierce = 1
+		beam.reset()
+		var pts: Array = [origin + Vector2(80, 0), origin + Vector2(62, 128)]
+		beam.trace(laser, origin, Vector2.RIGHT, 2.0, pts, [75, 75], arena.FIELD)
+		ctx.check(not beam.contacts.is_empty() and is_equal_approx(beam.contacts[0].scale, 1.12 if n == 1 else 1.24),
+			"星织锁定增伤 %d 阶" % laser.seek)
+		if n == 2:
+			ctx.check(beam.contacts.size() == 2 and beam.contacts[1].target == 1, "磁暴锁链激光穿透首帧折向侧靶")
+			laser.stages = [{"length": 5.0, "chip": ""}]
+			beam.trace(laser, origin, Vector2.RIGHT, 2.0, [origin + Vector2.UP * 230], [75], arena.FIELD, true)
+			var delta: Vector2 = beam.paths[0].points[1] - origin
+			ctx.check(absf(-delta.angle() / 5.0 - lerpf(0.042, 0.215, pow(0.5, 1.15))) < 0.00001, "三阶激光半径中点曲率")
+
+static func _test_v47_shards(ctx: SceneTree, arena: Node2D) -> void:
+	var pos: Vector2 = Vector2(440, 350)
+	for level in [1, 2, 3]:
+		var spec: Dictionary = _v47_board(ctx, "命散", level).compile_plan()
+		spec.seek = 1
+		spec.chain_lightning = 2
+		var angles: Array = [-0.52, 0.0, 0.52] if level == 1 else [-0.85, -0.42, 0.0, 0.42, 0.85]
+		if level == 3:
+			angles.clear()
+			for k in 7:
+				angles.append(k * TAU / 7.0)
+		var ratio: float = [0.45, 0.48, 0.50][level - 1]
+		arena.enemies = [arena.make_enemy("scout", pos)]
+		ctx.lab.reset_lab()
+		ctx.lab.targets[0] = pos
+		for scene in [arena, ctx.lab]:
+			scene.shots.clear()
+			scene.launch(pos - Vector2(23, 0), Vector2.RIGHT * 200, spec, 10.0)
+			scene.advance_shots(0.01)
+			var ok: bool = spec.armed and spec.armed_level == level and scene.shots.size() == angles.size()
+			for k in mini(scene.shots.size(), angles.size()):
+				var shard: Dictionary = scene.shots[k]
+				ok = ok and shard.v.normalized().is_equal_approx(Vector2.from_angle(angles[k])) \
+					and is_equal_approx(shard.damage, ratio * 10.0) and shard.seek == int(level > 1) \
+					and shard.chain_lightning == int(level > 1) and shard.blast == int(level == 3) \
+					and not shard.armed and shard.armed_level == 0
+			ctx.check(ok, "%s命散 %d 阶数量、方向、倍率、继承与递归保护" % ["靶场" if scene == ctx.lab else "战役", level])
+			scene.shots.clear()
+	arena.enemies.clear()
+	# 真实满蓄激光触发后，让一枚星爆破片撞上第二靶，不能生成下一代。
+	plain_laser(ctx)
+	ctx.lab.board = _v47_board(ctx, "命散", 3, true)
+	ctx.lab.plan = ctx.lab.board.compile_plan()
+	ctx.lab.targets = [ctx.lab.pilot + Vector2(80, 0), ctx.lab.pilot + Vector2(140, 0), Vector2(720, 250)]
+	hold_beam(ctx, 72)
+	ctx.check(ctx.lab.shots.size() == 7 and ctx.lab.shots[0].shard and ctx.lab.shots[0].v.length() == 300.0, "满蓄激光产生 7 枚高速破片")
+	ctx.frames(9)
+	ctx.check(ctx.lab.hp[1] < 75.0 and ctx.lab.shots.size() == 6 and not ctx.lab.bursts.is_empty(), "星爆破片命中产生小溅射且无递归")
+
+static func _test_v47_control(ctx: SceneTree, arena: Node2D) -> void:
+	var pos: Vector2 = Vector2(600, 350)
+	var velocity: Vector2 = Vector2.RIGHT * 200.0
+	for level in [2, 3]:
+		var slow: Dictionary = _v47_board(ctx, "减速", level).compile_plan()
+		var e: Dictionary = arena.make_enemy("bastion", pos)
+		e.fire_cd = 2.0
+		var normal: Dictionary = e.duplicate()
+		arena.enemies = [e]
+		arena.launch(pos, velocity, slow, 10.0)
+		arena.advance_shots(0.01)
+		var mult: float = 0.60 if level == 3 else 0.75
+		ctx.check(e.slow_t == (2.2 if level == 3 else 1.6) and e.slow_mult == mult
+			and is_equal_approx(normal.hp - e.hp, 10.0), "减速 %d 阶首次命中施加迟缓" % level)
+		arena.launch(pos, velocity, slow, 10.0)
+		arena.advance_shots(0.01)
+		ctx.check(is_equal_approx(normal.hp - e.hp, 22.5 if level == 3 else 20.0), "减速 %d 阶对已迟缓目标伤害" % level)
+		arena.enemies.append(normal)
+		arena.advance_enemies(0.1)
+		ctx.check(absf(pos.distance_to(e.p) - pos.distance_to(normal.p) * mult) < 0.001
+			and is_equal_approx(2.0 - e.fire_cd, (2.0 - normal.fire_cd) * mult), "减速 %d 阶降低实测位移与开火频率" % level)
+		e.slow_t = 0.01
+		arena.advance_enemies(0.02)
+		ctx.check(e.slow_t == 0.0 and e.slow_mult == 1.0, "减速 %d 阶迟缓到期恢复" % level)
+	var turn: Dictionary = _v47_board(ctx, "偏折", 3).compile_plan()
+	var target: Dictionary = arena.make_enemy("scout", pos - Vector2(52, 0))
+	arena.enemies = [target]
+	arena.launch(pos, velocity, turn, 10.0)
+	var b: Dictionary = arena.shots[0]
+	b.life = 0.01
+	b.seen.append(target.id)
+	arena.advance_shots(0.02)
+	ctx.check(b.boomerang_done and b.seen.is_empty() and b.v == -velocity and b.life == 0.55 and b.remaining == 180.0,
+		"三偏折寿命终点只折返一次并重置射程与命中记录")
+	arena.advance_shots(0.18)
+	ctx.check(is_equal_approx(target.hp, target.max_hp - 12.6) and arena.shots.is_empty(), "折返弹命中身后敌机并消耗")
+	arena.launch(target.p, velocity, turn, 10.0)
+	arena.advance_shots(0.01)
+	ctx.check(arena.shots.is_empty(), "三偏折碰撞销毁不触发折返")
+	arena.enemies.clear()
+	ctx.lab.reset_lab()
+	ctx.lab.hp.fill(0.0)
+	ctx.lab.launch(pos, velocity, turn, 10.0)
+	b = ctx.lab.shots[0]
+	ctx.check(not b.turned and is_equal_approx(Circuit.shot_impact_damage(b), 12.6), "三偏折直射常驻 26% 增伤")
+	b.remaining = 1.0
+	ctx.lab.advance_shots(0.01)
+	ctx.check(b.boomerang_done and b.v.x < 0.0, "靶场射程耗尽也可折返")
+	ctx.frames(35)
+	ctx.check(ctx.lab.shots.is_empty(), "折返到期不再折返")
+	var laser: Dictionary = _v47_board(ctx, "偏折", 3, true).compile_plan()
+	ctx.check(is_equal_approx(laser.dps, 30.0 * 1.26), "三偏折光束增伤 26%")
+
+static func _test_v47_bonuses(ctx: SceneTree, arena: Node2D) -> void:
+	var pos: Vector2 = Vector2(510, 350)
+	var velocity: Vector2 = Vector2.RIGHT * 200.0
+	var blast: Dictionary = _v47_board(ctx, "爆炸", 3).compile_plan()
+	arena.plan = blast
+	var e: Dictionary = arena.make_enemy("scout", pos)
+	var near: Dictionary = arena.make_enemy("scout", pos + Vector2(arena.BLAST_RADIUS * 1.25 + e.radius, 0))
+	var far: Dictionary = arena.make_enemy("scout", near.p + Vector2.RIGHT)
+	arena.enemies = [e, near, far]
+	arena.on_hit(0, Vector2.RIGHT, 10.0, false, 2)
+	ctx.check(near.hp == near.max_hp, "两枚爆炸维持基础半径")
+	arena.launch(pos, velocity, blast, 10.0)
+	arena.advance_shots(0.01)
+	ctx.check(near.hp < near.max_hp and far.hp == far.max_hp, "核融爆心溅射半径边界 ×1.25")
+	for n in [2, 3]:
+		var ap: Circuit = _v47_board(ctx, "穿甲", n)
+		if n == 2:
+			ap.upgrade(false, 1)
+		var spec: Dictionary = ap.compile_plan()
+		e = arena.make_enemy("scout", pos, "shielded")
+		e.shield_hp = 40.0
+		arena.enemies = [e]
+		arena.launch(pos, velocity, spec, 10.0)
+		arena.advance_shots(0.01)
+		ctx.check(e.shield_hp == (20.0 if n == 3 else 25.0) and e.hp == e.max_hp, "穿甲 %d 枚按实际连通数量破盾" % n)
+		arena.shots.clear() # 穿透弹仍在场，切换靶机前清场。
+		e = arena.make_enemy("warden", pos)
+		arena.enemies = [e]
+		arena.launch(pos - Vector2(25, 0), velocity, spec, 10.0)
+		arena.advance_shots(0.01)
+		ctx.check(is_equal_approx(e.max_hp - e.hp, 8.5 if n == 3 else 7.0), "穿甲 %d 枚正面护卫盾保留伤害" % n)
+		arena.shots.clear()
+		var chain: Circuit = _v47_board(ctx, "链雷", n)
+		if n == 2:
+			chain.upgrade(false, 1)
+		near = arena.make_enemy("scout", pos + Vector2(205, 0))
+		arena.enemies = [arena.make_enemy("scout", pos), near]
+		arena.launch(pos, velocity, chain.compile_plan(), 10.0)
+		arena.advance_shots(0.01)
+		if n == 3:
+			ctx.check(near.hp == near.max_hp - 5.5 and near.slow_t == 0.6 and near.slow_mult == 0.55, "高压感电 205px 边界链跃与迟缓")
+			arena.plan = chain.compile_plan()
+			near.p.x += 1.0
+			arena.on_hit(0, Vector2.RIGHT, 10.0, false, 0, false, 3)
+			ctx.check(near.hp == near.max_hp - 5.5, "206px 已超出链跃距离")
+			near.p.x -= 1.0
+			arena.on_hit(0, Vector2.RIGHT, 10.0, false, 0, false, 3)
+			ctx.check(near.hp == near.max_hp - 11.0, "旧 on_hit 调用沿用当前主路链雷枚数")
+			arena.plan = spec
+			e = arena.make_enemy("scout", pos, "shielded")
+			e.shield_hp = 5.0
+			arena.enemies = [e]
+			arena.damage_enemy(0, 10.0, pos, "proj", 3)
+			ctx.check(e.shield_hp == 0.0 and e.hp == e.max_hp - 7.5, "满穿甲破盾后剩余伤害还原至正常倍率")
+		else:
+			ctx.check(near.hp == near.max_hp and near.slow_t == 0.0, "两枚链雷升级三跳不会提前触发专精")
+	e = arena.make_enemy("warden", pos)
+	arena.enemies = [e]
+	arena.launch(pos + Vector2(25, 0), -velocity, _v47_board(ctx, "偏折", 2).compile_plan(), 10.0)
+	arena.advance_shots(0.01)
+	ctx.check(is_equal_approx(e.max_hp - e.hp, 11.8 * 1.28), "二偏折绕开正面盾侧击增伤")
+	var fast: Dictionary = _v47_board(ctx, "加速", 3).compile_plan()
+	arena.launch(pos + Vector2(25, 0), -velocity, fast, 10.0)
+	arena.advance_shots(0.01)
+	ctx.check(fast.pierce == 1 and is_equal_approx(e.max_hp - e.hp, 11.8 * 1.28 + 11.5), "超音穿刺额外穿透与撞击增伤")
+	arena.shots.clear()
+	var heavy: Dictionary = _v47_board(ctx, "重弹", 3).compile_plan()
+	for kind in ["scout", "bastion", "commander", "boss"]:
+		e = arena.make_enemy(kind, pos, "swift" if kind == "scout" else "")
+		arena.enemies = [e]
+		arena.launch(pos, velocity, heavy, 10.0)
+		arena.advance_shots(0.01)
+		ctx.check(is_equal_approx(e.max_hp - e.hp + e.shield_max - e.shield_hp, 11.8), "泰坦重锤增伤 " + kind)
+	arena.enemies.clear()
+	var delay: Dictionary = _v47_board(ctx, "延时", 3).compile_plan()
+	arena.launch(pos, velocity, delay, 10.0)
+	var b: Dictionary = arena.shots[0]
+	for i in 4:
+		if i > 0:
+			for _f in 30:
+				arena.advance_shots(1.0 / 60.0)
+		ctx.check(is_equal_approx(Circuit.shot_impact_damage(b), [10.0, 11.0, 12.0, 12.5][i]), "蓄势增幅第 %d 个半秒" % i)
+	arena.shots.clear()
+	var laser: Dictionary = _v47_board(ctx, "延时", 3, true).compile_plan()
+	ctx.check(Circuit.beam_dps(laser, 0.979) == laser.dps and is_equal_approx(Circuit.beam_dps(laser, 0.98), laser.dps * 1.18),
+		"延时光束 98% 蓄能阈值增伤")
+	var bounce: Dictionary = _v47_board(ctx, "反弹", 3).compile_plan()
+	arena.plan = bounce
+	arena.ammo = bounce.capacity - 2
+	arena.obstacles = [Rect2(pos + Vector2(1, -20), Vector2(20, 40))]
+	for _i in 2:
+		arena.launch(pos, velocity, bounce)
+	arena.advance_shots(0.02)
+	ctx.check(arena.ammo == bounce.capacity - 1 and arena.ammo_bounce_cd == 0.25, "同帧撞掩体只回一发弹药")
+	arena.advance_weapon(0.25)
+	arena.launch(Vector2(arena.FIELD.end.x - 1, 350), velocity, bounce)
+	arena.advance_shots(0.02)
+	ctx.check(arena.ammo == bounce.capacity, "冷却后撞墙恢复弹药至弹匣上限")
+
+static func _test_v47_combined_beam(ctx: SceneTree, arena: Node2D) -> void:
+	arena.shots.clear()
+	arena.obstacles.clear()
+	arena.board = _v47_board(ctx, "减速", 3, true)
+	arena.board.owned["索敌"] = 2
+	arena.board.owned["延时"] = 3
+	for slot in [7, 6]:
+		arena.board.equip(false, slot, "索敌")
+	for slot in [5, 4, 8]:
+		arena.board.equip(false, slot, "延时")
+	arena.plan = arena.board.compile_plan()
+	ctx.check(arena.plan.masteries.size() == 3 and arena.plan.seek == 3 and arena.plan.slow_level == 3,
+		"同一条主路同时编译时滞重击、磁暴锁链和蓄势增幅")
+	var e: Dictionary = arena.make_enemy("scout", arena.pilot + Vector2(110, 0))
+	arena.enemies = [e]
+	arena.aim = Vector2.RIGHT
+	arena.beam_time = arena.plan.charge
+	arena.damage_mult = 1.0
+	var tick: float = float(arena.plan.dps) * 1.08 * 1.18 * 1.24 * 0.05
+	arena.sustain_beam(0.05)
+	ctx.check(is_equal_approx(e.max_hp - e.hp, tick) and e.slow_mult == 0.60, "满蓄首帧锁定增伤并施加深霜")
+	arena.sustain_beam(0.05)
+	ctx.check(is_equal_approx(e.max_hp - e.hp, tick * 2.25), "持续光束第二帧叠乘时滞重击且不重复放大基础伤害")
+
+static func test_campaign(ctx: SceneTree) -> void:
+	var Roster = preload("res://scripts/roster.gd")
+	ctx.check(Roster.CHARACTERS.size()==3,"三位初始角色配置")
+	ctx.check(Roster.DIFFICULTIES.size()==5,"五档难度配置")
+	for d in Roster.DIFFICULTIES:
+		ctx.check(d.pros.size()>0 and d.cons.size()>0,"每档难度同时具备正向与负面词条")
+	var game = load("res://scenes/main.tscn").instantiate()
+	ctx.root.add_child(game)
+	ctx.check(game.mode_name=="title","初始启动进入独立封面标题界面")
+	# 标题页按 Esc 弹出退出确认而不是直接退出
+	var esc = InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	game._unhandled_input(esc)
+	ctx.check(game.quit_prompt and game.mode_name=="title","标题页按 Esc 弹出退出确认")
+	game._unhandled_input(esc)
+	ctx.check(not game.quit_prompt,"再按 Esc 关闭退出确认")
+	game.show_setup()
+	ctx.check(game.mode_name=="setup","从标题界面进入角色与难度整备界面")
+	game.selected_char = 1
+	game.selected_diff = 3
+	game.launch_campaign()
+	var arena = game.active_mode
+	arena.set_physics_process(false)
+	# 游戏战斗内按 Esc 调出设置菜单并暂停，不会直接退出
+	arena._unhandled_input(esc)
+	ctx.check(arena.settings_open and arena.phase=="combat","战斗中按 Esc 调出设置菜单而非直接退出")
+	arena._unhandled_input(esc)
+	ctx.check(not arena.settings_open and arena.phase=="combat","再按 Esc 关闭设置菜单恢复战斗")
+	ctx.check(arena.phase=="combat" and arena.wave==1 and not arena.panel_node.visible,"战斗阶段界面干净且隐藏电路板")
+	ctx.check(arena.obstacles.size()>=3 and arena.spawn_portals.size()>0 and arena.pending_spawns.size()>0,"敌人分批跃迁入场，不第一时间全部堆积")
+	ctx.check(arena.remaining_enemy_count()>=4,"波次总敌人数统计含待增援单位")
+	# 推进 1.2 秒等待前锋通过传送门入场
+	for _f in 72:
+		arena._physics_process(1.0/60.0)
+	ctx.check(arena.enemies.size()>=2,"前锋经传送门完成实体化")
+	# 战斗中按 R 换弹测试
+	arena.ammo = 2
+	arena.start_reload()
+	ctx.check(arena.reload_left>0,"战斗中换弹正常触发")
+	var old_grid: Array = arena.board.grid.duplicate()
+	arena.modify("remove")
+	ctx.check(arena.board.grid==old_grid,"战斗回合中禁止改装武器与电路")
+	# 障碍物阻挡激光验证
+	var ob: Rect2 = arena.obstacles[0]
+	var blocked_beam = preload("res://scripts/beam.gd").new()
+	var p = Vector2(ob.position.x - 40, ob.get_center().y)
+	blocked_beam.trace(arena.board.compile_plan(), p, Vector2.RIGHT, 1.0, [], [], arena.FIELD, true, 1.0/60.0, [ob])
+	ctx.check(blocked_beam.paths.size()>0 and blocked_beam.paths[0].points[-1].x <= ob.position.x + 0.5,"激光被障碍物正确截断")
+	# 清空第一回合（含传送门与待增援）进入独立安全屋并投放地面 3 选 1 奖励
+	arena.enemies.clear()
+	arena.spawn_portals.clear()
+	arena.pending_spawns.clear()
+	arena._physics_process(1.0/60.0)
+	arena.enter_exit_gate()
+	ctx.check(arena.phase=="hub" and arena.reward_choices.size()==3 and not arena.reward_claimed,"回合结束进入安全屋并投放地面 3 选 1 奖励")
+	arena.claim_reward(0)
+	arena.enter_intermission()
+	ctx.check(arena.phase=="intermission" and arena.panel_node.visible,"走近改装台后进入回合间改装界面并显示电路板")
+	# 测试 AI 智能预测最大伤害装配（含枪械配件与弹道板）
+	var bare_board = Circuit.new()
+	bare_board.gun.fill("")
+	bare_board.grid.fill("")
+	bare_board.grid[0] = "枪械"
+	var bare_score: float = bare_board.evaluate_build_score()
+	var pred: Dictionary = bare_board.predict_best()
+	ctx.check(bare_board.can_fire() and bare_board.valid_links() and pred.score>bare_score,"AI 智能预测装配合法且理论伤害显著提升")
+	ctx.check(bare_board.gun.count("")<12 and bare_board.grid.count("")<11,"AI 智能预测同时装配枪械配件与弹道芯片")
+	# 实验性模块也可被智能预测推荐并装配
+	var exp_board = Circuit.new()
+	exp_board.bonus_watts = 4
+	var bp_specs = []
+	for bp in Roster.CUSTOM_BLUEPRINTS:
+		bp_specs.append(bp.spec)
+	var exp_res: Dictionary = exp_board.predict_best(bp_specs)
+	ctx.check(exp_res.custom != "" and exp_board.grid.has(Circuit.CUSTOM),"AI 智能预测能够主动推荐并装配实验性试制模块")
+	# 测试回路共振（索敌为常驻属性后，分裂+索敌任意连通顺序均触发聚焦裂变）
+	var r1 = Circuit.new()
+	r1.grid.fill(""); r1.grid[0] = "枪械"
+	r1.equip(false, 1, "分裂"); r1.equip(false, 2, "索敌")
+	var has_cascade: bool = r1.compile_plan().resonances.any(func(x): return x.id == "cascade")
+	var r2 = Circuit.new()
+	r2.grid.fill(""); r2.grid[0] = "枪械"
+	r2.equip(false, 1, "索敌"); r2.equip(false, 2, "分裂")
+	var rev_cascade: bool = r2.compile_plan().resonances.any(func(x): return x.id == "cascade")
+	ctx.check(has_cascade and rev_cascade,"索敌改为常驻属性后，分裂与索敌任意顺序连通均激活「聚焦裂变」")
+	# 测试空槽自动续接（减少手动旋转）
+	var ac = Circuit.new()
+	ac.grid.fill(""); ac.grid[0] = "枪械"; ac.dirs = Circuit.INITIAL.duplicate()
+	ac.equip(false, 1, "分裂")
+	ac.dirs[1] = 0 # 原本指向 2
+	ac.equip(false, 5, "加速") # 5 位于 1 正下方，自动转向连通
+	ctx.check(5 in ac.compile_plan().path,"空槽相邻末端安装自动续接线路")
+	# 测试三种一键流派构筑
+	for st in ["burst", "prism", "barrage"]:
+		var sb = Circuit.new()
+		sb.apply_style(st)
+		ctx.check(sb.can_fire() and sb.valid_links(),"一键流派合法: " + st)
+	arena.modify("predict")
+	ctx.check(arena.board.can_fire() and arena.board.valid_links(),"整备阶段点击智能预测保持合法配装")
+	arena.modify("slot:1")
+	arena.modify("remove")
+	ctx.check(arena.board.grid[1]=="","回合间允许自由改装")
+	arena.modify("play")
+	ctx.check(arena.phase=="combat" and arena.wave==2 and not arena.panel_node.visible,"整备完成后进入下一回合")
+	# 终波 Boss 战与二阶段花式弹幕验证（随当前难度扩容至对应最终波）
+	arena.start_wave(arena.campaign_max_waves())
+	for _f in 65:
+		arena._physics_process(1.0/60.0)
+	ctx.check(arena.enemies.size()==1 and arena.enemies[0].kind=="boss","最终回合 Boss 经传送门降临")
+	# 测试裂变子母弹空中分裂
+	arena.enemy_shots.clear()
+	arena.props.clear()
+	arena.spawn_enemy_bullet(Vector2(600, 360), Vector2.LEFT * 120.0, 12.0, Color.GOLD, 10.0, {"split_t": 0.1, "split_n": 8, "style": "cluster"})
+	for _f in 10:
+		arena.advance_enemy_shots(1.0/60.0)
+	ctx.check(arena.enemy_shots.size()==8,"裂变子母弹定时爆裂成 8 方向花式散弹")
+	arena.damage_enemy(0, arena.enemies[0].max_hp * 0.6, arena.enemies[0].p)
+	arena.advance_enemies(1.0/60.0)
+	ctx.check(arena.enemies[0].phase2 and arena.spawn_portals.size()==2,"Boss 半血进入二阶段并通过传送门召唤护卫")
+	arena.enemies.clear()
+	arena.spawn_portals.clear()
+	arena.pending_spawns.clear()
+	arena._physics_process(1.0/60.0)
+	arena.enter_exit_gate()
+	ctx.check(arena.phase=="victory","击败最终回合 Boss 触发通关结算")
+	# 性能与玩法双控验证：超额分裂自动触发「过载合束」，控上限且能量守恒不亏伤害
+	var c_board = Circuit.new(0, 1)
+	c_board.unlimited = true
+	c_board.owned["分裂"] = 6
+	c_board.gun.fill("")
+	c_board.gun[0] = "扇射"
+	c_board.grid.fill("")
+	c_board.grid[0] = "枪械"
+	c_board.grid[1] = "分裂"
+	c_board.grid[2] = "分裂"
+	c_board.grid[3] = "分裂"
+	c_board.dirs = Circuit.INITIAL.duplicate()
+	var c_plan: Dictionary = c_board.compile_plan()
+	ctx.check(c_plan.condensed and c_plan.split_depth == 3, "三层分裂计划自动标记过载合束状态")
+	var c_beam = preload("res://scripts/beam.gd").new()
+	c_beam.trace(c_plan, Vector2(180, 360), Vector2.RIGHT, 1.5, [], [], Rect2(48, 126, 726, 470), true)
+	ctx.check(c_beam.branches <= c_beam.MAX_PATHS and c_beam.condensed_splits > 0, "激光超额分裂受限于分支上限并触发合束")
+	var total_tip_scale = 0.0
+	for td in c_beam.tips:
+		total_tip_scale += float(td.scale)
+	# 三路扇射 × 三层分裂 × 一次裂变超频，预算截断不得重复放大。
+	ctx.check(is_equal_approx(total_tip_scale, 5.184 * 1.15), "激光过载合束总倍率含一次 +15%% (%.3f)" % total_tip_scale)
+	# 实体弹 3 层分裂验证：第 3 层不生成 27 发细弹，而是维持 9 发并合束增伤
+	var p_lab = load("res://scenes/lab.tscn").instantiate()
+	ctx.root.add_child(p_lab)
+	p_lab.simulation = true
+	p_lab.board.unlimited = true
+	p_lab.board.owned["分裂"] = 6
+	p_lab.board.gun.fill("")
+	p_lab.board.grid.fill("")
+	p_lab.board.grid[0] = "枪械"
+	p_lab.board.grid[1] = "分裂"
+	p_lab.board.grid[2] = "分裂"
+	p_lab.board.grid[3] = "分裂"
+	p_lab.board.dirs = Circuit.INITIAL.duplicate()
+	p_lab.plan = p_lab.board.compile_plan()
+	p_lab.reset_lab()
+	p_lab.hp.fill(0.0)
+	p_lab.fire()
+	for _f in 42: # 0.7s，足够触发 0.2s / 0.4s / 0.6s 三次分裂
+		p_lab.advance_shots(1.0/60.0)
+	var sum_dmg = 0.0
+	for sh in p_lab.shots:
+		sum_dmg += float(sh.damage)
+	var expected_dmg: float = float(p_lab.plan.damage) * pow(1.2, 3.0) * 1.15
+	ctx.check(p_lab.shots.size() == 9 and p_lab.condensed_splits > 0, "实体弹三层分裂上限 2 层保持 9 弹并触发合束 (实测 %d 弹)" % p_lab.shots.size())
+	ctx.check(is_equal_approx(sum_dmg, expected_dmg), "实体弹合束含一次 +15%% (%.2f ≈ %.2f)" % [sum_dmg, expected_dmg])
+	# 同模块最多添加 3 个限制验证（手动装配 / 智能预测 / 随机装配 / 一键流派均受约束）
+	var m_board = Circuit.new()
+	m_board.unlimited = true
+	m_board.owned["加速"] = 6
+	m_board.owned["分裂"] = 6
+	m_board.grid.fill("")
+	m_board.grid[0] = "枪械"
+	m_board.dirs = Circuit.INITIAL.duplicate()
+	ctx.check(m_board.equip(false, 1, "加速") and m_board.equip(false, 2, "加速") and m_board.equip(false, 3, "加速"), "同种模块允许最多安装 3 个")
+	ctx.check(not m_board.equip(false, 7, "加速") and m_board.grid.count("加速") == 3 and m_board.reason != "", "第 4 个同种模块被拒绝且返回原因")
+	ctx.check(m_board.equip(false, 1, "加速"), "覆盖已有同款槽位不误触发上限拦截")
+	m_board.random_build(false)
+	var rb_ok = true
+	for fp in Circuit.FLIGHT_PARTS:
+		if m_board.grid.count(fp) > Circuit.MAX_SAME_MODULE:
+			rb_ok = false
+	ctx.check(rb_ok, "随机装配严格遵守同模块最多 3 个上限")
+	m_board.predict_best()
+	var pb_ok = true
+	for fp in Circuit.FLIGHT_PARTS:
+		if m_board.grid.count(fp) > Circuit.MAX_SAME_MODULE:
+			pb_ok = false
+	ctx.check(pb_ok, "AI 智能预测严格遵守同模块最多 3 个上限")
+	m_board.apply_style("burst")
+	var st_ok = true
+	for fp in Circuit.FLIGHT_PARTS:
+		if m_board.grid.count(fp) > Circuit.MAX_SAME_MODULE:
+			st_ok = false
+	ctx.check(st_ok, "一键流派构筑严格遵守同模块最多 3 个上限")
+	# 事务式快照、不变量校验自动回滚与沙盒性能预算熔断验证
+	var tx_board = Circuit.new()
+	var orig_grid: Array = tx_board.grid.duplicate()
+	var bad_tx: Dictionary = tx_board.apply_transaction(func(bd):
+		bd.grid[1] = "分裂"; bd.grid[2] = "分裂"; bd.grid[3] = "分裂"; bd.grid[7] = "分裂"
+	)
+	ctx.check(not bad_tx.ok and bad_tx.rolled_back and tx_board.grid == orig_grid, "非法批量写入触发事务自动回滚并还原原电路")
+	var good_tx: Dictionary = tx_board.apply_transaction(func(bd):
+		bd.equip(false, 1, "加速")
+	)
+	ctx.check(good_tx.ok and not good_tx.rolled_back, "合法事务通过全部不变量校验")
+	tx_board.restore(good_tx.before)
+	ctx.check(tx_board.grid == orig_grid, "事务快照支持一键撤销还原")
+	var Budget = preload("res://scripts/sandbox_budget.gd")
+	var sb = Budget.new()
+	ctx.check(sb.effective_max_paths() == 24 and sb.effective_max_shots() == 160, "默认标准档性能预算正确")
+	sb.set_tier(0)
+	ctx.check(sb.effective_max_paths() == 14 and sb.effective_max_shots() == 96 and not sb.high_fx_enabled(), "节能档性能预算收紧")
+	sb.set_tier(2)
+	ctx.check(sb.effective_max_paths() == 32 and sb.effective_max_shots() == 240 and sb.high_fx_enabled(), "高配档性能预算放开至 240 发")
+	sb.set_tier(1)
+	for _k in 16:
+		sb.record_frame(14.5, 60, 20, 4)
+	ctx.check(sb.throttled and sb.throttle_trips == 1 and sb.effective_max_paths() < 24, "持续高耗时自动触发动态熔断降级保护 60 FPS")
+	for _k in 45:
+		sb.record_frame(2.0, 10, 4, 0)
+	ctx.check(not sb.throttled and sb.effective_max_paths() == 24, "负载回落后自动解除熔断恢复标准预算")
+	# 6 枚试制蓝图白名单校验 + 游戏内 AI 战术参谋推荐与事务应用/撤销验证
+	var Pattern = preload("res://scripts/pattern.gd")
+	var Advisor = preload("res://scripts/advisor.gd")
+	ctx.check(Roster.CUSTOM_BLUEPRINTS.size() >= 6, "试制蓝图库已扩展至 6 枚联动模块")
+	var all_bp_valid = true
+	var all_bp_specs = []
+	for bp in Roster.CUSTOM_BLUEPRINTS:
+		if Pattern.validate(bp.spec) != "":
+			all_bp_valid = false
+		all_bp_specs.append(bp.spec)
+	ctx.check(all_bp_valid, "全部 6 枚试制蓝图均通过 pattern.gd 白名单校验")
+	var adv_board = Circuit.new(0)
+	adv_board.bonus_watts = 4
+	adv_board.gun.fill(""); adv_board.grid.fill(""); adv_board.grid[0] = "枪械"
+	var boss_brief: Dictionary = Advisor.recommend(adv_board, 7, all_bp_specs, 0.35)
+	ctx.check(boss_brief.best_score > boss_brief.current_score and boss_brief.lift_pct > 0, "AI 战术参谋针对第 7 回合 Boss 战输出正提升方案")
+	var adv_tx: Dictionary = adv_board.apply_transaction(func(bd): bd.restore(boss_brief.snapshot))
+	ctx.check(adv_tx.ok and adv_board.verify_invariants() == "", "AI 战术参谋推荐方案满足全部沙盒不变量（含同款≤3与功耗）")
+	adv_board.restore(adv_tx.before)
+	ctx.check(adv_board.gun.count("") == 12, "AI 战术参谋应用后支持一键事务回滚")
+	# 第 1 波迭代验证：程序化科幻音效合成 + 相位冲刺无敌帧 + 震屏与击破顿帧
+	var Sfx = preload("res://scripts/sfx.gd")
+	var sfx_node = Sfx.new()
+	ctx.root.add_child(sfx_node)
+	ctx.check(Sfx.sample_names().size() >= 12 and Sfx.sample_bytes("shoot") > 500 and Sfx.sample_bytes("fusion") > 1000, "程序化音效库生成全部 12 组 PCM 波形")
+	Sfx.muted = false
+	sfx_node.play("shoot", 1.0, 0)
+	ctx.check(sfx_node.play_count == 1, "音效播放器正常触发并记录播放")
+	Sfx.muted = true
+	sfx_node.play("kill", 1.0, 0)
+	ctx.check(sfx_node.play_count == 1, "静音开关生效且不触发播放")
+	Sfx.muted = false
+	sfx_node.queue_free()
+	var dash_arena = Node2D.new()
+	dash_arena.set_script(preload("res://scripts/arena.gd"))
+	ctx.root.add_child(dash_arena)
+	dash_arena.set_physics_process(false)
+	dash_arena.setup_run(2, 1, 777) # 绯刃·过载（冲刺冷却更快 1.2s）
+	var p0: Vector2 = dash_arena.pilot
+	ctx.check(dash_arena.trigger_dash(Vector2.RIGHT) and dash_arena.invuln >= 0.20 and dash_arena.dash_cd > 1.0, "相位冲刺触发并赋予无敌帧与冷却")
+	ctx.check(not dash_arena.trigger_dash(Vector2.RIGHT), "冲刺冷却期间禁止连续触发")
+	for _df in 9:
+		dash_arena._physics_process(1.0 / 60.0)
+	ctx.check(dash_arena.pilot.x > p0.x + 80.0 and dash_arena.dash_ghosts.size() > 0, "冲刺高速位移并生成相位残影")
+	dash_arena.shake_enabled = true
+	dash_arena.hurt_player(10.0)
+	ctx.check(dash_arena.shake_trauma > 0.2 and dash_arena.hitstop_t > 0.02, "受击触发可控轻微震屏与顿帧反馈")
+	# 2D 二次元机师小人精灵加载验证（全部 3 位角色透明 PNG 可用且为 256×256）
+	var all_sprites_ok = true
+	for ch in Roster.CHARACTERS:
+		var tex: Texture2D = Roster.get_sprite(ch)
+		if tex == null or tex.get_width() != 256 or tex.get_height() != 256:
+			all_sprites_ok = false
+	ctx.check(all_sprites_ok, "全部 3 位 2D 二次元角色精灵透明 PNG 加载正常 (256x256)")
+	# 第 2 波迭代验证：新敌人「棱镜护卫」定向光盾减伤 + 精英强盾词条 + 战区过载充能圈
+	dash_arena.start_wave(2)
+	ctx.check(not dash_arena.sector_event.is_empty(), "波次生成动态战区事件")
+	dash_arena.sector_event = {"kind": "overcharge", "name": "过载充能圈", "p": dash_arena.pilot, "radius": 82.0, "timer": 14.0}
+	dash_arena.advance_sector_event(0.016)
+	ctx.check(dash_arena.in_overcharge_zone, "角色进入过载充能圈激活 +25% 火力增益")
+	dash_arena.enemies.clear()
+	var warden: Dictionary = dash_arena.make_enemy("warden", Vector2(520, 360), "shielded")
+	warden.shield_angle = PI # 正面朝左
+	var sh0: float = float(warden.shield_hp)
+	dash_arena.enemies.append(warden)
+	ctx.check(sh0 > 0.0 and warden.elite == "shielded", "精英强盾棱镜护卫正确生成独立护盾层")
+	var hp_before: float = float(warden.hp)
+	dash_arena.damage_enemy(0, 20.0, Vector2(490, 360)) # 正面受击（减伤 60% = 8 点，先扣护盾）
+	ctx.check(is_equal_approx(sh0 - float(warden.shield_hp), 8.0) and is_equal_approx(float(warden.hp), hp_before), "棱镜护卫正面光盾减伤 60% 且精英护盾优先吸收")
+	warden.shield_hp = 0.0
+	dash_arena.damage_enemy(0, 20.0, Vector2(550, 360)) # 背后侧击全额 20 点
+	ctx.check(is_equal_approx(hp_before - float(warden.hp), 20.0), "绕后/侧击棱镜护卫不受光盾减伤触发全额伤害")
+	# 第 3 波迭代验证：3 位角色差异化专属主动技（E / 右键）
+	dash_arena.setup_run(0, 1, 101) # 零式·霓虹 -> 相位过载
+	dash_arena.ammo = 1
+	ctx.check(dash_arena.trigger_skill() and dash_arena.ammo == dash_arena.plan.capacity and dash_arena.overdrive_t >= 2.2 and dash_arena.overdrive_t <= 2.8, "零式主动技「相位过载」瞬满弹匣并激活 基础爆发")
+	ctx.check(not dash_arena.trigger_skill(), "主动技冷却期间不可重复触发")
+	dash_arena.setup_run(1, 1, 102) # 星织·棱镜 -> 全息折光塔
+	dash_arena.enemies.clear()
+	dash_arena.enemies.append(dash_arena.make_enemy("scout", dash_arena.pilot + Vector2(190, 0)))
+	var sc_hp0: float = float(dash_arena.enemies[0].hp)
+	ctx.check(dash_arena.trigger_skill() and dash_arena.pylons.size() == 1, "星织主动技「全息折光塔」成功部署棱镜塔")
+	for _pf in 20:
+		dash_arena.advance_pylons(1.0 / 60.0)
+	ctx.check(float(dash_arena.enemies[0].hp) < sc_hp0 and not dash_arena.pylon_beams.is_empty(), "全息折光塔自动锁定敌机发射协同光束造成伤害")
+	dash_arena.setup_run(2, 1, 103) # 绯刃·过载 -> 绯红闪刃
+	dash_arena.obstacles.clear() # 此处测无障碍直线位移，单独验证地形通行。
+	dash_arena.enemies.clear()
+	dash_arena.enemies.append(dash_arena.make_enemy("bastion", dash_arena.pilot + Vector2(110, 0)))
+	var ba_hp0: float = float(dash_arena.enemies[0].hp)
+	var sp0: Vector2 = dash_arena.pilot
+	ctx.check(dash_arena.trigger_skill() and dash_arena.pilot.x > sp0.x + 120.0 and float(dash_arena.enemies[0].hp) < ba_hp0 - 28.0, "绯刃主动技「绯红闪刃」无敌穿透重创敌机并位移")
+	# 第 4 波迭代验证：战后 ECHO AI 复盘报告生成与伤害源分类统计
+	dash_arena.build_debrief(true)
+	ctx.check(dash_arena.skill_damage > 28.0 and dash_arena.debrief_report.has("grade") and dash_arena.debrief_report.insights.size() >= 2, "战后 ECHO AI 复盘报告正确汇总输出构成与 2 条改进建议")
+	# 第 7 波迭代验证：5 款 2D 科幻机甲敌机与 Boss 精灵加载 + 战斗伤害飘字
+	var enemy_tex_ok = true
+	for ek in ["scout", "bastion", "sniper", "warden", "boss"]:
+		var etex: Texture2D = Roster.get_enemy_sprite(ek)
+		if etex == null or etex.get_width() < 256:
+			enemy_tex_ok = false
+	ctx.check(enemy_tex_ok, "全部 5 款 2D 敌机与 Boss 透明 PNG 精灵加载正常")
+	ctx.check(dash_arena.popups.size() > 0, "战斗命中/技能伤害自动生成飘字反馈")
+	# 第 8 波迭代验证：无尽过载模式（Wave 8+ 与每 5 波 Boss）+ 本地持久战绩与成就系统
+	dash_arena.start_wave(7)
+	dash_arena.enter_endless_mode()
+	ctx.check(dash_arena.endless_mode and dash_arena.phase == "hub" and not dash_arena.reward_claimed and dash_arena.reward_choices.size() == 3, "通关后可无缝进入无尽过载模式并在安全屋铺放 3 选 1 补给")
+	dash_arena.start_wave(8)
+	ctx.check(dash_arena.wave == 8 and not dash_arena.is_boss_wave(8) and dash_arena.is_boss_wave(12), "标准难度无尽第 8 波开战，每 5 波安排主脑")
+	var Profile = preload("res://scripts/profile.gd")
+	var tmp_prof = "user://smoke_v59_smoke_profile_%d.json" % OS.get_process_id()
+	var rec: Dictionary = Profile.record_run({"won": false, "wave": 12, "diff_level": 4, "avg_dps": 36.5, "kills": 30, "grade": "S+", "condensed": 6, "resonances": 3, "skills_used": 6, "dashes_used": 14}, tmp_prof)
+	ctx.check(rec.newly_unlocked.size() == 7 and int(rec.profile.best_wave) == 12 and String(rec.profile.best_grade) == "S+", "本地战绩档案正确持久化并解锁 7 项实战成就")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof))
+	# 第 9 波迭代验证：游戏内纯 GDScript 离线自然语言试制芯片工坊（零外部依赖 + 白名单安全校验）
+	var NlForge = preload("res://scripts/nl_forge.gd")
+	var ok_nl: Dictionary = NlForge.parse("「炎星」星形，分裂3发，48度，每发45%，爆炸，6W")
+	ctx.check(ok_nl.ok and ok_nl.spec.name == "炎星" and ok_nl.spec.watts == NlForge.evaluate_balance(ok_nl.spec).watts and ok_nl.spec.steps.size() == 3, "离线自然语言工坊正确编译复杂试制芯片并通过白名单校验")
+	var bad_nl: Dictionary = NlForge.parse("召唤黑洞穿墙秒杀全部敌人")
+	ctx.check(not bad_nl.ok and bad_nl.error != "", "离线自然语言工坊拒绝未注册越权效果")
+	var fuse_nl: Dictionary = NlForge.parse("「紫晶链」红蓝融合，拖尾交叉，指定弹对，伤害1.7倍，射程3.5倍，7W")
+	print("v5.9 fusion ",fuse_nl.audit_status," ",fuse_nl.get("single_ratio",0), " ",fuse_nl.get("changes_text",""))
+	ctx.check(fuse_nl.spec.steps[-1].op == "fusion" and fuse_nl.audit_status == "overpowered" and fuse_nl.tuned_audit.ok and is_equal_approx(fuse_nl.tuned_audit.single_ratio, 2.89), "离线自然语言工坊支持红蓝融合配方编译")
+	# 第 11 波迭代验证：自定义试制芯片跨局持久化库（加载重验白名单防御篡改）+ 战役整备页离线工坊集成
+	var tmp_lib = "user://smoke_v59_smoke_custom_bps_%d.json" % OS.get_process_id()
+	var save_res: Dictionary = NlForge.save_blueprint(ok_nl.spec, ok_nl.prompt, tmp_lib)
+	ctx.check(bool(save_res.ok) and NlForge.load_library(tmp_lib).size() == 1, "自定义试制芯片成功持久化到本地芯片库")
+	var tamper = FileAccess.open(tmp_lib, FileAccess.WRITE)
+	tamper.store_string(JSON.stringify([{"spec": ok_nl.spec, "prompt": "ok"}, {"spec": {"name": "非法", "watts": 2, "steps": [{"op": "exec_shell"}]}, "prompt": "bad"}]))
+	tamper.close()
+	var reloaded: Array = NlForge.load_library(tmp_lib)
+	ctx.check(reloaded.size() == 1 and String(reloaded[0].spec.name) == "炎星", "本地芯片库读取时二次白名单校验自动剔除非法篡改条目")
+	ctx.check(NlForge.delete_blueprint("炎星", tmp_lib).is_empty(), "本地芯片库支持按名称删除条目")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_lib))
+	dash_arena.enter_intermission()
+	dash_arena.board.bonus_watts = 6
+	dash_arena.nl_modal.open_modal()
+	ctx.check(not dash_arena.nl_modal.is_open and not dash_arena.nl_modal.apply_to_host(), "普通整备页禁止直接打造或装入免费自制品")
+	# 第 12 波迭代验证：战区可破坏战术设施（晶簇范围引爆 / 电容柱刷新冷却）+ 第 3 回合重装棱镜指挥官中 Boss 与掩体阻挡扫射激光
+	var cmd_tex: Texture2D = Roster.get_enemy_sprite("commander")
+	ctx.check(cmd_tex != null and cmd_tex.get_width() >= 256, "第 3 回合指挥官中 Boss 2D 机甲透明 PNG 加载正常")
+	dash_arena.start_wave(3)
+	ctx.check(dash_arena.props.size() >= 2, "第 3 回合自动部署战区可破坏战术晶簇与电容柱")
+	var has_cmd_portal = false
+	for sp in dash_arena.spawn_portals:
+		if String(sp.kind) == "commander":
+			has_cmd_portal = true
+	ctx.check(has_cmd_portal, "第 3 回合固定刷出重装棱镜指挥官中 Boss")
+	# 测试晶簇引爆对附近敌机造成高额范围伤害 + 电容柱刷新冲刺与主动技冷却
+	dash_arena.enemies.clear()
+	dash_arena.enemies.append(dash_arena.make_enemy("bastion", Vector2(600, 360)))
+	var b_hp0: float = float(dash_arena.enemies[0].hp)
+	dash_arena.props = [
+		{"kind": "crystal", "p": Vector2(640, 360), "hp": 10.0, "max_hp": 38.0, "radius": 18.0, "flash": 0.0},
+		{"kind": "capacitor", "p": Vector2(400, 360), "hp": 10.0, "max_hp": 34.0, "radius": 18.0, "flash": 0.0}
+	]
+	dash_arena.damage_prop(0, 15.0, Vector2(640, 360))
+	ctx.check(dash_arena.props.size() == 1 and float(dash_arena.enemies[0].hp) < b_hp0 - 50.0, "击破过载晶簇触发大范围连锁冲击波重创敌机")
+	dash_arena.dash_cd = 1.2
+	dash_arena.skill_energy = 1.25
+	dash_arena.player_hp = 50.0
+	dash_arena.damage_prop(0, 15.0, Vector2(400, 360))
+	ctx.check(dash_arena.props.is_empty() and dash_arena.dash_cd <= 0.001 and dash_arena.skill_energy == 2.25 and dash_arena.player_hp == 50.0, "电容柱刷新冲刺，技能 +1 格，生命不变")
+	# 测试指挥官扫射激光被掩体阻挡
+	dash_arena.obstacles = [Rect2(500, 300, 60, 120)]
+	var ray_stop: Vector2 = dash_arena.raycast_arena(Vector2(700, 360), Vector2.LEFT, 900.0)
+	ctx.check(absf(ray_stop.x - 560.0) < 2.0, "重装棱镜指挥官扫射激光精准受掩体阻挡（可躲柱子规避）")
+	# 第 15 波迭代验证：程序化循环合成 BGM + 击破连破加速系统
+	ctx.check(Sfx.bgm_names().size() >= 2 and "combat" in Sfx.bgm_names() and "boss" in Sfx.bgm_names(), "程序化音频引擎生成 combat 与 boss 无缝循环合成 BGM")
+	dash_arena.combo_count = 0
+	dash_arena.enemies.clear()
+	for _ci in 4:
+		var m_sc: Dictionary = dash_arena.make_enemy("scout", Vector2(560, 360))
+		m_sc.hp = 5.0
+		dash_arena.enemies.append(m_sc)
+	for ci in range(3, -1, -1):
+		dash_arena.damage_enemy(ci, 20.0, Vector2(560, 360))
+	ctx.check(dash_arena.combo_count == 4 and dash_arena.best_combo >= 4 and dash_arena.combo_timer > 3.5, "连续击破 4 台敌机累计连破并激活加速增幅状态")
+	# 第 17–18 波迭代验证：新音效+BGM、胸口判定核心、专属武器、45° 光学折射镜、浮动金币、实体黑市商店+试枪沙袋、成就局外加成、强制新手引导关
+	ctx.check(Sfx.sample_names().size() >= 19 and Sfx.sample_bytes("coin") > 500 and Sfx.sample_bytes("buy") > 800 and Sfx.sample_bytes("shield_block") > 500, "新增元气骑士/杀戮尖塔风全套打击、护盾、金币与购物音效")
+	ctx.check("shop" in Sfx.bgm_names() and Sfx.bgm_names().size() >= 3, "合成 BGM 扩展为 combat / boss / shop 三套循环曲目")
+	var merch_tex: Texture2D = Roster.get_merchant_sprite()
+	ctx.check(merch_tex != null and merch_tex.get_width() == 256, "2D 二次元黑市商人透明 PNG 加载正常 (256x256)")
+	# 胸口核心精准判定测试（未命中胸口 7.5px 核心不扣血，命中核心才扣血）
+	dash_arena.start_wave(1)
+	dash_arena.enemies.clear()
+	dash_arena.enemy_shots.clear()
+	dash_arena.invuln = 0.0
+	var hp_g0: float = dash_arena.player_hp
+	var armor_g0: float = dash_arena.player_armor
+	var cpos_t: Vector2 = dash_arena.player_core_pos()
+	dash_arena.spawn_enemy_bullet(cpos_t + Vector2(20.0, 0.0), Vector2(0.0, 10.0), 15.0, Color.RED, 5.0)
+	dash_arena.advance_enemy_shots(0.016)
+	ctx.check(dash_arena.player_hp == hp_g0 and dash_arena.player_armor == armor_g0, "未触及胸口核心源判定点（7.5px）的敌弹不会误扣耐久")
+	dash_arena.spawn_enemy_bullet(cpos_t + Vector2(3.0, 0.0), Vector2.ZERO, 15.0, Color.RED, 5.0)
+	dash_arena.advance_enemy_shots(0.016)
+	ctx.check(dash_arena.player_hp == hp_g0 and dash_arena.player_armor < armor_g0 and dash_arena.hurt_flash == 0.0, "敌弹命中胸口核心源先扣甲，无红血警报")
+	var dedicated: Circuit = dash_arena.board
+	dash_arena.ammo = 2
+	dash_arena.switch_weapon(1 - dedicated.model)
+	ctx.check(dash_arena.quick_swap_t == 0.0 and dash_arena.board == dedicated, "战役固定星弧，不触发速切增幅")
+	dash_arena.advance_weapon(6.0)
+	ctx.check(dash_arena.stored.is_empty() and dash_arena.ammo == 2, "没有备用武器或后台换弹")
+	# 45° 光学折射镜柱反射激光与实弹 (+15% 增伤)
+	var m_beam = preload("res://scripts/beam.gd").new()
+	var m_plan: Dictionary = Circuit.new(1).compile_plan()
+	var test_mirror = [{"a": Vector2(400, 320), "b": Vector2(480, 400), "n": Vector2(-1, 1).normalized()}]
+	m_beam.trace(m_plan, Vector2(240, 360), Vector2.RIGHT, 1.0, [], [], Rect2(26, 66, 1228, 628), true, 1.0 / 60.0, [], test_mirror)
+	ctx.check(not m_beam.reflections.is_empty() and m_beam.paths[-1].scale > 1.10, "45° 光学折射镜精准反射普通激光并赋予 +15% 聚焦增伤")
+	# 敌机浮动金币掉落验证
+	var coin_vals = {}
+	for _ck in 12:
+		dash_arena.pickups.clear()
+		dash_arena.spawn_coin_drop(dash_arena.make_enemy("bastion", Vector2(500, 360)))
+		var sum_g = 0
+		for pk in dash_arena.pickups:
+			if String(pk.type) == "coin":
+				sum_g += int(pk.amount)
+		ctx.check(sum_g >= 6 and sum_g <= 10, "重盾堡垒掉落金币严格落在 6–10 G 平衡浮动区间")
+		coin_vals[sum_g] = true
+	ctx.check(coin_vals.size() >= 2, "击杀敌机掉落金币为浮动随机值而非固定值")
+	# 元气骑士风实体整备安全屋 & 黑市商店（每波独立安全屋 + 每 3 回合升级黑市、地上 5 件商品、试枪沙袋实时 DPS、刷新货架、改装台往返）
+	dash_arena.wave = 2
+	dash_arena.phase = "reward"
+	dash_arena.reward_claimed = false
+	dash_arena.reward_choices = Roster.build_rewards(dash_arena.board, dash_arena.rng, 2)
+	dash_arena.claim_reward(0)
+	ctx.check(dash_arena.phase == "hub", "第 2 回合领奖后进入局间整备安全屋而非黑市")
+	dash_arena.wave = 3
+	dash_arena.credits = 150
+	dash_arena.phase = "reward"
+	dash_arena.reward_claimed = false
+	dash_arena.reward_choices = Roster.build_rewards(dash_arena.board, dash_arena.rng, 3)
+	dash_arena.claim_reward(0)
+	ctx.check(dash_arena.phase == "shop" and dash_arena.shop_stock.size() == 5, "第 3 回合后正确进入实体黑市安全屋并铺陈 5 件地面商品")
+	dash_arena.record_shop_dummy_hit(25.0, Vector2(181, 154))
+	ctx.check(dash_arena.shop_dummy_total >= 25.0 and dash_arena.shop_dummy_flash > 0.0, "黑市商店内左上角全息试枪沙袋可受击并累计伤害")
+	var c_before_buy: int = dash_arena.credits
+	var p_cost0: int = int(dash_arena.shop_stock[0].price)
+	ctx.check(dash_arena.buy_shop_item(0) and bool(dash_arena.shop_stock[0].sold) and dash_arena.credits == c_before_buy - p_cost0, "实体商店可成功扣费购买地面商品并标记售罄")
+	var c_before_ref: int = dash_arena.credits
+	ctx.check(dash_arena.refresh_shop_stock() and dash_arena.credits == c_before_ref - 8 and not bool(dash_arena.shop_stock[0].sold), "商店支持花费信用点刷新货架")
+	dash_arena.return_to_shop = true
+	dash_arena.enter_intermission()
+	dash_arena.modify("play")
+	ctx.check(dash_arena.phase == "shop", "商店内打开左侧武器改装台后可无损返回商店继续购物")
+	# 局外成就解锁加成验证
+	var perks_chk: Dictionary = Profile.active_perks({"achievements": ["first_boss", "shop_vip", "abyss_clear"]})
+	ctx.check(int(perks_chk.bonus_gold) == 15 and int(perks_chk.bonus_watts) == 1 and bool(perks_chk.bonus_blueprints) and Roster.all_blueprints(true).size() == 8, "成就局外加成正确解锁 +15G、+1W 与 2 枚隐藏传说试制蓝图")
+	# 强制新兵实战引导关测试（4 阶段通关解锁，无擦弹要求）
+	dash_arena.skip_profile_save = true
+	dash_arena.setup_tutorial()
+	ctx.check(dash_arena.tutorial_mode and dash_arena.tutorial.stage == 0, "强制新兵引导关正确初始化第 1/6 阶段")
+	dash_arena.tutorial.moved_dist = 120.0
+	dash_arena.dashes_used = 1
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	ctx.check(dash_arena.tutorial.stage == 1 and dash_arena.enemies.size() == 2, "完成走位与相位冲刺自动推进至引导 2/6")
+	dash_arena.enemies.clear()
+	dash_arena.skills_used = 1
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	ctx.check(dash_arena.tutorial.stage == 2, "清空靶机与释放主动技自动推进至引导 3/6（改装台）")
+	dash_arena.tutorial.modified_weapon = true
+	dash_arena.tutorial.bench_open = false
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	ctx.check(dash_arena.tutorial.stage == 3 and dash_arena.props.is_empty(), "改装后必须查看机师面板")
+	ctx._v53_key(dash_arena, KEY_I)
+	ctx._v53_key(dash_arena, KEY_ESCAPE)
+	ctx.check(dash_arena.tutorial.stage == 4 and dash_arena.props.is_empty(), "查看后推进至制作台体验")
+	ctx._v57_buy_tutorial(dash_arena)
+	dash_arena.props.clear()
+	dash_arena.enemies.clear()
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	ctx.check(dash_arena.tutorial.stage == 6, "清空毕业演练敌机完成全部新兵引导考核")
+	# 第 19 波迭代验证：黑市 ECHO AI 导购推荐 + 工坊构筑感知灵感生成 + 护卫小队护航 AI + ECHO 实战提示
+	var Adv = preload("res://scripts/advisor.gd")
+	var Nlf = preload("res://scripts/nl_forge.gd")
+	dash_arena.tutorial_mode = false
+	dash_arena.wave = 3
+	dash_arena.credits = 120
+	dash_arena.enter_shop()
+	ctx.check(int(dash_arena.shop_advisor.get("index", -1)) >= 0 and String(dash_arena.shop_advisor.get("reason", "")) != "", "黑市商店自动激活 ECHO AI 导购并给出具体理由")
+	var rec_low: Dictionary = Adv.recommend_shop(dash_arena.board, dash_arena.shop_stock, 120, 0.35, 3)
+	ctx.check(String(dash_arena.shop_stock[int(rec_low.index)].kind) == "medkit", "低耐久时 ECHO 导购优先推荐纳米急救试剂")
+	var synth_bp: Dictionary = Nlf.synthesize_for_board(dash_arena.board, 2026)
+	ctx.check(synth_bp.get("ok", false) and Pattern.validate(synth_bp.get("spec", {})) == "", "离线工坊 ECHO 灵感生成产出 100% 通过白名单校验的构筑适配芯片")
+	# 棱镜护卫小队护航 AI：检测到附近狙击/指挥官时自动向其前方拦截位靠拢
+	dash_arena.start_wave(3)
+	dash_arena.obstacles.clear()
+	dash_arena.enemies.clear()
+	dash_arena.pilot = Vector2(200, 360)
+	var sn_e: Dictionary = dash_arena.make_enemy("sniper", Vector2(780, 360))
+	var wd_e: Dictionary = dash_arena.make_enemy("warden", Vector2(760, 500))
+	dash_arena.enemies.append(sn_e)
+	dash_arena.enemies.append(wd_e)
+	var y_before_escort: float = float(dash_arena.enemies[1].p.y)
+	for _ef in 30:
+		dash_arena.advance_enemies(1.0 / 60.0)
+	ctx.check(float(dash_arena.enemies[1].p.y) < y_before_escort - 10.0, "棱镜护卫小队 AI 主动移动至高价值狙击手前方卡位护航")
+	# 第 20 波迭代验证（v3.4）：爆炸抖动限流与独立开关 + 激光角色专属化 + 24 模块三阶扩容 + 渐进解锁与智能预测门控 + chara 作弊码 + 4 首轻柔配乐
+	ctx.check(not ("激光" in Circuit.GUN_PARTS) and "暴击" in Circuit.GUN_PARTS and Circuit.FLIGHT_PARTS.size() == 16 and Circuit.GUN_PARTS.size() == 12, "激光移出模块池，模块库扩容为 16 弹道 + 12 整枪共 28 枚")
+	# 激光为星织专属。
+	dash_arena.setup_run(0, 1)
+	ctx.check(not dash_arena.plan.laser, "零式·霓虹默认实弹且无激光模块")
+	dash_arena.switch_weapon(1)
+	ctx.check(dash_arena.board.model == 0 and not dash_arena.plan.laser, "零式·霓虹固定使用星弧实弹")
+	dash_arena.setup_run(1, 1)
+	ctx.check(dash_arena.plan.laser, "星织·棱镜天生具备专属光学激光")
+	# 爆炸抖动限流防叠加 & 独立关闭开关
+	dash_arena.shake_enabled = true
+	dash_arena.blast_shake_enabled = true
+	dash_arena.shake_trauma = 0.0
+	dash_arena.blast_shake_cd = 0.0
+	for _bk in 12:
+		dash_arena.add_blast_shake(0.10)
+	ctx.check(dash_arena.shake_trauma <= 0.25 and dash_arena.blast_shake_cd > 0.10, "多弹同时爆炸抖动自动冷却限流并封顶，不剧烈叠加")
+	dash_arena.shake_trauma = 0.0
+	dash_arena.blast_shake_cd = 0.0
+	dash_arena.blast_shake_enabled = false
+	dash_arena.add_blast_shake(0.15)
+	ctx.check(is_equal_approx(dash_arena.shake_trauma, 0.0), "独立关闭「爆炸抖动」后爆炸不再触发抖动")
+	# 新模块机制：反弹、穿甲、链雷与新共振
+	var nmod_b = Circuit.new(0, 0)
+	nmod_b.grid.fill(""); nmod_b.grid[0] = "枪械"
+	nmod_b.equip(false, 1, "反弹"); nmod_b.equip(false, 2, "引力"); nmod_b.equip(false, 3, "链雷")
+	var nmod_p: Dictionary = nmod_b.compile_plan()
+	ctx.check(int(nmod_p.ricochet) == 1 and int(nmod_p.chain_lightning) == 1 and nmod_p.resonances.any(func(x): return x.id == "vortex_rebound"), "新模块反弹+引力+链雷正确编译并激活「折射奇点」共振")
+	# 链雷实战跃迁测试
+	dash_arena.start_wave(2)
+	dash_arena.enemies.clear()
+	var ce1: Dictionary = dash_arena.make_enemy("scout", Vector2(500, 360))
+	var ce2: Dictionary = dash_arena.make_enemy("scout", Vector2(590, 360))
+	var hp2_before: float = float(ce2.hp)
+	dash_arena.enemies.append(ce1); dash_arena.enemies.append(ce2)
+	dash_arena.on_hit(0, Vector2.RIGHT, 20.0, false, 0, false, 1)
+	ctx.check(float(dash_arena.enemies[1].hp) < hp2_before - 5.0, "链雷命中自动向 165px 内邻近敌机跃迁造成连锁伤害")
+	# 渐进解锁与智能预测延迟开放 + chara 作弊码一键全解锁（写入独立临时路径避免污染用户存档）
+	var tmp_prof_v34 = "user://smoke_v59_test_v34_profile_%d.json" % OS.get_process_id()
+	if FileAccess.file_exists(tmp_prof_v34):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof_v34))
+	var fresh_p: Dictionary = Profile.load_profile(tmp_prof_v34)
+	ctx.check(fresh_p.unlocked_modules.size() == Circuit.STARTER_UNLOCKED.size() and not Profile.is_predict_unlocked(fresh_p), "新玩家初始开放 9 枚 T1 基础模块且智能预测暂未开放")
+	dash_arena.apply_profile_progression(fresh_p)
+	ctx.check(not dash_arena.board.equip(false, 1, "分裂") and not dash_arena.is_predict_unlocked(), "未解锁的 T3 模块与智能预测被正确锁定")
+	var cheated_p: Dictionary = Profile.activate_cheat_chara(tmp_prof_v34)
+	ctx.check(cheated_p.unlocked_modules.size() == 28 and Profile.is_predict_unlocked(cheated_p) and bool(cheated_p.tutorial_done) and bool(cheated_p.cheat_unlocked), "作弊码 chara 一键解锁全部 28 枚模块、智能预测、成就与教程")
+	if FileAccess.file_exists(tmp_prof_v34):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof_v34))
+	# 9 首情境配乐（3 主界面 + 3 战区 + 2 首领 + 1 安全屋）与旧曲名兼容校验
+	ctx.check(Sfx.BGM_TRACKS.size() == 3 and Sfx.all_bgm_catalog().size() == 9 and "main_1" in Sfx.bgm_names() and "fight_1" in Sfx.bgm_names() and "boss_1" in Sfx.bgm_names() and "saferoom" in Sfx.bgm_names(), "v0.94 9 首情境配乐曲目全就绪")
+	# 第 21 波新人体验优化验证（v3.5）：货架共振金光预检 + 引导关无空场补怪 + 教学高光分裂索敌试用
+	var res_probe = Circuit.new(0, 0)
+	res_probe.grid.fill(""); res_probe.grid[0] = "枪械"; res_probe.grid[1] = "分裂"
+	ctx.check(res_probe.would_trigger_new_resonance(false, 2, "索敌") == "聚焦裂变", "货架共振预检精准识别「索敌」可立即触发「聚焦裂变」")
+	dash_arena.setup_tutorial()
+	dash_arena.tutorial.stage = 1
+	dash_arena.enemies.clear()
+	dash_arena.skills_used = 0
+	dash_arena.tutorial.did_skill = false
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	ctx.check(dash_arena.tutorial.skill_bonus_spawned and dash_arena.enemies.size() == 3, "引导 2/4 提前清空敌机未放技能时自动投放 3 台全息靶群，消除空场等待")
+	dash_arena.enemies.clear()
+	dash_arena.skills_used = 1
+	dash_arena.tutorial.step(dash_arena, 0.016)
+	ctx.check(dash_arena.tutorial.stage == 2 and dash_arena.board.available("分裂") >= 1 and dash_arena.board.available("索敌") >= 1 and dash_arena.selected == 2, "引导 3/6 自动提供「分裂+索敌」高光试装并预选空槽")
+	# 第 22 波改装重心重构验证（v3.6）：整枪一键智能装卸、4 目标智能预测、靶场满配×3库存、整备实时试枪靶位
+	var g_board = Circuit.new(0, 0)
+	g_board.gun.fill("")
+	ctx.check(g_board.smart_toggle_gun_part("暴击") and g_board.gun[9] == "暴击", "整枪一键装卸自动将「暴击」归入枪管·特效槽")
+	ctx.check(g_board.smart_toggle_gun_part("速射") and g_board.gun[6] == "速射", "整枪一键装卸自动将「速射」归入顶针·节拍槽")
+	ctx.check(g_board.smart_toggle_gun_part("慢射") and g_board.gun[6] == "慢射" and not ("速射" in g_board.gun), "整枪互斥件「慢射」一键无缝替换「速射」不报错")
+	ctx.check(g_board.smart_toggle_gun_part("慢射") and g_board.gun[6] == "", "再次点击已装枪械件一键精准卸载")
+	ctx.check(Circuit.PREDICT_GOALS.size() == 4, "智能预测支持 4 种战术目标（爆发/追猎/清场/续航）")
+	var goal_ok = true
+	var seek_has_seek = false
+	var aoe_has_aoe = false
+	for g_info in Circuit.PREDICT_GOALS:
+		var gid: String = String(g_info.id)
+		var gb = Circuit.new(0, 0)
+		gb.bonus_watts = 6
+		for fp in Circuit.FLIGHT_PARTS:
+			gb.owned[fp] = 3
+		for gp in Circuit.GUN_PARTS:
+			gb.owned[gp] = 2
+		gb.predict_best([], gid)
+		if gb.verify_invariants() != "":
+			goal_ok = false
+		if gid == "seek" and ("索敌" in gb.grid or "反弹" in gb.grid):
+			seek_has_seek = true
+		if gid == "aoe" and ("爆炸" in gb.grid or "链雷" in gb.grid or "分裂" in gb.grid):
+			aoe_has_aoe = true
+	ctx.check(goal_ok and seek_has_seek and aoe_has_aoe, "4 目标智能预测均满足沙盒不变量且按目标差异化配装")
+	p_lab.grant_lab_stock()
+	var stock3_ok = true
+	for fp in Circuit.FLIGHT_PARTS:
+		if int(p_lab.board.owned.get(fp, 0)) != 3:
+			stock3_ok = false
+	for gp in Circuit.GUN_PARTS:
+		if int(p_lab.board.owned.get(gp, 0)) != 2:
+			stock3_ok = false
+	ctx.check(stock3_ok, "训练靶场向玩家提供每个弹道模块 3 枚与每个枪械配件 2 枚")
+	dash_arena.tutorial_mode = false
+	dash_arena.return_to_tutorial = false
+	dash_arena.return_to_shop = false
+	dash_arena.predict_unlocked = true
+	dash_arena.board.set_unlocked_list(Circuit.all_modules())
+	var prev_total_dmg: float = dash_arena.total_damage
+	var prev_kills: int = dash_arena.kills
+	dash_arena.enter_intermission()
+	ctx.check(dash_arena.enemies.size() == 3 and String(dash_arena.enemies[0].kind) == "dummy" and dash_arena.obstacles.size() == 1, "整备改装页自动部署 3 台全息标靶与掩体立柱供实时试枪")
+	dash_arena.damage_enemy(0, 32.0, Vector2(492, 190))
+	ctx.check(dash_arena.bench_hits.size() == 1 and dash_arena.enemies.size() == 3 and is_equal_approx(dash_arena.total_damage, prev_total_dmg) and dash_arena.kills == prev_kills, "整备靶位打靶实时记录 DPS 且不销毁标靶、不污染战役统计")
+	dash_arena.apply_predict_goal("seek")
+	ctx.check(dash_arena.current_predict_goal() == "seek" and not dash_arena.undo_snapshot.is_empty(), "整备页多目标智能预测一键切换「绕柱追猎」并保留事务撤销快照")
+	# 第 23 波元气骑士风安全屋与紫晶单次限定验证（v3.7）：防进场误开火 + 严格靠近交互 + 地面 3 选 1 + 紫晶单次熔毁
+	var ShopRoomRef = preload("res://scripts/shop_room.gd")
+	dash_arena.setup_run(0, 1, 2027)
+	ctx.check(dash_arena.require_fire_release, "进入战局默认开启松开左键门闩，彻底消除点击菜单按钮导致的进场误开火")
+	dash_arena.wave = 1
+	dash_arena.enemies.clear()
+	dash_arena.pending_spawns.clear()
+	dash_arena.spawn_portals.clear()
+	dash_arena._physics_process(1.0 / 60.0)
+	dash_arena.enter_exit_gate()
+	ctx.check(dash_arena.phase == "hub" and not dash_arena.reward_claimed and dash_arena.reward_choices.size() == 3, "清空第 1 波后自动进入独立可走动整备安全屋并在地面投放 3 选 1 战利品底座")
+	# 远处点击武器改装台与战利品必须被拦截并弹出指引，走近后才可交互！
+	dash_arena.pilot = Vector2(920, 420)
+	dash_arena.try_room_click(ShopRoomRef.WORKBENCH_RECT.get_center())
+	ctx.check(dash_arena.phase == "hub" and dash_arena.interact_ping_t > 0.5, "人物远离武器改装台时点击不远程打开且触发高亮走近指引")
+	dash_arena.try_room_click(ShopRoomRef.HUB_LOOT_SPOTS[0])
+	ctx.check(not dash_arena.reward_claimed, "人物远离地面战利品底座时点击不可远程拾取")
+	dash_arena.pilot = ShopRoomRef.HUB_LOOT_SPOTS[0] + Vector2(0, 32)
+	dash_arena.try_room_click(ShopRoomRef.HUB_LOOT_SPOTS[0])
+	ctx.check(dash_arena.reward_claimed and dash_arena.reward_choices.is_empty(), "人物走近战利品底座后点击顺利拾取并清空其余选项")
+	dash_arena.pilot = Vector2(292, 390)
+	dash_arena.try_room_click(ShopRoomRef.WORKBENCH_RECT.get_center())
+	ctx.check(dash_arena.phase == "intermission" and dash_arena.return_to_hub, "人物走近武器改装台后点击成功打开改装界面并记录返回安全屋")
+	dash_arena.modify("play")
+	ctx.check(dash_arena.phase == "hub", "改装完成后一键无损返回整备安全屋")
+	# 黑市商店同样严格要求靠近交互
+	dash_arena.wave = 3
+	dash_arena.credits = 200
+	dash_arena.enter_hub(true, false)
+	dash_arena.pilot = Vector2(980, 420)
+	dash_arena.try_room_click(ShopRoomRef.ITEM_SPOTS[0])
+	ctx.check(not bool(dash_arena.shop_stock[0].sold), "黑市商店远离商品时点击不可远程购买")
+	dash_arena.pilot = ShopRoomRef.ITEM_SPOTS[0] + Vector2(0, 36)
+	dash_arena.try_room_click(ShopRoomRef.ITEM_SPOTS[0])
+	ctx.check(bool(dash_arena.shop_stock[0].sold), "黑市商店走近商品后点击成功购买")
+	# v7.0 取消紫晶单次熔毁限制：紫晶裂变与常规蓝图均永久常驻复用
+	var purple_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[3].spec.duplicate(true)
+	var normal_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[0].spec.duplicate(true)
+	ctx.check(not Roster.is_single_use_blueprint(purple_bp) and not Roster.is_single_use_blueprint(normal_bp), "v7.0 取消单次限制：紫晶裂变与常规蓝图均永久复用")
+	dash_arena.board.bonus_watts = 10
+	dash_arena.blueprints = [purple_bp.duplicate(true), normal_bp.duplicate(true)]
+	dash_arena.enter_intermission()
+	dash_arena.install_blueprint(0)
+	ctx.check(dash_arena.armed_single_use_name() == "" and dash_arena.blueprints.size() == 2, "改装台装入紫晶裂变不再标为单次消耗")
+	dash_arena.start_wave(2)
+	dash_arena.enemies.clear()
+	dash_arena.pending_spawns.clear()
+	dash_arena.spawn_portals.clear()
+	dash_arena._physics_process(1.0 / 60.0)
+	dash_arena.enter_exit_gate()
+	ctx.check(dash_arena.armed_single_use_name() == "" and dash_arena.board.grid.has(Circuit.CUSTOM) and dash_arena.blueprints.size() == 2, "紫晶裂变打完实战后永久保留不熔毁")
+	# 第 24 波新手极简化改装验证（v3.8）：连续单点芯片自动串联 + 清空重搭撤销 + 战役右栏 3 键去重
+	var auto_b = Circuit.new(0, 0)
+	auto_b.bonus_watts = 6
+	auto_b.clear_layer(false)
+	for fp in Circuit.FLIGHT_PARTS:
+		auto_b.owned[fp] = 3
+	var s1: int = auto_b.smart_append_flight_part("分裂", 1)
+	var s2: int = auto_b.smart_append_flight_part("索敌", s1)
+	var s3: int = auto_b.smart_append_flight_part("加速", s2)
+	var auto_p: Dictionary = auto_b.compile_plan()
+	ctx.check(s1 == 1 and s2 == 2 and s3 == 3 and auto_p.resonances.any(func(r): return r.id == "cascade"), "新手连续单点弹道芯片无需手动选槽/旋转，自动沿 1→2→3 串联并触发共振")
+	dash_arena.enter_intermission()
+	dash_arena.modify("fpart:加速")
+	ctx.check(dash_arena.panel_node.is_campaign_bench() and dash_arena.panel_node.actions().size() == 3 and not dash_arena.panel_node.actions().has("predict"), "战役整备页右栏精简为 3 键（升级/拆下/清空重搭），消除重复按钮与死电力按钮")
+	dash_arena.modify("clear")
+	ctx.check(dash_arena.board.grid.count("") == 11 and not dash_arena.undo_snapshot.is_empty(), "「清空重搭」一键清板并保留撤销快照")
+	dash_arena.undo_last_build()
+	ctx.check(dash_arena.board.grid.count("") < 11, "清空后点「↩ 撤销」无损还原原电路")
+	# 第 25 波机师属性面板、枪械配件默认开局、难度波次扩容与商店 Bug 修复验证（v3.9）
+	dash_arena.setup_run(0, 1, 2029) # 零式·霓虹, 难度 1 (7波)
+	var gun_owned_0 = 0
+	for gp in Circuit.GUN_PARTS:
+		if int(dash_arena.board.owned.get(gp, 0)) > 0:
+			gun_owned_0 += 1
+	ctx.check(gun_owned_0 == 1 and int(dash_arena.board.owned.get("速射", 0)) == 1 and dash_arena.board.gun.has("速射"), "战役开局枪械配件仅含角色自带默认件「速射」，其余 11 件需局内获取")
+	var st_snap: Dictionary = dash_arena.get_player_stats_snapshot()
+	ctx.check(int(st_snap.owned_gun_parts) == 1 and int(st_snap.max_waves) == 7 and float(st_snap.eff_dps) > 10.0 and int(st_snap.damage_mult_pct) >= 100, "机师实时属性面板快照准确汇总护甲/倍率/DPS/已获取枪械件数")
+	var key_i = InputEventKey.new()
+	key_i.keycode = KEY_I
+	key_i.pressed = true
+	dash_arena._unhandled_input(key_i)
+	ctx.check(dash_arena.stats_open, "按 I 键正确打开机师实时属性面板")
+	dash_arena._unhandled_input(key_i)
+	ctx.check(not dash_arena.stats_open, "再按 I 键关闭机师实时属性面板")
+	# 五档战役长度
+	var expected_waves = [7, 8, 9, 10, 12]
+	var waves_ok = true
+	for d_lv in range(1, 6):
+		dash_arena.setup_run(1, d_lv, 2030 + d_lv)
+		if dash_arena.campaign_max_waves() != expected_waves[d_lv - 1]:
+			waves_ok = false
+	ctx.check(waves_ok and dash_arena.is_boss_wave(6) and dash_arena.is_boss_wave(12) and dash_arena.is_midboss_wave(3) and not dash_arena.is_midboss_wave(6) and dash_arena.is_midboss_wave(9), "战役扩容为 7/8/9/10/12 波，先遣主脑优先于指挥官")
+	# 商店 Bug 修复回归：点击底栏「[F / 点击] 购买」真实成交 + 单一最近焦点不串行 + 沙袋索敌 + 全齐枪械件不刷重复货
+	dash_arena.wave = 3
+	dash_arena.credits = 200
+	dash_arena.enter_hub(true, false)
+	dash_arena.pilot = ShopRoomRef.ITEM_SPOTS[1] + Vector2(0, 42)
+	var near_chk: Dictionary = ShopRoomRef.nearest_interactable(dash_arena.pilot, dash_arena.shop_stock, dash_arena.shop_refresh_cost, true, dash_arena.reward_choices, dash_arena.reward_claimed)
+	ctx.check(String(near_chk.get("kind", "")) == "item" and int(near_chk.get("index", -1)) == 1, "商店交互圈收紧后单一最近焦点精准锁定目标商品，不与相邻排冲突")
+	dash_arena.try_room_click(ShopRoomRef.FOCUS_CTA_RECT.get_center())
+	ctx.check(bool(dash_arena.shop_stock[1].sold), "点击商店底部浮窗「[F / 点击] 购买」按钮直接成交且不走火")
+	var test_b = {"p": Vector2(400, 300), "v": Vector2.RIGHT * 200.0, "seen": []}
+	dash_arena.retarget(test_b)
+	ctx.check(test_b.v == Vector2.RIGHT * 200.0, "默认Ⅰ级 retarget 不锁定 220px 外的全息沙袋")
+	test_b.p = ShopRoomRef.DUMMY_POS + Vector2(132, 176)
+	dash_arena.retarget(test_b)
+	ctx.check(test_b.v.normalized().dot(test_b.p.direction_to(ShopRoomRef.DUMMY_POS)) > 0.99, "安全屋/黑市在 220px 边界内精准导向全息沙袋")
+	for gp in Circuit.GUN_PARTS:
+		dash_arena.board.owned[gp] = 1
+	var full_stock: Array = ShopRoomRef.generate_stock(dash_arena.board, dash_arena.rng, 3, false)
+	ctx.check(String(full_stock[1].kind) == "dmg", "集齐全部枪械配件后黑市不再刷新重复配件，自动替换为伤害强化件")
+	# 第 26 波智能推荐去重、羁绊图鉴进度与激光绕柱/近距/穿透链锁索敌验证（v4.0）
+	var predict_caps_ok = true
+	for g_info in Circuit.PREDICT_GOALS:
+		var pb = Circuit.new(1, 1)
+		pb.bonus_watts = 6
+		for fp in Circuit.FLIGHT_PARTS:
+			pb.owned[fp] = 3
+		for gp in Circuit.GUN_PARTS:
+			pb.owned[gp] = 2
+		pb.predict_best([], String(g_info.id))
+		for fp in Circuit.FLIGHT_PARTS:
+			if pb.grid.count(fp) > 2:
+				predict_caps_ok = false
+	ctx.check(predict_caps_ok, "全部 4 目标智能预测每款弹道芯片最多推荐 2 枚")
+	var pen_b = Circuit.new(0, 0)
+	pen_b.owned["索敌"] = 3
+	pen_b.clear_layer(false)
+	pen_b.equip(false, 1, "索敌")
+	var sc_one: float = pen_b.evaluate_build_score("seek")
+	pen_b.equip(false, 2, "索敌")
+	var sc_two: float = pen_b.evaluate_build_score("seek")
+	ctx.check(sc_two > sc_one, "第二枚索敌提高追猎评分")
+	# 羁绊配方图鉴与实时差 1 枚提示验证
+	var prog_b = Circuit.new(0, 0)
+	prog_b.owned["分裂"] = 2; prog_b.owned["索敌"] = 2
+	prog_b.clear_layer(false)
+	prog_b.equip(false, 1, "分裂")
+	var pr1: Array = prog_b.resonance_progress()
+	ctx.check(pr1.size() == 12 and bool(pr1[0].almost) and not bool(pr1[0].active) and String(pr1[0].need).contains("索敌"), "羁绊图鉴准确识别「聚焦裂变」差 1 枚索敌并提示库存状态")
+	prog_b.clear_layer(false)
+	prog_b.equip(false, 1, "索敌"); prog_b.equip(false, 2, "分裂")
+	var pr_rev: Array = prog_b.resonance_progress()
+	ctx.check(bool(pr_rev[0].active),"常驻属性索敌放前面同样直接激活「聚焦裂变」")
+	dash_arena.enter_intermission()
+	var key_h = InputEventKey.new()
+	key_h.keycode = KEY_H
+	key_h.pressed = true
+	dash_arena._unhandled_input(key_h)
+	ctx.check(dash_arena.res_guide_open, "整备页按 H 键顺利打开「羁绊配方图鉴」弹窗")
+	dash_arena._unhandled_input(key_h)
+	ctx.check(not dash_arena.res_guide_open, "再按 H 键关闭「羁绊配方图鉴」弹窗")
+	# 激光索敌三大升级：智能绕柱避障、近距陡角防绕圈、穿透即时链锁多目标
+	var BeamRef = preload("res://scripts/beam.gd")
+	var lb_board = Circuit.new(1, 1)
+	lb_board.clear_layer(false)
+	lb_board.gun.fill("")
+	lb_board.equip(false, 1, "索敌")
+	lb_board.equip(true, 9, "穿透")
+	lb_board.equip(true, 10, "高速")
+	var lb_plan: Dictionary = lb_board.compile_plan()
+	var beam_obs = BeamRef.new()
+	var pillar = [Rect2(360, 315, 36, 90)]
+	for _bf in 40:
+		beam_obs.trace(lb_plan, Vector2(180, 360), Vector2.RIGHT, 1.4, [Vector2(540, 360)], [100.0], Rect2(26, 66, 1228, 628), false, 1.0 / 60.0, pillar)
+	ctx.check(not beam_obs.contacts.is_empty() and int(beam_obs.contacts[0].target) == 0, "升级版激光索敌自动沿安全柱角绕过掩体并精准命中柱后敌机")
+	var beam_close = BeamRef.new()
+	for _cf in 35:
+		beam_close.trace(lb_plan, Vector2(220, 360), Vector2.RIGHT, 1.2, [Vector2(310, 260)], [100.0], Rect2(26, 66, 1228, 628), false, 1.0 / 60.0)
+	ctx.check(not beam_close.contacts.is_empty(), "升级版激光索敌近距陡角自适应收口，彻底告别贴脸绕圈脱靶")
+	var beam_chain = BeamRef.new()
+	for _chf in 45:
+		beam_chain.trace(lb_plan, Vector2(180, 360), Vector2.RIGHT, 1.5, [Vector2(420, 330), Vector2(540, 415)], [100.0, 100.0], Rect2(26, 66, 1228, 628), false, 1.0 / 60.0)
+	ctx.check(beam_chain.contacts.size() == 2, "穿透索敌激光命中首个目标后立即清锁，连续弧线链锁第 2 台敌机")
+	# 第 27 波全模块满配自动转金币、激光专属灼烧命中音效与武器赋能主动技验证（v4.1）
+	ctx.check(Circuit.module_collect_cap("索敌") == 3 and Circuit.module_collect_cap("命散") == 3 and Circuit.module_collect_cap("速射") == 1, "索敌、命散库存上限 3 枚，枪械件 1 枚")
+	ctx.check(Circuit.module_gold_value("加速") == 14 and Circuit.module_gold_value("索敌") == 20 and Circuit.module_gold_value("分裂") == 28, "满配溢出折现按 T1/T2/T3 三档发放 14G/20G/28G")
+	dash_arena.setup_run(0, 1, 2041)
+	dash_arena.credits = 100
+	dash_arena.board.owned["加速"] = 3
+	dash_arena.board.owned["分裂"] = 3
+	dash_arena.board.owned["索敌"] = 1
+	for n in [2, 3]:
+		var grant: Dictionary = dash_arena.grant_module_or_gold("索敌")
+		ctx.check(not grant.converted and dash_arena.board.owned["索敌"] == n, "第 %d 枚索敌入库" % n)
+	dash_arena.board.owned["速射"] = 1
+	var c_acc: Dictionary = dash_arena.grant_module_or_gold("加速")
+	var c_spl: Dictionary = dash_arena.grant_module_or_gold("分裂")
+	var c_sek: Dictionary = dash_arena.grant_module_or_gold("索敌")
+	var c_gun: Dictionary = dash_arena.grant_module_or_gold("速射")
+	ctx.check(bool(c_acc.converted) and int(c_acc.gold) == 14 and int(dash_arena.board.owned["加速"]) == 3 and bool(c_spl.converted) and int(c_spl.gold) == 28 and bool(c_sek.converted) and int(c_sek.gold) == 20 and bool(c_gun.converted) and int(c_gun.gold) == 14 and dash_arena.credits == 176, "满配弹道模块(3枚)与枪械配件(1枚)再次获取均自动转化为金币且库存不溢出")
+	# 实战掉落物拾取与波次奖励 3 选 1 均触发满配自动转金币
+	dash_arena.pickups = [{"p": dash_arena.pilot, "life": 0.0, "type": "part", "kind": "分裂", "label": "分裂", "color": Color.GOLD}]
+	var cr_before_drop: int = dash_arena.credits
+	dash_arena.collect_drops(0.016)
+	ctx.check(dash_arena.credits == cr_before_drop + 28 and int(dash_arena.board.owned["分裂"]) == 3, "实战拾取已满 3 枚的「分裂」掉落物自动转为 +28G")
+	dash_arena.phase = "hub"
+	dash_arena.reward_claimed = false
+	dash_arena.reward_choices = [{"kind": "flight_pack", "title": "弹道芯片补给", "color": Color.CYAN, "parts": ["加速", "索敌"]}]
+	var cr_before_rew: int = dash_arena.credits
+	dash_arena.claim_reward(0)
+	ctx.check(dash_arena.credits == cr_before_rew + 34 and int(dash_arena.board.owned["加速"]) == 3 and int(dash_arena.board.owned["索敌"]) == 3, "拾取波次 3 选 1 已满配芯片包自动折算为 14G+20G=+34G")
+	# 重复常驻蓝图自动转 +36G，单次紫晶芯片仍允许携带多枚备用
+	var reuse_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[0].spec
+	var once_bp: Dictionary = Roster.CUSTOM_BLUEPRINTS[3].spec
+	dash_arena.blueprints.clear()
+	var bp1: Dictionary = dash_arena.grant_blueprint_or_gold(reuse_bp)
+	var cr_bp0: int = dash_arena.credits
+	var bp2: Dictionary = dash_arena.grant_blueprint_or_gold(reuse_bp)
+	dash_arena.grant_blueprint_or_gold(once_bp)
+	var bp_once2: Dictionary = dash_arena.grant_blueprint_or_gold(once_bp)
+	ctx.check(not bool(bp1.converted) and bool(bp2.converted) and dash_arena.credits == cr_bp0 and bool(bp_once2.converted) and dash_arena.blueprints.size() == 2, "v7.0 试制芯片全部永久常驻，已持有蓝图不再重复入库")
+	# 全弹道模块全满时黑市 Slot 1 自动转为射速强化件
+	for fp in Circuit.FLIGHT_PARTS:
+		dash_arena.board.owned[fp] = Circuit.module_collect_cap(fp)
+	var max_fl_stock: Array = ShopRoomRef.generate_stock(dash_arena.board, dash_arena.rng, 3, false)
+	ctx.check(String(max_fl_stock[0].kind) == "rate", "全部弹道模块达收集上限后黑市 1 号货位自动转为超频射速件")
+	# 激光专属灼烧命中音效波形校验
+	ctx.check("laser_hit" in Sfx.sample_names() and "laser_hit_full" in Sfx.sample_names() and Sfx.sample_bytes("laser_hit") > 500 and Sfx.sample_bytes("laser_hit_full") > 500, "程序化音效引擎新增专属高能激光灼烧命中音效 laser_hit / laser_hit_full")
+	# 武器赋能主动技验证：改装后武器倍率与词条同步显著提升绯刃斩击与星织折光塔实战伤害
+	dash_arena.setup_run(2, 1, 2042) # 绯刃 · 过载
+	dash_arena.board.clear_layer(false)
+	dash_arena.board.gun.fill("")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	var sp_bare: Dictionary = dash_arena.weapon_skill_profile()
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear()
+	dash_arena.enemies = [dash_arena.make_enemy("boss", dash_arena.pilot + Vector2(120, 0))]
+	var hp_bare0: float = float(dash_arena.enemies[0].hp)
+	dash_arena.skill_cd = 0.0
+	dash_arena.trigger_skill()
+	var dealt_bare: float = hp_bare0 - float(dash_arena.enemies[0].hp)
+	# 深度改装同一把武器（分裂+索敌+链雷+扇射+速射+暴击）
+	dash_arena.setup_run(2, 1, 2042)
+	for fp in Circuit.FLIGHT_PARTS:
+		dash_arena.board.owned[fp] = 3
+	for gp in Circuit.GUN_PARTS:
+		dash_arena.board.owned[gp] = 1
+	dash_arena.board.bonus_watts = 10
+	dash_arena.board.clear_layer(false)
+	dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "分裂")
+	dash_arena.board.equip(false, 2, "索敌")
+	dash_arena.board.equip(false, 3, "链雷")
+	dash_arena.board.equip(false, 4, "穿甲")
+	dash_arena.board.smart_toggle_gun_part("扇射")
+	dash_arena.board.smart_toggle_gun_part("速射")
+	dash_arena.board.smart_toggle_gun_part("暴击")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	var sp_mod: Dictionary = dash_arena.weapon_skill_profile()
+	var snap_mod: Dictionary = dash_arena.get_player_stats_snapshot()
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear()
+	dash_arena.enemies = [dash_arena.make_enemy("boss", dash_arena.pilot + Vector2(120, 0)), dash_arena.make_enemy("scout", dash_arena.pilot + Vector2(170, 90))]
+	var hp_mod0: float = float(dash_arena.enemies[0].hp)
+	var sc_chain0: float = float(dash_arena.enemies[1].hp)
+	dash_arena.skill_energy = 2.0
+	dash_arena.trigger_skill()
+	var dealt_mod: float = hp_mod0 - float(dash_arena.enemies[0].hp)
+	ctx.check(float(sp_bare.dmg_scale) <= 1.02 and float(sp_mod.dmg_scale) > 1.0 and sp_mod.dmg_scale <= 1.85 and float(snap_mod.skill_dmg_scale) == float(sp_mod.dmg_scale) and dealt_mod > dealt_bare and float(dash_arena.enemies[1].hp) == sc_chain0, "改装武器强化主动技数值倍率与暴击/穿甲，技能攻击绝不触发链雷特效")
+	# 星织·棱镜激光改装同样同步强化「全息折光塔」的伤害、攻速与链雷词条
+	dash_arena.setup_run(1, 1, 2043)
+	for fp in Circuit.FLIGHT_PARTS:
+		dash_arena.board.owned[fp] = 3
+	for gp in Circuit.GUN_PARTS:
+		dash_arena.board.owned[gp] = 1
+	dash_arena.board.bonus_watts = 10
+	dash_arena.board.clear_layer(false)
+	dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "分裂")
+	dash_arena.board.equip(false, 2, "索敌")
+	dash_arena.board.equip(false, 3, "链雷")
+	dash_arena.board.smart_toggle_gun_part("扇射")
+	dash_arena.board.smart_toggle_gun_part("速射")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	var sp_prism: Dictionary = dash_arena.weapon_skill_profile()
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear()
+	dash_arena.enemies = [dash_arena.make_enemy("boss", dash_arena.pilot + Vector2(180, 0)), dash_arena.make_enemy("scout", dash_arena.pilot + Vector2(230, 35))]
+	var p_hp0: float = float(dash_arena.enemies[0].hp)
+	var p_sc0: float = float(dash_arena.enemies[1].hp)
+	dash_arena.skill_energy = 2.0
+	dash_arena.trigger_skill()
+	dash_arena.advance_pylons(0.20)
+	ctx.check(float(sp_prism.dmg_scale) > 1.0 and sp_prism.dmg_scale <= 1.85 and float(sp_prism.rate_scale) >= 1.20 and (p_hp0 - float(dash_arena.enemies[0].hp)) > 11.0 and float(dash_arena.enemies[1].hp) == p_sc0, "星织·棱镜专属激光改装强化全息折光塔数值伤害与射速，且不触发链雷特效")
+	# 第 28 波验证（v4.1.1）：实弹索敌、激光索敌（含穿透链锁）与折光塔均优先锁定场上道具（充能球/过载晶簇）
+	dash_arena.setup_run(1, 1, 2044) # 星织·棱镜
+	dash_arena.board.clear_layer(false)
+	dash_arena.board.gun.fill("")
+	dash_arena.board.owned["索敌"] = 1; dash_arena.board.owned["穿透"] = 1; dash_arena.board.owned["高速"] = 1
+	dash_arena.board.equip(false, 1, "索敌")
+	dash_arena.board.smart_toggle_gun_part("穿透")
+	dash_arena.board.smart_toggle_gun_part("高速")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.start_wave(2)
+	dash_arena.obstacles.clear()
+	dash_arena.pilot = Vector2(200, 360)
+	dash_arena.aim = Vector2.RIGHT
+	dash_arena.enemies = [dash_arena.make_enemy("scout", Vector2(360, 420))]
+	dash_arena.props = [{"id": -777, "kind": "capacitor", "p": Vector2(440, 290), "hp": 34.0, "max_hp": 34.0, "radius": 18.0, "flash": 0.0}]
+	# 1) 实弹索敌优先锁充能球，穿透记录 seen 后再转锁敌机
+	var pb_prop = {"p": Vector2(240, 360), "v": Vector2.RIGHT * 240.0, "seen": []}
+	dash_arena.retarget(pb_prop)
+	var to_cap: Vector2 = Vector2(240, 360).direction_to(Vector2(440, 290))
+	var to_en: Vector2 = Vector2(240, 360).direction_to(Vector2(360, 420))
+	ctx.check(pb_prop.v.normalized().dot(to_cap) > 0.99, "实弹索敌在敌机更近时仍优先锁定场上充能球道具")
+	pb_prop.seen.append(-777)
+	dash_arena.retarget(pb_prop)
+	ctx.check(pb_prop.v.normalized().dot(to_en) > 0.99, "穿透实弹击中充能球后自动转锁剩余敌机")
+	# 2) 激光索敌优先弯向并命中充能球，且穿透激光紧接着链锁敌机
+	var cap_hp0: float = float(dash_arena.props[0].hp)
+	var en_hp0: float = float(dash_arena.enemies[0].hp)
+	for _lf in 45:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	ctx.check(dash_arena.props.is_empty() or float(dash_arena.props[0].hp) < cap_hp0, "索敌激光优先曲线锁定并持续灼烧场上充能球道具")
+	ctx.check(float(dash_arena.enemies[0].hp) < en_hp0, "穿透索敌激光击中场上道具后无缝链锁后方敌机")
+	# 3) 星织全息折光塔同样优先射击场上充能球/晶簇
+	dash_arena.props = [{"id": -778, "kind": "crystal", "p": Vector2(380, 310), "hp": 38.0, "max_hp": 38.0, "radius": 18.0, "flash": 0.0}]
+	dash_arena.enemies = [dash_arena.make_enemy("boss", Vector2(320, 360))]
+	var cry_hp0: float = float(dash_arena.props[0].hp)
+	var boss_p_hp0: float = float(dash_arena.enemies[0].hp)
+	dash_arena.pylons = [{"p": Vector2(280, 360), "life": 5.0, "max_life": 5.0, "fire_cd": 0.05}]
+	dash_arena.advance_pylons(0.10)
+	ctx.check(float(dash_arena.props[0].hp) < cry_hp0 and is_equal_approx(float(dash_arena.enemies[0].hp), boss_p_hp0), "星织全息折光塔同样优先锁定场上战术道具而非近处敌机")
+	# 常驻索敌与常驻偏折协同，普通目标仍按准星或索敌方向飞行。
+	# 1) 实弹：同装「偏折 + 索敌」面对上方目标时，经过偏折节点不被顺时针打偏，依然锁向目标
+	dash_arena.setup_run(0, 1, 2045)
+	dash_arena.board.owned["偏折"] = 1; dash_arena.board.owned["索敌"] = 1
+	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "偏折"); dash_arena.board.equip(false, 2, "索敌")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	ctx.check(int(dash_arena.plan.seek) == 1 and dash_arena.plan.timing[2] == 0 and dash_arena.plan.steps.is_empty() and dash_arena.plan.timing[1] == 0, "实弹「索敌」为常驻属性（timing==0）且与偏折均不占时序步")
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear(); dash_arena.props.clear()
+	dash_arena.pilot = Vector2(200, 360); dash_arena.aim = Vector2.RIGHT
+	dash_arena.enemies = [dash_arena.make_enemy("boss", Vector2(460, 260))]
+	var eb_hp0: float = float(dash_arena.enemies[0].hp)
+	dash_arena.fire()
+	for _pf in 90:
+		dash_arena.advance_shots(1.0 / 60.0)
+	ctx.check(float(dash_arena.enemies[0].hp) < eb_hp0, "实弹同装偏折与索敌时，索敌逻辑大于偏折，精准命中上方敌机不被偏折打偏")
+	# 2) 空场保持准星方向。
+	dash_arena.enemies.clear(); dash_arena.shots.clear()
+	dash_arena.cooldown = 0.0
+	dash_arena.fire()
+	for _ef2 in 16:
+		dash_arena.advance_shots(1.0 / 60.0)
+	ctx.check(not dash_arena.shots.is_empty() and dash_arena.shots[0].v.y == 0.0, "场上无任何索敌目标时，保持准星方向")
+	# 3) 激光：同装「偏折 + 索敌」面对上方目标，索敌压过偏折平滑锁定并命中上方目标
+	dash_arena.setup_run(1, 1, 2046)
+	dash_arena.board.owned["偏折"] = 1; dash_arena.board.owned["索敌"] = 1
+	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "偏折"); dash_arena.board.equip(false, 2, "索敌")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear(); dash_arena.props.clear()
+	dash_arena.pilot = Vector2(200, 360); dash_arena.aim = Vector2.RIGHT
+	dash_arena.enemies = [dash_arena.make_enemy("boss", Vector2(440, 265))]
+	var lb_hp0: float = float(dash_arena.enemies[0].hp)
+	for _lf2 in 50:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	ctx.check(int(dash_arena.plan.seek) == 2 and dash_arena.plan.timing[2] == 0 and float(dash_arena.enemies[0].hp) < lb_hp0, "激光同装偏折与索敌时，索敌作为常驻属性压过偏折，精准锁定并命中上方敌机")
+	# 第 30 波验证（v4.3）：平行红蓝光默认态 + 反弹超强紫光（+35%）+ 收束直融紫光 + 高分支防吞 + 零假反射白圈
+	var bp_purple: Dictionary = Roster.CUSTOM_BLUEPRINTS[3].spec # 紫晶裂变
+	dash_arena.setup_run(1, 1, 2047)
+	dash_arena.board.bonus_watts = 20
+	for fp in Circuit.FLIGHT_PARTS: dash_arena.board.owned[fp] = 3
+	for gp in Circuit.GUN_PARTS: dash_arena.board.owned[gp] = 1
+	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "索敌")
+	ctx.check(dash_arena.board.install(2, bp_purple) == "", "星织成功装入「索敌 + 紫晶裂变」")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.start_wave(1)
+	dash_arena.obstacles.clear(); dash_arena.props.clear()
+	dash_arena.pilot = Vector2(200, 360)
+	dash_arena.enemies = [dash_arena.make_enemy("boss", Vector2(520, 230)), dash_arena.make_enemy("boss", Vector2(520, 490))]
+	# 1a) 无「收束」直射：平行红蓝双光不自动融合
+	dash_arena.aim = Vector2.RIGHT
+	for _pf_s in 50:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	ctx.check(dash_arena.beam.fused_events.is_empty(), "无「收束」直射时射出平行红蓝光，不自动合成紫光")
+	# 1b) 无「收束」斜射弹墙（或打 45° 折射镜）：反弹后交叉合成更强力的超强紫光 (+35%)，再由紫光束曲线连锁双目标！
+	dash_arena.stop_beam()
+	dash_arena.ammo = dash_arena.plan.capacity
+	dash_arena.aim = Vector2(0.72, -0.69).normalized()
+	var pf_hp0: float = float(dash_arena.enemies[0].hp)
+	var pf_hp1: float = float(dash_arena.enemies[1].hp)
+	for _pf_b in 70:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	var has_bank_super = false
+	for fev in dash_arena.beam.fused_events:
+		if bool(fev.get("super_fused", false)):
+			has_bank_super = true
+	ctx.check(has_bank_super and float(dash_arena.enemies[0].hp) < pf_hp0 and float(dash_arena.enemies[1].hp) < pf_hp1, "无收束平行红蓝光借顶墙反弹合成超强紫光，且随后由索敌紫光束曲线连穿双目标")
+	# 1c) 装「收束」直射：直接出膛收敛合成紫光并曲线锁敌双目标
+	dash_arena.board.smart_toggle_gun_part("收束")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.stop_beam()
+	dash_arena.ammo = dash_arena.plan.capacity
+	dash_arena.aim = Vector2.RIGHT
+	var pf2_hp0: float = float(dash_arena.enemies[0].hp)
+	var pf2_hp1: float = float(dash_arena.enemies[1].hp)
+	for _pf_f in 60:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	var has_purp_seek = false
+	for pth in dash_arena.beam.paths:
+		if pth.tone == "purple":
+			has_purp_seek = true
+	ctx.check(not dash_arena.beam.fused_events.is_empty() and has_purp_seek and float(dash_arena.enemies[0].hp) < pf2_hp0 and float(dash_arena.enemies[1].hp) < pf2_hp1, "装「收束」后红蓝直射即融为紫光束，再曲线连锁双目标")
+	# 2) 高分支满载（扇射+收束+分裂+紫晶裂变）：branches 不再吞掉紫光束且零残留红蓝假反射白圈
+	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "分裂")
+	dash_arena.board.install(2, bp_purple)
+	dash_arena.board.smart_toggle_gun_part("扇射")
+	dash_arena.board.smart_toggle_gun_part("收束")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.stop_beam()
+	dash_arena.ammo = dash_arena.plan.capacity
+	for _hf in 60:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	var p_cnt_high = 0
+	for pth in dash_arena.beam.paths:
+		if pth.tone == "purple":
+			p_cnt_high += 1
+	var ghost_ref = false
+	for rf in dash_arena.beam.reflections:
+		if String(rf.get("tone", "")) in ["red", "blue"]:
+			var rf_bid: int = int(rf.get("branch_id", -1))
+			var alive_rf = false
+			for rp in dash_arena.beam.raw_paths:
+				if not rp.dropped and int(rp.branch_id) == rf_bid and float(rf.get("time", 0.0)) <= float(rp.times[-1]) + 0.001:
+					alive_rf = true
+					break
+			if not alive_rf:
+				ghost_ref = true
+	ctx.check(dash_arena.beam.fused_events.size() == 3 and p_cnt_high >= 3 and not ghost_ref, "高分支扇射+收束+分裂下融合不再因 branches 触顶丢失紫光束，且零残留红蓝假反射白圈")
+	# 3) 双星超新星（配收束 + 双分裂 + 索敌）：红蓝仅保留枪口 24px 汇聚短束（R=1, B=1），绝不泄漏残余红蓝分叉，且由紫光束完整继承双分裂并绽放环绕星！
+	var bp_nova: Dictionary = Roster.CUSTOM_BLUEPRINTS[5].spec # 双星超新星
+	dash_arena.board.clear_layer(false); dash_arena.board.gun.fill("")
+	dash_arena.board.equip(false, 1, "索敌")
+	dash_arena.board.equip(false, 2, "分裂")
+	dash_arena.board.equip(false, 3, "重弹")
+	dash_arena.board.equip(false, 7, "分裂")
+	dash_arena.board.install(6, bp_nova)
+	dash_arena.board.smart_toggle_gun_part("收束")
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.stop_beam()
+	dash_arena.ammo = dash_arena.plan.capacity
+	dash_arena.shots.clear()
+	for _nf in 80:
+		dash_arena.sustain_beam(1.0 / 60.0)
+	var nova_r = 0; var nova_b = 0; var nova_psplit = 0
+	for pth in dash_arena.beam.paths:
+		if pth.tone == "red": nova_r += 1
+		elif pth.tone == "blue": nova_b += 1
+		elif pth.tone == "purple" and pth.split: nova_psplit += 1
+	var has_burn_zone = false
+	for s_z in dash_arena.shots:
+		if bool(s_z.get("burn_zone", false)):
+			has_burn_zone = true
+			break
+	ctx.check(not dash_arena.beam.fused_events.is_empty() and nova_r == 1 and nova_b == 1 and nova_psplit >= 4 and has_burn_zone, "收束+双星超新星+双分裂绝不泄漏红蓝散射残支，由紫光束完整继承全部分裂并点燃星焰燃烧区")
+
+	# v4.4 专项回归：星环改版为持久星焰燃烧区（伤害平衡、持续时间延长至 2.2x+） + 一键切到新人 / 恢复原档
+	var bp_star_ring: Dictionary = Roster.CUSTOM_BLUEPRINTS[1].spec # 星环
+	dash_arena.board = Circuit.new(0, 0)
+	dash_arena.board.gun.fill("")
+	dash_arena.board.grid.fill("")
+	dash_arena.board.grid[0] = "枪械"
+	dash_arena.board.install(1, bp_star_ring)
+	dash_arena.plan = dash_arena.board.compile_plan()
+	dash_arena.phase = "combat"
+	dash_arena.enemies.clear()
+	dash_arena.shots.clear()
+	dash_arena.props.clear()
+	dash_arena.enemies.append({"id": 9901, "kind": "heavy", "elite": "", "p": Vector2(400, 360), "v": Vector2.ZERO, "hp": 120.0, "max_hp": 120.0, "shield_hp": 0.0, "shield_max": 0.0, "shield_angle": PI, "radius": 20.0, "speed": 0.0, "flash": 0.0, "fire_cd": 99.0, "ai_t": 0.0, "telegraph": 0.0, "aim_dir": Vector2.LEFT, "boss_phase": 1})
+	dash_arena.enemies.append({"id": 9902, "kind": "scout", "elite": "", "p": Vector2(438, 360), "v": Vector2.ZERO, "hp": 120.0, "max_hp": 120.0, "shield_hp": 0.0, "shield_max": 0.0, "shield_angle": PI, "radius": 16.0, "speed": 0.0, "flash": 0.0, "fire_cd": 99.0, "ai_t": 0.0, "telegraph": 0.0, "aim_dir": Vector2.LEFT, "boss_phase": 1})
+	dash_arena.spawn_orbit_ring(Vector2(400, 360), 15.0 * 0.30, bp_star_ring.steps[2])
+	ctx.check(dash_arena.shots.size() == 1 and bool(dash_arena.shots[0].get("burn_zone", false)) and float(dash_arena.shots[0].max_life) >= 2.6, "星环在原位置生成星焰燃烧区且持续时间 >= 2.6s（显著久于原 1.2s）")
+	for _bf in 120:
+		dash_arena.advance_shots(1.0 / 60.0)
+	ctx.check(dash_arena.shots.size() == 1 and bool(dash_arena.shots[0].get("burn_zone", false)), "星焰燃烧区在 2.0s 时依然持续灼烧")
+	for _bf2 in 50:
+		dash_arena.advance_shots(1.0 / 60.0)
+	var burn_dmg_center: float = 120.0 - float(dash_arena.enemies[0].hp)
+	var burn_dmg_edge: float = 120.0 - float(dash_arena.enemies[1].hp)
+	ctx.check(dash_arena.shots.is_empty() and burn_dmg_center >= 26.0 and burn_dmg_center <= 36.0 and absf(burn_dmg_center - burn_dmg_edge) < 0.01, "星焰燃烧区总伤在 26~36 之间、覆盖区域中心与边缘并正常消散")
+
+	# 一键切到新人 & 自动备份恢复原档（独立临时存档，绝不覆盖用户真实进度）
+	var tmp_p = "user://smoke_v59_test_v44_profile_%d.json" % OS.get_process_id()
+	var tmp_b = "user://smoke_v59_test_v44_backup_%d.json" % OS.get_process_id()
+	var vet_p = Profile.activate_cheat_chara(tmp_p)
+	Profile.set_bgm_track("rain", tmp_p)
+	Profile.set_shake_prefs(true, false, tmp_p)
+	ctx.check(not Profile.is_newcomer_state(vet_p) and vet_p.unlocked_modules.size() == Circuit.all_modules().size(), "测试老档已全解锁")
+	var new_p = Profile.switch_to_newcomer(tmp_p, tmp_b)
+	ctx.check(Profile.is_newcomer_state(new_p) and Profile.has_veteran_backup(tmp_b) and not bool(new_p.tutorial_done) and not bool(new_p.cheat_unlocked) and new_p.unlocked_modules.size() == Circuit.STARTER_UNLOCKED.size() and String(new_p.bgm_track) == "rain" and not bool(new_p.blast_shake_enabled), "一键切到新人重置为 9 枚入门芯片与未过引导状态、保留音乐/震动偏好并自动备份原档")
+	var rest = Profile.restore_veteran_backup(tmp_p, tmp_b)
+	ctx.check(bool(rest.restored) and not Profile.has_veteran_backup(tmp_b) and not Profile.is_newcomer_state(rest.profile) and rest.profile.unlocked_modules.size() == Circuit.all_modules().size() and bool(rest.profile.tutorial_done), "一键恢复原档完整还原全部模块与成就并清理临时备份")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_p))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_b))
+	ctx.check(not game.newcomer_badge_btn().intersects(game.title_btn(3)) and not game.setup_newcomer_btn().intersects(Rect2(812, 44, 248, 36)), "标题页与出击整备页的「切到新人」按钮均与邻近控件零重叠")
+
+	# v4.5 专项回归：电路板鼠标拖放交互（货架拖入/替换、槽位互换保留Ⅱ级、空槽拖移、拖出拆下、整枪同部位拖排、蓝图直拖）
+	var drag_lab = load("res://scenes/lab.tscn").instantiate()
+	drag_lab.simulation = true
+	ctx.root.add_child(drag_lab)
+	drag_lab.grant_lab_stock()
+	drag_lab.board.clear_layer(false)
+	drag_lab.board.clear_layer(true)
+	drag_lab.plan = drag_lab.board.compile_plan()
+	var dpanel = drag_lab.get_node("CircuitPanel")
+	dpanel.visible = true
+	# 1) 货架拖放到指定弹道槽（分裂 -> 槽 1，加速 -> 槽 2，重弹替换槽 2）
+	var sh_split: Vector2 = dpanel.shelf(Circuit.FLIGHT_PARTS.find("分裂")).get_center()
+	var sh_spd: Vector2 = dpanel.shelf(Circuit.FLIGHT_PARTS.find("加速")).get_center()
+	var sh_hvy: Vector2 = dpanel.shelf(Circuit.FLIGHT_PARTS.find("重弹")).get_center()
+	ctx.check(dpanel.begin_pointer(sh_split), "可从货架抓起「分裂」芯片")
+	dpanel.update_drag(dpanel.cell(1))
+	ctx.check(dpanel.is_dragging(), "拖动超过阈值进入 active 拖动状态")
+	dpanel.end_pointer(dpanel.cell(1))
+	ctx.check(drag_lab.board.grid[1] == "分裂" and not dpanel.is_dragging(), "货架拖放「分裂」直接装入第 1 格")
+	dpanel.begin_pointer(sh_spd); dpanel.update_drag(dpanel.cell(2)); dpanel.end_pointer(dpanel.cell(2))
+	ctx.check(drag_lab.board.grid[2] == "加速", "货架拖放「加速」装入第 2 格")
+	dpanel.begin_pointer(sh_hvy); dpanel.update_drag(dpanel.cell(2)); dpanel.end_pointer(dpanel.cell(2))
+	ctx.check(drag_lab.board.grid[2] == "重弹" and drag_lab.board.available("加速") == 3, "货架拖放「重弹」至已占格自动替换并退还旧芯片库存")
+	# 2) 槽位互换（保留 Ⅱ 级升级状态）
+	ctx.check(drag_lab.board.upgrade(false, 1) and drag_lab.board.upgraded(false, 1), "升级第 1 格「分裂」为 Ⅱ 级")
+	ctx.check(dpanel.begin_pointer(dpanel.cell(1)), "可抓起板上已装槽位")
+	dpanel.update_drag(dpanel.cell(2))
+	dpanel.end_pointer(dpanel.cell(2))
+	ctx.check(drag_lab.board.grid[1] == "重弹" and drag_lab.board.grid[2] == "分裂" and drag_lab.board.upgraded(false, 2) and not drag_lab.board.upgraded(false, 1), "板上拖动互换槽位完整保留各自 Ⅱ 级升级标记")
+	# 3) 拖移到空槽 + 拖出电路板自动拆下
+	dpanel.begin_pointer(dpanel.cell(2)); dpanel.update_drag(dpanel.cell(3)); dpanel.end_pointer(dpanel.cell(3))
+	ctx.check(drag_lab.board.grid[3] == "分裂" and drag_lab.board.grid[2] == "" and drag_lab.board.upgraded(false, 3), "板上芯片可拖移至空槽并保留升级")
+	dpanel.begin_pointer(dpanel.cell(3)); dpanel.update_drag(Vector2(900, 420)); dpanel.end_pointer(Vector2(900, 420))
+	ctx.check(drag_lab.board.grid[3] == "" and drag_lab.board.available("分裂") == 3, "将板上芯片拖出电路板外自动卸下并返还库存")
+	# 4) 短点击（位移 < 7px）仍保持单点自动串联
+	dpanel.begin_pointer(sh_spd); dpanel.end_pointer(sh_spd + Vector2(2, 1))
+	ctx.check(drag_lab.board.grid[2] == "加速", "短点击货架芯片仍自动串联上板不冲突")
+	# 5) 蓝图拖放到指定槽位
+	var bp_prism: Dictionary = Roster.CUSTOM_BLUEPRINTS[0].spec
+	ctx.check(dpanel.begin_blueprint_pointer(Vector2(120, 536), 0, bp_prism), "可抓起试制蓝图卡")
+	dpanel.update_drag(dpanel.cell(3))
+	dpanel.end_pointer(dpanel.cell(3))
+	ctx.check(drag_lab.board.grid[3] == Circuit.CUSTOM and String(drag_lab.board.design.name) == "棱镜", "蓝图卡可直接拖放到弹道板指定槽位")
+	# 6) 整枪改装层拖动：同部位排序、跨部位拦截、速射/慢射无缝互斥拖换
+	drag_lab.inside = true
+	var sh_fan: Vector2 = dpanel.shelf(Circuit.GUN_PARTS.find("扇射")).get_center()
+	var sh_foc: Vector2 = dpanel.shelf(Circuit.GUN_PARTS.find("收束")).get_center()
+	var sh_fast: Vector2 = dpanel.shelf(Circuit.GUN_PARTS.find("速射")).get_center()
+	var sh_slow: Vector2 = dpanel.shelf(Circuit.GUN_PARTS.find("慢射")).get_center()
+	dpanel.begin_pointer(sh_fan); dpanel.update_drag(dpanel.cell(4)); dpanel.end_pointer(dpanel.cell(4))
+	ctx.check(drag_lab.board.gun[4] == "", "整枪层跨部位拖放被安全拦截（枪口件不可拖入弹匣行）")
+	dpanel.begin_pointer(sh_fan); dpanel.update_drag(dpanel.cell(0)); dpanel.end_pointer(dpanel.cell(0))
+	dpanel.begin_pointer(sh_foc); dpanel.update_drag(dpanel.cell(1)); dpanel.end_pointer(dpanel.cell(1))
+	ctx.check(drag_lab.board.gun[0] == "扇射" and drag_lab.board.gun[1] == "收束", "整枪货架件可拖入对应部位精确槽位")
+	dpanel.begin_pointer(dpanel.cell(0)); dpanel.update_drag(dpanel.cell(1)); dpanel.end_pointer(dpanel.cell(1))
+	ctx.check(drag_lab.board.gun[0] == "收束" and drag_lab.board.gun[1] == "扇射", "整枪同部位内可拖动互换顺序改变出膛阵形")
+	dpanel.begin_pointer(sh_slow); dpanel.update_drag(dpanel.cell(6)); dpanel.end_pointer(dpanel.cell(6))
+	dpanel.begin_pointer(sh_fast); dpanel.update_drag(dpanel.cell(7)); dpanel.end_pointer(dpanel.cell(7))
+	ctx.check(drag_lab.board.gun[6] == "" and drag_lab.board.gun[7] == "速射", "整枪层拖入互斥件（速射/慢射）自动替换旧互斥件")
+	drag_lab.queue_free()
+
+	dash_arena.queue_free()
+	p_lab.queue_free()
+	game.queue_free()
+
+static func test_v451_backup(ctx: SceneTree) -> void:
+	const Profile = preload("res://scripts/profile.gd")
+	var path: String = "user://smoke_v59_test_v451_profile_%d.json" % OS.get_process_id()
+	var backup: String = "user://smoke_v59_test_v451_backup_%d.json" % OS.get_process_id()
+	var veteran: Dictionary = Profile.empty_data()
+	veteran.runs = 7
+	veteran.tutorial_done = true
+	veteran.achievements = ["first_boss", "shop_vip"]
+	veteran.unlocked_modules.append_array(Profile.WAVE_UNLOCK_GROUPS[1])
+	ctx.check(Profile.save_profile(veteran, path), "创建独立的老玩家测试档")
+	var newcomer: Dictionary = Profile.switch_to_newcomer(path, backup)
+	ctx.check(Profile.is_newcomer_state(newcomer) and Profile.has_veteran_backup(backup), "首次切新人时备份原档")
+	Profile.mark_tutorial_done(path)
+	var graduated: Dictionary = Profile.load_profile(path)
+	ctx.check(bool(graduated.tutorial_done) and not Profile.is_newcomer_state(graduated), "完成引导后新人档已产生进度")
+	Profile.switch_to_newcomer(path, backup)
+	ctx.check(int(Profile.load_profile(backup).runs) == veteran.runs, "完成引导后再次切新人不会覆盖原档备份")
+	Profile.unlock_for_wave(2, path)
+	Profile.record_run({"wave": 2}, path)
+	Profile.switch_to_newcomer(path, backup)
+	ctx.check(int(Profile.load_profile(backup).runs) == veteran.runs, "解锁模块并结算波次后仍保留最初的备份")
+	var result: Dictionary = Profile.restore_veteran_backup(path, backup)
+	var restored: Dictionary = Profile.load_profile(path)
+	ctx.check(bool(result.restored) and not Profile.has_veteran_backup(backup), "恢复原档后清除备份")
+	ctx.check(int(restored.runs) == veteran.runs and restored.achievements == veteran.achievements and restored.unlocked_modules == veteran.unlocked_modules, "从磁盘读回的局数、成就和解锁模块与原档一致")
+	for file_path in [path, backup]:
+		if FileAccess.file_exists(file_path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(file_path))
+
+static func test_v451_weapon_switch(ctx: SceneTree) -> void:
+	var bench: Node2D = preload("res://scenes/lab.tscn").instantiate()
+	bench.simulation = true
+	ctx.root.add_child(bench)
+	var panel: Node2D = bench.get_node("CircuitPanel")
+	var first: Circuit = bench.board
+	ctx.check(first.equip(true, 0, "收束") and first.upgrade(false, 1), "星弧实弹模式带有整枪配件和已升级芯片")
+	bench.plan = first.compile_plan()
+	var before: Dictionary = first.snapshot()
+	panel.begin_pointer(panel.cell(1))
+	panel.update_drag(panel.cell(2))
+	panel.end_pointer(panel.cell(2))
+	var after: Dictionary = first.snapshot()
+	ctx.check(bench.undo_snapshot == before and after.grid != before.grid, "星弧实弹模式拖换芯片生成改装前快照")
+	bench.switch_weapon(0)
+	ctx.check(bench.undo_snapshot == before, "重复选择当前模式保留撤销快照")
+	bench.switch_weapon(1)
+	var second: Dictionary = bench.board.snapshot()
+	ctx.check(bench.undo_snapshot.is_empty(), "切到激光立即清空星弧实弹模式的撤销快照")
+	bench.undo_last_build()
+	ctx.check(bench.board.model == 1 and bench.board.innate_laser and bench.plan.laser, "切换模式后撤销仍保留星弧型号与天生激光")
+	ctx.check(first.snapshot() == after and bench.board.snapshot() == second, "切换模式后撤销不改变两种模式的配置")
+	bench.undo_snapshot = before
+	bench.undo_last_build()
+	ctx.check(bench.undo_snapshot.is_empty() and bench.tip.contains("跨模式") and bench.board.snapshot() == second, "靶场拒绝残留的跨模式快照并提示")
+
+	bench.switch_weapon(0)
+	panel.begin_pointer(panel.cell(1))
+	panel.update_drag(panel.cell(2))
+	ctx.check(panel.is_dragging(), "星弧实弹模式第 1 格芯片已拖过阈值")
+	var stale_drag: Dictionary = panel.drag.duplicate()
+	bench.switch_weapon(1)
+	ctx.check(panel.drag.is_empty(), "靶场切换模式时立即取消拖动")
+	panel.end_pointer(Vector2.ZERO)
+	ctx.check(not panel.has_pointer() and first.snapshot() == after and bench.board.snapshot() == second, "切换模式后在板外松手不改变两套配置的芯片、配件或升级状态")
+	panel.drag = stale_drag
+	panel.end_pointer(Vector2.ZERO)
+	ctx.check(not panel.has_pointer() and bench.board.snapshot() == second, "即使残留旧拖动，松手时也不能拆下另一模式的芯片")
+	var blueprint: Dictionary = preload("res://scripts/roster.gd").CUSTOM_BLUEPRINTS[0].spec
+	panel.begin_blueprint_pointer(Vector2.ZERO, 0, blueprint)
+	panel.update_drag(panel.cell(1))
+	ctx.check(panel.is_dragging(), "蓝图可在源板上正常拖动")
+	bench.board = bench.board.copy_board()
+	panel.update_drag(panel.cell(2))
+	ctx.check(panel.drag.is_empty(), "同型号更换电路板后也会丢弃旧蓝图拖动")
+	bench.queue_free()
+
+	var arena: Node2D = preload("res://scripts/arena.gd").new()
+	arena.skip_profile_save = true
+	ctx.root.add_child(arena)
+	arena.enter_intermission()
+	arena.panel_node.begin_pointer(arena.panel_node.cell(1))
+	ctx.check(arena.panel_node.has_pointer(), "战役改装台已按住芯片")
+	arena.switch_weapon(1)
+	ctx.check(arena.panel_node.has_pointer() and arena.stored.is_empty(), "战役忽略切换请求且保留芯片拖动")
+	arena.panel_node.cancel_drag()
+	var current: Dictionary = arena.board.snapshot()
+	arena.undo_snapshot = second
+	arena.undo_last_build()
+	ctx.check(arena.undo_snapshot.is_empty() and arena.tip.contains("跨模式") and arena.board.snapshot() == current, "战役改装台拒绝残留的跨模式快照并提示")
+	arena.queue_free()

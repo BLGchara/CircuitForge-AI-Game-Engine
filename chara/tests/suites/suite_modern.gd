@@ -1,0 +1,781 @@
+extends RefCounted
+# v0.90–v0.95 测绘地图、铺屏泰坦击破、满上限开火与高弹幕优化回归测试套件
+
+const Circuit = preload("res://scripts/circuit.gd")
+static func _test_v090_maps(ctx: SceneTree) -> void:
+	var a = preload("res://scripts/arena.gd").new()
+	a.skip_profile_save = true
+	ctx.root.add_child(a)
+	a.set_physics_process(false)
+	a.bot_control = true
+	a.setup_run(0, 1, 9001)
+	var ids = ["cryo_basin", "ochre_foundry", "astral_sanctum"]
+	var keys = ["id", "code", "name", "floor_a", "floor_b", "ambient", "plate_line", "conduit", "hazard",
+		"wall_fill", "wall_side", "wall_top", "wall_edge", "wall_trim", "shadow", "accent_soft", "stencil"]
+	ctx.check(ctx.V57Roster.MAP_THEMES.size() == 3 and a.TERRAIN_NAMES.size() == 10, "v0.90 三战区与十地形")
+	var merged_counts = [5, 4, 8, 2, 8, 2, 3, 4, 6, 8]
+	for i in ids.size():
+		var w: int = [1, 3, 7][i]
+		a.start_wave(w)
+		var sector = ctx.V57Roster.theme_for_wave(w, a.is_boss_wave(w))
+		ctx.check(sector.has_all(keys) and sector.id == ids[i] and sector.code == "0%d" % (i + 1)
+			and a.theme == sector and not a.obstacles.is_empty(), "v0.90 波次色板与障碍物 " + ids[i])
+		# 首领使用专属四柱，额外用圣殿色板逐一重绘普通地形，覆盖全部 30 种组合。
+		for tid in 10:
+			a.obstacles.clear()
+			a.terrain_id = tid
+			a.terrain_name = a.TERRAIN_NAMES[tid]
+			a._build_terrain()
+			a.spawn_mirrors(w)
+			var layout = a.obstacles.duplicate()
+			a.queue_redraw()
+			await ctx.process_frame
+			ctx.check(a.obstacles == layout and a._cover_layout == layout and a._cover_shapes.size() == merged_counts[tid]
+				and a._cover_by_index.size() == layout.size() and a._cover_by_index.all(func(block): return block.has("roof")),
+				"v0.90 拼接外轮廓且碰撞不变 " + sector.code + " " + a.terrain_name)
+	# 两块仅部分相接，2px 的缝合并，3px 的间隙保持独立。
+	a.obstacles = [Rect2(400, 300, 80, 40), Rect2(482, 310, 40, 80), Rect2(525, 310, 40, 80)]
+	a._rebuild_cover_meshes()
+	ctx.check(a._cover_shapes.size() == 2 and a._cover_by_index[0] == a._cover_by_index[1]
+		and a.obstacles[0].end.x == 480 and a.obstacles[1].position.x == 482, "v0.90 邻边 2.5px 容差仅用于视觉拼接")
+	ctx.check(a.SPECIAL_STAGES.size() == 9, "v0.90 九种奇遇地面标记")
+	for stage in a.SPECIAL_STAGES:
+		a.start_special_wave(2, stage)
+		a.queue_redraw()
+		await ctx.process_frame
+		ctx.check(a.special_stage.id == stage and not a.obstacles.is_empty() and a._cover_layout == a.obstacles
+			and a.theme == ctx.V57Roster.theme_for_wave(2), "v0.90 奇遇场地初始化 " + stage)
+	await _v090_cover_hits(ctx, a)
+	a.free()
+
+static func _v090_cover_hits(ctx: SceneTree, a: Node2D) -> void:
+	a.setup_run(0, 1, 9010)
+	var p = Vector2(480, 340)
+	a.obstacles = [Rect2(480, 300, 48, 80)]
+	a.mirrors.clear()
+	a.props.clear()
+	a.spawn_obstacle_hit(0, p, Color.PINK, Vector2.RIGHT)
+	ctx.check(a.obstacle_hits.size() == 1 and a.obstacle_hits[0].ob == 0 and a.obstacle_hits[0].p == p
+		and a.obstacle_hits[0].dir == Vector2.RIGHT and a.obstacle_hits[0].col == Color.PINK
+		and a.obstacle_hits[0].life == 0.20 and a.obstacle_hits[0].max_life == 0.20
+		and a.sparks.size() in [2, 3] and a.sparks[0].v.x < 0.0, "v0.90 掩体着弹坐标、方向、颜色与火花")
+	for i in 40:
+		a.spawn_obstacle_hit(0, p + Vector2(0, i), Color.SKY_BLUE)
+	ctx.check(a.obstacle_hits.size() == a.MAX_OBSTACLE_HITS and a.MAX_OBSTACLE_HITS == 24
+		and a.obstacle_hits[-1].p == p + Vector2(0, 39) and a.sparks.size() <= a.budget.effective_max_sparks(),
+		"v0.90 保留最近 24 次命中且火花不超预算")
+	a._physics_process(0.10)
+	ctx.check(a.obstacle_hits.size() == 24 and is_equal_approx(a.obstacle_hits[0].life, 0.10), "v0.90 掩体高光寿命递减")
+	a._physics_process(0.11)
+	ctx.check(a.obstacle_hits.is_empty(), "v0.90 掩体高光在 0.20s 后消失")
+	a.launch(p - Vector2(3, 0), Vector2(200, 0), {})
+	a.advance_shots(0.04)
+	ctx.check(a.shots.is_empty() and a.obstacle_hits.size() == 1 and a.obstacle_hits[0].p.is_equal_approx(p)
+		and a.obstacle_hits[0].col == a.Display.MINT, "v0.90 玩家实弹终止时回溯至掩体边缘")
+	a.launch(p - Vector2(3, 0), Vector2(200, 0), {"ricochet": 1})
+	a.advance_shots(0.04)
+	ctx.check(a.shots.size() == 1 and a.shots[0].v.x < 0 and a.obstacle_hits.size() == 2
+		and a.obstacle_hits[-1].col == a.Display.CYAN, "v0.90 弹射保留反弹与青色闪光")
+	a.spawn_enemy_bullet(p - Vector2(1, 0), Vector2(240, 0), 3.0, Color.RED)
+	var enemy_color: Color = a.enemy_shots[-1].color
+	a.advance_enemy_shots(0.04)
+	ctx.check(a.enemy_shots.is_empty() and a.obstacle_hits.size() == 3 and a.obstacle_hits[-1].col == enemy_color
+		and a.obstacle_hits[-1].p.is_equal_approx(p), "v0.90 敌弹命中使用实际威胁色")
+	a.queue_redraw()
+	await ctx.process_frame
+	a.setup_run(1, 1, 9011)
+	ctx.check(a.obstacle_hits.is_empty(), "v0.90 新局清除掩体命中")
+	a.board.clear_layer(false)
+	a.board.clear_layer(true)
+	a.start_wave(1)
+	a.obstacles = [Rect2(480, 300, 48, 80)]
+	a.mirrors.clear()
+	a.props.clear()
+	a.pilot = p - Vector2(132, 0)
+	a.aim = Vector2.RIGHT
+	a.sustain_beam(0.8)
+	a.sustain_beam(0.01)
+	ctx.check(a.obstacle_hits.size() == 1 and a.obstacle_hits[0].p.is_equal_approx(p)
+		and is_equal_approx(a._beam_ob_hit_cd, 0.07), "v0.90 持续光束只在掩体末端触发且节流")
+	a.bot_fire = true
+	a._physics_process(0.08)
+	a.bot_fire = false
+	ctx.check(a.obstacle_hits.size() == 2, "v0.90 持续照射在冷却结束后再次闪光")
+	a.start_wave(2)
+	ctx.check(a.obstacle_hits.is_empty() and a._beam_ob_hit_cd == 0.0, "v0.90 换波清除掩体命中与激光冷却")
+	a.spawn_obstacle_hit(0, a.obstacles[0].position, Color.WHITE)
+	a.enter_hub(false, false)
+	ctx.check(a.obstacle_hits.is_empty(), "v0.90 进入安全屋清除掩体命中")
+
+static func _test_v091(ctx: SceneTree) -> void:
+	const GameScript = preload("res://scripts/game.gd")
+	const ArenaScript = preload("res://scripts/arena.gd")
+	const Display = preload("res://scripts/instruments.gd")
+	const TechTree = preload("res://scripts/tech_tree.gd")
+	const Pattern = preload("res://scripts/pattern.gd")
+	const NlForge = preload("res://scripts/nl_forge.gd")
+	const ApiAuditor = preload("res://scripts/api_auditor.gd")
+	const Circuit = preload("res://scripts/circuit.gd")
+
+	# 1) 备战页左下角自由切换 A/B 技能（不依赖科技节点解锁）
+	var g = GameScript.new()
+	var ppath = "user://smoke_v091_profile_%d.json" % OS.get_process_id()
+	g.profile_path = ppath
+	ctx.root.add_child(g)
+	g.mode_name = "setup"
+	g.selected_char = 0
+	var r_a: Rect2 = g.setup_skill_branch_btn(0)
+	var r_b: Rect2 = g.setup_skill_branch_btn(1)
+	ctx.check(r_a.size.x > 160.0 and r_b.size.x > 160.0 and not r_a.intersects(r_b), "v0.91 备战页左下角 A/B 技能切换卡互不重叠")
+	ctx.check(String(TechTree.compute_bonuses(g.profile_data).skill_branch.get("vanguard", "a")) == "a", "v0.91 默认装配 A 技能")
+	var sw_v = TechTree.set_skill_branch("vanguard", "b", ppath)
+	var sw_p = TechTree.set_skill_branch("prism", "b", ppath)
+	var sw_s = TechTree.set_skill_branch("striker", "b", ppath)
+	ctx.check(bool(sw_v.ok) and String(sw_v.profile.skill_branch.vanguard) == "b", "v0.91 零科技点也可自由切换至 B 技能分支")
+	ctx.check(bool(sw_p.ok) and bool(sw_s.ok) and String(sw_s.profile.skill_branch.prism) == "b" and String(sw_s.profile.skill_branch.striker) == "b", "v0.91 全三名机师均开放 A/B 自由切换")
+	g.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ppath))
+
+	# 2) 全六套 A/B 纯技能机制侧重（完全独立于武器子弹与芯片触发）
+	var a = ArenaScript.new()
+	a.skip_profile_save = true
+	ctx.root.add_child(a)
+	a.set_physics_process(false)
+	a.bot_control = true
+	# 2a) 零式 A vs B
+	a.setup_run(0, 1, 9101)
+	a.board.unlimited = true
+	a.board.equip(false, 1, "分裂")
+	a.board.equip(false, 2, "爆炸")
+	a.plan = a.board.compile_plan()
+	a.start_wave(2)
+	a.tech_skill_branch["vanguard"] = "a"
+	a.shots.clear()
+	a.skill_energy = 2.0
+	ctx.check(a.trigger_skill() and a.overdrive_t > 1.5 and a.shots.size() >= 5 and bool(a.shots[0].get("pure_skill", false)) and a.shots[0].steps.is_empty(), "v0.91 零式 A 相位过载纯技能针零子弹词条污染")
+	a.tech_skill_branch["vanguard"] = "b"
+	a.shots.clear()
+	a.overdrive_t = 0.0
+	a.player_armor = 6.0
+	a.enemy_shots = [{"p": a.pilot + Vector2(72, 0), "v": Vector2.LEFT * 140.0, "dmg": 10.0, "r": 5.0, "life": 2.0, "delay": 0.0, "trail": [], "turn_rate": 0.0, "accel": 0.0, "homing_t": 0.0, "split_t": 0.0, "split_n": 0, "bounces": 0, "lava": false}]
+	a.skill_energy = 2.0
+	ctx.check(a.trigger_skill() and a.enemy_shots.is_empty() and a.player_armor > 6.0 and a.overdrive_t == 0.0 and a.shots.size() >= 6 and bool(a.shots[0].get("pure_skill", false)), "v0.91 零式 B 离子力场盾与 A 形成真实机制分野")
+	# 2b) 棱镜 A vs B
+	a.setup_run(1, 1, 9102)
+	a.start_wave(2)
+	a.tech_skill_branch["prism"] = "a"
+	a.skill_energy = 2.0
+	ctx.check(a.trigger_skill() and a.pylons.size() == 1 and a.skill_domes.is_empty(), "v0.91 棱镜 A 部署全息折光塔")
+	a.tech_skill_branch["prism"] = "b"
+	a.pylons.clear()
+	a.aim = Vector2.RIGHT
+	a.enemies = [a.make_enemy("shielder", a.pilot + Vector2(132, 0))]
+	a.enemies[0].shield_hp = 50.0
+	a.enemy_shots = [{"p": a.pilot + Vector2(132, 0), "v": Vector2.RIGHT * 200.0, "dmg": 10.0, "r": 5.0, "life": 2.0, "delay": 0.0, "trail": [], "turn_rate": 0.0, "accel": 0.0, "homing_t": 0.0, "split_t": 0.0, "split_n": 0, "bounces": 0, "lava": false}]
+	var b_x0: float = float(a.enemy_shots[0].p.x)
+	a.skill_energy = 2.0
+	ctx.check(a.trigger_skill() and a.skill_domes.size() == 1 and a.pylons.is_empty(), "v0.91 棱镜 B 展开寒光折跃穹顶")
+	a._physics_process(0.16)
+	var b_travel: float = float(a.enemy_shots[0].p.x) - b_x0 if not a.enemy_shots.is_empty() else 999.0
+	ctx.check(float(a.enemies[0].shield_hp) < 50.0 and b_travel < 24.0, "v0.91 寒光折跃穹顶减速敌弹并脉冲破盾")
+	# 2c) 绯刃 A vs B
+	a.setup_run(2, 1, 9103)
+	a.start_wave(2)
+	a.tech_skill_branch["striker"] = "a"
+	var p0_a: Vector2 = a.pilot
+	a.aim = Vector2.RIGHT
+	a.skill_energy = 2.0
+	ctx.check(a.trigger_skill() and a.pilot.distance_to(p0_a) > 60.0 and a.invuln >= 0.4, "v0.91 绯刃 A 线性瞬斩位移")
+	a.tech_skill_branch["striker"] = "b"
+	var p0_b: Vector2 = a.pilot
+	a.enemies = [a.make_enemy("scout", p0_b + Vector2(50, 0))]
+	a.enemies[0].hp = 4.0
+	a.enemy_shots = [{"p": p0_b + Vector2(45, 0), "v": Vector2.LEFT * 120.0, "dmg": 8.0, "r": 5.0, "life": 2.0, "delay": 0.0, "trail": [], "turn_rate": 0.0, "accel": 0.0, "homing_t": 0.0, "split_t": 0.0, "split_n": 0, "bounces": 0, "lava": false}]
+	a.dash_cd = 1.1
+	a.skill_energy = 2.0
+	ctx.check(a.trigger_skill() and a.pilot.distance_to(p0_b) < 0.5 and a.skill_vortexes.size() == 1 and a.enemy_shots.is_empty() and a.skill_energy >= 1.15 and a.dash_cd == 0.0, "v0.91 绯刃 B 原地绯月回旋斩削弹斩杀返能刷冲刺")
+
+	# 3) 三名大型机械泰坦首领 + 加速指挥官
+	a.setup_run(0, 4, 9104)
+	a.wave = 3
+	var fast_cmd: Dictionary = a.make_enemy("commander", a.FIELD.get_center())
+	ctx.check(float(fast_cmd.speed) >= 110.0, "v0.91 战区指挥官移速提升至 112+")
+	# 3a) 蜂巢母舰（护卫在场 70% 减伤，清完护卫恢复 100%）
+	var hive = ctx._v56_spawn(a, "hive_sovereign")
+	ctx.check(float(hive.radius) == 60.0 and float(hive.max_hp) > 2900.0, "v0.91 蜂巢母舰为 60px 核心巨型高耐久泰坦首领")
+	a._spawn_hive_guards(hive, 2)
+	ctx.check(a._hive_guards(hive).size() == 2, "v0.91 蜂巢母舰召唤 2 架蜂巢护卫")
+	var hp_before_dr: float = float(hive.hp)
+	a.damage_enemy(0, 100.0, hive.p)
+	ctx.check(is_equal_approx(hp_before_dr - float(hive.hp), 30.0), "v0.91 护卫在场时蜂巢母舰精确享受 70% 减伤")
+	for gi in range(a.enemies.size() - 1, -1, -1):
+		if a.enemies[gi].kind == "hive_guard":
+			a.damage_enemy(gi, 99999.0, a.enemies[gi].p)
+	ctx.check(a._hive_guards(hive).is_empty(), "v0.91 清空所有蜂巢护卫")
+	var hp_after_clear: float = float(hive.hp)
+	a.damage_enemy(0, 100.0, hive.p)
+	ctx.check(is_equal_approx(hp_after_clear - float(hive.hp), 100.0), "v0.91 清完护卫后蜂巢母舰恢复 100% 正常伤害")
+	# 3b) 星瀑炽天使（8 套花式几何弹幕 + 50% 终幕强化）
+	var seraph = ctx._v56_spawn(a, "starfall_seraph")
+	ctx.check(float(seraph.radius) == 60.0 and float(seraph.max_hp) > 2800.0, "v0.91 星瀑炽天使 60px 核心高血量")
+	var seraph_shots = 0
+	for pat in 8:
+		a.enemy_shots.clear()
+		seraph.boss_pattern = pat
+		seraph.hp = float(seraph.max_hp) * (0.45 if pat >= 4 else 0.90)
+		a._seraph_attack(seraph, pat, Vector2.LEFT)
+		seraph_shots += a.enemy_shots.size()
+	ctx.check(seraph_shots >= 100, "v0.91 星瀑炽天使 8 套花式弹幕高频齐发")
+	# 3c) 时律方尖碑（超频锚点破甲减速 + 停滞定格折返弹幕）
+	var chrono = ctx._v56_spawn(a, "chrono_monolith")
+	ctx.check(float(chrono.radius) == 60.0 and float(chrono.max_hp) > 2800.0, "v0.91 时律方尖碑 60px 核心高血量")
+	a._spawn_chrono_anchors(chrono)
+	ctx.check(a._chrono_anchors(chrono).size() == 2, "v0.91 时律方尖碑部署时律锚点弱点")
+	a.spawn_enemy_bullet(a.pilot + Vector2(180, 0), Vector2.LEFT * 200.0, 10.0, Display.RED)
+	for ai in range(a.enemies.size() - 1, -1, -1):
+		if a.enemies[ai].kind == "chrono_anchor":
+			a.damage_enemy(ai, 99999.0, a.enemies[ai].p)
+			break
+	ctx.check(float(chrono.get("vuln_t", 0.0)) >= 3.0, "v0.91 击破时律锚点对首领施加易伤破防")
+	chrono.chrono_phase = "hyper"
+	chrono.chrono_t = 0.05
+	a.enemy_shots = [{"p": Vector2(600, 260), "v": Vector2.UP * 180.0, "dmg": 10.0, "r": 5.0, "life": 4.0, "delay": 0.0, "trail": [], "turn_rate": 0.0, "accel": 0.0, "homing_t": 0.0, "split_t": 0.0, "split_n": 0, "bounces": 0, "lava": false}]
+	a.advance_enemies(0.10)
+	ctx.check(chrono.chrono_phase == "stasis" and float(a.enemy_shots[0].get("stasis_t", 0.0)) > 0.5, "v0.91 时律停滞阶段冻结在场敌弹")
+	a.advance_enemy_shots(0.95)
+	var redir_dir: Vector2 = Vector2(a.enemy_shots[0].v).normalized()
+	var expect_dir: Vector2 = Vector2(a.enemy_shots[0].p).direction_to(a.pilot)
+	ctx.check(redir_dir.dot(expect_dir) > 0.85, "v0.91 时律停滞解冻后敌弹朝机师位置折返急射")
+
+	# 4) 改装间可走位·可闪避·可放技能迷你靶场 + 严防带能回战
+	a.setup_run(0, 1, 9105)
+	a.start_wave(2)
+	a.enter_hub(false, false)
+	a.skill_energy = 1.25
+	a.enter_intermission()
+	ctx.check(a.phase == "intermission" and a.active_field() == a.TEST_BAY, "v0.91 改装间激活可移动 TEST_BAY 靶场")
+	var bp0: Vector2 = a.pilot
+	a.bot_move = Vector2.RIGHT
+	a._physics_process(0.12)
+	a.bot_move = Vector2.ZERO
+	ctx.check(a.pilot.x > bp0.x + 12.0, "v0.91 改装间靶场支持 WASD 自由走位")
+	ctx.check(a.trigger_dash() and a.dash_t > 0.0, "v0.91 改装间靶场支持冲刺闪避")
+	a.skill_energy = 4.0
+	ctx.check(a.trigger_skill(), "v0.91 改装间靶场支持施放机师技能")
+	a.bench_target_count = 5
+	a.bench_targets_move = true
+	a._rebuild_bench_dummies()
+	ctx.check(a.enemies.size() == 5, "v0.91 改装间支持切换 1/3/5 靶机与巡逻开关")
+	a._restore_pre_bench_state()
+	ctx.check(is_equal_approx(a.skill_energy, 1.25), "v0.91 退出改装间精确还原进台前技能充能防白嫖")
+
+	# 5) AI 试制工坊：0W 免费纯外观 IR + 多状态 + 泛型场域 + 软钳制 + 滑条实时微调
+	var sakura = NlForge.parse("樱花子弹")
+	ctx.check(sakura.ok and sakura.spec.steps.size() == 1 and sakura.spec.steps[0].op == "visual" and sakura.spec.steps[0].shape == "petal" and sakura.spec.steps[0].palette == "sakura", "v0.91 樱花子弹本地零门槛编译为 0W 视觉外观")
+	var base_ps = NlForge.parse("穿透2个，索敌")
+	var sword_ps = NlForge.parse("像剑一样的青色剑气，穿透2个，索敌")
+	ctx.check(sword_ps.ok and sword_ps.spec.steps.any(func(s): return s.op == "visual" and s.shape == "sword" and s.palette == "jade" and s.accent == "aura_arc") and sword_ps.watts == base_ps.watts and sword_ps.price == base_ps.price and int(sword_ps.recipe.wildcards) == int(base_ps.recipe.wildcards), "v0.91 像剑一样的青色剑气外观严格 0W 免费零核心惩罚")
+	var user_zone = NlForge.parse("子弹路径生成场域，寒缓，剧毒，易伤，持续4秒，减速40%，混乱敌人")
+	ctx.check(user_zone.ok and user_zone.spec.steps.size() == 4 and user_zone.spec.steps[0].op == "zone" and is_equal_approx(float(user_zone.spec.steps[0].seconds), 3.5) and is_equal_approx(float(user_zone.spec.steps[0].power), 0.40) and "3.5" in user_zone.ai_note, "v0.91 泛型场域总-分语法与三状态组合本地完美过审并自动 4.0→3.5 软钳制")
+	var api_clamp_resp = ctx._v59_response(JSON.stringify({"approved":true,"spec":{"name":"霜径","watts":6,"steps":[{"op":"zone","trigger":"trail","element":"ice","effect":"slow","radius":36,"seconds":4.0,"power":0.40}]},"rationale":"沿途生成寒冰路径"}))
+	var api_clamped = ApiAuditor.parse_and_verify_audit_response(0, 200, api_clamp_resp, "霜径", "寒冰路径持续4秒", 3)
+	ctx.check(api_clamped.ok and is_equal_approx(float(api_clamped.spec.steps[0].seconds), 3.5) and "3.5" in api_clamped.ai_note, "v0.91 外接审核数值微超限 4.0→3.5 软钳制不冷漠拒单")
+	# 滑条微调 + 外观切换 + 实时重测 + 保存校验
+	var lab_scene = load("res://scenes/lab.tscn").instantiate()
+	ctx.root.add_child(lab_scene)
+	var fm: CanvasLayer = lab_scene.nl_modal
+	var tmp_lib = "user://smoke_v091_lib_%d.json" % OS.get_process_id()
+	fm.library_path = tmp_lib
+	fm.open_modal("lab")
+	fm._use_prompt("分裂3发，48度，每发45%")
+	ctx.check(fm.tune_panel.visible and fm.review.ok, "v0.91 试制工坊展开实时参数微调面板")
+	var w_before_vis: int = int(fm.review.watts)
+	ctx.check(fm.toggle_visual_step() and int(fm.review.watts) == w_before_vis, "v0.91 一键附加弹幕外观不增加 1W 功耗")
+	ctx.check(fm.cycle_visual_attr("shape") and fm.cycle_visual_attr("palette") and fm.review.ok, "v0.91 实时轮换外观外形与配色即时生效")
+	ctx.check(fm.tune_param(0, "count", 9) and fm.tune_param(0, "angle", 2) and fm.tune_param(0, "ratio", 1.0) and fm.review.audit_status == "overpowered" and "上限" in fm.preview_lbl.text, "v0.91 滑条拉爆数值即时触发超标边界提示")
+	fm._trigger_rebalance()
+	ctx.check(fm.review.ok and fm.save_current_to_library(), "v0.91 一键 AI 自动调平并成功持久化至仓库")
+	var saved_v091 = NlForge.load_library(tmp_lib)
+	ctx.check(saved_v091.size() == 1 and NlForge.is_entry_usable(saved_v091[0]), "v0.91 滑条微调后蓝图指纹完整可用")
+	fm.close_modal()
+	lab_scene.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_lib))
+	a.free()
+
+static func _test_v092(ctx: SceneTree) -> void:
+	const ArenaScript = preload("res://scripts/arena.gd")
+	const Handbook = preload("res://scripts/handbook.gd")
+	var a = ArenaScript.new()
+	a.skip_profile_save = true
+	ctx.root.add_child(a)
+	a.set_physics_process(false)
+	a.bot_control = true
+
+	# 1) 信用信标方案 A：离开暂停不清空进度 + 速通红线内剩余信标 +20% 增值自动结算 + 超时清场不白送
+	a.setup_run(0, 1, 9201)
+	a.start_wave(2)
+	ctx.check(a.sector_event.kind == "bounty_beacon" and int(a.sector_event.triggers_left) == 3, "v0.92 偶数波生成 3 次占点信标")
+	a.pilot = Vector2(a.sector_event.p) + Vector2(260, 0)
+	a.advance_sector_event(5.0)
+	ctx.check(is_equal_approx(float(a.sector_event.capture_t), 0.0) and a.pickups.is_empty(), "v0.92 站在圈外不自动倒计时产金")
+	a.pilot = Vector2(a.sector_event.p)
+	a.advance_sector_event(1.1)
+	a.pilot = Vector2(a.sector_event.p) + Vector2(260, 0)
+	a.advance_sector_event(2.0)
+	ctx.check(is_equal_approx(float(a.sector_event.capture_t), 1.1) and not bool(a.sector_event.capturing), "v0.92 躲弹离开圆环进度暂停不清空")
+	a.pilot = Vector2(a.sector_event.p)
+	a.advance_sector_event(0.95)
+	ctx.check(int(a.sector_event.triggers_left) == 2 and a.pickups.size() == 1 and int(a.pickups[0].amount) == 10, "v0.92 累计站圈 2.0s 产出 10G 并刷新下一枚")
+	# 速通红线（10.0s <= 18.0s）清场：剩余 2 枚按 +20%（12G/枚）= +24G 结算！
+	a.pickups.clear()
+	a.special_stage.clear()
+	a.wave_timer = 10.0
+	var g_before_sr: int = a.credits
+	a.enemies.clear()
+	a.spawn_portals.clear()
+	a.pending_spawns.clear()
+	a._physics_process(0.016)
+	ctx.check(a.credits == g_before_sr + 24 and a.sector_event.is_empty() and "速通" in a.banner_text, "v0.92 速通清场将剩余 2 枚未结算信标按 +20% 增值结算 +24G")
+	# 超出速通红线（25.0s > 18.0s）清场：不发放速通溢价
+	a.start_wave(2)
+	a.pickups.clear()
+	a.special_stage.clear()
+	a.wave_timer = 25.0
+	var g_before_slow: int = a.credits
+	a.enemies.clear()
+	a.spawn_portals.clear()
+	a.pending_spawns.clear()
+	a._physics_process(0.016)
+	ctx.check(a.credits == g_before_slow and a.sector_event.is_empty(), "v0.92 超出速通线清场不白送速通溢价，鼓励前期主动占点")
+
+	# 2) 极简新波次播报（不含地形/信标长串后缀）
+	a.start_wave(4)
+	ctx.check(not ("地形：" in a.banner_text) and not ("信用信标" in a.banner_text) and "第 4" in a.banner_text, "v0.92 新波次播报精炼去噪")
+
+	# 3) 暂停菜单极简 4 键 + 移除「角色与难度」 + 危险键二次点击防误触确认
+	a.setup_run(0, 1, 9202)
+	a.start_wave(3)
+	ctx._v53_key(a, KEY_ESCAPE)
+	ctx.check(a.settings_open and a.settings_page == 0 and a.settings_btn(9) == Rect2(), "v0.92 暂停菜单彻底移除易误触的「角色与难度」")
+	# 首次点击「重新开始本局」仅武装确认，不销毁第 3 波进度
+	ctx._v53_click(a, a.settings_menu_btn(2).get_center())
+	ctx.check(a.settings_open and a.pause_confirm == "restart" and a.wave == 3, "v0.92 首击重开武装防误触确认，保留本局进度")
+	# 超时 3 秒自动取消确认
+	a._physics_process(3.0)
+	ctx.check(a.pause_confirm == "" and a.wave == 3, "v0.92 暂停确认超时自动归零")
+	# 连续两次点击才真正重开至第 1 波
+	ctx._v53_click(a, a.settings_menu_btn(2).get_center())
+	ctx._v53_click(a, a.settings_menu_btn(2).get_center())
+	ctx.check(not a.settings_open and a.wave == 1 and a.pause_confirm == "", "v0.92 二次点击确认后重开本局")
+	# 首次点击「返回主标题」仅武装确认，不触发信号
+	var returned_title = [false]
+	a.return_to_title.connect(func(): returned_title[0] = true)
+	ctx._v53_key(a, KEY_ESCAPE)
+	ctx._v53_click(a, a.settings_menu_btn(3).get_center())
+	ctx.check(a.settings_open and a.pause_confirm == "title" and not returned_title[0], "v0.92 首击返回主标题武装确认不误退")
+	ctx._v53_click(a, a.settings_menu_btn(3).get_center())
+	ctx.check(not a.settings_open and returned_title[0], "v0.92 二次点击确认后安全返回主标题")
+
+	# 4) 带立绘的「机师图鉴」与「敌机与 7 大首领图鉴」完整覆盖并可无错绘制
+	ctx.check(Handbook.CATEGORIES.size() == 8 and Handbook.CATEGORIES[6].name == "机师图鉴" and Handbook.CATEGORIES[7].name == "敌机图鉴", "v0.92 手册新增 07 机师图鉴 与 08 敌机图鉴")
+	ctx.check(Handbook.CATEGORIES[6].topics.size() == 3 and Handbook.CATEGORIES[7].topics.size() == 9, "v0.92 覆盖 3 名机师与常规敌机+指挥官+7 大首领")
+	for ci in [6, 7]:
+		for tp in Handbook.CATEGORIES[ci].topics:
+			ctx.check(tp.has("portrait") and not Dictionary(tp.portrait).is_empty(), "v0.92 图鉴条目携带 2D 立绘引用 " + String(tp.title))
+	a.settings_open = true
+	a.settings_page = 2
+	for ci in [6, 7]:
+		a.handbook_cat = ci
+		a.handbook_topic = 0 if ci == 6 else 6
+		a.queue_redraw()
+		await ctx.process_frame
+
+	# 5) 七大首领差异化机动 AI、距离感知招式选池与熔核冲撞/相位闪现预警技能
+	a.settings_open = false
+	a.setup_run(0, 4, 9205)
+	a.pilot = Vector2(360, 360)
+	var b_forge = ctx._v56_spawn(a, "abyss_forge")
+	b_forge.p = Vector2(820, 360)
+	var b_weaver = a.make_enemy("boss", Vector2(820, 360))
+	b_weaver.boss_id = "prism_weaver"
+	b_weaver.p = Vector2(560, 360)
+	var v_forge: Vector2 = a._boss_desired_velocity(b_forge, 0.05, Vector2.LEFT, 460.0)
+	var v_weaver: Vector2 = a._boss_desired_velocity(b_weaver, 0.05, Vector2.LEFT, 200.0)
+	ctx.check(v_forge.x < -10.0 and v_weaver.x > 10.0, "v0.92 深渊熔炉主动压迫逼近，折光织网者贴脸主动风筝拉开")
+	# 招式距离感知不连重
+	b_forge.last_pat = 0
+	var p_pick: int = a._pick_boss_pattern(b_forge, 7, 150.0)
+	ctx.check(p_pick != 0 and p_pick >= 0 and p_pick < 7, "v0.92 首领招式按距离加权且绝不连续重复同招")
+	# 深渊熔炉带 0.65s 预警轨道的熔核冲撞 + 熔岩尾迹
+	b_forge.rush_cd = 0.01
+	b_forge.fire_cd = 1.0
+	a.boss_hazards.clear()
+	a._boss_desired_velocity(b_forge, 0.05, Vector2.LEFT, 360.0)
+	ctx.check(float(b_forge.rush_warn) > 0.5, "v0.92 深渊熔炉先进入 0.65s 冲撞预警轨道")
+	a._boss_desired_velocity(b_forge, 0.70, Vector2.LEFT, 360.0)
+	var rush_v: Vector2 = a._boss_desired_velocity(b_forge, 0.10, Vector2.LEFT, 300.0)
+	ctx.check(rush_v.length() > float(b_forge.speed) * 2.5 and a.boss_hazards.any(func(h): return h.kind == "lava_zone"), "v0.92 预警结束后高速熔核冲撞并铺设熔岩尾迹")
+	# 6) 三大铺屏巨型泰坦首领：专属战区地形 + 满屏舰体/翼展碰撞区 + 机师防穿模 + 核心 100% / 装甲翼体 80% 双区受击
+	for pair in [["hive_sovereign", 3, "right"], ["starfall_seraph", 2, "top"], ["chrono_monolith", 4, "right"]]:
+		var t_bid: String = String(pair[0])
+		var want_obs: int = int(pair[1])
+		var side_kind: String = String(pair[2])
+		a.setup_run(0, 4, 9206)
+		a.campaign_boss_id = t_bid
+		a.start_wave(10)
+		ctx.check(a.obstacles.size() == want_obs, "v0.92 巨型泰坦首领 %s 启用专属地形 (%d 掩体)" % [t_bid, want_obs])
+		if side_kind == "top":
+			ctx.check(a.pilot.y >= a.FIELD.end.y - 130.0 and absf(a.pilot.x - a.FIELD.get_center().x) < 20.0, "v0.92 星瀑炽天使纵版战区机师于底部正中出场仰攻")
+		var tb = ctx._v56_spawn(a, t_bid)
+		tb.p = Vector2(a.FIELD.get_center().x, a.FIELD.position.y + 126.0) if side_kind == "top" else Vector2(a.FIELD.end.x - 104.0, a.FIELD.get_center().y)
+		var hr: Rect2 = a._titan_hull_rect(tb)
+		if side_kind == "top":
+			ctx.check(hr.size.x >= 900.0 and hr.position.y >= 120.0, "v0.92 星瀑炽天使横跨顶部千像素翼展且避开顶栏血条")
+		else:
+			ctx.check(hr.size.y >= 500.0 and hr.end.x <= a.FIELD.end.x + 2.0, "v0.92 巨型泰坦 %s 竖贯右侧整面屏幕高度" % t_bid)
+		var pushed: Vector2 = a._push_out_of_titan_hulls(hr.get_center(), 18.0)
+		ctx.check(not hr.has_point(pushed), "v0.92 机师被安全推离巨型首领舰体不穿模 (%s)" % t_bid)
+		# 双区弹丸受击：命中核心 100% 伤害 vs 命中远处翼展/舰体 80% 伤害
+		a.shots.clear()
+		var core_hp0: float = float(tb.hp)
+		a.launch(tb.p, Vector2.RIGHT * 10.0, {}, 100.0)
+		a.advance_shots(0.01)
+		var core_dmg: float = core_hp0 - float(tb.hp)
+		var hull_pt: Vector2 = Vector2(hr.position.x + 30.0, hr.get_center().y) if side_kind == "top" else Vector2(hr.get_center().x, hr.position.y + 28.0)
+		var hull_hp0: float = float(tb.hp)
+		a.launch(hull_pt, Vector2.RIGHT * 10.0, {}, 100.0)
+		a.advance_shots(0.01)
+		var hull_dmg: float = hull_hp0 - float(tb.hp)
+		ctx.check(is_equal_approx(core_dmg, 100.0) and is_equal_approx(hull_dmg, 80.0), "v0.92 巨型首领 %s 双区命中精度：核心 100%% / 装甲舰体 80%%" % t_bid)
+		# 验证三巨像专属地面与机体绘制全程无错
+		a.queue_redraw()
+		await ctx.process_frame
+	# 验证激光照射星瀑炽天使远端翼展同样结算 80% 装甲伤害
+	a.setup_run(1, 4, 9207)
+	a.campaign_boss_id = "starfall_seraph"
+	a.start_wave(10)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	var ser_l: Dictionary = a.enemies[0]
+	ser_l.p = Vector2(a.FIELD.get_center().x, a.FIELD.position.y + 126.0)
+	var wing_l = Vector2(a._titan_hull_rect(ser_l).position.x + 48.0, a._titan_hull_rect(ser_l).get_center().y)
+	a.pilot = wing_l + Vector2(0.0, 180.0)
+	a.aim = Vector2.UP
+	var l_hp0: float = float(ser_l.hp)
+	for _bi in 20:
+		a.sustain_beam(0.05)
+	ctx.check(float(ser_l.hp) < l_hp0 and a.plan.laser, "v0.92 专属激光照射炽天使远端翼展同样有效造成 80% 伤害")
+	a.free()
+
+static func _test_v093(ctx: SceneTree) -> void:
+	const ArenaScript = preload("res://scripts/arena.gd")
+	var a = ArenaScript.new()
+	a.skip_profile_save = true
+	ctx.root.add_child(a)
+	a.set_physics_process(false)
+	a.bot_control = true
+
+	# 1) 时律方碑连续两轮全清双锚点 → 触发 6.0s 深度击破（停移动/停火/+50% 不与 vuln 叠乘/35% 单次承伤重启/恢复后上限 125 & 2.5s 免疫）
+	a.setup_run(0, 4, 9301)
+	a.campaign_boss_id = "chrono_monolith"
+	a.start_wave(10)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	var chrono: Dictionary = a.enemies[0]
+	for round_i in 2:
+		a._spawn_chrono_anchors(chrono)
+		for ai in range(a.enemies.size() - 1, -1, -1):
+			if a.enemies[ai].kind == "chrono_anchor":
+				a.damage_enemy(ai, 99999.0, a.enemies[ai].p)
+	ctx.check(float(chrono.break_t) >= 5.9 and bool(chrono.break_deep) and int(chrono.break_count) == 1, "v0.93 时律方碑连续两轮清双锚点触发 6.0s 深度击破瘫痪")
+	ctx.check(a._boss_desired_velocity(chrono, 0.1, Vector2.LEFT, 320.0) == Vector2.ZERO, "v0.93 击破瘫痪期首领完全停止移动")
+	var c_shots0: int = a.enemy_shots.size()
+	chrono.fire_cd = 0.01
+	a._advance_boss(chrono, 0.5, 0.5, Vector2.LEFT)
+	ctx.check(a.enemy_shots.size() == c_shots0 and is_equal_approx(float(chrono.break_t), 5.5), "v0.93 击破瘫痪期首领完全停止攻击与召唤")
+	# 击破 +50% 与 vuln +25% 取高值不叠乘
+	chrono.vuln_t = 3.0
+	var hp_b0: float = float(chrono.hp)
+	a.damage_enemy(0, 100.0, chrono.p)
+	ctx.check(is_equal_approx(hp_b0 - float(chrono.hp), 150.0), "v0.93 击破期全机体精确承受 +50% 易伤且不与小易伤叠乘")
+	# 单次瘫痪承伤触及 35% MaxHP 提前触发 0.5s 紧急重启安全阀
+	a.damage_enemy(0, float(chrono.max_hp) * 0.30, chrono.p)
+	ctx.check(bool(chrono.break_rebooted) and float(chrono.break_t) <= 0.51, "v0.93 单次击破承伤达 35% MaxHP 触发过载保护紧急重启")
+	# 恢复后抗性递进 100→125 且附带 2.5s 击破免疫
+	a._advance_boss(chrono, 0.6, 0.6, Vector2.LEFT)
+	ctx.check(float(chrono.break_t) == 0.0 and is_equal_approx(float(chrono.break_max), 125.0) and float(chrono.break_immune_t) >= 2.4, "v0.93 击破恢复后上限递进至 125 且获得 2.5s 免疫")
+
+	# 2) 蜂巢母舰护卫全灭护盾崩解 +47 失衡，瘫痪期间无视 -70% 护卫减伤
+	a.setup_run(0, 4, 9302)
+	a.campaign_boss_id = "hive_sovereign"
+	a.start_wave(10)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	var hive: Dictionary = a.enemies[0]
+	a._spawn_hive_guards(hive, 2)
+	for gi in range(a.enemies.size() - 1, -1, -1):
+		if a.enemies[gi].kind == "hive_guard":
+			a.damage_enemy(gi, 99999.0, a.enemies[gi].p)
+	ctx.check(is_equal_approx(float(hive.break_val), 69.0) and int(hive.mech_streak) == 1, "v0.93 蜂巢母舰清双护卫合计灌入 22+47=69 失衡并累积连破")
+	a._spawn_hive_guards(hive, 1)
+	a._trigger_titan_break(hive)
+	var h_hp0: float = float(hive.hp)
+	a.damage_enemy(0, 100.0, hive.p)
+	ctx.check(is_equal_approx(h_hp0 - float(hive.hp), 150.0), "v0.93 母舰击破瘫痪期黄金护盾壁失效直接承受 +50% 易伤")
+
+	# 3) 星穹炽天使（方案 A）过载翼核点射 + 核心 100% 削韧 vs 巨翼 20% 削韧 + A 分支技能 +35% 削韧
+	a.setup_run(0, 4, 9303)
+	a.campaign_boss_id = "starfall_seraph"
+	a.start_wave(10)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	var ser: Dictionary = a.enemies[0]
+	a._seraph_spawn_over_nodes(ser)
+	ctx.check(float(ser.seraph_over_t) >= 4.4 and ser.seraph_over_nodes.size() == 2, "v0.93 星穹炽天使点亮 2 座亮金过载翼核")
+	var em0: Vector2 = a._seraph_emitters(ser)[int(ser.seraph_over_nodes[0].idx)]
+	a.shots.clear()
+	a.launch(em0, Vector2.UP * 10.0, {}, 9999.0)
+	a.advance_shots(0.01)
+	ctx.check(not bool(ser.seraph_over_nodes[0].alive) and is_equal_approx(float(ser.break_val), 30.0), "v0.93 点爆 1 座过载翼核立灌 +30 失衡")
+	# 核心削韧 100% vs 翼展削韧 20%（精确 5 倍差距）
+	ser.break_val = 0.0
+	a.damage_enemy(0, 500.0, ser.p, "proj", 0, 0.0, {}, "core")
+	var st_core: float = float(ser.break_val)
+	ser.break_val = 0.0
+	a.damage_enemy(0, 500.0, ser.p + Vector2(200, 0), "proj", 0, 0.0, {}, "hull")
+	var st_hull: float = float(ser.break_val)
+	ctx.check(st_core > 0.0 and is_equal_approx(st_core, st_hull * 5.0), "v0.93 核心削韧效率精确为远端巨翼的 5 倍（100% vs 20%）")
+	# A 分支主动技额外 +35% 削韧
+	ser.break_val = 0.0
+	a.tech_skill_branch["vanguard"] = "a"
+	a.damage_enemy(0, 500.0, ser.p, "skill", 0, 0.0, {}, "core")
+	var st_sk_a: float = float(ser.break_val)
+	ser.break_val = 0.0
+	a.tech_skill_branch["vanguard"] = "b"
+	a.damage_enemy(0, 500.0, ser.p, "skill", 0, 0.0, {}, "core")
+	var st_sk_b: float = float(ser.break_val)
+	ctx.check(is_equal_approx(st_sk_a, st_sk_b * 1.35), "v0.93 进攻型 A 分支技能对巨像失衡条精确享 +35% 额外削韧")
+
+	# 4) 黑市刷新费阶梯递增（8 → 12 → 18 → 26）
+	a.setup_run(0, 1, 9304)
+	a.wave = 3
+	a.enter_hub(true, false)
+	a.credits = 200
+	ctx.check(a.shop_refresh_cost == 8, "v0.93 黑市初始刷新费 8G")
+	a.refresh_shop_stock()
+	ctx.check(a.shop_refresh_cost == 12, "v0.93 第二次刷新升至 12G")
+	a.refresh_shop_stock()
+	ctx.check(a.shop_refresh_cost == 18, "v0.93 第三次刷新升至 18G")
+	a.refresh_shop_stock()
+	ctx.check(a.shop_refresh_cost == 26, "v0.93 第四次起按 +8G 递进防无脑刷空黑市")
+
+	# 5) 无尽首领击破触发「无尽超限跃升」（独立全伤 ×1.18 + 2W 供电）
+	a.setup_run(0, 5, 9305)
+	a.endless_mode = true
+	a.start_wave(17)
+	a.obstacles.clear()
+	a.props.clear()
+	a.advance_spawns(1.1)
+	var dmg_before_oc: float = a.effective_damage_mult()
+	var w_before_oc: int = a.bonus_watts
+	a.damage_enemy(0, 999999.0, a.enemies[0].p)
+	ctx.check(is_equal_approx(a.endless_overclock_mult, 1.18) and is_equal_approx(a.effective_damage_mult(), dmg_before_oc * 1.18) and a.bonus_watts == w_before_oc + 2, "v0.93 无尽首领击破自动触发独立超限增伤 ×1.18 与 +2W 供电")
+	a.free()
+
+static func _test_v094_cap_fire_and_validation(ctx: SceneTree) -> void:
+	const ArenaScript = preload("res://scripts/arena.gd")
+	const LabScene = preload("res://scenes/lab.tscn")
+	const PatternScript = preload("res://scripts/pattern.gd")
+
+	# 1) Pattern.validate：确认 6 玩法 + 1 外观合法、7 玩法与 2 外观非法
+	var vis = {"op": "visual", "shape": "sword", "accent": "aura_arc", "palette": "jade", "trail_fx": "ribbon", "scale": 1.1, "spin": 0.0}
+	var six_ops = [
+		{"op": "star"}, {"op": "ammo", "cost": 2}, {"op": "speed", "factor": 1.3},
+		{"op": "turn", "degrees": 15}, {"op": "seek"}, {"op": "blast"}
+	]
+	ctx.check(PatternScript.validate({"name": "七步外观", "watts": 6, "steps": six_ops + [vis]}) == "", "v0.94 6玩法+1外观通过 Pattern.validate")
+	ctx.check(PatternScript.validate({"name": "纯外观", "watts": 1, "steps": [vis]}) == "", "v0.94 单纯外观通过 Pattern.validate")
+	ctx.check(PatternScript.validate({"name": "七玩法", "watts": 6, "steps": six_ops + [{"op": "heavy"}]}) != "", "v0.94 7玩法动作被 Pattern.validate 拒绝")
+	ctx.check(PatternScript.validate({"name": "双外观", "watts": 2, "steps": [{"op": "seek"}, vis, vis]}) != "", "v0.94 2个外观动作被 Pattern.validate 拒绝")
+
+	# 2) 满 84 发上限时主发优先挤出次生残弹 + 零出膛不扣弹药/不触发换弹/不播枪声（战役 & 靶场双端）
+	var a = ArenaScript.new()
+	a.skip_profile_save = true
+	a.bot_control = true
+	ctx.root.add_child(a)
+	a.set_physics_process(false)
+	var training = LabScene.instantiate()
+	ctx.root.add_child(training)
+	training.set_physics_process(false)
+
+	var muted_before: bool = ctx.V510Audio.muted
+	ctx.V510Audio.muted = false
+	for world in [a, training]:
+		var is_arena: bool = world == a
+		var tag = "v0.94 战役" if is_arena else "v0.94 靶场"
+		if is_arena:
+			world.setup_run(0, 1, 9401)
+			world.obstacles.clear()
+			world.props.clear()
+		else:
+			world.simulation = false
+			world.board = Circuit.new(0, 0)
+			world.board.clear_layer(false)
+			world.plan = world.board.compile_plan()
+			world.reset_lab()
+		world.budget.set_tier(1)
+		var cap: int = world.budget.effective_max_shots()
+		ctx.check(cap == 160, tag + " 标准预算上限 160 发")
+
+		# 2a) 满 84 发混合池：3 枚保护弹（burn_zone / pure_skill / purple，life 极短 0.05s）+ 1 枚次生残弹（life 0.6s）+ 80 枚常规弹
+		world.shots.clear()
+		world.pilot = world.FIELD.get_center() if not is_arena else world.active_field().get_center()
+		world.aim = Vector2.RIGHT
+		world.cooldown = 0.0
+		world.reload_left = 0.0
+		world.ammo = world.plan.capacity
+		world.shots.append({"p": world.pilot, "v": Vector2.ZERO, "burn_zone": true, "life": 0.05, "max_life": 2.0, "center": world.pilot, "radius": 40.0, "damage": 5.0, "phase": 0.0, "omega": 1.0, "count": 5, "tick_cd": 0.2, "tick_interval": 0.25, "remaining": 999.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "pure_skill": true, "shard": true, "life": 0.05, "remaining": 100.0, "damage": 20.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "tone": "purple", "life": 0.05, "remaining": 100.0, "damage": 30.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "life": 0.20, "remaining": 100.0, "damage": 15.0, "flight_time": 1.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "life": 0.60, "remaining": 100.0, "damage": 1234.0, "flight_time": 0.5, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 1})
+		while world.shots.size() < cap:
+			world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "life": 1.50, "remaining": 300.0, "damage": 15.0, "flight_time": 0.3, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+
+		# 非优先 launch 严守上限不挤出
+		ctx.check(not world.launch(world.pilot, Vector2.RIGHT * 200.0, {}, 10.0) and world.shots.size() == cap, tag + " 常规 launch 达上限不挤出既有弹丸")
+
+		var ammo0: int = world.ammo
+		world.fire()
+		var has_secondary: bool = world.shots.any(func(s): return is_equal_approx(float(s.get("damage", 0.0)), 1234.0))
+		var has_burn: bool = world.shots.any(func(s): return bool(s.get("burn_zone", false)))
+		var has_skill: bool = world.shots.any(func(s): return bool(s.get("pure_skill", false)))
+		var has_purple: bool = world.shots.any(func(s): return String(s.get("tone", "")) == "purple")
+		ctx.check(world.shots.size() == cap and world.ammo == ammo0 - world.plan.cost, tag + " 满上限开火优先挤出并正常出膛扣弹")
+		ctx.check(not has_secondary and has_burn and has_skill and has_purple, tag + " 优先回收次生残弹，严守星焰/技能弹/紫弹保护")
+		ctx.check(is_equal_approx(float(world.shots[-1].get("flight_time", -1.0)), 0.0) and world.cooldown > 0.06, tag + " 新主发弹丸确实生成于队尾且进入正常射击冷却")
+
+		# 2b) 多射线齐射（扇射 3 弹）在仅剩 2 个可回收槽位时，后发射线绝不挤出同轮已生成弹丸
+		world.board.owned["扇射"] = 1
+		world.board.equip(true, 0, "扇射")
+		world.plan = world.board.compile_plan()
+		world.shots.clear()
+		for _bi in (cap - 2):
+			world.shots.append({"p": world.pilot, "v": Vector2.ZERO, "burn_zone": true, "life": 1.0, "max_life": 2.0, "center": world.pilot, "radius": 40.0, "damage": 5.0, "phase": 0.0, "omega": 1.0, "count": 5, "tick_cd": 0.2, "tick_interval": 0.25, "remaining": 999.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "life": 0.40, "remaining": 100.0, "damage": 15.0, "flight_time": 0.8, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.shots.append({"p": world.pilot, "v": Vector2.RIGHT * 100.0, "life": 0.80, "remaining": 100.0, "damage": 15.0, "flight_time": 0.4, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.cooldown = 0.0
+		world.reload_left = 0.0
+		world.ammo = world.plan.capacity
+		world.fire()
+		var fresh_count = 0
+		var burn_count = 0
+		for s in world.shots:
+			if bool(s.get("burn_zone", false)):
+				burn_count += 1
+			elif is_equal_approx(float(s.get("flight_time", -1.0)), 0.0):
+				fresh_count += 1
+		ctx.check(world.shots.size() == cap and burn_count == cap - 2 and fresh_count == 2 and world.ammo == world.plan.capacity - world.plan.cost, tag + " 扇射多弹只占可用槽位且同轮齐射互不挤出")
+
+		# 2c) 84 槽全部为保护弹（零可回收槽）→ 零出膛兜底：不扣弹药、不进换弹、不播枪声、只给 0.06s 重试冷却
+		world.shots.clear()
+		for _pi in cap:
+			world.shots.append({"p": world.pilot, "v": Vector2.ZERO, "burn_zone": true, "life": 1.5, "max_life": 2.0, "center": world.pilot, "radius": 40.0, "damage": 5.0, "phase": 0.0, "omega": 1.0, "count": 5, "tick_cd": 0.2, "tick_interval": 0.25, "remaining": 999.0, "trail": [], "seen": [], "hit_wait": {}, "steps": [], "index": 0, "split_depth": 0})
+		world.cooldown = 0.0
+		world.reload_left = 0.0
+		world.ammo = world.plan.cost
+		var sfx_before: int = world.sfx.play_count
+		var pair_before: int = world.pair_id
+		world.fire()
+		ctx.check(world.shots.size() == cap and world.ammo == world.plan.cost and world.reload_left == 0.0, tag + " 零可回收槽时不空耗弹药、不误触发换弹")
+		ctx.check(is_equal_approx(world.cooldown, 0.06) and world.sfx.play_count == sfx_before and world.pair_id == pair_before, tag + " 零出膛仅给 0.06s 重试冷却且不播空枪声")
+
+		# 2d) 贴墙枪口越界导致零出膛 → 同样不空耗弹药、不播枪声
+		world.shots.clear()
+		var fld: Rect2 = world.active_field() if is_arena else world.FIELD
+		world.pilot = Vector2(fld.end.x - 2.0, fld.get_center().y)
+		world.aim = Vector2.RIGHT
+		world.cooldown = 0.0
+		world.reload_left = 0.0
+		world.ammo = world.plan.cost
+		sfx_before = world.sfx.play_count
+		world.fire()
+		ctx.check(world.shots.is_empty() and world.ammo == world.plan.cost and world.reload_left == 0.0 and is_equal_approx(world.cooldown, 0.06) and world.sfx.play_count == sfx_before, tag + " 贴墙枪口越界零出膛时不空耗弹药")
+
+	ctx.V510Audio.muted = muted_before
+	training.free()
+	a.free()
+
+static func _test_v095_perf_and_modularization(ctx: SceneTree) -> void:
+	const ArenaScript = preload("res://scripts/arena.gd")
+	const LabScene = preload("res://scenes/lab.tscn")
+	const DisplayScript = preload("res://scripts/instruments.gd")
+	const PatternScript = preload("res://scripts/pattern.gd")
+
+	# 1) SpatialGrid 80px 均匀网格插入、O(1) 桶查询与脏格清空
+	var grid = Circuit.SpatialGrid.new()
+	grid.insert(7, Vector2(200, 160), 22.0)
+	grid.insert(9, Vector2(960, 520), 18.0)
+	ctx.check(7 in grid.bucket(Vector2(215, 170)) and 9 not in grid.bucket(Vector2(215, 170)), "v0.95 SpatialGrid 精准命中所在格并隔离远距格")
+	ctx.check(9 in grid.bucket(Vector2(960, 520)), "v0.95 SpatialGrid 命中远距目标格")
+	grid.clear()
+	ctx.check(grid.bucket(Vector2(215, 170)).is_empty() and grid.dirty.is_empty(), "v0.95 SpatialGrid 仅清理脏格且彻底归零")
+
+	# 2) Display 预烘焙弹丸/星形贴图 + fast_star_points 顶点与 Pattern.star_points 精确一致
+	var btex: ImageTexture = DisplayScript._ensure_bullet_tex()
+	var stex: ImageTexture = DisplayScript._ensure_star_tex()
+	ctx.check(btex != null and btex.get_width() == 32 and stex != null and stex.get_width() == 40, "v0.95 预烘焙圆弹与星弹 GPU 贴图就绪")
+	var p_ref = PatternScript.star_points(Vector2(300, 200), 12.0, 1.37)
+	var p_fast = DisplayScript.fast_star_points(Vector2(300, 200), 12.0, 1.37)
+	var star_match = p_ref.size() == p_fast.size()
+	for si in p_ref.size():
+		if p_ref[si].distance_to(p_fast[si]) > 0.002:
+			star_match = false
+	ctx.check(star_match, "v0.95 fast_star_points 查表旋转与 Pattern.star_points 误差 < 0.002px")
+
+	# 3) Fusion.resolve() 空间分桶与配对哈希：25 对（625 组合 > 旧 320 截断）全部精准融合零漏判
+	var a = ArenaScript.new()
+	a.skip_profile_save = true
+	a.bot_control = true
+	ctx.root.add_child(a)
+	a.set_physics_process(false)
+	a.setup_run(0, 1, 9501)
+	a.budget.set_tier(2)
+	ctx.check(a.budget.effective_max_shots() == 240, "v0.95 高配档支持 240 发同屏弹幕")
+	a.shots.clear()
+	a.fusions = 0
+	var f_rule = {"contact": "body", "scope": "pair", "gain": 1.5, "range_scale": 3.0}
+	for pk in range(1, 26):
+		var fp = Vector2(180.0 + float(pk % 5) * 160.0, 180.0 + float(pk / 5) * 90.0)
+		a.launch(fp, Vector2.RIGHT * 240.0, {"tone": "red", "pair": pk, "rule": f_rule}, 10.0)
+		a.shots[-1].trail = [fp - Vector2(6, 0)]
+		a.launch(fp + Vector2(2, 0), Vector2.LEFT * 240.0, {"tone": "blue", "pair": pk, "rule": f_rule}, 10.0)
+		a.shots[-1].trail = [fp + Vector2(8, 0)]
+	a.Fusion.resolve(a)
+	ctx.check(a.fusions == 25 and a.shots.size() == 25 and a.shots[0].tone == "purple", "v0.95 25 对红蓝弹（625 组合）零漏判 100% 融合")
+
+	# 4) 180 发混合弹幕（普通弹/星弹/自定义外观/拖尾）在战役与靶场双端高密合批绘制零报错
+	var training = LabScene.instantiate()
+	ctx.root.add_child(training)
+	training.set_physics_process(false)
+	training.simulation = false
+	training.budget.set_tier(2)
+	var vis = {"shape": "sword", "accent": "aura_arc", "palette": "jade", "trail_fx": "ribbon", "scale": 1.0, "spin": 0.0}
+	for world in [a, training]:
+		world.shots.clear()
+		var fld: Rect2 = world.active_field() if world == a else world.FIELD
+		for k in 180:
+			var pt = Vector2(fld.position.x + 60.0 + float(k % 18) * 32.0, fld.position.y + 40.0 + float(k / 18) * 20.0)
+			var spec = {"star": k % 5 == 0, "visual": vis if k % 7 == 0 else {}}
+			world.launch(pt, Vector2.RIGHT * 260.0, spec, 14.0)
+			world.shots[-1].trail = [pt - Vector2(18, 0), pt - Vector2(9, 0)]
+		world.sparks.append({"p": fld.get_center(), "v": Vector2(40, -60), "life": 0.2})
+		world.queue_redraw()
+	await ctx.process_frame
+	ctx.check(a.shots.size() == 180 and training.shots.size() == 180, "v0.95 战役与靶场 180 发高密混合弹幕合批渲染无错通过")
+	training.free()
+	a.free()
