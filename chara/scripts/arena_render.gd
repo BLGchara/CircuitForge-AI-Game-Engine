@@ -58,34 +58,72 @@ static func _draw_exit_gate(host: Node2D) -> void:
 static func label(host: Node2D, p: Vector2, value: String, size: int, color: Color, w := -1.0) -> void:
 	host.draw_string(host.font, p, value, HORIZONTAL_ALIGNMENT_CENTER if w > 0 else HORIZONTAL_ALIGNMENT_LEFT, w, size, color)
 
-static func draw_scifi_map(host: Node2D, shake_off := Vector2.ZERO) -> void:
-	var mid = host.FIELD.get_center()
+static func _draw_static_map_layer(host: Node2D, c: CanvasItem, mid: Vector2) -> void:
 	var sector_idx = int(host.theme.code) - 1
-	if host._cover_layout != host.obstacles:
-		_rebuild_cover_meshes(host)
-	host.draw_rect(host.FIELD, host.theme.floor_a)
-	host.draw_texture_rect(Display._ensure_glow_tex(), host.FIELD, false, Color(host.theme.ambient, 0.92))
-	_draw_sector_deck(host, mid)
-	Display.contours(host, host.FIELD, 300 + sector_idx * 17, 0.92, false)
+	c.draw_rect(host.FIELD, host.theme.floor_a)
+	c.draw_texture_rect(Display._ensure_glow_tex(), host.FIELD, false, Color(host.theme.ambient, 0.92))
+	_draw_sector_deck_to(host, c, mid)
+	Display.contours(c, host.FIELD, 300 + sector_idx * 17, 0.92, false)
 	# 巨型低对比环境编号水印 + 右下角清爽战区标识（避开左上状态栏与左下技能条）
-	label(host, mid + Vector2(-584, 218), host.theme.code, 206, Color(host.theme.stencil, 0.085))
+	c.draw_string(host.font, mid + Vector2(-584, 218), host.theme.code, HORIZONTAL_ALIGNMENT_LEFT, -1, 206, Color(host.theme.stencil, 0.085))
 	var sec_sub = "CRYO BASIN" if host.theme.id == "cryo_basin" else ("OCHRE FOUNDRY" if host.theme.id == "ochre_foundry" else "ASTRAL SANCTUM")
 	var right_wall_titan = host.is_boss_wave(host.wave) and host.last_boss_id in ["hive_sovereign", "chrono_monolith"]
 	var sec_x = (host.FIELD.end.x - 418.0) if right_wall_titan else (host.FIELD.end.x - 246.0)
-	host.draw_string(host.font, Vector2(sec_x, host.FIELD.end.y - 36), "SEC-%s  //  %s" % [host.theme.code, sec_sub], HORIZONTAL_ALIGNMENT_RIGHT, 224, 12, Color(host.theme.stencil, 0.46))
-	_draw_sector_motifs(host, mid)
-	# 首领、镜阵和教学各有专属障碍物，terrain_id 可能仍是上一波的编号。
+	c.draw_string(host.font, Vector2(sec_x, host.FIELD.end.y - 36), "SEC-%s  //  %s" % [host.theme.code, sec_sub], HORIZONTAL_ALIGNMENT_RIGHT, 224, 12, Color(host.theme.stencil, 0.46))
 	if not host.terrain_name.is_empty() and not host.tutorial_mode:
-		_draw_terrain_landmarks(host, mid)
+		_draw_terrain_landmarks_to(host, c, mid)
+	if not host.special_stage.is_empty():
+		_draw_special_stage_floor_to(host, c, mid)
+	c.draw_rect(host.FIELD, Color(host.theme.wall_edge, 0.48), false, 1.6)
+	Display.brackets(c, host.FIELD, host.theme.wall_edge, 14.0, 2.0)
+
+static func draw_scifi_map(host: Node2D, shake_off := Vector2.ZERO) -> void:
+	var mid = host.FIELD.get_center()
+	if host._cover_layout != host.obstacles:
+		_rebuild_cover_meshes(host)
+	var use_cache := DisplayServer.get_name() != "headless" and host.is_inside_tree()
+	if use_cache:
+		var right_wall_titan = host.is_boss_wave(host.wave) and host.last_boss_id in ["hive_sovereign", "chrono_monolith"]
+		var cache_key := "%s|%s|%s|%s|%s|%s|%d" % [
+			String(host.theme.id), String(host.theme.code), host.terrain_name,
+			"1" if host.tutorial_mode else "0", "1" if right_wall_titan else "0",
+			String(host.special_stage.get("id", "")), host.obstacles.hash()
+		]
+		if not is_instance_valid(host._map_vp):
+			var vp := SubViewport.new()
+			vp.size = Vector2i(int(host.FIELD.size.x), int(host.FIELD.size.y))
+			vp.transparent_bg = false
+			vp.disable_3d = true
+			vp.gui_disable_input = true
+			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+			var canvas := Node2D.new()
+			vp.add_child(canvas)
+			host.add_child(vp)
+			host._map_vp = vp
+			host._map_canvas = canvas
+			canvas.draw.connect(func():
+				if is_instance_valid(host):
+					canvas.draw_set_transform(-host.FIELD.position)
+					_draw_static_map_layer(host, canvas, host.FIELD.get_center())
+			)
+		if host._map_cache_key != cache_key:
+			host._map_cache_key = cache_key
+			host._map_cache_frames = 0
+			host._map_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+			host._map_canvas.queue_redraw()
+		if host._map_cache_frames >= 2:
+			host.draw_texture_rect(host._map_vp.get_texture(), host.FIELD, false)
+		else:
+			host._map_cache_frames += 1
+			_draw_static_map_layer(host, host, mid)
+	else:
+		_draw_static_map_layer(host, host, mid)
+	_draw_sector_motifs(host, mid)
 	if host.is_boss_wave(host.wave) and host.last_boss_id in ["hive_sovereign", "starfall_seraph", "chrono_monolith"]:
 		_draw_titan_stage_floor(host, mid, host.last_boss_id)
-	if not host.special_stage.is_empty():
-		_draw_special_stage_floor(host, mid)
 	if host.high_fx:
 		for m in host.motes:
 			host.draw_circle(m.p, m.r, Color(host.theme.conduit, 0.24))
-	host.draw_rect(host.FIELD, Color(host.theme.wall_edge, 0.48), false, 1.6)
-	Display.brackets(host, host.FIELD, host.theme.wall_edge, 14.0, 2.0)
 	_draw_cover(host)
 	_draw_obstacle_hits(host)
 	# 45° 光学反射镜柱（俯视风格化装甲反射晶阵）
@@ -93,6 +131,9 @@ static func draw_scifi_map(host: Node2D, shake_off := Vector2.ZERO) -> void:
 		Roster.draw_mirror(host, m.a, m.b, host.elapsed, false, shake_off)
 
 static func _draw_sector_deck(host: Node2D, mid: Vector2) -> void:
+	_draw_sector_deck_to(host, host, mid)
+
+static func _draw_sector_deck_to(host: Node2D, c: CanvasItem, mid: Vector2) -> void:
 	match host.theme.id:
 		"cryo_basin":
 			# 错层冰川观测台地：锐角冷青切面阶地，视觉轻盈通透
@@ -104,34 +145,34 @@ static func _draw_sector_deck(host: Node2D, mid: Vector2) -> void:
 					mid + Vector2(-438, -32) * s, mid + Vector2(-516, 46) * s,
 					mid + Vector2(-594, 46) * s
 				])
-				host.draw_colored_polygon(shelf, Color(host.theme.floor_b, 0.92))
+				c.draw_colored_polygon(shelf, Color(host.theme.floor_b, 0.92))
 				var shelf_l = shelf.duplicate(); shelf_l.append(shelf[0])
-				host.draw_polyline(shelf_l, Color(host.theme.plate_line, 0.88), 1.2)
+				c.draw_polyline(shelf_l, Color(host.theme.plate_line, 0.88), 1.2)
 				var terrace = PackedVector2Array([
 					mid + Vector2(-594, 96) * s, mid + Vector2(-462, 96) * s,
 					mid + Vector2(-334, 224) * s, mid + Vector2(-108, 224) * s,
 					mid + Vector2(-46, 284) * s, mid + Vector2(-594, 284) * s
 				])
-				host.draw_colored_polygon(terrace, Color(host.theme.accent_soft, 0.30))
+				c.draw_colored_polygon(terrace, Color(host.theme.accent_soft, 0.30))
 				var ter_l = terrace.duplicate(); ter_l.append(terrace[0])
-				host.draw_polyline(ter_l, Color(host.theme.plate_line, 0.78), 1.0)
+				c.draw_polyline(ter_l, Color(host.theme.plate_line, 0.78), 1.0)
 				for pt in [shelf[2], shelf[4], terrace[2]]:
-					Display.crosshair_mark(host, pt, 5.0, Color(host.theme.stencil, 0.42))
+					Display.crosshair_mark(c, pt, 5.0, Color(host.theme.stencil, 0.42))
 		"ochre_foundry":
 			# 重装工业熔炉双通道厂坪：粗犷矩形卸货区 + 中央脊梁压痕 + 温暖炉火余辉
 			var spine = Rect2(mid.x - 588, mid.y - 48, 1176, 96)
-			host.draw_rect(spine, Color(host.theme.floor_b, 0.90))
-			host.draw_line(Vector2(spine.position.x, spine.position.y), Vector2(spine.end.x, spine.position.y), Color(host.theme.plate_line, 0.92), 1.4)
-			host.draw_line(Vector2(spine.position.x, spine.end.y), Vector2(spine.end.x, spine.end.y), Color(host.theme.plate_line, 0.92), 1.4)
+			c.draw_rect(spine, Color(host.theme.floor_b, 0.90))
+			c.draw_line(Vector2(spine.position.x, spine.position.y), Vector2(spine.end.x, spine.position.y), Color(host.theme.plate_line, 0.92), 1.4)
+			c.draw_line(Vector2(spine.position.x, spine.end.y), Vector2(spine.end.x, spine.end.y), Color(host.theme.plate_line, 0.92), 1.4)
 			for sx in [-1, 1]:
 				for sy in [-1, 1]:
 					var bay = Rect2(mid + Vector2(sx * 246 - 178, sy * 176 - 86), Vector2(356, 172))
-					host.draw_rect(bay, Color(host.theme.floor_b, 0.72))
-					host.draw_rect(bay, Color(host.theme.plate_line, 0.82), false, 1.2)
-					host.draw_rect(Rect2(bay.position.x, bay.position.y if sy < 0 else bay.end.y - 4.0, bay.size.x, 4.0), Color(host.theme.conduit, 0.24))
-					Display.crosshair_mark(host, bay.get_center(), 6.0, Color(host.theme.stencil, 0.34))
+					c.draw_rect(bay, Color(host.theme.floor_b, 0.72))
+					c.draw_rect(bay, Color(host.theme.plate_line, 0.82), false, 1.2)
+					c.draw_rect(Rect2(bay.position.x, bay.position.y if sy < 0 else bay.end.y - 4.0, bay.size.x, 4.0), Color(host.theme.conduit, 0.24))
+					Display.crosshair_mark(c, bay.get_center(), 6.0, Color(host.theme.stencil, 0.34))
 			# 熔炉中心微暖底光
-			host.draw_texture_rect(Display._ensure_glow_tex(), Rect2(mid - Vector2(320, 210), Vector2(640, 420)), false, Color(host.theme.conduit, 0.14))
+			c.draw_texture_rect(Display._ensure_glow_tex(), Rect2(mid - Vector2(320, 210), Vector2(640, 420)), false, Color(host.theme.conduit, 0.14))
 		"astral_sanctum":
 			# 仪式感八角星穹圣坛：中央双层阶梯八角台地 + 东西仪轨长廊
 			for rad_i in [[348.0, 248.0, Color(host.theme.floor_b, 0.88), 0.92], [238.0, 170.0, Color(host.theme.accent_soft, 0.36), 0.78]]:
@@ -139,19 +180,19 @@ static func _draw_sector_deck(host: Node2D, mid: Vector2) -> void:
 				for k in 8:
 					var a = PI * 0.125 + float(k) * PI * 0.25
 					oct.append(mid + Vector2(cos(a) * float(rad_i[0]), sin(a) * float(rad_i[1])))
-				host.draw_colored_polygon(oct, rad_i[2])
+				c.draw_colored_polygon(oct, rad_i[2])
 				var oct_l = oct.duplicate(); oct_l.append(oct[0])
-				host.draw_polyline(oct_l, Color(host.theme.plate_line, float(rad_i[3])), 1.3, true)
+				c.draw_polyline(oct_l, Color(host.theme.plate_line, float(rad_i[3])), 1.3, true)
 			for side in [-1, 1]:
 				var alcove = PackedVector2Array([
 					mid + Vector2(592 * side, -162), mid + Vector2(416 * side, -162),
 					mid + Vector2(376 * side, -110), mid + Vector2(376 * side, 110),
 					mid + Vector2(416 * side, 162), mid + Vector2(592 * side, 162)
 				])
-				host.draw_colored_polygon(alcove, Color(host.theme.floor_b, 0.78))
+				c.draw_colored_polygon(alcove, Color(host.theme.floor_b, 0.78))
 				var al_l = alcove.duplicate(); al_l.append(alcove[0])
-				host.draw_polyline(al_l, Color(host.theme.plate_line, 0.82), 1.1)
-				Display.diamond(host, mid + Vector2(486 * side, 0), 9.0, Color(host.theme.wall_trim, 0.38), false)
+				c.draw_polyline(al_l, Color(host.theme.plate_line, 0.82), 1.1)
+				Display.diamond(c, mid + Vector2(486 * side, 0), 9.0, Color(host.theme.wall_trim, 0.38), false)
 
 static func _draw_sector_motifs(host: Node2D, mid: Vector2) -> void:
 	var ink = Color(host.theme.stencil, 0.30)
@@ -218,6 +259,9 @@ static func _draw_sector_motifs(host: Node2D, mid: Vector2) -> void:
 				host.draw_arc(mid, 174, 0, TAU, 88, Color(host.theme.wall_trim, 0.32), 1.2, true)
 
 static func _draw_terrain_landmarks(host: Node2D, mid: Vector2) -> void:
+	_draw_terrain_landmarks_to(host, host, mid)
+
+static func _draw_terrain_landmarks_to(host: Node2D, c: CanvasItem, mid: Vector2) -> void:
 	var ink = Color(host.theme.stencil, 0.28)
 	var accent = Color(host.theme.conduit, 0.34)
 	var lines = PackedVector2Array()
@@ -225,11 +269,11 @@ static func _draw_terrain_landmarks(host: Node2D, mid: Vector2) -> void:
 		0: # 双翼掩体堡
 			for side in [-1, 1]:
 				var lane = Rect2(mid + Vector2(-376, 112 * side - 23), Vector2(752, 46))
-				host.draw_rect(lane, Color(host.theme.accent_soft, 0.25))
-				host.draw_rect(lane, ink, false, 1.0)
-				Display.brackets(host, lane, accent, 14, 2.0)
-			Display.crosshair_mark(host, mid, 42, accent)
-			Display.brackets(host, Rect2(mid - Vector2(18, 18), Vector2(36, 36)), ink, 7, 1.0)
+				c.draw_rect(lane, Color(host.theme.accent_soft, 0.25))
+				c.draw_rect(lane, ink, false, 1.0)
+				Display.brackets(c, lane, accent, 14, 2.0)
+			Display.crosshair_mark(c, mid, 42, accent)
+			Display.brackets(c, Rect2(mid - Vector2(18, 18), Vector2(36, 36)), ink, 7, 1.0)
 		1: # 十字断墙街区
 			for side in [-1, 1]:
 				for gap in [51, 60]:
@@ -237,12 +281,12 @@ static func _draw_terrain_landmarks(host: Node2D, mid: Vector2) -> void:
 					var dy = Vector2(0, gap * side)
 					lines.append_array(PackedVector2Array([mid + dx - Vector2(0, 273), mid + dx + Vector2(0, 273),
 						mid + dy - Vector2(524, 0), mid + dy + Vector2(524, 0)]))
-			Display.brackets(host, Rect2(mid - Vector2(80, 80), Vector2(160, 160)), accent, 20, 2.2)
+			Display.brackets(c, Rect2(mid - Vector2(80, 80), Vector2(160, 160)), accent, 20, 2.2)
 		2: # 斜向棱镜走廊，导轨与四级错位墙平行
 			var slope = Vector2(520, 520 * 62.0 / 160.0)
 			for side in [-1, 1]:
 				var center = mid + Vector2(0, side * 24)
-				host.draw_line(center - slope, center + slope, ink, 1.4, true)
+				c.draw_line(center - slope, center + slope, ink, 1.4, true)
 				for i in range(-3, 4):
 					var p = center + slope * (i * 0.25)
 					lines.append(p)
@@ -250,15 +294,15 @@ static func _draw_terrain_landmarks(host: Node2D, mid: Vector2) -> void:
 		3: # 双核环形岛
 			for side in [-1, 1]:
 				var center = mid + Vector2(210 * side, 0)
-				host.draw_arc(center, 104, 0, TAU, 64, accent, 1.8, true)
+				c.draw_arc(center, 104, 0, TAU, 64, accent, 1.8, true)
 				for q in 4:
 					var a = q * PI / 2
-					host.draw_arc(center, 116, a - 0.58, a + 0.58, 16, ink, 3.0, true)
+					c.draw_arc(center, 116, a - 0.58, a + 0.58, 16, ink, 3.0, true)
 		4: # 残垣散柱阵
 			var centers = PackedVector2Array()
 			for ob in host.obstacles:
 				centers.append(ob.get_center())
-				Display.brackets(host, ob.grow(11), accent, 10, 1.5)
+				Display.brackets(c, ob.grow(11), accent, 10, 1.5)
 			for i in range(1, centers.size()):
 				lines.append(centers[i - 1])
 				lines.append(centers[i])
@@ -269,31 +313,31 @@ static func _draw_terrain_landmarks(host: Node2D, mid: Vector2) -> void:
 			for side in [-1, 1]:
 				var shift = Vector2(38 * side, 0)
 				var start = 0.0 if side > 0 else PI
-				host.draw_arc(mid + shift, 152, start, start + PI, 54, accent, 1.6, true)
-				host.draw_arc(mid - shift, 228, start + PI, start + TAU, 68, ink, 1.6, true)
+				c.draw_arc(mid + shift, 152, start, start + PI, 54, accent, 1.6, true)
+				c.draw_arc(mid - shift, 228, start + PI, start + TAU, 68, ink, 1.6, true)
 		6: # 断层的施工槽沿 Z / T / L 整体轮廓外扩
 			for block in host._cover_shapes:
-				host.draw_polyline(block.bay, ink, 6.0, true)
-				host.draw_polyline(block.bay, Color(host.theme.shadow, 0.26), 3.0)
+				c.draw_polyline(block.bay, ink, 6.0, true)
+				c.draw_polyline(block.bay, Color(host.theme.shadow, 0.26), 3.0)
 		7: # 回字核心井
 			var well = PackedVector2Array()
 			for i in 8:
 				well.append(mid + Vector2.from_angle(PI / 8 + i * PI / 4) * 76)
-			host.draw_colored_polygon(well, Color(host.theme.shadow, 0.26))
+			c.draw_colored_polygon(well, Color(host.theme.shadow, 0.26))
 			well.append(well[0])
-			host.draw_polyline(well, ink, 2.0, true)
+			c.draw_polyline(well, ink, 2.0, true)
 			for x in range(-60, 61, 10):
 				var h = minf(66, 96 - absf(x))
 				lines.append(mid + Vector2(x, -h))
 				lines.append(mid + Vector2(x, h))
-			host.draw_arc(mid, 86, 0, TAU, 64, Color(host.theme.hazard, 0.24), 2.0, true)
+			c.draw_arc(mid, 86, 0, TAU, 64, Color(host.theme.hazard, 0.24), 2.0, true)
 		8: # 琴键韵律阵
 			for i in 6:
 				var x = mid.x - 340 + 136 * i
 				var side = 1 if i % 2 else -1
 				var key = Rect2(x - 29, mid.y - 211 + 43 * side, 58, 422)
-				host.draw_rect(key, Color(host.theme.accent_soft, 0.26))
-				host.draw_rect(key, ink, false, 1.0)
+				c.draw_rect(key, Color(host.theme.accent_soft, 0.26))
+				c.draw_rect(key, ink, false, 1.0)
 				for n in 3:
 					var y = mid.y - side * (150 - 8 * n)
 					lines.append(Vector2(x - 19, y))
@@ -301,15 +345,15 @@ static func _draw_terrain_landmarks(host: Node2D, mid: Vector2) -> void:
 		9: # 星门菱阵
 			var dx = Vector2(340, 0)
 			var dy = Vector2(0, 210)
-			host.draw_polyline(PackedVector2Array([mid + dx, mid + dy, mid - dx, mid - dy, mid + dx]), ink, 1.6, true)
-			host.draw_rect(Rect2(mid - Vector2(170, 105), Vector2(340, 210)), ink, false, 1.6)
+			c.draw_polyline(PackedVector2Array([mid + dx, mid + dy, mid - dx, mid - dy, mid + dx]), ink, 1.6, true)
+			c.draw_rect(Rect2(mid - Vector2(170, 105), Vector2(340, 210)), ink, false, 1.6)
 			for sx in [-1, 1]:
 				for sy in [-1, 1]:
 					lines.append(mid)
 					lines.append(mid + Vector2(sx * 170, sy * 105))
-			Display.diamond(host, mid, 38, accent, false)
+			Display.diamond(c, mid, 38, accent, false)
 	if not lines.is_empty():
-		host.draw_multiline(lines, ink, 1.0)
+		c.draw_multiline(lines, ink, 1.0)
 
 static func _draw_titan_stage_floor(host: Node2D, mid: Vector2, bid: String) -> void:
 	match bid:
@@ -354,6 +398,9 @@ static func _draw_titan_stage_floor(host: Node2D, mid: Vector2, bid: String) -> 
 				Display.diamond(host, p0, 4.0, Color(Display.EF_YELLOW, 0.22), false)
 
 static func _draw_special_stage_floor(host: Node2D, mid: Vector2) -> void:
+	_draw_special_stage_floor_to(host, host, mid)
+
+static func _draw_special_stage_floor_to(host: Node2D, c: CanvasItem, mid: Vector2) -> void:
 	var ink = Color(host.theme.stencil, 0.24)
 	var accent = Color(host.special_stage.get("color", host.theme.conduit), 0.19)
 	for side in [-1, 1]:
@@ -362,40 +409,40 @@ static func _draw_special_stage_floor(host: Node2D, mid: Vector2) -> void:
 			"mirror_labyrinth":
 				for offset in [-12, 0, 12]:
 					var top = p + Vector2(offset, -58)
-					host.draw_polyline(PackedVector2Array([top, p + Vector2(offset - side * 25, 0), top + Vector2(0, 116)]), accent, 2.0, true)
+					c.draw_polyline(PackedVector2Array([top, p + Vector2(offset - side * 25, 0), top + Vector2(0, 116)]), accent, 2.0, true)
 			"powder_keg", "blast_workshop":
 				var box = Rect2(p - Vector2(24, 47), Vector2(48, 94))
-				Display.stripe_band(host, box, accent, 9)
-				Display.brackets(host, box.grow(5), ink, 11, 2.0)
+				Display.stripe_band(c, box, accent, 9)
+				Display.brackets(c, box.grow(5), ink, 11, 2.0)
 			"bounty_blitz", "bounty_hunt":
-				host.draw_arc(p, 27, 0, TAU, 32, accent, 2.0, true)
-				Display.crosshair_mark(host, p, 36, ink)
-				Display.diamond(host, p, 13, accent, false)
+				c.draw_arc(p, 27, 0, TAU, 32, accent, 2.0, true)
+				Display.crosshair_mark(c, p, 36, ink)
+				Display.diamond(c, p, 13, accent, false)
 			"laser_grid":
 				for n in range(-2, 3):
-					host.draw_line(p + Vector2(-25, n * 14), p + Vector2(25, n * 14), accent, 1.6)
-					host.draw_line(p + Vector2(n * 11, -32), p + Vector2(n * 11, 32), ink)
+					c.draw_line(p + Vector2(-25, n * 14), p + Vector2(25, n * 14), accent, 1.6)
+					c.draw_line(p + Vector2(n * 11, -32), p + Vector2(n * 11, 32), ink)
 			"overclock_arena":
 				for n in range(-3, 4):
 					var half = Vector2(24 - 4 * absi(n), 0)
-					var c = p + Vector2(0, n * 12)
-					host.draw_line(c - half, c + half, accent, 6.0)
+					var cc = p + Vector2(0, n * 12)
+					c.draw_line(cc - half, cc + half, accent, 6.0)
 			"swarm_tide":
 				for d in [Vector2(0, -24), Vector2(-14, 0), Vector2(14, 0), Vector2(0, 24)]:
-					host.draw_arc(p + d, 14, PI / 6, TAU + PI / 6, 7, ink, 1.4, true)
+					c.draw_arc(p + d, 14, PI / 6, TAU + PI / 6, 7, ink, 1.4, true)
 			"elite_frenzy":
 				for n in range(-1, 2):
 					var tip = p + Vector2(0, n * 16 - 7)
-					host.draw_polyline(PackedVector2Array([tip + Vector2(-23, 14), tip, tip + Vector2(23, 14)]), accent, 5.0, true)
+					c.draw_polyline(PackedVector2Array([tip + Vector2(-23, 14), tip, tip + Vector2(23, 14)]), accent, 5.0, true)
 			"hyper_rush":
 				for n in range(-2, 3):
-					var c = p + Vector2(0, 30 * n)
-					host.draw_line(c + Vector2(-18, 24), c + Vector2(18, -24), accent, 3.0, true)
+					var cc = p + Vector2(0, 30 * n)
+					c.draw_line(cc + Vector2(-18, 24), cc + Vector2(18, -24), accent, 3.0, true)
 			"titan_phalanx":
 				for n in range(-1, 2):
-					var c = p + Vector2(0, 47 * n)
-					host.draw_polyline(PackedVector2Array([c + Vector2(19, -18), c + Vector2(19, 8), c + Vector2(0, 18),
-						c + Vector2(-19, 8), c + Vector2(-19, -18), c + Vector2(19, -18)]), ink, 2.5, true)
+					var cc = p + Vector2(0, 47 * n)
+					c.draw_polyline(PackedVector2Array([cc + Vector2(19, -18), cc + Vector2(19, 8), cc + Vector2(0, 18),
+						cc + Vector2(-19, 8), cc + Vector2(-19, -18), cc + Vector2(19, -18)]), ink, 2.5, true)
 
 static func _offset_outline(host: Node2D, poly: PackedVector2Array, distance: float) -> PackedVector2Array:
 	var rings = Geometry2D.offset_polygon(poly, distance, Geometry2D.JOIN_MITER)
@@ -2109,10 +2156,91 @@ static func _player_shot_color(host: Node2D, b: Dictionary) -> Color:
 	return Display.GOLD if b.source >= 0 or b.armed else Display.MINT
 
 static func _draw_player_shots(host: Node2D, bounds_rect: Rect2, allow_lod: bool) -> void:
-	# 玩家弹丸（高密弹幕自动切换单次 draw_polyline 绘制，保持流畅帧率）
+	# 玩家弹丸（高密弹幕两趟合批：先底绘全量 draw_multiline_colors 尾迹，再连续提交同贴图彩晕+亮白核，兼顾 240 发 60 FPS 与锐利通透度）
 	var lod_cut: int = host.budget.effective_lod_shots()
 	var dense_shots = allow_lod and host.shots.size() > lod_cut
-	var very_dense_shots = allow_lod and host.shots.size() > lod_cut + 20
+	var very_dense_shots = allow_lod and host.shots.size() > lod_cut + 28
+	if dense_shots:
+		var batch_trail_pts := PackedVector2Array()
+		var batch_trail_cols := PackedColorArray()
+		var bullet_tex: ImageTexture = Display._ensure_bullet_tex()
+		var star_tex: ImageTexture = Display._ensure_star_tex() if very_dense_shots else null
+		var orb_draws: Array = []
+		var star_draws: Array = []
+		var special_draws: Array = []
+		for b in host.shots:
+			if b.get("burn_zone", false):
+				Display.burn_zone(host, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), host.elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
+				continue
+			if b.has("center") and not bounds_rect.has_point(b.p):
+				continue
+			var is_skill_shot = bool(b.get("pure_skill", false)) or String(b.get("damage_src", "")) == "skill"
+			var vis: Dictionary = b.get("visual", {})
+			var color = _player_shot_color(host, b)
+			if not is_skill_shot and not vis.is_empty() and String(b.get("tone", "")) == "":
+				color = Display.visual_color(vis, color)
+			var tcol := Color(color, 0.64 if b.tone != "" else 0.52)
+			var prev_pt := Vector2.ZERO
+			var has_prev := false
+			for tp in b.trail:
+				if bounds_rect.has_point(tp):
+					if has_prev:
+						batch_trail_pts.append(prev_pt)
+						batch_trail_pts.append(tp)
+						batch_trail_cols.append(tcol)
+					prev_pt = tp
+					has_prev = true
+				else:
+					has_prev = false
+			if has_prev and bounds_rect.has_point(b.p):
+				batch_trail_pts.append(prev_pt)
+				batch_trail_pts.append(b.p)
+				batch_trail_cols.append(tcol)
+			if is_skill_shot or not vis.is_empty():
+				special_draws.append([b, color, is_skill_shot, vis])
+			elif b.star:
+				star_draws.append(b)
+			else:
+				orb_draws.append([b, color])
+		if not batch_trail_pts.is_empty():
+			host.draw_multiline_colors(batch_trail_pts, batch_trail_cols, 2.6, false)
+		# 连续提交全部普通弹丸（同一张 _bullet_tex，外彩晕 + 亮白核全合批）
+		for od in orb_draws:
+			var b: Dictionary = od[0]
+			var color: Color = od[1]
+			var rad = 4.5 + minf(float(b.damage) / 6.0, 3.5)
+			var br = rad * 1.60
+			var cr = rad * 0.62
+			host.draw_texture_rect(bullet_tex, Rect2(b.p - Vector2(br, br), Vector2(br * 2.0, br * 2.0)), false, color)
+			host.draw_texture_rect(bullet_tex, Rect2(b.p - Vector2(cr, cr), Vector2(cr * 2.0, cr * 2.0)), false, Color(1.0, 1.0, 1.0, 0.90))
+		# 连续提交星形弹丸
+		for b in star_draws:
+			var sz = 7.0 if b.has("center") else 12.0
+			if very_dense_shots:
+				var dsz = sz * 2.4
+				var csz = sz * 0.96
+				host.draw_texture_rect(star_tex, Rect2(b.p - Vector2(sz * 1.2, sz * 1.2), Vector2(dsz, dsz)), false, Display.GOLD)
+				host.draw_texture_rect(star_tex, Rect2(b.p - Vector2(csz * 0.5, csz * 0.5), Vector2(csz, csz)), false, Color(1.0, 0.99, 0.94, 0.92))
+			else:
+				Display.glow(host, b.p, sz, Display.GOLD)
+				host.draw_colored_polygon(Display.fast_star_points(b.p, sz, b.get("phase", host.elapsed * 4.0)), Display.GOLD)
+				host.draw_circle(b.p, sz * 0.3, Color.WHITE)
+		# 自定义外观与纯技能弹丸
+		for sd in special_draws:
+			var b: Dictionary = sd[0]
+			var is_skill_shot: bool = sd[2]
+			var vis: Dictionary = sd[3]
+			if not is_skill_shot and not vis.is_empty():
+				Display.draw_custom_bullet(host, b.p, b.v, float(b.damage), vis, host.elapsed, true, Vector2.ZERO, b.trail)
+			else:
+				var s_fwd: Vector2 = b.v.normalized() if Vector2(b.v).length_squared() > 0.1 else Vector2.RIGHT
+				var s_side = s_fwd.orthogonal()
+				var sr = 5.6
+				var s_col: Color = Display.EF_YELLOW if host.last_skill_overcharged else Color(host.char_data.accent)
+				var spoly = PackedVector2Array([b.p + s_fwd * (sr * 1.9), b.p + s_side * (sr * 0.72), b.p - s_fwd * (sr * 1.1), b.p - s_side * (sr * 0.72)])
+				host.draw_colored_polygon(spoly, s_col)
+				host.draw_circle(b.p + s_fwd * (sr * 0.2), sr * 0.42, Color.WHITE)
+		return
 	for b in host.shots:
 		if b.get("burn_zone", false):
 			Display.burn_zone(host, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), host.elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
@@ -2124,30 +2252,19 @@ static func _draw_player_shots(host: Node2D, bounds_rect: Rect2, allow_lod: bool
 		var color = _player_shot_color(host, b)
 		if not is_skill_shot and not vis.is_empty() and String(b.get("tone", "")) == "":
 			color = Display.visual_color(vis, color)
-		if dense_shots:
-			var tpts = PackedVector2Array()
-			for tp in b.trail:
-				if bounds_rect.has_point(tp):
-					tpts.append(tp)
-			if bounds_rect.has_point(b.p):
-				tpts.append(b.p)
-			if tpts.size() >= 2:
-				host.draw_polyline(tpts, Color(color, 0.62), 3.2 if b.tone != "" else 2.4, false)
-		else:
-			var last: Vector2 = b.p
-			for k in range(b.trail.size() - 1, -1, -1):
-				if bounds_rect.has_point(b.trail[k]) and bounds_rect.has_point(last):
-					var f: float = float(k + 1) / maxf(1.0, float(b.trail.size()))
-					host.draw_line(last, b.trail[k], Color(color, f * 0.65), 1.6 + 3.2 * f, true)
-				last = b.trail[k]
+		var last: Vector2 = b.p
+		for k in range(b.trail.size() - 1, -1, -1):
+			if bounds_rect.has_point(b.trail[k]) and bounds_rect.has_point(last):
+				var f: float = float(k + 1) / maxf(1.0, float(b.trail.size()))
+				host.draw_line(last, b.trail[k], Color(color, f * 0.65), 1.6 + 3.2 * f, true)
+			last = b.trail[k]
 		var effect = clampf(float(b.get("effect", 0.0)) / 0.22, 0.0, 1.0)
 		if effect > 0.0:
-			host.draw_arc(b.p, lerpf(21.0, 6.0, effect), 0, TAU, 18, Color(color, effect * 0.9), 1.8, true)
+			host.draw_arc(b.p, lerpf(21.0, 6.0, effect), 0, TAU, 16, Color(color, effect * 0.9), 1.8, true)
 		if not is_skill_shot and not vis.is_empty():
-			Display.draw_custom_bullet(host, b.p, b.v, float(b.damage), vis, host.elapsed, dense_shots, Vector2.ZERO, b.trail)
+			Display.draw_custom_bullet(host, b.p, b.v, float(b.damage), vis, host.elapsed, false, Vector2.ZERO, b.trail)
 			continue
 		if is_skill_shot:
-			# 纯技能能量针/离子震荡波专属菱锐造型，绝不与玩家子弹外观混淆
 			var s_fwd: Vector2 = b.v.normalized() if Vector2(b.v).length_squared() > 0.1 else Vector2.RIGHT
 			var s_side = s_fwd.orthogonal()
 			var sr = 5.6
@@ -2158,12 +2275,11 @@ static func _draw_player_shots(host: Node2D, bounds_rect: Rect2, allow_lod: bool
 		elif b.star:
 			var sz = 7.0 if b.has("center") else 12.0
 			Display.glow(host, b.p, sz, Display.GOLD)
-			host.draw_colored_polygon(Pattern.star_points(b.p, sz, b.get("phase", host.elapsed * 4.0)), Display.GOLD)
+			host.draw_colored_polygon(Display.fast_star_points(b.p, sz, b.get("phase", host.elapsed * 4.0)), Display.GOLD)
 			host.draw_circle(b.p, sz * 0.3, Color.WHITE)
 		else:
 			var rad = 4.5 + minf(float(b.damage) / 6.0, 3.5)
-			if not very_dense_shots:
-				Display.glow(host, b.p, rad, color)
+			Display.glow(host, b.p, rad, color)
 			host.draw_circle(b.p, rad, color)
 			host.draw_circle(b.p, rad * 0.45, Color.WHITE)
 
@@ -2176,9 +2292,16 @@ static func _draw_pylon_beams(host: Node2D) -> void:
 		host.draw_line(pb.a, pb.b, Color(1, 1, 1, ba), 1.6 if pb_oc else 1.2, true)
 
 static func _draw_sparks(host: Node2D) -> void:
+	if host.sparks.is_empty():
+		return
+	var pts := PackedVector2Array()
+	var cols := PackedColorArray()
 	for s in host.sparks:
 		var a = clampf(float(s.life) / 0.34, 0.0, 1.0)
-		host.draw_line(s.p, s.p - s.v * 0.036, Color(s.get("col", Display.HOT), a), 2.2 * a + 0.8, true)
+		pts.append(s.p)
+		pts.append(s.p - s.v * 0.036)
+		cols.append(Color(s.get("col", Display.HOT), a))
+	host.draw_multiline_colors(pts, cols, 2.0, false)
 
 static func _draw_beam_emitter(host: Node2D) -> void:
 	if host.beam_time > 0.0:

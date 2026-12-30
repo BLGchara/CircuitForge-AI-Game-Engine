@@ -99,62 +99,100 @@ static func init_traits(shot: Dictionary, spec: Dictionary) -> void:
 		shot.slow_level = maxi(shot.slow_level, int(spec.slow))
 
 static func resolve(lab) -> void:
-	var red := []
-	var blue := []
+	var red: Array[int] = []
+	var blue: Array[int] = []
+	var blue_by_pair := {}
+	var blue_cells := {}
+	var global_rule: Dictionary = lab.plan.get("rule", {})
+	if global_rule.get("scope", "") != "world":
+		global_rule = lab.standby_world
+	var any_non_pair_rule: bool = not global_rule.is_empty() and String(global_rule.get("scope", "")) != "pair"
+	const FUSE_CELL := 420.0
+	const INV_FUSE_CELL := 1.0 / 420.0
+	const MAX_DIST_SQ := 410.0 * 410.0
 	for i in lab.shots.size():
-		match lab.shots[i].tone:
-			"red": red.append(i)
-			"blue": blue.append(i)
+		var sh: Dictionary = lab.shots[i]
+		match sh.tone:
+			"red":
+				red.append(i)
+			"blue":
+				blue.append(i)
+				var pid: int = int(sh.pair)
+				if pid > 0:
+					if not blue_by_pair.has(pid):
+						blue_by_pair[pid] = []
+					blue_by_pair[pid].append(i)
+				if not any_non_pair_rule:
+					var bsc: String = String(sh.rule.get("scope", ""))
+					if bsc != "" and bsc != "pair":
+						any_non_pair_rule = true
+				var bp: Vector2 = sh.p
+				var ckey: int = (int(floorf(bp.x * INV_FUSE_CELL)) + 64) * 256 + (int(floorf(bp.y * INV_FUSE_CELL)) + 64)
+				if not blue_cells.has(ckey):
+					blue_cells[ckey] = []
+				blue_cells[ckey].append(i)
 	if red.is_empty() or blue.is_empty():
 		return
-	var global_rule: Dictionary = lab.plan.get("rule",{})
-	if global_rule.get("scope","")!="world":
-		global_rule = lab.standby_world
 	var used := {}
 	var results := []
 	var checks := 0
 	for i in red:
-		if checks >= 320:
+		if checks >= 2048:
 			break
 		var a: Dictionary = lab.shots[i]
-		for j in blue:
+		var candidates: Array
+		var use_pair_fast: bool = not any_non_pair_rule and String(a.rule.get("scope", "")) == "pair"
+		if use_pair_fast:
+			candidates = blue_by_pair.get(int(a.pair), [])
+		else:
+			candidates = []
+			var ap: Vector2 = a.p
+			var acx: int = int(floorf(ap.x * INV_FUSE_CELL)) + 64
+			var acy: int = int(floorf(ap.y * INV_FUSE_CELL)) + 64
+			for dx in range(-1, 2):
+				var row_k: int = (acx + dx) * 256
+				for dy in range(-1, 2):
+					var cell_list: Variant = blue_cells.get(row_k + acy + dy)
+					if cell_list != null:
+						candidates.append_array(cell_list)
+		for j in candidates:
 			if used.has(j):
 				continue
 			checks += 1
-			if checks >= 320:
+			if checks >= 2048:
 				break
 			var b: Dictionary = lab.shots[j]
-			if a.p.distance_squared_to(b.p)>410*410:
+			if a.p.distance_squared_to(b.p) > MAX_DIST_SQ:
 				continue
 			var rule := {}
 			var p: Variant = null
-			for option in [global_rule,a.rule,b.rule]:
-				if option.is_empty() or not compatible(a,b,option.scope):
+			for option in [global_rule, a.rule, b.rule]:
+				if option.is_empty() or not compatible(a, b, option.scope):
 					continue
-				p = contact(a,b,option.contact)
-				if p!=null:
+				p = contact(a, b, option.contact)
+				if p != null:
 					rule = option
 					break
-			if p==null:
+			if p == null:
 				continue
 			used[i] = true
 			used[j] = true
-			var heading: Vector2 = (a.v+b.v).normalized()
+			var heading: Vector2 = (a.v + b.v).normalized()
 			if heading.is_zero_approx():
 				heading = a.v.normalized()
-			var length: float = maxf(a.base_range,b.base_range)*rule.range_scale
-			var speed := clampf(maxf(a.v.length(),b.v.length())*1.2,80,600)
+			var length: float = maxf(a.base_range, b.base_range) * rule.range_scale
+			var speed := clampf(maxf(a.v.length(), b.v.length()) * 1.2, 80, 600)
 			var spec := merged_traits(a, b)
 			spec.distance = length
 			spec.life = length / speed + 0.01
-			results.append({"p":p, "v":heading*speed, "spec":spec, "damage":(a.damage+b.damage)*rule.gain})
+			results.append({"p": p, "v": heading * speed, "spec": spec, "damage": (a.damage + b.damage) * rule.gain})
 			break
 	if used.is_empty():
 		return
-	for k in range(lab.shots.size()-1,-1,-1):
+	for k in range(lab.shots.size() - 1, -1, -1):
 		if used.has(k):
 			lab.shots.remove_at(k)
 	for merged in results:
 		lab.launch(merged.p, merged.v, merged.spec, merged.damage)
 		lab.fusions += 1
-		lab.status = "红蓝融合   %.1f 伤害   %.0f px" % [merged.damage,merged.spec.distance]
+		lab.status = "红蓝融合   %.1f 伤害   %.0f px" % [merged.damage, merged.spec.distance]

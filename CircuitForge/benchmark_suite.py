@@ -218,6 +218,9 @@ def write_markdown_report(godot_data: dict, mcp_data: dict) -> None:
         lines.append(f"| `{b['label']}` | {b['avg_ms']:.3f} | {b['p95_ms']:.3f} | {b['branches']}/{b['max_paths_cap']} 光束 | {b['condensed_splits']} | ✅ 余 {headroom} |")
     pb = godot_data["projectile_benchmark"]
     lines.append(f"| `{pb['label']}` | {pb['avg_ms']:.3f} | {pb['p95_ms']:.3f} | {pb['peak_shots']}/{pb['cap']} 弹丸 | {pb['condensed_splits']} | ✅ 余 {16.67 - pb['avg_ms']:.2f} ms |")
+    ab = godot_data.get("arena_240_benchmark")
+    if ab:
+        lines.append(f"| `{ab['label']}` | {ab['avg_ms']:.3f} | {ab['p95_ms']:.3f} | {ab['peak_shots']}/{ab['cap']} 弹丸（{ab.get('fusions', 0)} 融合） | {ab['condensed_splits']} | ✅ 余 {max(0.0, 16.67 - ab['avg_ms']):.2f} ms |")
 
     ec = godot_data["energy_conservation"]
     # bench_runner.gd reports the original pre-mastery baseline. Keep its raw

@@ -20,12 +20,22 @@
 ## 1. 当前版本与基线状态
 
 - **更新日期**：2026-12-30
-- **当前更新者**：Antigravity (Gemini 全栈独立交付 `v0.94`)
-- **当前版本**：`v0.94`（9 轨自适应情境配乐引擎：主界面 3 曲可切 + 播完顺序轮播/单曲循环 + 战区 3 阶段演进与安全屋进出断点续播 + 首领双曲保留前奏快进高潮 + 安全屋钢琴 Lo-Fi + 双声道 Crossfade + 暂停/菜单 `-6.5 dB` Ducking + `-16 LUFS` 统一响度与柔和默认音量 + 三机师专属技能实录音效 [绯刃精准前半段 `0.72s`] + 激光/实弹命中音量温和抬升 + 主界面右上角精简至 3 组控件与底部遥测栏收纳 + 局内暂停音乐音量调节；全量 6 门禁 `5862 + 275 + 206 + 8 + 13 + 4` 全部 `0` 失败 + 4 屏 RTX 4060 审图全绿）
+- **当前更新者**：Antigravity (Gemini 全栈独立交付 `v0.95`)
+- **当前版本**：`v0.95`（架构拆分 + 引擎级高弹幕性能优化与上限扩容：跨端对齐 Python `sandbox.py`「6 玩法 + 1 外观」校验；根治满上限开火空耗弹药并实现主发优先挤出+零出膛退弹兜底；无状态委托拆分 `arena.gd` 减负 `-3,739` 行抽出 `arena_render.gd` / `boss_director.gd` / `arena_skills.gd`；新增 80px 均匀空间网格 `Circuit.SpatialGrid`、3 帧索敌目标缓存、`Fusion.resolve()` 配对哈希+空间分桶、静态地图 `SubViewport` 缓存与两趟合批 GPU 贴图弹幕渲染；三档同屏弹丸上限提升至 **`96 / 160 / 240` 发**，实测战场 240 发满弹幕 P95 耗时从 `17.532 ms` 降至 `9.293–13.436 ms`；新增 `.gitattributes` 统一换行规范与封面 `VER 0.95`；全量门禁 `5913 + 275 + 206 + 8 + 14 + 4` 全部 `0` 失败 + `benchmark_suite.py` `10/10` + RTX 4060 GPU 201 发合批实拍全绿）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
 
+- **第 69 波 · `v0.95` 跨端配方校验对齐、满上限防空耗、万行 `arena.gd` 三模块拆分、高弹幕热循环/渲染合批优化与 `96/160/240` 上限扩容（Gemini 独立全栈交付，按 A→B→C 三节点推进）**：
+  - **节点 A · 跨端校验与满上限开火根治（提交 `a35b23e`）**：
+    - `CircuitForge/sandbox.py` + `mcp_runner.gd` + `test_mcp.py`：`precheck_spec()` 与 `pattern.gd` 完全对齐（允许 `1..6` 玩法 + 最多 `1` 枚 `visual` 总长 `≤7`，兼容单纯 `visual` 芯片，拒绝 7 玩法/双外观），Schema 补齐 `max_dsl_visual_steps: 1` 与 `nova` 分支估算；
+    - `circuit.gd` + `arena.gd` + `lab.gd` + `smoke.gd`：新增 `Circuit.make_room_for_primary_shot()`（按「次生残弹 > 旧常规弹」与「剩余寿命最短 > 更早生成」原子腾位，严格保护星焰燃烧区、主动技弹丸、已融合紫弹及本轮齐射尾部），`fire()` 先统计实际出膛数 `spawned` 再扣弹/换弹/播枪声，零出膛时零空耗仅给 `0.06s` 重试冷却。
+  - **节点 B · `arena.gd` 无状态三模块渐进拆分（提交 `4fc0a64`）**：
+    - 抽出 `chara/scripts/arena_render.gd`（2,593 行）、`chara/scripts/boss_director.gd`（1,023 行）与 `chara/scripts/arena_skills.gd`（424 行），`arena.gd` 从 `10,016` 行精简至 `6,277` 行（**-3,739 行**），保留全部公开方法转发与 `V58DrawProbe` 子类钩子兼容，全量 5 门禁首跑 0 回归。
+  - **节点 C · 高弹幕引擎级性能优化、地图缓存、上限提至 `96/160/240` 与版本更新 `v0.95`**：
+    - **物理热循环 + 空间网格 + 融合加速（`circuit.gd` + `fusion.gd` + `arena.gd` + `lab.gd`）**：新增 `Circuit.SpatialGrid`（80px 均匀网格 O(1) 单格查敌 + 脏格清空）与共用 `Circuit.split_shot_into()`；3 帧索敌目标缓存；`distance_squared_to` 取代热循环开方、高密尾迹节流采样、内联无轨迹移动与非空 `hit_wait` 守卫；`Fusion.resolve()` 改配对哈希 + 420px 空间分桶并将上限扩至 `2048` 根治大弹幕漏融（25 对/625 组合 100% 融合）；
+    - **静态地图 `SubViewport` 缓存 + 两趟 GPU 合批渲染（`arena_render.gd` + `lab.gd` + `instruments.gd`）**：战斗静帧底图/等高线/地形地标/奇遇纹饰烘焙至每波一次的 `SubViewport` 纹理（前 2 帧实时渲染保首帧清晰，第 3 帧起单次贴图）；预烘焙 `_bullet_tex`/`_star_tex` 与查表 `fast_star_points()` + 模板常量；高密弹幕两趟合批（先底绘单次 `draw_multiline_colors` 全量尾迹，再连续绘制同贴图外彩晕 + 亮白核）；
+    - **三档子弹上限扩容与压测验收（`sandbox_budget.gd` + `game.gd` + `bench_runner.gd` + `benchmark_suite.py` + `.gitattributes`）**：三档弹丸上限由 `56 / 84 / 108` 提升至 **`96 / 160 / 240`**（`lab.CAP = 160`），封面更新为 **`VER 0.95`**；真实战场 240 发满弹幕（20 敌 + 索敌 + 红蓝融合）`advance_shots` P95 从 **`17.532 ms`** 降至 **`9.293–13.436 ms`**（60 FPS 留余 `7.55 ms`）；全量 7 门禁（`smoke.gd` 无头 **`5913/5913`** + `--v510-window` 窗口 **`275/275`** + `verify.gd` **`206/206`** + `test_forge.py` **`8/8`** + `test_mcp.py` **`14/14`** + `forge.py --check` **`4/4`** + `benchmark_suite.py` **`10/10`**）全部 `0` 失败 + RTX 4060 GPU 201 发合批与 `VER 0.95` 实拍复审全绿。
 - **第 68 波 · `v0.94` 9 轨情境自适应配乐引擎、三机师专属技能实录音效、激光/受击音量调优与主界面右上极简减负（Gemini 独立全栈交付）**：
   - **12 轨正式音频处理与打包（`chara/assets/audio/bgm/*.ogg` × 9 + `sfx/skill_*.ogg` × 3，总计仅 `37.68 MB`）**：全 9 曲统一 `-16 LUFS / -1.5 dBTP` 消除跨曲音量跳变与削波；`boss_1` 从 `11.70s` 重拍切入保留完整 `18.5s` 重型前奏后直入高潮，`boss_2` 完整保留 `14.5s` 电吉他前奏；`skill_striker.ogg` 精准卡在 `-34.9 dB` 谷底截取前半段 `0.00–0.72s` 单次斩击，`skill_prism.ogg` 去尾静音并增益 `+8.8 dB`；
   - **专业双声道 Crossfade + Ducking + 战区断点续播（`sfx.gd` + `profile.gd` + `arena.gd` + `lab.gd` + `audio_studio.gd`）**：主界面 3 曲支持「顺序轮播 ⇄ / 单曲循环 ↻」持久化；战斗按前/中/终三大阶段（无尽每 3 波）演进且进出安全屋自动保存并续播战区曲；首领双曲按巨像/高速分流；菜单/暂停自动 `-6.5 dB` Ducking；默认配乐音量柔和设定为 `60%`（`-19 dB`）且支持主页设置与局内暂停即时调节；温和抬升激光无缝底鸣、激光灼烧与实弹受击音量（`+3.8–5.5 dB`）保持耐听清晰；

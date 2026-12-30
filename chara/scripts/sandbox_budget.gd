@@ -7,19 +7,19 @@ const Display = preload("res://scripts/instruments.gd")
 
 const TIERS := [
 	{
-		"id": 0, "name": "节能", "desc": "14光/56弹",
-		"max_paths": 14, "max_shots": 56, "max_sparks": 32, "max_ripples": 12,
-		"lod_shots": 16, "high_fx": false
+		"id": 0, "name": "节能", "desc": "14光/96弹",
+		"max_paths": 14, "max_shots": 96, "max_sparks": 36, "max_ripples": 14,
+		"lod_shots": 24, "high_fx": false
 	},
 	{
-		"id": 1, "name": "标准", "desc": "24光/84弹",
-		"max_paths": 24, "max_shots": 84, "max_sparks": 64, "max_ripples": 20,
-		"lod_shots": 28, "high_fx": true
+		"id": 1, "name": "标准", "desc": "24光/160弹",
+		"max_paths": 24, "max_shots": 160, "max_sparks": 72, "max_ripples": 22,
+		"lod_shots": 40, "high_fx": true
 	},
 	{
-		"id": 2, "name": "高配", "desc": "32光/108弹",
-		"max_paths": 32, "max_shots": 108, "max_sparks": 96, "max_ripples": 28,
-		"lod_shots": 42, "high_fx": true
+		"id": 2, "name": "高配", "desc": "32光/240弹",
+		"max_paths": 32, "max_shots": 240, "max_sparks": 108, "max_ripples": 30,
+		"lod_shots": 60, "high_fx": true
 	}
 ]
 
@@ -58,7 +58,7 @@ func effective_max_paths() -> int:
 
 func effective_max_shots() -> int:
 	var base: int = int(current_tier().max_shots)
-	return maxi(40, base - 20) if throttled else base
+	return maxi(64, base - 36) if throttled else base
 
 func effective_max_sparks() -> int:
 	var base: int = int(current_tier().max_sparks)

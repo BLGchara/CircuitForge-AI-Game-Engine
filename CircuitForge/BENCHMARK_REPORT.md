@@ -1,16 +1,17 @@
 # Overload Circuit & CircuitForge · 量化评测与压测报告
 
-> 生成时间：2026-12-29 12:55:33 ｜ 引擎：`Godot 4.8-stable (official)` ｜ 复现命令：`python CircuitForge/benchmark_suite.py`
+> 生成时间：2026-12-30 21:05:57 ｜ 引擎：`Godot 4.8-stable (official)` ｜ 复现命令：`python CircuitForge/benchmark_suite.py`
 
 ## 1. 实机 120 帧极限弹幕与激光光路压测（目标：60 FPS ≤ 16.67 ms/帧）
 
 | 场景 | 均值耗时 (ms/帧) | P95 耗时 (ms/帧) | 分支/弹丸峰值 | 过载合束次数 | 60 FPS 余量 |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `laser_single_seek` | 0.074 | 0.103 | 1/24 光束 | 0 | ✅ 余 16.60 ms |
-| `laser_fan_row_3xsplit` | 0.580 | 0.637 | 24/24 光束 | 51 | ✅ 余 16.09 ms |
-| `laser_fan_row_3xsplit_seek_obs` | 1.854 | 2.339 | 24/24 光束 | 51 | ✅ 余 14.82 ms |
-| `laser_extreme_with_fusion` | 2.221 | 3.666 | 20/24 光束 | 51 | ✅ 余 14.45 ms |
-| `projectile_extreme_storm` | 1.013 | 1.213 | 84/84 弹丸 | 351 | ✅ 余 15.66 ms |
+| `laser_single_seek` | 0.250 | 0.316 | 1/24 光束 | 0 | ✅ 余 16.42 ms |
+| `laser_fan_row_3xsplit` | 1.488 | 2.747 | 24/24 光束 | 51 | ✅ 余 15.18 ms |
+| `laser_fan_row_3xsplit_seek_obs` | 5.113 | 7.735 | 24/24 光束 | 51 | ✅ 余 11.56 ms |
+| `laser_extreme_with_fusion` | 15.374 | 22.282 | 22/24 光束 | 117 | ✅ 余 1.30 ms |
+| `projectile_extreme_storm` | 5.288 | 12.351 | 160/160 弹丸 | 902 | ✅ 余 11.38 ms |
+| `arena_240_bullet_storm` | 9.121 | 13.436 | 240/240 弹丸（27 融合） | 1237 | ✅ 余 7.55 ms |
 
 ## 2. 过载合束能量守恒校验（限流不亏伤害）
 
@@ -22,13 +23,13 @@
 
 | MCP 工具调用 | 端到端延迟 (ms) | 状态 |
 | --- | ---: | --- |
-| `list_adapters` | 0.62 | ✅ PASS |
-| `get_engine_schema (overload-circuit)` | 426.93 | ✅ PASS |
-| `get_engine_schema (tower-defense-demo)` | 0.36 | ✅ PASS |
-| `parse_module_prompt` | 526.66 | ✅ PASS |
-| `simulate_module (overload-circuit laser)` | 790.33 | ✅ PASS |
-| `simulate_module (tower-defense-demo)` | 0.54 | ✅ PASS |
-| `optimize_loadout (overload-circuit)` | 511.05 | ✅ PASS |
+| `list_adapters` | 0.97 | ✅ PASS |
+| `get_engine_schema (overload-circuit)` | 914.95 | ✅ PASS |
+| `get_engine_schema (tower-defense-demo)` | 0.78 | ✅ PASS |
+| `parse_module_prompt` | 1055.75 | ✅ PASS |
+| `simulate_module (overload-circuit laser)` | 1861.08 | ✅ PASS |
+| `simulate_module (tower-defense-demo)` | 1.01 | ✅ PASS |
+| `optimize_loadout (overload-circuit)` | 1137.05 | ✅ PASS |
 
 ## 4. 动态资源隔离与沙盒安全攻防评测
 
@@ -53,23 +54,23 @@
 
 | 动作 | 冷启动 (ms) | 常驻 (ms) | 加速倍数 |
 | --- | ---: | ---: | ---: |
-| validate | 346.725 | 0.902 | 384.40× |
-| simulate | 606.171 | 2.855 | 212.33× |
+| validate | 857.449 | 1.255 | 683.23× |
+| simulate | 1695.572 | 5.917 | 286.57× |
 
 模拟使用基础实体弹和固定靶，关闭组合矩阵。热更新关闭试射以单独测量事务耗时。
 
 | 常驻操作 | RPC 中位数 (ms) |
 | --- | ---: |
-| ping | 2.180 |
-| get_live_state | 1.362 |
-| hot_patch | 1.460 |
-| hot_rollback | 2.472 |
+| ping | 2.006 |
+| get_live_state | 2.310 |
+| hot_patch | 2.283 |
+| hot_rollback | 2.004 |
 
 ## 6. 常驻进程的 OS 配额与实测资源
 
 每个 Python 服务最多同时持有 4 个沙盒，常驻实例占用一个槽位。
 
 - Windows Job Object 已启用，内存上限 512 MB，进程上限 4。
-- 采样时有 1 个活动进程，内存峰值 116.270 MB。
-- 累计用户态 CPU 时间 546.875 ms，内核态 93.750 ms。
+- 采样时有 1 个活动进程，内存峰值 136.156 MB。
+- 累计用户态 CPU 时间 1734.375 ms，内核态 437.500 ms。
 - 独立配额测试在 64 MB 和单进程上限下尝试申请 80 MB 内存和启动子进程，另行检查关闭 Job 后进程退出。

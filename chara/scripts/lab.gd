@@ -9,7 +9,7 @@ const RED := Display.RED
 const INK := Display.BASE
 const PAPER := Display.TEXT
 const DIM := Display.DIM
-const CAP := 84
+const CAP := 160
 const MAX_SPLIT_DEPTH := 2
 const MAX_SPARKS := 64
 const MAX_RIPPLES := 20
@@ -1305,28 +1305,10 @@ func launch(origin: Vector2, velocity: Vector2, spec: Dictionary, damage:=15.0, 
 func split_shot(b: Dictionary, angles: Array=[0.0,-0.25,0.25]) -> void:
 	# 性能与玩法双控：超过 2 层分裂深度或同屏子弹预算时，触发「过载合束」——
 	# 不再生成卡顿的超额细弹，而是将截断支路的伤害能量浓缩叠加回现存弹丸！
-	var ordered := angles.duplicate()
-	ordered.sort_custom(func(a, c): return absf(a) < absf(c))
-	var velocity: Vector2 = b.v
-	var cur_depth: int = int(b.get("split_depth", 0))
-	var want_extra: int = ordered.size() - 1
 	var shot_cap: int = CAP if simulation else budget.effective_max_shots()
-	var allowed: int = 0 if cur_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, shot_cap - shots.size()))
-	var skipped: int = want_extra - allowed
+	var skipped: int = Circuit.split_shot_into(shots, b, angles, shot_cap, MAX_SPLIT_DEPTH)
 	if skipped > 0:
 		condensed_splits += skipped
-		b.damage *= float(ordered.size()) / float(1 + allowed) * Circuit.condense_bonus(b, b.stack_counts)
-		b.effect = 0.22
-	b.split_depth = cur_depth + 1
-	b.v = velocity.rotated(ordered[0])
-	for i in range(1, 1 + allowed):
-		# 分支沿用当前剩余时间、射程、属性与时序，不会重新开始计时。
-		var child := b.duplicate()
-		child.trail = []
-		child.hit_wait = b.hit_wait.duplicate()
-		child.seen = b.seen.duplicate()
-		child.v = velocity.rotated(ordered[i])
-		shots.append(child)
 
 func process_chip(b: Dictionary) -> void:
 	var chip: Variant = b.steps[b.index]
@@ -1593,8 +1575,10 @@ func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
 			var zc: Vector2 = b.center
 			var zr: float = float(b.radius)
 			var tick_d: float = float(b.damage) * (burn_zone_live_mult() / maxf(0.01, float(b.burn_live_mult)) if b.has("burn_live_mult") else 1.0)
+			var bz_lim: float = zr + 26.0
+			var bz_lim_sq: float = bz_lim * bz_lim
 			for j in targets.size():
-				if hp[j]>0 and zc.distance_to(targets[j])<=zr+26.0:
+				if hp[j]>0 and zc.distance_squared_to(targets[j])<=bz_lim_sq:
 					strike(j,targets[j],Vector2.UP,tick_d,false,0)
 			if not simulation and sparks.size() < budget.effective_max_sparks():
 				var sa_f := randf() * TAU
@@ -1607,7 +1591,7 @@ func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
 	b.p = b.center+Vector2.from_angle(b.phase)*b.radius
 	if FIELD.has_point(b.p):
 		for j in targets.size():
-			if hp[j]>0 and j not in b.seen and b.p.distance_to(targets[j])<=26:
+			if hp[j]>0 and (b.seen.is_empty() or j not in b.seen) and b.p.distance_squared_to(targets[j])<=676.0:
 				b.seen.append(j)
 				var tangent := Vector2.from_angle(b.phase+PI/2.0)
 				strike(j,b.p,tangent,b.damage,false,0)
@@ -1657,11 +1641,25 @@ func _advance_events(dt: float) -> void:
 
 func advance_shots(dt: float) -> void:
 	advancing_shots = true
+	var dense_trail: bool = not simulation and shots.size() > 64
 	for i in range(shots.size()-1,-1,-1):
 		var b := shots[i]
-		b.trail.append(b.p)
-		if b.trail.size()>(18 if b.tone!="" else 8):
-			b.trail.pop_front()
+		var prev_p: Vector2 = b.p
+		if b.tone != "":
+			b.trail.append(prev_p)
+			if b.trail.size() > 18:
+				b.trail.pop_front()
+		elif not dense_trail:
+			b.trail.append(prev_p)
+			if b.trail.size() > 8:
+				b.trail.pop_front()
+		else:
+			var tt: int = int(b.get("trail_tick", 0))
+			b["trail_tick"] = tt + 1
+			if (tt & 1) == 0 or b.trail.is_empty():
+				b.trail.append(prev_p)
+				if b.trail.size() > 5:
+					b.trail.pop_front()
 		if b.has("center"):
 			advance_orbit(i,b,dt)
 			continue
@@ -1673,15 +1671,19 @@ func advance_shots(dt: float) -> void:
 					break
 		var speed: float = b.v.length()
 		var step := minf(dt,minf(b.life,b.remaining/maxf(1.0, speed)))
-		Circuit.move_shot(b, step)
+		if b.motion.is_empty():
+			b.p += b.v * step
+		else:
+			Circuit.move_shot(b, step)
 		b.flight_time += step
 		b.life -= step
 		b.remaining -= speed*step
 		b.effect = maxf(0,b.effect-dt)
 		if b.tone!="":
 			Fusion.reflect(b,FIELD)
-			for j in b.hit_wait:
-				b.hit_wait[j] -= dt
+			if not b.hit_wait.is_empty():
+				for j in b.hit_wait:
+					b.hit_wait[j] -= dt
 		elif not FIELD.has_point(b.p) and int(b.get("ricochet", 0)) > 0:
 			Fusion.reflect(b, FIELD)
 			b.ricochet -= 1
@@ -1693,20 +1695,20 @@ func advance_shots(dt: float) -> void:
 			end_shot(i)
 			continue
 		if not b.zone.is_empty():
-			events.trail(self, b, b.trail[-1])
+			events.trail(self, b, prev_p)
 		b.delay -= step
 		if b.delay <= 0.000001 and b.life>0.000001 and b.remaining>0.001 and b.index < b.steps.size():
 			process_chip(b)
 		var expired: bool = b.life<=0.000001 or b.remaining<=0.001
 		var collided := false
 		for j in targets.size():
-			if hp[j]<=0 or b.source==j or b.p.distance_to(targets[j])>24:
+			if hp[j]<=0 or b.source==j or b.p.distance_squared_to(targets[j])>576.0:
 				continue
 			if b.tone != "":
 				if float(b.hit_wait.get(j, 0.0)) > 0.000001:
 					continue
 				b.hit_wait[j] = 0.3
-			elif j in b.seen:
+			elif not b.seen.is_empty() and j in b.seen:
 				continue
 			if b.tone == "" or (Circuit.shot_seek_level(b) >= 3 and j not in b.seen):
 				b.seen.append(j)
@@ -1864,39 +1866,104 @@ func _draw() -> void:
 	for i in targets.size():
 		draw_target(i)
 
-	# 实体弹与拖尾（同屏高密弹幕自动切换单次 draw_polyline 绘制，防止 draw call 暴涨掉帧）
+	# 实体弹与拖尾（同屏高密弹幕两趟合批：先底绘全量尾迹，再连续绘制同贴图外彩晕+亮白核）
 	var lod_cut: int = budget.effective_lod_shots()
 	var dense_shots := shots.size() > lod_cut
-	var very_dense_shots := shots.size() > lod_cut + 20
-	for b in shots:
-		if b.get("burn_zone", false):
-			Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
-			continue
-		if b.has("center") and not FIELD.has_point(b.p):
-			continue
-		var color := GOLD if b.source>=0 or b.armed else MINT
-		var vis: Dictionary = b.get("visual", {})
-		var is_skill_shot := bool(b.get("pure_skill", false)) or String(b.get("damage_src", "")) == "skill"
-		if b.get("shard", false):
-			color = Display.CYAN
-		elif b.v.length()>Circuit.SPEED+1:
-			color = Display.BLUE
-		if b.star:
-			color = GOLD
-		if b.tone!="":
-			color = Fusion.COLORS[b.tone]
-		elif not is_skill_shot and not vis.is_empty():
-			color = Display.visual_color(vis, color)
-		if dense_shots:
-			var tpts := PackedVector2Array()
+	var very_dense_shots := shots.size() > lod_cut + 28
+	if dense_shots:
+		var batch_trail_pts := PackedVector2Array()
+		var batch_trail_cols := PackedColorArray()
+		var bullet_tex: ImageTexture = Display._ensure_bullet_tex()
+		var star_tex: ImageTexture = Display._ensure_star_tex() if very_dense_shots else null
+		var orb_draws: Array = []
+		var star_draws: Array = []
+		var vis_draws: Array = []
+		for b in shots:
+			if b.get("burn_zone", false):
+				Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
+				continue
+			if b.has("center") and not FIELD.has_point(b.p):
+				continue
+			var color := GOLD if b.source>=0 or b.armed else MINT
+			var vis: Dictionary = b.get("visual", {})
+			var is_skill_shot := bool(b.get("pure_skill", false)) or String(b.get("damage_src", "")) == "skill"
+			if b.get("shard", false):
+				color = Display.CYAN
+			elif b.v.length()>Circuit.SPEED+1:
+				color = Display.BLUE
+			if b.star:
+				color = GOLD
+			if b.tone!="":
+				color = Fusion.COLORS[b.tone]
+			elif not is_skill_shot and not vis.is_empty():
+				color = Display.visual_color(vis, color)
+			var tcol := Color(color, 0.70 if b.tone != "" else 0.54)
+			var prev_pt := Vector2.ZERO
+			var has_prev := false
 			for tp in b.trail:
 				if FIELD.has_point(tp):
-					tpts.append(tp)
-			if FIELD.has_point(b.p):
-				tpts.append(b.p)
-			if tpts.size() >= 2:
-				draw_polyline(tpts, Color(color, 0.72 if b.tone != "" else 0.56), 4.0 if b.tone != "" else 2.5, false)
-		else:
+					if has_prev:
+						batch_trail_pts.append(prev_pt)
+						batch_trail_pts.append(tp)
+						batch_trail_cols.append(tcol)
+					prev_pt = tp
+					has_prev = true
+				else:
+					has_prev = false
+			if has_prev and FIELD.has_point(b.p):
+				batch_trail_pts.append(prev_pt)
+				batch_trail_pts.append(b.p)
+				batch_trail_cols.append(tcol)
+			if not is_skill_shot and not vis.is_empty():
+				vis_draws.append([b, vis])
+			elif b.star:
+				star_draws.append(b)
+			else:
+				orb_draws.append([b, color])
+		if not batch_trail_pts.is_empty():
+			draw_multiline_colors(batch_trail_pts, batch_trail_cols, 2.8, false)
+		for od in orb_draws:
+			var b: Dictionary = od[0]
+			var color: Color = od[1]
+			var rad := 4.2+minf(b.damage/5.5,3.8)
+			var br := rad * 1.60
+			var cr := rad * 0.62
+			draw_texture_rect(bullet_tex, Rect2(b.p - Vector2(br, br), Vector2(br * 2.0, br * 2.0)), false, color)
+			draw_texture_rect(bullet_tex, Rect2(b.p - Vector2(cr, cr), Vector2(cr * 2.0, cr * 2.0)), false, Color(1.0, 1.0, 1.0, 0.90))
+		for b in star_draws:
+			var size := 7.0 if b.has("center") else 13.0
+			if very_dense_shots:
+				var dsz := size * 2.4
+				var csz := size * 0.96
+				draw_texture_rect(star_tex, Rect2(b.p - Vector2(size * 1.2, size * 1.2), Vector2(dsz, dsz)), false, GOLD)
+				draw_texture_rect(star_tex, Rect2(b.p - Vector2(csz * 0.5, csz * 0.5), Vector2(csz, csz)), false, Color(1.0, 0.99, 0.94, 0.92))
+			else:
+				Display.glow(self,b.p,size*0.9,GOLD)
+				draw_colored_polygon(Display.fast_star_points(b.p,size,b.get("phase",elapsed*4.0)),GOLD)
+				draw_circle(b.p,size*0.32,PAPER)
+		for vd in vis_draws:
+			var b: Dictionary = vd[0]
+			Display.draw_custom_bullet(self, b.p, b.v, float(b.damage), vd[1], elapsed, true, Vector2.ZERO, b.trail)
+	else:
+		for b in shots:
+			if b.get("burn_zone", false):
+				Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
+				continue
+			if b.has("center") and not FIELD.has_point(b.p):
+				continue
+			var color := GOLD if b.source>=0 or b.armed else MINT
+			var vis: Dictionary = b.get("visual", {})
+			var is_skill_shot := bool(b.get("pure_skill", false)) or String(b.get("damage_src", "")) == "skill"
+			if b.get("shard", false):
+				color = Display.CYAN
+			elif b.v.length()>Circuit.SPEED+1:
+				color = Display.BLUE
+			if b.star:
+				color = GOLD
+			if b.tone!="":
+				color = Fusion.COLORS[b.tone]
+			elif not is_skill_shot and not vis.is_empty():
+				color = Display.visual_color(vis, color)
 			var last: Vector2 = b.p
 			for k in range(b.trail.size()-1,-1,-1):
 				if FIELD.has_point(b.trail[k]) and FIELD.has_point(last):
@@ -1908,26 +1975,24 @@ func _draw() -> void:
 						draw_line(last,b.trail[k],Color(color,f*0.18),2.0+5.5*f,true)
 						draw_line(last,b.trail[k],Color(color,f*0.68),1.2+2.6*f,true)
 				last = b.trail[k]
-		if b.effect>0 and not very_dense_shots:
-			draw_arc(b.p,18.0-b.effect*70.0,0,TAU,20,Color(color,b.effect*4.2),1.8,not dense_shots)
-		if not is_skill_shot and not vis.is_empty():
-			Display.draw_custom_bullet(self, b.p, b.v, float(b.damage), vis, elapsed, dense_shots, Vector2.ZERO, b.trail)
-			continue
-		if b.star:
-			var size := 7.0 if b.has("center") else 13.0
-			if not very_dense_shots:
+			if b.effect>0:
+				draw_arc(b.p,18.0-b.effect*70.0,0,TAU,20,Color(color,b.effect*4.2),1.8,true)
+			if not is_skill_shot and not vis.is_empty():
+				Display.draw_custom_bullet(self, b.p, b.v, float(b.damage), vis, elapsed, false, Vector2.ZERO, b.trail)
+				continue
+			if b.star:
+				var size := 7.0 if b.has("center") else 13.0
 				Display.glow(self,b.p,size*0.9,GOLD)
-			draw_colored_polygon(Circuit.Pattern.star_points(b.p,size,b.get("phase",elapsed*4.0)),GOLD)
-			draw_circle(b.p,size*0.32,PAPER)
-			continue
-		var rad := 4.2+minf(b.damage/5.5,3.8)
-		if not very_dense_shots:
+				draw_colored_polygon(Display.fast_star_points(b.p,size,b.get("phase",elapsed*4.0)),GOLD)
+				draw_circle(b.p,size*0.32,PAPER)
+				continue
+			var rad := 4.2+minf(b.damage/5.5,3.8)
 			Display.glow(self,b.p,rad*1.05,color)
-		var fwd: Vector2 = b.v.normalized() if b.v.length_squared()>0.1 else Vector2.RIGHT
-		var side := fwd.orthogonal()
-		var bolt := PackedVector2Array([b.p+fwd*(rad*1.75),b.p+side*(rad*0.78),b.p-fwd*(rad*1.15),b.p-side*(rad*0.78)])
-		draw_colored_polygon(bolt,color)
-		draw_circle(b.p+fwd*(rad*0.25),rad*0.45,Color.WHITE)
+			var fwd: Vector2 = b.v.normalized() if b.v.length_squared()>0.1 else Vector2.RIGHT
+			var side := fwd.orthogonal()
+			var bolt := PackedVector2Array([b.p+fwd*(rad*1.75),b.p+side*(rad*0.78),b.p-fwd*(rad*1.15),b.p-side*(rad*0.78)])
+			draw_colored_polygon(bolt,color)
+			draw_circle(b.p+fwd*(rad*0.25),rad*0.45,Color.WHITE)
 	if not sparks.is_empty():
 		var sp_pts := PackedVector2Array()
 		for s in sparks:

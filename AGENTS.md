@@ -17,14 +17,14 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `chara/scripts/pattern.gd` | 试制芯片 DSL 白名单规则与参数校验（12 种动作、最多 6 步、分支乘积 ≤ 12） |
-| `chara/scripts/circuit.gd` | 双层电路状态、功耗/库存/互斥规则、`compile_plan()` 编译与试装回滚 |
-| `chara/scripts/lab.gd` | 靶场主循环、实体弹推进、激光持续供能、命中/爆炸/命散/星环与掉落 |
+| `chara/scripts/pattern.gd` | 试制芯片 DSL 白名单规则与参数校验（20 种动作、1–6 玩法 + 最多 1 外观、分支乘积 ≤ 12） |
+| `chara/scripts/circuit.gd` | 双层电路状态、功耗/库存/互斥规则、`compile_plan()`、事务回滚、共用分裂/满上限腾位与 `SpatialGrid` |
+| `chara/scripts/lab.gd` | 靶场主循环、实体弹推进、两趟合批高密弹幕渲染、激光持续供能与分靶 DPS |
 | `chara/scripts/beam.gd` | 激光光路逐段求交、遮挡截断、穿透、分叉与持续索敌 |
-| `chara/scripts/fusion.gd` | 红蓝光幕反弹、三触发模式 × 四作用域判定与紫弹融合 |
-| `chara/scripts/instruments.gd` | 靶场、改装预览与工作台共用的示波器网格、靶机与光束渲染 |
+| `chara/scripts/fusion.gd` | 红蓝光幕反弹、配对哈希与空间分桶加速的三触发模式 × 四作用域紫弹融合 |
+| `chara/scripts/instruments.gd` | 终末地风格绘引擎、预烘焙弹丸/星形 GPU 贴图、查表星芒、自定义外观弹与光束渲染 |
 | `chara/scripts/panel.gd` | 弹道板与整枪改装 UI、命中检测、无靶出膛预览、同款上限与过载合束指示 |
-| `chara/scripts/sandbox_budget.gd` | 性能预算三档（节能/标准/高配）、实时帧耗时监控与动态熔断降级 HUD |
+| `chara/scripts/sandbox_budget.gd` | 性能预算三档（节能 96 / 标准 160 / 高配 240 弹）、实时帧耗时监控与动态熔断降级 HUD |
 | `chara/scripts/advisor.gd` | 游戏内波次感知 AI 战术参谋、黑市商店 ECHO 智能导购（`recommend_shop`）与战后复盘 |
 | `chara/scripts/sfx.gd` | 零依赖元气骑士/杀戮尖塔风 PCM 音效（19 组）+ 4 首轻柔舒缓可选循环配乐（星海微光/霓虹细雨/棱镜圆舞/港湾小憩） |
 | `chara/scripts/shop_room.gd` | 元气骑士风实体黑市商店安全屋（2D 商人露娜、地上 5 商品 + `🤖 ECHO 推荐`、试枪沙袋、改装台与传送门） |
@@ -32,8 +32,11 @@
 | `chara/scripts/profile.gd` | 局外持久战绩档案、24 模块三阶渐进解锁表、14 模块智能预测门控、`chara` 全解锁作弊码与 9 项成就 |
 | `chara/scripts/nl_forge.gd` + `forge_modal.gd` | 游戏内纯 GDScript 离线自然语言试制工坊 + `🤖 ECHO 灵感生成` 构筑定制 + 跨局自制芯片库 |
 | `chara/scripts/roster.gd` | 3 位 2D 女性 Q 版机师（星织·棱镜专属激光）与 6 款 2D 机甲敌机/中 Boss/主脑精灵加载、5 难度、3 主题与 8 蓝图 |
-| `chara/scripts/arena.gd` | 5 回合 + 无尽过载、爆炸抖动独立开关与防叠加限流、新模块（反弹/穿甲/链雷/暴击）、小队 AI 与 ECHO 参谋 |
-| `chara/tests/smoke.gd` | 游戏本体、关卡、专属激光/24模块渐进解锁/`chara`作弊码/爆炸防抖/商店/引导关与沙盒回归测试（347 项） |
+| `chara/scripts/arena.gd` | 战役主循环、状态宿主、空间网格高弹幕碰撞/满上限主发优先、波次奇遇与交互控制 |
+| `chara/scripts/arena_render.gd` | 战区 `SubViewport` 静态地图缓存、铺屏巨像/敌机、两趟合批高密弹幕、HUD 与全量弹窗绘制（无状态委托） |
+| `chara/scripts/boss_director.gd` | 七大首领机动 AI、招式调度、三大铺屏泰坦失衡击破条与首领危害区（无状态委托） |
+| `chara/scripts/arena_skills.gd` | 三机师 6 套 A/B 主动技属性汇总、充能通知与技能释放/运行期推进（无状态委托） |
+| `chara/tests/smoke.gd` | 游戏本体、关卡、高弹幕/空间网格/满上限防空耗/双轨生存/商店/引导关与沙盒回归测试（5,913 项 + 275 窗口项） |
 | `CircuitForge/forge.py` | 本机 WebSocket 服务、本地规则解析、多轮澄清逻辑、可选 Anthropic API 请求 |
 | `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（12 Tools + 3 Resources） |
 | `CircuitForge/adapter.py` | 可插拔 `EngineAdapter` 抽象层（`overload-circuit` + 第二验证项目 `tower-defense-demo`） |

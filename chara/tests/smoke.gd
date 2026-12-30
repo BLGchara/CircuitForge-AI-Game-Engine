@@ -85,6 +85,7 @@ func run() -> void:
 	await _test_v092()
 	await _test_v093()
 	_test_v094_cap_fire_and_validation()
+	await _test_v095_perf_and_modularization()
 	# 给混音线程留出回收已停止的临时音流的时间。
 	await _test_v510_title_settings_and_persistence()
 	print("Checks: ",total,"   Failures: ",failed)
@@ -1456,7 +1457,7 @@ func test_flight() -> void:
 	frames(65)
 	check(lab.hits == 3 and lab.shots.size() == 1 and not lab.shots[0].armed, "命散不递归")
 	fresh()
-	for i in 150:
+	for i in (lab.CAP + 40):
 		lab.launch(lab.pilot,Vector2.RIGHT*200,lab.plan)
 	frames(21)
 	check(lab.shots.size()==lab.CAP,"弹丸上限")
@@ -2570,9 +2571,11 @@ func test_campaign() -> void:
 	check(tx_board.grid == orig_grid, "事务快照支持一键撤销还原")
 	var Budget = preload("res://scripts/sandbox_budget.gd")
 	var sb = Budget.new()
-	check(sb.effective_max_paths() == 24 and sb.effective_max_shots() == 84, "默认标准档性能预算正确")
+	check(sb.effective_max_paths() == 24 and sb.effective_max_shots() == 160, "默认标准档性能预算正确")
 	sb.set_tier(0)
-	check(sb.effective_max_paths() == 14 and sb.effective_max_shots() == 56 and not sb.high_fx_enabled(), "节能档性能预算收紧")
+	check(sb.effective_max_paths() == 14 and sb.effective_max_shots() == 96 and not sb.high_fx_enabled(), "节能档性能预算收紧")
+	sb.set_tier(2)
+	check(sb.effective_max_paths() == 32 and sb.effective_max_shots() == 240 and sb.high_fx_enabled(), "高配档性能预算放开至 240 发")
 	sb.set_tier(1)
 	for _k in 16:
 		sb.record_frame(14.5, 60, 20, 4)
@@ -8265,7 +8268,7 @@ func _test_v094_cap_fire_and_validation() -> void:
 			world.reset_lab()
 		world.budget.set_tier(1)
 		var cap: int = world.budget.effective_max_shots()
-		check(cap == 84, tag + " 标准预算上限 84 发")
+		check(cap == 160, tag + " 标准预算上限 160 发")
 
 		# 2a) 满 84 发混合池：3 枚保护弹（burn_zone / pure_skill / purple，life 极短 0.05s）+ 1 枚次生残弹（life 0.6s）+ 80 枚常规弹
 		world.shots.clear()
@@ -8343,5 +8346,75 @@ func _test_v094_cap_fire_and_validation() -> void:
 		check(world.shots.is_empty() and world.ammo == world.plan.cost and world.reload_left == 0.0 and is_equal_approx(world.cooldown, 0.06) and world.sfx.play_count == sfx_before, tag + " 贴墙枪口越界零出膛时不空耗弹药")
 
 	V510Audio.muted = muted_before
+	training.free()
+	a.free()
+
+func _test_v095_perf_and_modularization() -> void:
+	const ArenaScript = preload("res://scripts/arena.gd")
+	const LabScene = preload("res://scenes/lab.tscn")
+	const DisplayScript = preload("res://scripts/instruments.gd")
+	const PatternScript = preload("res://scripts/pattern.gd")
+
+	# 1) SpatialGrid 80px 均匀网格插入、O(1) 桶查询与脏格清空
+	var grid := Circuit.SpatialGrid.new()
+	grid.insert(7, Vector2(200, 160), 22.0)
+	grid.insert(9, Vector2(960, 520), 18.0)
+	check(7 in grid.bucket(Vector2(215, 170)) and 9 not in grid.bucket(Vector2(215, 170)), "v0.95 SpatialGrid 精准命中所在格并隔离远距格")
+	check(9 in grid.bucket(Vector2(960, 520)), "v0.95 SpatialGrid 命中远距目标格")
+	grid.clear()
+	check(grid.bucket(Vector2(215, 170)).is_empty() and grid.dirty.is_empty(), "v0.95 SpatialGrid 仅清理脏格且彻底归零")
+
+	# 2) Display 预烘焙弹丸/星形贴图 + fast_star_points 顶点与 Pattern.star_points 精确一致
+	var btex: ImageTexture = DisplayScript._ensure_bullet_tex()
+	var stex: ImageTexture = DisplayScript._ensure_star_tex()
+	check(btex != null and btex.get_width() == 32 and stex != null and stex.get_width() == 40, "v0.95 预烘焙圆弹与星弹 GPU 贴图就绪")
+	var p_ref := PatternScript.star_points(Vector2(300, 200), 12.0, 1.37)
+	var p_fast := DisplayScript.fast_star_points(Vector2(300, 200), 12.0, 1.37)
+	var star_match := p_ref.size() == p_fast.size()
+	for si in p_ref.size():
+		if p_ref[si].distance_to(p_fast[si]) > 0.002:
+			star_match = false
+	check(star_match, "v0.95 fast_star_points 查表旋转与 Pattern.star_points 误差 < 0.002px")
+
+	# 3) Fusion.resolve() 空间分桶与配对哈希：25 对（625 组合 > 旧 320 截断）全部精准融合零漏判
+	var a := ArenaScript.new()
+	a.skip_profile_save = true
+	a.bot_control = true
+	root.add_child(a)
+	a.set_physics_process(false)
+	a.setup_run(0, 1, 9501)
+	a.budget.set_tier(2)
+	check(a.budget.effective_max_shots() == 240, "v0.95 高配档支持 240 发同屏弹幕")
+	a.shots.clear()
+	a.fusions = 0
+	var f_rule := {"contact": "body", "scope": "pair", "gain": 1.5, "range_scale": 3.0}
+	for pk in range(1, 26):
+		var fp := Vector2(180.0 + float(pk % 5) * 160.0, 180.0 + float(pk / 5) * 90.0)
+		a.launch(fp, Vector2.RIGHT * 240.0, {"tone": "red", "pair": pk, "rule": f_rule}, 10.0)
+		a.shots[-1].trail = [fp - Vector2(6, 0)]
+		a.launch(fp + Vector2(2, 0), Vector2.LEFT * 240.0, {"tone": "blue", "pair": pk, "rule": f_rule}, 10.0)
+		a.shots[-1].trail = [fp + Vector2(8, 0)]
+	a.Fusion.resolve(a)
+	check(a.fusions == 25 and a.shots.size() == 25 and a.shots[0].tone == "purple", "v0.95 25 对红蓝弹（625 组合）零漏判 100% 融合")
+
+	# 4) 180 发混合弹幕（普通弹/星弹/自定义外观/拖尾）在战役与靶场双端高密合批绘制零报错
+	var training := LabScene.instantiate()
+	root.add_child(training)
+	training.set_physics_process(false)
+	training.simulation = false
+	training.budget.set_tier(2)
+	var vis := {"shape": "sword", "accent": "aura_arc", "palette": "jade", "trail_fx": "ribbon", "scale": 1.0, "spin": 0.0}
+	for world in [a, training]:
+		world.shots.clear()
+		var fld: Rect2 = world.active_field() if world == a else world.FIELD
+		for k in 180:
+			var pt := Vector2(fld.position.x + 60.0 + float(k % 18) * 32.0, fld.position.y + 40.0 + float(k / 18) * 20.0)
+			var spec := {"star": k % 5 == 0, "visual": vis if k % 7 == 0 else {}}
+			world.launch(pt, Vector2.RIGHT * 260.0, spec, 14.0)
+			world.shots[-1].trail = [pt - Vector2(18, 0), pt - Vector2(9, 0)]
+		world.sparks.append({"p": fld.get_center(), "v": Vector2(40, -60), "life": 0.2})
+		world.queue_redraw()
+	await process_frame
+	check(a.shots.size() == 180 and training.shots.size() == 180, "v0.95 战役与靶场 180 发高密混合弹幕合批渲染无错通过")
 	training.free()
 	a.free()

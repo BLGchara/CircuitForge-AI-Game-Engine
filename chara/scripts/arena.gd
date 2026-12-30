@@ -41,7 +41,7 @@ const PanelScript = preload("res://scripts/panel.gd")
 const FIELD := Rect2(26, 66, 1228, 628)
 const TEST_BAY := Rect2(46, 62, 716, 256)
 const CORE_HIT_RADIUS := 7.5
-const CAP := 84
+const CAP := 160
 const MAX_SPLIT_DEPTH := 2
 const MAX_SPARKS := 64
 const MAX_RIPPLES := 20
@@ -270,6 +270,11 @@ var overload_esc_warned := false
 var show_aim_guide := true
 var high_fx := true
 var budget := SandboxBudget.new()
+var _enemy_grid := Circuit.SpatialGrid.new()
+var _map_vp: SubViewport = null
+var _map_canvas: Node2D = null
+var _map_cache_key := ""
+var _map_cache_frames := 0
 var show_telemetry := false
 var shake_enabled := true
 var blast_shake_enabled := true
@@ -699,6 +704,14 @@ func _ready() -> void:
 		setup_run(0, 1)
 	else:
 		_apply_settings(Profile.load_profile(profile_path))
+
+func _exit_tree() -> void:
+	if is_instance_valid(_map_vp):
+		_map_vp.queue_free()
+		_map_vp = null
+		_map_canvas = null
+		_map_cache_key = ""
+		_map_cache_frames = 0
 
 func setup_tutorial() -> void:
 	setup_run(0, 1, 202607)
@@ -4266,26 +4279,9 @@ func spawn_orbit_ring(center_p: Vector2, star_damage: float, op: Dictionary, ori
 	Circuit.spawn_burn_zone(shots, budget.effective_max_shots(), center_p, star_damage, op, origin_mult)
 
 func split_shot(b: Dictionary, angles: Array = [0.0, -0.25, 0.25]) -> void:
-	var ordered := angles.duplicate()
-	ordered.sort_custom(func(a, c): return absf(a) < absf(c))
-	var velocity: Vector2 = b.v
-	var cur_depth: int = int(b.get("split_depth", 0))
-	var want_extra: int = ordered.size() - 1
-	var allowed: int = 0 if cur_depth >= MAX_SPLIT_DEPTH else mini(want_extra, maxi(0, budget.effective_max_shots() - shots.size()))
-	var skipped: int = want_extra - allowed
+	var skipped: int = Circuit.split_shot_into(shots, b, angles, budget.effective_max_shots(), MAX_SPLIT_DEPTH)
 	if skipped > 0:
 		total_condensed += skipped
-		b.damage *= float(ordered.size()) / float(1 + allowed) * Circuit.condense_bonus(b, b.stack_counts)
-		b.effect = 0.22
-	b.split_depth = cur_depth + 1
-	b.v = velocity.rotated(ordered[0])
-	for i in range(1, 1 + allowed):
-		var child := b.duplicate()
-		child.trail = []
-		child.hit_wait = b.hit_wait.duplicate()
-		child.seen = b.seen.duplicate()
-		child.v = velocity.rotated(ordered[i])
-		shots.append(child)
 	play_sfx("split", rng.randf_range(0.95, 1.12), 75)
 
 func process_chip(b: Dictionary) -> void:
@@ -4357,6 +4353,7 @@ func has_live_homing_target(b: Dictionary) -> bool:
 	return _homing_target(b, INF).found
 
 func retarget(b: Dictionary) -> void:
+	b["homing_cd"] = 0.0
 	var level: int = Circuit.shot_seek_level(b)
 	var hit: Dictionary = _homing_target(b, Circuit.seek_range(level))
 	Circuit.steer_shot(b, hit, level, 0.0, true)
@@ -4365,7 +4362,44 @@ func steer_toward_target(b: Dictionary, dt: float) -> void:
 	var sk_lv: int = Circuit.shot_seek_level(b)
 	if sk_lv <= 0:
 		return
-	var hit: Dictionary = _homing_target(b, Circuit.seek_range(sk_lv))
+	var max_range: float = Circuit.seek_range(sk_lv)
+	if not (phase in ["hub", "shop"]) and props.is_empty():
+		var hcd: float = float(b.get("homing_cd", 0.0)) - dt
+		if hcd > 0.0:
+			var tidx: int = int(b.get("homing_tidx", -1))
+			var tid: int = int(b.get("homing_tid", -999999))
+			if tidx >= 0 and tidx < enemies.size():
+				var ce: Dictionary = enemies[tidx]
+				if int(ce.id) == tid and float(ce.hp) > 0.0 and (b.seen.is_empty() or not (tid in b.seen)):
+					var origin: Vector2 = b.p
+					if origin.distance_squared_to(ce.p) <= max_range * max_range:
+						b["homing_cd"] = hcd
+						Circuit.steer_shot(b, Circuit.homing_hit(origin, ce.p), sk_lv, dt)
+						return
+		var limit_sq: float = max_range * max_range
+		var origin: Vector2 = b.p
+		var best_idx := -1
+		var best_sq := INF
+		var has_seen: bool = not b.seen.is_empty()
+		for i in enemies.size():
+			var ce: Dictionary = enemies[i]
+			if float(ce.hp) <= 0.0 or (has_seen and int(ce.id) in b.seen):
+				continue
+			var dsq: float = origin.distance_squared_to(ce.p)
+			if dsq <= limit_sq and dsq < best_sq:
+				best_idx = i
+				best_sq = dsq
+		if best_idx >= 0:
+			b["homing_tidx"] = best_idx
+			b["homing_tid"] = int(enemies[best_idx].id)
+			b["homing_cd"] = 0.05
+			Circuit.steer_shot(b, Circuit.homing_hit(origin, enemies[best_idx].p), sk_lv, dt)
+		else:
+			b["homing_tidx"] = -1
+			b["homing_cd"] = 0.05
+			Circuit.steer_shot(b, Circuit.NO_HOMING_TARGET, sk_lv, dt)
+		return
+	var hit: Dictionary = _homing_target(b, max_range)
 	Circuit.steer_shot(b, hit, sk_lv, dt)
 
 func spawn_popup(pos: Vector2, text: String, col: Color, sz := 12) -> void:
@@ -5328,29 +5362,67 @@ func _advance_events(dt: float) -> void:
 
 func advance_shots(dt: float) -> void:
 	advancing_shots = true
+	var cur_f := active_field()
+	var in_safe: bool = phase in ["hub", "shop"]
+	var dense_trail: bool = shots.size() > 64
+	var has_mirrors: bool = not in_safe and not mirrors.is_empty()
+	var has_obs: bool = not obstacles.is_empty()
+	var has_props: bool = not in_safe and not props.is_empty()
+	var max_sparks: int = budget.effective_max_sparks()
+	var max_ripples: int = budget.effective_max_ripples()
+	var titan_indices: Array[int] = []
+	var shielded_enemies: Array = []
+	var grid_enemy_count: int = enemies.size()
+	_enemy_grid.clear()
+	if not in_safe:
+		for j in grid_enemy_count:
+			var ej: Dictionary = enemies[j]
+			if float(ej.hp) <= 0.0:
+				continue
+			if ej.has("shield_angle") and ej.kind != "dummy":
+				shielded_enemies.append(ej)
+			if bool(ej.get("titan", false)):
+				titan_indices.append(j)
+			else:
+				_enemy_grid.insert(j, ej.p, float(ej.radius) + 7.0)
 	for i in range(shots.size() - 1, -1, -1):
 		var b: Dictionary = shots[i]
-		b.trail.append(b.p)
-		if b.trail.size() > (18 if b.tone != "" else 8):
-			b.trail.pop_front()
-		var cur_f := active_field()
+		if b.tone != "":
+			b.trail.append(b.p)
+			if b.trail.size() > 18:
+				b.trail.pop_front()
+		elif not dense_trail:
+			b.trail.append(b.p)
+			if b.trail.size() > 8:
+				b.trail.pop_front()
+		else:
+			var tt: int = int(b.get("trail_tick", 0))
+			b["trail_tick"] = tt + 1
+			if (tt & 1) == 0 or b.trail.is_empty():
+				b.trail.append(b.p)
+				if b.trail.size() > 5:
+					b.trail.pop_front()
 		if b.get("burn_zone", false):
 			for _tick in Circuit.advance_burn_zone(b, dt):
 				var zc: Vector2 = b.center
 				var zr: float = float(b.radius)
 				var tick_d: float = float(b.damage) * (burn_zone_live_mult() / maxf(0.01, float(b.burn_live_mult)) if b.has("burn_live_mult") else 1.0)
-				if phase in ["hub", "shop"]:
-					if ShopRoom.DUMMY_POS.distance_to(zc) <= zr + ShopRoom.DUMMY_RADIUS:
+				if in_safe:
+					var dlim: float = zr + ShopRoom.DUMMY_RADIUS
+					if ShopRoom.DUMMY_POS.distance_squared_to(zc) <= dlim * dlim:
 						record_shop_dummy_hit(tick_d, ShopRoom.DUMMY_POS)
 				else:
 					for pi in range(props.size() - 1, -1, -1):
-						if Vector2(props[pi].p).distance_to(zc) <= zr + float(props[pi].radius):
+						var pr_r: float = zr + float(props[pi].radius)
+						if Vector2(props[pi].p).distance_squared_to(zc) <= pr_r * pr_r:
 							damage_prop(pi, tick_d, Vector2(props[pi].p), false, true)
 					for j in enemies.size():
 						var e: Dictionary = enemies[j]
-						if e.hp > 0 and Vector2(e.p).distance_to(zc) <= zr + float(e.radius):
-							damage_enemy(j, tick_d, e.p, "proj")
-				if sparks.size() < budget.effective_max_sparks():
+						if e.hp > 0:
+							var er_r: float = zr + float(e.radius)
+							if Vector2(e.p).distance_squared_to(zc) <= er_r * er_r:
+								damage_enemy(j, tick_d, e.p, "proj")
+				if sparks.size() < max_sparks:
 					var sa_f := rng.randf() * TAU
 					sparks.append({"p": zc + Vector2.from_angle(sa_f) * rng.randf_range(0.0, zr * 0.8), "v": Vector2(rng.randf_range(-18, 18), rng.randf_range(-95, -45)), "life": 0.24})
 			if b.life <= 0.000001:
@@ -5361,32 +5433,39 @@ func advance_shots(dt: float) -> void:
 			b.p = b.center + Vector2.from_angle(b.phase) * b.radius
 			b.life -= dt
 			if cur_f.has_point(b.p):
-				if phase in ["hub", "shop"] and "dummy" not in b.seen and b.p.distance_to(ShopRoom.DUMMY_POS) <= ShopRoom.DUMMY_RADIUS + 6.0:
-					b.seen.append("dummy")
-					record_shop_dummy_hit(b.damage, b.p)
+				if in_safe and "dummy" not in b.seen:
+					var dlim_o: float = ShopRoom.DUMMY_RADIUS + 6.0
+					if b.p.distance_squared_to(ShopRoom.DUMMY_POS) <= dlim_o * dlim_o:
+						b.seen.append("dummy")
+						record_shop_dummy_hit(b.damage, b.p)
 				for j in enemies.size():
 					var e: Dictionary = enemies[j]
-					if e.hp > 0 and e.id not in b.seen and b.p.distance_to(e.p) <= float(e.radius) + 6.0:
-						b.seen.append(e.id)
-						damage_enemy(j, b.damage, b.p)
+					if e.hp > 0 and (b.seen.is_empty() or e.id not in b.seen):
+						var elim_o: float = float(e.radius) + 6.0
+						if b.p.distance_squared_to(e.p) <= elim_o * elim_o:
+							b.seen.append(e.id)
+							damage_enemy(j, b.damage, b.p)
 			if b.life <= 0.000001:
 				shots.remove_at(i)
 			continue
 		steer_toward_target(b, dt)
-		if b.turn_level > 0:
-			for target in enemies:
-				if target.hp > 0 and target.has("shield_angle") and target.kind != "dummy" and Circuit.steer_flank(b, target.id, target.p, target.shield_angle, target.radius):
+		if b.turn_level > 0 and not shielded_enemies.is_empty():
+			for target in shielded_enemies:
+				if target.hp > 0 and Circuit.steer_flank(b, target.id, target.p, target.shield_angle, target.radius):
 					break
 		var prev_p: Vector2 = b.p
 		var speed: float = b.v.length()
 		var step := minf(dt, minf(b.life, b.remaining / maxf(1.0, speed)))
-		Circuit.move_shot(b, step)
+		if b.motion.is_empty():
+			b.p += b.v * step
+		else:
+			Circuit.move_shot(b, step)
 		b.flight_time += step
 		b.life -= step
 		b.remaining -= speed * step
 		b.effect = maxf(0.0, b.effect - dt)
 		# 45° 光学反射镜柱反射玩家实弹（+15% 聚焦增伤，最多反射 2 次）
-		if not (phase in ["hub", "shop"]) and not mirrors.is_empty() and int(b.get("mirror_bounces", 0)) < 2:
+		if has_mirrors and int(b.get("mirror_bounces", 0)) < 2:
 			for m in mirrors:
 				var hit_m = Geometry2D.segment_intersects_segment(prev_p, b.p, Vector2(m.a), Vector2(m.b))
 				if hit_m != null:
@@ -5404,29 +5483,30 @@ func advance_shots(dt: float) -> void:
 					break
 		# 障碍物碰撞：光幕弹与「反弹」模块可弹射，普通弹遇障碍物终结
 		var hit_obstacle := false
-		for oi in obstacles.size():
-			var rect: Rect2 = obstacles[oi]
-			if rect.has_point(b.p):
-				var bounce: bool = b.tone != "" or int(b.get("ricochet", 0)) > 0
-				_shot_obstacle_hit(oi, prev_p, b.p, Display.CYAN if bounce else _player_shot_color(b))
-				if bounce:
-					if prev_p.x < rect.position.x or prev_p.x > rect.end.x:
-						b.v.x *= -1.0
+		if has_obs:
+			for oi in obstacles.size():
+				var rect: Rect2 = obstacles[oi]
+				if rect.has_point(b.p):
+					var bounce: bool = b.tone != "" or int(b.get("ricochet", 0)) > 0
+					_shot_obstacle_hit(oi, prev_p, b.p, Display.CYAN if bounce else _player_shot_color(b))
+					if bounce:
+						if prev_p.x < rect.position.x or prev_p.x > rect.end.x:
+							b.v.x *= -1.0
+						else:
+							b.v.y *= -1.0
+						b.p = prev_p + b.v * (step * 0.4)
+						b.bounces += 1
+						refund_bounce_ammo(b)
+						if b.tone == "":
+							b["ricochet"] = int(b.get("ricochet", 0)) - 1
+							b.damage = float(b.damage) * 1.15
+							b.effect = 0.18
+							_trigger_vortex_rebound(b.p)
+							spawn_popup(b.p, "✦ 弹射 +15%", Display.CYAN, 11)
+							play_sfx("split", 1.22, 65)
 					else:
-						b.v.y *= -1.0
-					b.p = prev_p + b.v * (step * 0.4)
-					b.bounces += 1
-					refund_bounce_ammo(b)
-					if b.tone == "":
-						b["ricochet"] = int(b.get("ricochet", 0)) - 1
-						b.damage = float(b.damage) * 1.15
-						b.effect = 0.18
-						_trigger_vortex_rebound(b.p)
-						spawn_popup(b.p, "✦ 弹射 +15%", Display.CYAN, 11)
-						play_sfx("split", 1.22, 65)
-				else:
-					hit_obstacle = true
-				break
+						hit_obstacle = true
+					break
 		if hit_obstacle:
 			end_shot(i)
 			continue
@@ -5435,8 +5515,9 @@ func advance_shots(dt: float) -> void:
 			Fusion.reflect(b, cur_f)
 			if b.bounces > old_bounces:
 				refund_bounce_ammo(b)
-			for eid in b.hit_wait.keys():
-				b.hit_wait[eid] = float(b.hit_wait[eid]) - dt
+			if not b.hit_wait.is_empty():
+				for eid in b.hit_wait.keys():
+					b.hit_wait[eid] = float(b.hit_wait[eid]) - dt
 		elif not cur_f.has_point(b.p) and int(b.get("ricochet", 0)) > 0:
 			if b.p.x < cur_f.position.x or b.p.x >= cur_f.end.x:
 				b.v.x *= -1.0
@@ -5461,9 +5542,10 @@ func advance_shots(dt: float) -> void:
 			process_chip(b)
 		var expired: bool = b.life <= 0.000001 or b.remaining <= 0.001
 		var collided := false
-		if phase in ["hub", "shop"]:
+		if in_safe:
 			var can_hit: bool = float(b.hit_wait.get("dummy", 0.0)) <= 0.000001 if b.tone != "" else "dummy" not in b.seen
-			if b.source != -999 and can_hit and b.p.distance_to(ShopRoom.DUMMY_POS) <= ShopRoom.DUMMY_RADIUS + 6.0:
+			var dummy_lim: float = ShopRoom.DUMMY_RADIUS + 6.0
+			if b.source != -999 and can_hit and b.p.distance_squared_to(ShopRoom.DUMMY_POS) <= dummy_lim * dummy_lim:
 				if b.tone != "":
 					b.hit_wait["dummy"] = 0.3
 				else:
@@ -5483,7 +5565,7 @@ func advance_shots(dt: float) -> void:
 					_apply_elemental_modules_dummy(b.p, b, d_dmg)
 					_dummy_on_hit(b.v.normalized(), impact, b.armed, b.blast, false, b.armed_level, sk_lv, b.chain_lightning)
 				_hit_sparks(b.p, 5)
-				if ripples.size() < budget.effective_max_ripples():
+				if ripples.size() < max_ripples:
 					ripples.append({"p": b.p, "life": 0.16, "max_life": 0.16, "radius": 18.0, "color": Display.GOLD})
 				if is_skill_b or not _pierce_hit(b, impact):
 					end_shot(i, impact, -999)
@@ -5493,25 +5575,38 @@ func advance_shots(dt: float) -> void:
 			if expired and not collided and not Circuit.try_boomerang(b):
 				end_shot(i)
 			continue
-		for pi in range(props.size() - 1, -1, -1):
-			var pr: Dictionary = props[pi]
-			var pid: int = int(pr.get("id", -10000 - pi))
-			if pid in b.seen:
-				continue
-			if b.p.distance_to(Vector2(pr.p)) <= float(pr.radius) + 6.0:
-				b.seen.append(pid)
-				var impact: float = Circuit.shot_impact_damage(b)
-				damage_prop(pi, impact, b.p)
-				if _pierce_hit(b, impact):
-					if Circuit.shot_seek_level(b) >= 3:
-						retarget(b)
+		if has_props:
+			for pi in range(props.size() - 1, -1, -1):
+				var pr: Dictionary = props[pi]
+				var pid: int = int(pr.get("id", -10000 - pi))
+				if not b.seen.is_empty() and pid in b.seen:
 					continue
-				end_shot(i, impact)
-				collided = true
-				break
-		if collided:
-			continue
-		for j in enemies.size():
+				var plim: float = float(pr.radius) + 6.0
+				if b.p.distance_squared_to(Vector2(pr.p)) <= plim * plim:
+					b.seen.append(pid)
+					var impact: float = Circuit.shot_impact_damage(b)
+					damage_prop(pi, impact, b.p)
+					if _pierce_hit(b, impact):
+						if Circuit.shot_seek_level(b) >= 3:
+							retarget(b)
+						continue
+					end_shot(i, impact)
+					collided = true
+					break
+			if collided:
+				continue
+		# 通过 80px 均匀空间网格 O(1) 取得当前格内常规敌机，并叠加铺屏巨像与同帧新刷敌机
+		var cand_bucket: Array = _enemy_grid.bucket(b.p)
+		var extra_n: int = enemies.size() - grid_enemy_count
+		var pass_count: int = cand_bucket.size() + titan_indices.size() + maxi(0, extra_n)
+		for ci in pass_count:
+			var j: int
+			if ci < cand_bucket.size():
+				j = int(cand_bucket[ci])
+			elif ci < cand_bucket.size() + titan_indices.size():
+				j = titan_indices[ci - cand_bucket.size()]
+			else:
+				j = grid_enemy_count + (ci - cand_bucket.size() - titan_indices.size())
 			var e: Dictionary = enemies[j]
 			if e.hp <= 0 or b.source == e.id:
 				continue
@@ -5525,9 +5620,9 @@ func advance_shots(dt: float) -> void:
 						continue
 					var ni: int = int(nd.get("idx", 0))
 					var ov_id := -(9000 + ni)
-					if ov_id in b.seen or ni < 0 or ni >= s_ems.size():
+					if (not b.seen.is_empty() and ov_id in b.seen) or ni < 0 or ni >= s_ems.size():
 						continue
-					if b.p.distance_to(s_ems[ni]) <= 24.0:
+					if b.p.distance_squared_to(s_ems[ni]) <= 576.0:
 						b.seen.append(ov_id)
 						var ov_imp: float = Circuit.shot_impact_damage(b)
 						_hit_seraph_over_node(e, nd, ov_imp, b.p, String(b.get("damage_src", "proj")))
@@ -5540,7 +5635,8 @@ func advance_shots(dt: float) -> void:
 					break
 				if hit_ov:
 					continue
-			var core_hit: bool = b.p.distance_to(e.p) <= float(e.radius) + 6.0
+			var elim: float = float(e.radius) + 6.0
+			var core_hit: bool = b.p.distance_squared_to(e.p) <= elim * elim
 			var hull_hit := false
 			if not core_hit and bool(e.get("titan", false)):
 				var hr := _titan_hull_rect(e)
@@ -5551,7 +5647,7 @@ func advance_shots(dt: float) -> void:
 				if float(b.hit_wait.get(e.id, 0.0)) > 0.000001:
 					continue
 				b.hit_wait[e.id] = 0.3
-			elif e.id in b.seen:
+			elif not b.seen.is_empty() and e.id in b.seen:
 				continue
 			var sk_lv: int = Circuit.shot_seek_level(b)
 			if b.tone == "" or (sk_lv >= 3 and e.id not in b.seen):
@@ -5560,7 +5656,7 @@ func advance_shots(dt: float) -> void:
 			var damage_src: String = b.get("damage_src", "proj")
 			var is_skill_shot := damage_src == "skill"
 			damage_enemy(j, impact, b.p, damage_src, b.armor_pierce, b.crit_chance, {} if is_skill_shot else b, "hull" if hull_hit else "core")
-			if b.tone == "" and ripples.size() < MAX_RIPPLES:
+			if b.tone == "" and ripples.size() < max_ripples:
 				ripples.append({"p": b.p, "life": 0.18, "max_life": 0.18, "radius": 20.0, "color": Display.MINT})
 			if not is_skill_shot:
 				on_hit(j, b.v.normalized(), impact, b.armed, b.blast, false, b.chain_lightning,

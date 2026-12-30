@@ -1,5 +1,8 @@
 extends RefCounted
 
+const _Pattern = preload("res://scripts/pattern.gd")
+const _Fusion = preload("res://scripts/fusion.gd")
+
 # 「终末地瑞士工业精密 × 暖黄护眼深炭」统一视觉 Token 与程序化绘制规范。仅影响呈现，不修改判定。
 # ── 功能与战斗高可读语义色（保留战场高区分度，去刺眼荧光） ──
 const MINT := Color("46D4A8")
@@ -50,7 +53,71 @@ const CERULEAN_SOFT := Color("18262C")
 
 static var _box_sb: StyleBoxFlat = null
 static var _glow_tex: ImageTexture = null
+static var _bullet_tex: ImageTexture = null
+static var _star_tex: ImageTexture = null
+static var _unit_star: PackedVector2Array = PackedVector2Array()
 static var _contour_cache: Dictionary = {}
+
+static func _ensure_bullet_tex() -> ImageTexture:
+	if _bullet_tex != null:
+		return _bullet_tex
+	var sz := 32
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half := float(sz - 1) * 0.5
+	for y in sz:
+		var dy := (float(y) - half) / half
+		for x in sz:
+			var dx := (float(x) - half) / half
+			var d := sqrt(dx * dx + dy * dy)
+			if d >= 1.0:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.0))
+			elif d <= 0.44:
+				# 明亮微暖白核，随外侧色调制后仍清晰通透
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0))
+			elif d <= 0.72:
+				var t := (d - 0.44) / 0.28
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, lerpf(0.96, 0.84, t)))
+			else:
+				var inv := (1.0 - d) / 0.28
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(inv * inv * 0.52, 0.0, 1.0)))
+	_bullet_tex = ImageTexture.create_from_image(img)
+	return _bullet_tex
+
+static func _ensure_star_tex() -> ImageTexture:
+	if _star_tex != null:
+		return _star_tex
+	var sz := 40
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half := float(sz - 1) * 0.5
+	var poly := _Pattern.star_points(Vector2(half, half), half * 0.86, -PI * 0.5)
+	for y in sz:
+		for x in sz:
+			var p := Vector2(float(x), float(y))
+			var d := p.distance_to(Vector2(half, half)) / half
+			if Geometry2D.is_point_in_polygon(p, poly):
+				var core := 1.0 if d < 0.30 else 0.94
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, core))
+			elif d < 1.0:
+				var inv := 1.0 - d
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(inv * inv * 0.36, 0.0, 1.0)))
+			else:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.0))
+	_star_tex = ImageTexture.create_from_image(img)
+	return _star_tex
+
+static func fast_star_points(center: Vector2, radius: float, phase: float) -> PackedVector2Array:
+	if _unit_star.is_empty():
+		for i in 10:
+			var r := 1.0 if i % 2 == 0 else 0.45
+			_unit_star.append(Vector2.from_angle(float(i) * PI / 5.0) * r)
+	var cs := cos(phase) * radius
+	var sn := sin(phase) * radius
+	var pts := PackedVector2Array()
+	pts.resize(10)
+	for i in 10:
+		var u := _unit_star[i]
+		pts[i] = Vector2(center.x + u.x * cs - u.y * sn, center.y + u.x * sn + u.y * cs)
+	return pts
 
 static func _ensure_glow_tex() -> ImageTexture:
 	if _glow_tex != null:
@@ -1006,7 +1073,6 @@ static func burn_zone(c: CanvasItem, center: Vector2, radius: float, life_ratio:
 	var fade: float = clampf(life_ratio * 3.2, 0.0, 1.0)
 	if fade <= 0.01 or radius <= 1.0:
 		return
-	var Pattern = preload("res://scripts/pattern.gd")
 	var stacks: int = clampi(merge_stacks, 1, 4)
 	var pulse := 1.0 + (0.04 + float(stacks - 1) * 0.012) * sin(t * (11.0 + float(stacks) * 1.4) + center.x * 0.05)
 	var r_draw := radius * pulse
@@ -1047,7 +1113,7 @@ static func burn_zone(c: CanvasItem, center: Vector2, radius: float, life_ratio:
 		for sp_i in stacks:
 			var sp_ang := -PI * 0.5 + (float(sp_i) - float(stacks - 1) * 0.5) * 0.24
 			var sp_p := center + Vector2.from_angle(sp_ang) * (r_draw + 5.0)
-			c.draw_colored_polygon(Pattern.star_points(sp_p, 4.6, t * 3.0), Color("FFF6D8" if stacks < 4 else "F6C8FF", 0.95 * fade))
+			c.draw_colored_polygon(fast_star_points(sp_p, 4.6, t * 3.0), Color("FFF6D8" if stacks < 4 else "F6C8FF", 0.95 * fade))
 	# 4) 区域内升腾的星焰火星（保留「星环」视觉基因）
 	var n_em := clampi(ember_count, 3, 4 if stacks >= 3 else 3)
 	for k in n_em:
@@ -1056,18 +1122,17 @@ static func burn_zone(c: CanvasItem, center: Vector2, radius: float, life_ratio:
 		var lift := -fposmod(t * 34.0 + float(k) * 13.0, 18.0)
 		var ep := center + Vector2.from_angle(ang) * ring_r + Vector2(sin(t * 8.0 + float(k)) * 3.0, lift)
 		var esz := (5.2 + float(stacks - 1) * 0.7) + 1.8 * sin(t * 9.0 + float(k))
-		c.draw_colored_polygon(Pattern.star_points(ep, esz, t * 4.5 + float(k)), Color(inner_col, 0.94 * fade))
+		c.draw_colored_polygon(fast_star_points(ep, esz, t * 4.5 + float(k)), Color(inner_col, 0.94 * fade))
 		c.draw_rect(Rect2(ep - Vector2(1.8, 1.8), Vector2(3.6, 3.6)), Color("FFF8E3", 0.95 * fade))
 	# 5) 中心炽烈星焰核心（随层数放大并转白金星核）
 	var core_sz := (8.2 + float(stacks - 1) * 2.0) * pulse
-	c.draw_colored_polygon(Pattern.star_points(center, core_sz, -t * 2.8), Color(outer_col if stacks >= 4 else Color("FF7A2E"), 0.90 * fade))
-	c.draw_colored_polygon(Pattern.star_points(center, core_sz * 0.58, t * 3.8), Color("FFF8DF", 0.96 * fade))
+	c.draw_colored_polygon(fast_star_points(center, core_sz, -t * 2.8), Color(outer_col if stacks >= 4 else Color("FF7A2E"), 0.90 * fade))
+	c.draw_colored_polygon(fast_star_points(center, core_sz * 0.58, t * 3.8), Color("FFF8DF", 0.96 * fade))
 
 # 近距感知牵引视觉（实弹）：飞入敌人/道具感知圈时点亮青色磁力锁环与柔光引力弧丝，越近吸力越强！
 static func homing_pulls(c: CanvasItem, shots: Array, area: Rect2, t: float) -> void:
 	if shots.is_empty():
 		return
-	var Fusion = preload("res://scripts/fusion.gd")
 	var dense: bool = shots.size() > 36
 	var locked_targets: Array[Vector2] = []
 	var locked_strengths: Array[float] = []
@@ -1081,7 +1146,7 @@ static func homing_pulls(c: CanvasItem, shots: Array, area: Rect2, t: float) -> 
 		var tp: Vector2 = b.get("homing_target_pos", Vector2.ZERO)
 		var strength: float = clampf(float(b.get("homing_strength", 0.0)), 0.0, 1.0)
 		var is_t3: bool = int(b.get("seek", 0)) >= 3
-		var col: Color = Fusion.COLORS.get(String(b.get("tone", "")), GOLD if is_t3 else CYAN)
+		var col: Color = _Fusion.COLORS.get(String(b.get("tone", "")), GOLD if is_t3 else CYAN)
 		# 弹头磁力感应收口环（越靠近目标半径越紧凑、越明亮；3 阶「磁暴锁链」升级金青双辉！）
 		var halo_r := lerpf(12.0 if is_t3 else 11.5, 7.5, strength)
 		var spin := t * ((7.2 if is_t3 else 5.5) + strength * 4.5)
@@ -1125,7 +1190,6 @@ static func homing_pulls(c: CanvasItem, shots: Array, area: Rect2, t: float) -> 
 static func beam_pulls(c: CanvasItem, pull_links: Array, t: float, offset := Vector2.ZERO, zoom := 1.0) -> void:
 	if pull_links.is_empty():
 		return
-	var Fusion = preload("res://scripts/fusion.gd")
 	var locked_tgts: Array[Vector2] = []
 	var drawn_n := mini(pull_links.size(), 6)
 	var dense := pull_links.size() > 8
@@ -1136,7 +1200,7 @@ static func beam_pulls(c: CanvasItem, pull_links: Array, t: float, offset := Vec
 		var st: float = maxf(0.45, clampf(float(pl.get("strength", 0.5)), 0.0, 1.0))
 		var tone: String = String(pl.get("tone", ""))
 		var is_t3_b: bool = int(pl.get("seek_level", 2)) >= 3
-		var col: Color = Fusion.COLORS.get(tone, GOLD if is_t3_b else CYAN)
+		var col: Color = _Fusion.COLORS.get(tone, GOLD if is_t3_b else CYAN)
 		# 半路入圈起弯磁力菱点 + 呼吸光环（3 阶「磁暴锁链」升级金青双辉菱点！）
 		var ring_r := ((9.0 if is_t3_b else 7.5) + 2.2 * sin(t * 9.0 + float(i))) * zoom
 		c.draw_arc(fp, ring_r, 0.0, TAU, 12, Color(CYAN if is_t3_b else col, 0.50 * st), 1.6 if is_t3_b else 1.3, not dense)
@@ -1502,6 +1566,25 @@ const VISUAL_PALETTES := {
 	"pearl": {"main": Color("DFE8F2"), "rim": Color("FFFFFF"), "core": Color("FFFFFF")}
 }
 
+static var _CUSTOM_SWORD := PackedVector2Array([
+	Vector2(15.5, 0.0), Vector2(4.0, -3.2), Vector2(-9.5, -2.4),
+	Vector2(-12.5, 0.0), Vector2(-9.5, 2.4), Vector2(4.0, 3.2)
+])
+static var _CUSTOM_CRESCENT := PackedVector2Array([
+	Vector2(8.5, 0.0), Vector2(4.5, -7.5), Vector2(-3.5, -12.5),
+	Vector2(1.5, -5.5), Vector2(2.8, 0.0), Vector2(1.5, 5.5),
+	Vector2(-3.5, 12.5), Vector2(4.5, 7.5)
+])
+static var _CUSTOM_BLADE := PackedVector2Array([Vector2(13.0, 0.0), Vector2(0.0, -4.4), Vector2(-10.5, 0.0), Vector2(0.0, 4.4)])
+static var _CUSTOM_CRYSTAL := PackedVector2Array([
+	Vector2(11.0, 0.0), Vector2(3.5, -6.2), Vector2(-6.5, -4.8),
+	Vector2(-10.5, 0.0), Vector2(-6.5, 4.8), Vector2(3.5, 6.2)
+])
+static var _CUSTOM_SHURIKEN := PackedVector2Array([
+	Vector2(10.5, 0.0), Vector2(2.404, 2.404), Vector2(0.0, 10.5), Vector2(-2.404, 2.404),
+	Vector2(-10.5, 0.0), Vector2(-2.404, -2.404), Vector2(0.0, -10.5), Vector2(2.404, -2.404)
+])
+
 static func visual_color(vis: Dictionary, fallback := MINT) -> Color:
 	var pk := String(vis.get("palette", ""))
 	if VISUAL_PALETTES.has(pk):
@@ -1573,38 +1656,24 @@ static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: fl
 			c.draw_circle(Vector2.ZERO, 2.6, core)
 		"sword":
 			# 沿 +X 疾驰的科幻飞剑（长剑脊 + 剑柄 + 寒光刃芯）
-			var blade := PackedVector2Array([
-				Vector2(15.5, 0.0), Vector2(4.0, -3.2), Vector2(-9.5, -2.4),
-				Vector2(-12.5, 0.0), Vector2(-9.5, 2.4), Vector2(4.0, 3.2)
-			])
-			c.draw_colored_polygon(blade, col)
+			c.draw_colored_polygon(_CUSTOM_SWORD, col)
 			c.draw_line(Vector2(-10.0, 0.0), Vector2(13.5, 0.0), core, 1.8, true)
 			c.draw_rect(Rect2(-13.5, -1.5, 4.5, 3.0), rim)
 			if not dense:
-				var bo := blade.duplicate(); bo.append(blade[0])
+				var bo := _CUSTOM_SWORD.duplicate(); bo.append(_CUSTOM_SWORD[0])
 				c.draw_polyline(bo, rim, 1.1, true)
 		"crescent":
 			# 凌厉弧形月牙剑气波（朝 +X 斩出）
-			var arc_poly := PackedVector2Array([
-				Vector2(8.5, 0.0), Vector2(4.5, -7.5), Vector2(-3.5, -12.5),
-				Vector2(1.5, -5.5), Vector2(2.8, 0.0), Vector2(1.5, 5.5),
-				Vector2(-3.5, 12.5), Vector2(4.5, 7.5)
-			])
-			c.draw_colored_polygon(arc_poly, col)
+			c.draw_colored_polygon(_CUSTOM_CRESCENT, col)
 			c.draw_arc(Vector2(-2.0, 0.0), 10.2, -1.15, 1.15, 14, core, 2.0, true)
 		"blade":
 			# 锋利单翼飞刃/苦无
-			var k_poly := PackedVector2Array([Vector2(13.0, 0.0), Vector2(0.0, -4.4), Vector2(-10.5, 0.0), Vector2(0.0, 4.4)])
-			c.draw_colored_polygon(k_poly, col)
+			c.draw_colored_polygon(_CUSTOM_BLADE, col)
 			c.draw_line(Vector2(-7.0, 0.0), Vector2(11.0, 0.0), core, 1.6, true)
 		"crystal":
-			var hex := PackedVector2Array([
-				Vector2(11.0, 0.0), Vector2(3.5, -6.2), Vector2(-6.5, -4.8),
-				Vector2(-10.5, 0.0), Vector2(-6.5, 4.8), Vector2(3.5, 6.2)
-			])
-			c.draw_colored_polygon(hex, col)
+			c.draw_colored_polygon(_CUSTOM_CRYSTAL, col)
 			if not dense:
-				var ho := hex.duplicate(); ho.append(hex[0])
+				var ho := _CUSTOM_CRYSTAL.duplicate(); ho.append(_CUSTOM_CRYSTAL[0])
 				c.draw_polyline(ho, rim, 1.2, true)
 			c.draw_circle(Vector2(1.5, 0.0), 2.8, core)
 		"ring":
@@ -1625,11 +1694,7 @@ static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: fl
 			c.draw_line(Vector2(0.0, 4.0), Vector2(0.0, -9.5), rim, 2.2, true)
 			c.draw_polyline(PackedVector2Array([Vector2(0.0, -9.5), Vector2(8.5, -6.5), Vector2(6.5, -2.0)]), col, 2.4, true)
 		"shuriken":
-			var sh := PackedVector2Array()
-			for k in 8:
-				var rk := 10.5 if k % 2 == 0 else 3.4
-				sh.append(Vector2.from_angle(float(k) * TAU / 8.0) * rk)
-			c.draw_colored_polygon(sh, col)
+			c.draw_colored_polygon(_CUSTOM_SHURIKEN, col)
 			c.draw_circle(Vector2.ZERO, 2.6, core)
 		"trident":
 			c.draw_line(Vector2(-11.0, 0.0), Vector2(12.5, 0.0), col, 2.4, true)

@@ -966,6 +966,71 @@ static func make_room_for_primary_shot(shots: Array, shot_cap: int, keep_tail :=
 		shots.remove_at(int(remove_indices[k]))
 	return true
 
+# 战役与靶场共用的分裂+过载合束辅助，保证双端伤害浓缩倍率与子弹快照一致。
+static func split_shot_into(shots: Array, b: Dictionary, angles: Array, shot_cap: int, max_split_depth: int) -> int:
+	var ordered: Array
+	if angles.size() == 3 and angles[0] == 0.0 and absf(float(angles[1])) <= absf(float(angles[2])) + 0.0001:
+		ordered = angles
+	else:
+		ordered = angles.duplicate()
+		ordered.sort_custom(func(a, c): return absf(a) < absf(c))
+	var velocity: Vector2 = b.v
+	var cur_depth: int = int(b.get("split_depth", 0))
+	var want_extra: int = ordered.size() - 1
+	var allowed: int = 0 if cur_depth >= max_split_depth else mini(want_extra, maxi(0, shot_cap - shots.size()))
+	var skipped: int = want_extra - allowed
+	if skipped > 0:
+		b.damage *= float(ordered.size()) / float(1 + allowed) * condense_bonus(b, b.stack_counts)
+		b.effect = 0.22
+	b.split_depth = cur_depth + 1
+	b.v = velocity.rotated(ordered[0])
+	for i in range(1, 1 + allowed):
+		var child := b.duplicate()
+		child.trail = []
+		child.hit_wait = b.hit_wait.duplicate()
+		child.seen = b.seen.duplicate()
+		child.v = velocity.rotated(ordered[i])
+		shots.append(child)
+	return skipped
+
+# 1280×720 战区轻量均匀空间网格（80px 步长，仅清空脏格），将高弹幕碰撞从 O(S×E) 降为 O(S)。
+class SpatialGrid extends RefCounted:
+	const CELL := 80.0
+	const INV_CELL := 1.0 / 80.0
+	const COLS := 17
+	const ROWS := 10
+	var cells: Array = []
+	var dirty: Array[int] = []
+
+	func _init() -> void:
+		cells.resize(COLS * ROWS)
+		for i in cells.size():
+			cells[i] = []
+
+	func clear() -> void:
+		for c in dirty:
+			cells[c].clear()
+		dirty.clear()
+
+	func insert(idx: int, p: Vector2, rad: float) -> void:
+		var x0: int = clampi(int((p.x - rad) * INV_CELL), 0, COLS - 1)
+		var x1: int = clampi(int((p.x + rad) * INV_CELL), 0, COLS - 1)
+		var y0: int = clampi(int((p.y - rad) * INV_CELL), 0, ROWS - 1)
+		var y1: int = clampi(int((p.y + rad) * INV_CELL), 0, ROWS - 1)
+		for cy in range(y0, y1 + 1):
+			var row_base: int = cy * COLS
+			for cx in range(x0, x1 + 1):
+				var ci: int = row_base + cx
+				var bucket: Array = cells[ci]
+				if bucket.is_empty():
+					dirty.append(ci)
+				bucket.append(idx)
+
+	func bucket(p: Vector2) -> Array:
+		var cx: int = clampi(int(p.x * INV_CELL), 0, COLS - 1)
+		var cy: int = clampi(int(p.y * INV_CELL), 0, ROWS - 1)
+		return cells[cy * COLS + cx]
+
 # 每个场景独立持有事件状态。只消费编译后的固定参数，不保存场景引用或任意回调。
 const MAX_ZONES := 14
 const MAX_VOID_ZONES := 2

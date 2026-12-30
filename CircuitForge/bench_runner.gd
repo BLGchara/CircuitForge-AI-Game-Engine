@@ -125,11 +125,70 @@ func _init() -> void:
 	}
 	lab.free()
 
+	# 7. Real Arena 240-shot High-Spec Storm (20 enemies + homing + red/blue fusion + spatial grid)
+	var ArenaScript = load("res://scripts/arena.gd")
+	var arena: Node2D = ArenaScript.new()
+	arena.skip_profile_save = true
+	arena.bot_control = true
+	root.add_child(arena)
+	arena.set_physics_process(false)
+	arena.setup_run(0, 3, 9500)
+	arena.budget.set_tier(2)
+	arena.board.unlimited = true
+	arena.board.owned["分裂"] = 6; arena.board.owned["索敌"] = 4; arena.board.owned["命散"] = 2
+	arena.board.gun.fill(""); arena.board.gun[0] = "扇射"; arena.board.gun[1] = "并排"; arena.board.gun[6] = "速射"
+	arena.board.grid.fill(""); arena.board.grid[0] = "枪械"
+	arena.board.grid[1] = "分裂"; arena.board.grid[2] = "分裂"; arena.board.grid[3] = "分裂"
+	arena.board.grid[7] = "索敌"; arena.board.grid[6] = "命散"
+	arena.board.dirs = Circuit.INITIAL.duplicate(); arena.board.dirs[3] = 1; arena.board.dirs[7] = 2; arena.board.dirs[6] = 2
+	arena.board.install(5, fusion_spec)
+	arena.plan = arena.board.compile_plan()
+	arena.enemies.clear()
+	for ei in 20:
+		var en: Dictionary = arena.make_enemy("scout" if ei % 3 != 0 else "warden", Vector2(540 + (ei % 5) * 130, 140 + (ei / 5) * 135))
+		en.hp = 999999.0; en.max_hp = 999999.0
+		arena.enemies.append(en)
+	arena.shots.clear()
+	for sk in 240:
+		var sp := Vector2(120 + (sk % 20) * 50, 110 + (sk / 20) * 45)
+		var sv := Vector2.from_angle(float(sk) * 0.27) * 320.0
+		var st := "red" if sk % 4 == 0 else ("blue" if sk % 4 == 1 else "")
+		arena.launch(sp, sv, {
+			"steps": arena.plan.steps, "tone": st, "pair": (sk / 4) + 1 if st != "" else 0,
+			"rule": arena.plan.rule, "model": 0, "module_id": "bench", "shard": sk % 3 == 0,
+			"seek": 2 if sk % 2 == 0 else 0, "ricochet": 1, "pierce": 3, "life": 4.0, "distance": 2000.0
+		}, 12.0)
+	var asamples: Array[float] = []
+	var apeak := 0
+	for af in 120:
+		for sh in arena.shots:
+			sh.life = 4.0; sh.remaining = 2000.0; sh.pierce = 3
+		var at0 := Time.get_ticks_usec()
+		arena.advance_shots(1.0 / 60.0)
+		asamples.append((Time.get_ticks_usec() - at0) / 1000.0)
+		apeak = maxi(apeak, arena.shots.size())
+	asamples.sort()
+	var asum := 0.0
+	for av in asamples:
+		asum += av
+	var arena_res := {
+		"label": "arena_240_bullet_storm",
+		"frames": 120,
+		"avg_ms": snappedf(asum / 120.0, 0.001),
+		"p95_ms": snappedf(asamples[114], 0.001),
+		"peak_shots": apeak,
+		"cap": arena.budget.effective_max_shots(),
+		"condensed_splits": arena.total_condensed,
+		"fusions": arena.fusions
+	}
+	arena.free()
+
 	print("BENCH_JSON_BEGIN")
 	print(JSON.stringify({
 		"engine": "Godot " + Engine.get_version_info().string,
 		"beam_benchmarks": results,
 		"projectile_benchmark": proj_res,
+		"arena_240_benchmark": arena_res,
 		"energy_conservation": {
 			"theoretical_total_scale": 5.184,
 			"actual_condensed_scale": snappedf(sum_scale, 0.0001),
