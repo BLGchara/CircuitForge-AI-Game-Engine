@@ -1218,7 +1218,6 @@ func sustain_beam(dt: float) -> void:
 		dps *= 1.25
 	if plan.last and ammo==1:
 		dps *= 1.30
-	var any_beam_hit := false
 	for contact in beam.contacts:
 		var j: int = contact.target
 		if hp[j]<=0:
@@ -1229,14 +1228,11 @@ func sustain_beam(dt: float) -> void:
 		apply_damage(j, amount)
 		_inflict(j, plan)
 		_apply_elemental_modules(j, contact.point, plan, amount, shielded)
-		any_beam_hit = true
 		if beam_ratio>=1.0 and proc_wait[j]<=0.000001:
 			proc_wait[j] = 0.45
 			hits += 1
 			on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
 				plan.armed_level, plan.seek, plan.chain_lightning, plan.stack_counts)
-	if any_beam_hit and not simulation:
-		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.92, 1.20, beam_ratio), 160)
 	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait, beam.contacts, FIELD)
 	events.beam_events(self, beam, plan, dps * 0.45 * beam_power)
 	var op: Dictionary = plan.orbit

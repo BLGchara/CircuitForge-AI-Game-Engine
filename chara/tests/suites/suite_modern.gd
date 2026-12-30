@@ -873,31 +873,28 @@ static func _test_v095_perf_and_modularization(ctx: SceneTree) -> void:
 	await ctx.process_frame
 	ctx.check(a.enemy_shots.size() == 120 and DisplayScript._ensure_disc_tex() != null, "v0.95 120 发混合敌弹两趟合批与全 10 种外观弹静态缓存渲染零报错")
 
-	# 9) 四阶段棱镜激光音频引擎：波形无削波、循环零接缝爆音、启辉→满蓄锁束→收束状态机与指挥官低频隔离
+	# 9) 原版无缝激光持续底鸣与连续激光命中静音（不触发周期性鼓点）
 	const SfxScript = preload("res://scripts/sfx.gd")
 	SfxScript.ensure_samples()
-	ctx.check(SfxScript._builtin_beam_ignite != null and SfxScript._builtin_beam_loop != null and SfxScript._builtin_beam_lock != null and SfxScript._builtin_beam_release != null, "v0.95 四阶段激光 PCM 流（启辉/光流/锁束/收束）全部就绪")
+	ctx.check(SfxScript._builtin_beam_loop != null, "v0.95 原版激光无缝循环底鸣流就绪")
 	var loop_bytes: PackedByteArray = SfxScript._builtin_beam_loop.data
 	var first_s: int = loop_bytes.decode_s16(0)
 	var last_s: int = loop_bytes.decode_s16(loop_bytes.size() - 2)
 	var peak_abs := 0
 	for bi in range(0, loop_bytes.size(), 2):
 		peak_abs = maxi(peak_abs, absi(loop_bytes.decode_s16(bi)))
-	ctx.check(absi(first_s - last_s) < 1200 and peak_abs > 1500 and peak_abs < 32000, "v0.95 激光 1s 光流循环首尾无缝衔接且零削波")
-	var sfx_t = SfxScript.new()
-	ctx.root.add_child(sfx_t)
+	ctx.check(absi(first_s - last_s) < 1200 and peak_abs > 1500 and peak_abs < 32000, "v0.95 原版激光循环首尾无缝且零削波")
 	var prev_muted := SfxScript.muted
 	SfxScript.muted = false
-	sfx_t.play("laser_tick", 0.72, 60)
-	ctx.check(not sfx_t._beam_active, "v0.95 敌方指挥官低频扫射不抢占玩家持续光束通道")
-	sfx_t.play("laser_tick", 0.88, 125)
-	ctx.check(sfx_t._beam_active and not sfx_t._beam_locked, "v0.95 玩家激光启辉激活持续通道且未提前锁束")
-	sfx_t.play("laser_tick", 1.25, 125)
-	ctx.check(sfx_t._beam_active and sfx_t._beam_locked, "v0.95 玩家激光满蓄准确触发单次光学锁束状态")
-	sfx_t.stop_beam_hum(true)
-	ctx.check(not sfx_t._beam_active and not sfx_t._beam_locked, "v0.95 激光收束复位状态机")
+	a.enemies.clear()
+	a.enemies.append({"id": 9901, "kind": "scout", "p": Vector2(420.0, 260.0), "v": Vector2.ZERO, "hp": 500.0, "max_hp": 500.0, "radius": 14.0, "flash": 0.0, "effects": {}})
+	a.beam_ratio = 1.0
+	a.sfx.last_played.clear()
+	a.damage_enemy(0, 18.0, Vector2(420.0, 260.0), "laser")
+	ctx.check(not a.sfx.last_played.has("laser_hit") and not a.sfx.last_played.has("laser_hit_full") and not a.sfx.last_played.has("hit"), "v0.95 激光持续命中敌人静默不播周期性鼓点")
+	a.damage_enemy(0, 18.0, Vector2(420.0, 260.0), "shot")
+	ctx.check(a.sfx.last_played.has("hit"), "v0.95 实弹命中仍保留正常击中音效")
 	SfxScript.muted = prev_muted
-	sfx_t.free()
 
 	training.free()
 	a.free()

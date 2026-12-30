@@ -830,11 +830,8 @@ static func damage_prop(host: Node2D, index: int, amount: float, hit_pt: Vector2
 	pr.hp = maxf(0.0, float(pr.hp) - amount)
 	pr["flash"] = 0.08
 	if float(pr.hp) > 0.001:
-		if not silent:
-			if is_laser:
-				host.play_sfx("laser_hit_full" if host.beam_ratio >= 0.98 else "laser_hit", lerpf(0.95, 1.20, host.beam_ratio), 160)
-			else:
-				host.play_sfx("hit", 0.92, 95)
+		if not silent and not is_laser:
+			host.play_sfx("hit", 0.92, 95)
 		return
 	if pkind == "barrel_tnt":
 		pr.fuse_t = 0.38

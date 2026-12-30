@@ -109,10 +109,7 @@ static var bgm_volume_db := -19.0
 static var _cache: Dictionary = {}
 static var _bgm_cache: Dictionary = {}
 static var _builtin_sfx := {}
-static var _builtin_beam_ignite: AudioStreamWAV = null
 static var _builtin_beam_loop: AudioStreamWAV = null
-static var _builtin_beam_lock: AudioStreamWAV = null
-static var _builtin_beam_release: AudioStreamWAV = null
 static var _builtin_bgm := {}
 static var _sfx_info := {}
 static var _bgm_info := {}
@@ -120,11 +117,6 @@ static var _bgm_info := {}
 var players: Array[AudioStreamPlayer] = []
 var beam_player: AudioStreamPlayer
 var beam_hold_t := 0.0
-var _beam_active := false
-var _beam_locked := false
-var _beam_age := 0.0
-var _beam_fade_out := 0.0
-var _beam_target_db := -6.5
 var bgm_player: AudioStreamPlayer
 var bgm_fade_player: AudioStreamPlayer
 var current_bgm := ""
@@ -207,10 +199,10 @@ static func apply_audio_prefs(data: Dictionary, node: Node = null) -> void:
 		if muted and player.playing:
 			player.stop()
 	if is_instance_valid(node.beam_player):
-		node._beam_target_db = volume_db - 1.5
-		node.beam_player.volume_db = volume_db - 1.5
-		if muted:
-			node.stop_beam_hum(true)
+		node.beam_player.volume_db = volume_db - 0.5
+		if muted and node.beam_player.playing:
+			node.beam_player.stop()
+			node.beam_hold_t = 0.0
 	if is_instance_valid(node.bgm_player):
 		node._bgm_fade_dur = 0.0
 		if is_instance_valid(node.bgm_fade_player) and node.bgm_fade_player.playing:
@@ -253,23 +245,10 @@ func reset_bgm_session() -> void:
 	_bgm_resume_pos.clear()
 
 func _process(dt: float) -> void:
-	if _beam_active:
-		_beam_age += dt
-		if is_instance_valid(beam_player) and beam_player.playing:
-			var ramp := clampf(_beam_age / 0.13, 0.0, 1.0)
-			var want_db := lerpf(volume_db - 15.0, _beam_target_db, pow(ramp, 0.7))
-			beam_player.volume_db = move_toward(beam_player.volume_db, want_db, dt * 65.0)
 	if beam_hold_t > 0.0:
 		beam_hold_t -= dt
 		if beam_hold_t <= 0.0:
-			stop_beam_hum(false)
-	elif _beam_fade_out > 0.0:
-		_beam_fade_out = maxf(0.0, _beam_fade_out - dt)
-		if is_instance_valid(beam_player) and beam_player.playing:
-			var f_u := _beam_fade_out / 0.085
-			beam_player.volume_db = lerpf(-44.0, _beam_target_db, f_u)
-			if _beam_fade_out <= 0.0:
-				beam_player.stop()
+			stop_beam_hum()
 	if not is_equal_approx(_duck_current, _duck_target):
 		_duck_current = move_toward(_duck_current, _duck_target, dt * 26.0)
 	if _bgm_fade_dur > 0.0:
@@ -296,32 +275,10 @@ func _on_bgm_finished() -> void:
 	set_bgm("title", 0.55)
 	bgm_track_changed.emit(next_id)
 
-func _play_pool_stream(stream: AudioStream, pitch: float, db_offset := 0.0) -> void:
-	if headless or muted or players.is_empty() or stream == null:
-		return
-	var p: AudioStreamPlayer = players[pool_idx]
-	pool_idx = (pool_idx + 1) % players.size()
-	p.stream = stream
-	p.pitch_scale = clampf(pitch, 0.65, 1.50)
-	p.volume_db = volume_db + db_offset
-	p.play()
-
-func stop_beam_hum(immediate := false) -> void:
-	var was_active := _beam_active
-	var held_sec := _beam_age
+func stop_beam_hum() -> void:
 	beam_hold_t = 0.0
-	_beam_active = false
-	_beam_locked = false
-	_beam_age = 0.0
-	if immediate or muted or headless:
-		_beam_fade_out = 0.0
-		if is_instance_valid(beam_player) and beam_player.playing:
-			beam_player.stop()
-		return
 	if is_instance_valid(beam_player) and beam_player.playing:
-		_beam_fade_out = 0.085
-	if was_active and held_sec >= 0.09 and _builtin_beam_release != null:
-		_play_pool_stream(_builtin_beam_release, 1.0, -4.5)
+		beam_player.stop()
 
 static func ensure_samples(roots: Array = []) -> void:
 	if not _cache.is_empty():
@@ -334,13 +291,10 @@ static func _build_samples() -> void:
 	# 元气骑士风：脆响瞬态 + 扎实弹体 + 高能棱镜激光灼烧命中音
 	_builtin_sfx["shoot"] = _synth_blaster(760.0, 185.0, 0.072, 0.48, 0.24)
 	_builtin_sfx["shoot_heavy"] = _synth_blaster(360.0, 74.0, 0.115, 0.58, 0.38)
-	_builtin_sfx["laser_tick"] = _synth_laser_hum(587.0, 1174.0, 0.28, 0.42)
-	_builtin_beam_ignite = _synth_laser_ignite(0.20, 0.54)
-	_builtin_beam_loop = _synth_laser_beam_loop(587.0, 1.00, 0.26)
-	_builtin_beam_lock = _synth_laser_lock(0.15, 0.42)
-	_builtin_beam_release = _synth_laser_release(0.095, 0.22)
-	_builtin_sfx["laser_hit"] = _synth_laser_hit(880.0, 1760.0, 0.042, 0.21)
-	_builtin_sfx["laser_hit_full"] = _synth_laser_hit(1174.66, 2349.32, 0.048, 0.24)
+	_builtin_sfx["laser_tick"] = _synth_laser_hum(180.0, 270.0, 0.28, 0.22)
+	_builtin_beam_loop = _synth_laser_beam_loop(180.0, 0.50, 0.21)
+	_builtin_sfx["laser_hit"] = _synth_laser_hit(460.0, 690.0, 0.058, 0.25)
+	_builtin_sfx["laser_hit_full"] = _synth_laser_hit(600.0, 900.0, 0.064, 0.30)
 	_builtin_sfx["split"] = _synth_arpeggio([1046.5, 1396.9, 1760.0], 0.026, 0.30)
 	_builtin_sfx["fusion"] = _synth_fusion(290.0, 920.0, 0.20, 0.48)
 	_builtin_sfx["hit"] = _synth_hit_pop(480.0, 190.0, 0.036, 0.34)
@@ -550,7 +504,7 @@ static func reload_custom_audio(node: Node = null, override_roots: Array = []) -
 	for audio_node in active:
 		audio_node.last_played.clear()
 		if audio_node.has_method("stop_beam_hum"):
-			audio_node.stop_beam_hum(true)
+			audio_node.stop_beam_hum()
 		for player in audio_node.players:
 			player.stop()
 			player.stream = null
@@ -733,158 +687,29 @@ static func _synth_arpeggio(notes: Array, step_dur: float, gain: float) -> Audio
 			out[idx] = clampf(out[idx] + bell * env * gain, -1.0, 1.0)
 	return _pack_pcm(out)
 
-# 带通晶透等离子气流（用于清脆高能光流与棱镜微爆空气感；seamless=true 时做等功率首尾交叉无缝循环）
-static func _make_plasma_air(n: int, fc_lo: float, fc_hi: float, seed_val: int, seamless := false) -> PackedFloat32Array:
-	var warmup := 1024
-	var xfade := 1024 if seamless else 0
-	var total := n + warmup + xfade
-	var raw := PackedFloat32Array()
-	raw.resize(total)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_val
-	var a_lp := clampf(TAU * fc_hi / (float(MIX_RATE) + TAU * fc_hi), 0.02, 0.92)
-	var a_hp := clampf(float(MIX_RATE) / (float(MIX_RATE) + TAU * fc_lo), 0.05, 0.99)
-	var lp1 := 0.0
-	var lp2 := 0.0
-	var hp_y := 0.0
-	var hp_x := 0.0
-	for i in total:
-		var wn := rng.randf_range(-1.0, 1.0)
-		lp1 += a_lp * (wn - lp1)
-		lp2 += a_lp * (lp1 - lp2)
-		hp_y = a_hp * (hp_y + lp2 - hp_x)
-		hp_x = lp2
-		raw[i] = hp_y * 2.6
-	var out := PackedFloat32Array()
-	out.resize(n)
-	for i in n:
-		out[i] = raw[warmup + i]
-	if seamless and xfade > 0 and xfade < n:
-		for i in xfade:
-			var u := float(i) / float(xfade)
-			var w_in := sin(u * PI * 0.5)
-			var w_out := cos(u * PI * 0.5)
-			out[i] = out[i] * w_in + raw[warmup + n + i] * w_out
-	return out
-
-static func _synth_laser_ignite(dur: float, gain: float) -> AudioStreamWAV:
-	# 阶段 1 · 晶脆棱镜激光启辉（D 调水晶棱镜：极脆镜片起振微击 + 晶透高能光闪展开，零沉底低音、零风箱呼啸）
-	var n := maxi(64, int(roundf(dur * MIX_RATE)))
-	var air_spark := _make_plasma_air(n, 2200.0, 4600.0, 31419, false)
-	var air_shimmer := _make_plasma_air(n, 1500.0, 3400.0, 31415, false)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	var p_snap := 0.0
-	var p_core := 0.0
-	for i in n:
-		var t := float(i) / float(MIX_RATE)
-		var u := float(i) / float(n)
-		# 1) 0..16ms 极脆光学水晶镜片触发瞬态（2640 -> 1174Hz + 1761Hz 晶点，清脆俐落零闷响）
-		var snap_tone := 0.0
-		if t < 0.016:
-			var ku := t / 0.016
-			p_snap += TAU * lerpf(2640.0, 1174.0, pow(ku, 0.48)) / float(MIX_RATE)
-			var env_s := minf(1.0, t / 0.0007) * pow(1.0 - ku, 2.0)
-			snap_tone = (0.58 * sin(p_snap) + 0.28 * sin(TAU * 1761.0 * t) + 0.14 * sin(p_snap * 1.5)) * env_s * 0.50
-		# 2) 0..24ms 清亮晶棱破空空气瞬态（细腻丝滑不刺耳）
-		var snap_air := air_spark[i] * minf(1.0, t / 0.001) * pow(maxf(0.0, 1.0 - t / 0.024), 2.1) * 0.52
-		# 3) 水晶折射式 FM 晶透展开（587 / 880.5 / 1174 / 1761Hz 清透五度棱镜和声，短促打开即成束）
-		var bloom := minf(1.0, u * 15.0) * pow(1.0 - u, 1.35)
-		var open_br := sin(minf(1.0, u * 1.9) * PI * 0.5)
-		p_core += TAU * 587.0 / float(MIX_RATE)
-		var fm_idx := 0.30 * sin(minf(1.0, u * 2.2) * PI * 0.5) * pow(1.0 - u, 0.75)
-		var crystal := (0.28 * sin(p_core + fm_idx * sin(p_core * 2.0)) + 0.24 * sin(p_core * 1.5) * open_br + 0.28 * sin(p_core * 2.0) * open_br + 0.16 * sin(p_core * 3.0) * open_br) * bloom * 0.44
-		var shimmer := (air_shimmer[i] * 0.48 + air_spark[i] * 0.52 * open_br) * (0.76 + 0.24 * cos(TAU * 26.0 * t)) * bloom * 0.34
-		var mix := (snap_tone + snap_air + crystal + shimmer) * gain
-		out[i] = tanh(mix * 1.1) / 1.1
-	return _pack_pcm(out)
-
-static func _synth_laser_lock(dur: float, gain: float) -> AudioStreamWAV:
-	# 阶段 3 · 满蓄成形锁束（清脆晶棱聚焦定型：水晶体微闪 + D 调清亮高次折射泛音，俐落融入光束）
-	var n := maxi(64, int(roundf(dur * MIX_RATE)))
-	var air_hi := _make_plasma_air(n, 2200.0, 4600.0, 27182, false)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	var p_tick := 0.0
-	for i in n:
-		var t := float(i) / float(MIX_RATE)
-		var u := float(i) / float(n)
-		# 0..16ms 晶透聚焦微点（2936 -> 1761Hz 钻石棱镜落锁脆点）
-		var tick := 0.0
-		if t < 0.016:
-			var ku := t / 0.016
-			p_tick += TAU * lerpf(2936.0, 1761.0, pow(ku, 0.5)) / float(MIX_RATE)
-			tick = sin(p_tick) * minf(1.0, t / 0.0008) * pow(1.0 - ku, 2.1) * 0.38
-		# 清脆晶透棱镜聚焦和声（1174 / 1761 / 2348 / 2935Hz，快收俐落不拖长叮咚）
-		var env := minf(1.0, t / 0.004) * pow(1.0 - u, 2.0)
-		var harm := 0.34 * sin(TAU * 1174.0 * t) + 0.30 * sin(TAU * 1761.0 * t) + 0.22 * sin(TAU * 2348.0 * t) + 0.14 * sin(TAU * 2935.0 * t)
-		var crystal := harm * (0.85 + 0.15 * cos(TAU * 18.0 * t)) * 0.42 * env
-		var airy := air_hi[i] * minf(1.0, t / 0.003) * pow(1.0 - u, 1.8) * 0.42
-		out[i] = tanh((tick + crystal + airy) * gain * 1.08) / 1.08
-	return _pack_pcm(out)
-
-static func _synth_laser_release(dur: float, gain: float) -> AudioStreamWAV:
-	# 阶段 4 · 松手余辉收束：轻盈晶透的光学散射收拢（零低沉下坠，无硬切咔嗒）
-	var n := maxi(64, int(roundf(dur * MIX_RATE)))
-	var air := _make_plasma_air(n, 1800.0, 4100.0, 16180, false)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	var phase := 0.0
-	for i in n:
-		var u := float(i) / float(n)
-		var env := minf(1.0, u * 34.0) * pow(1.0 - u, 1.9)
-		var f := lerpf(1174.0, 587.0, pow(u, 0.6))
-		phase += TAU * f / float(MIX_RATE)
-		var tone := (0.58 * sin(phase) + 0.28 * sin(phase * 1.5) + 0.14 * sin(phase * 2.0)) * 0.46
-		var sigh := air[i] * 0.40
-		out[i] = clampf((tone + sigh) * env * gain, -1.0, 1.0)
-	return _pack_pcm(out)
-
 static func _synth_laser_hum(f0: float, f1: float, dur: float, gain: float) -> AudioStreamWAV:
-	# 试听台单次试听版：清脆晶棱启辉 + 闪烁高透光束 + 轻盈收束
-	var n := maxi(64, int(roundf(dur * MIX_RATE)))
-	var air_spark := _make_plasma_air(n, 2100.0, 4500.0, 42429, false)
-	var air_mid := _make_plasma_air(n, 1500.0, 3400.0, 42424, false)
+	# 温润顺滑的纯五度光学棱镜底鸣（供单次试听，零锯齿不刺耳）
+	var n := maxi(64, int(dur * MIX_RATE))
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var p_snap := 0.0
 	for i in n:
-		var t := float(i) / float(MIX_RATE)
 		var u := float(i) / float(n)
-		var snap := 0.0
-		if t < 0.016:
-			var ku := t / 0.016
-			p_snap += TAU * lerpf(2640.0, f1, pow(ku, 0.48)) / float(MIX_RATE)
-			snap = (0.65 * sin(p_snap) + 0.35 * sin(TAU * 1761.0 * t)) * minf(1.0, t / 0.0007) * pow(1.0 - ku, 2.0) * 0.44
-		var env := minf(1.0, u * 20.0) * pow(1.0 - u, 1.05)
-		var pad := 0.26 * sin(TAU * f0 * t) + 0.24 * sin(TAU * (f0 * 1.5) * t) + 0.30 * sin(TAU * f1 * t) + 0.16 * sin(TAU * (f0 * 3.0) * t)
-		var pulse := 0.76 + 0.24 * cos(TAU * 22.0 * t)
-		var flow := (air_mid[i] * 0.50 + air_spark[i] * 0.50 * pow(maxf(0.0, 1.0 - u * 1.4), 1.3)) * pulse
-		out[i] = tanh((snap + (pad * 0.48 + flow * 0.36) * env) * gain * 1.08) / 1.08
+		var env := sin(u * PI)
+		var t := float(i) / float(MIX_RATE)
+		var wave := 0.58 * sin(TAU * f0 * t) + 0.26 * sin(TAU * f1 * t) + 0.16 * sin(TAU * (f0 * 2.0) * t)
+		out[i] = wave * env * gain
 	return _pack_pcm(out)
 
 static func _synth_laser_beam_loop(f0: float, dur: float, gain: float) -> AudioStreamWAV:
-	# 阶段 2 · 1.0 秒整数周期零接缝晶透光束流：余弦零斜率无缝相锁 + 清亮五度棱镜折射双振 + 丝滑微脉动光流（久听清脆不累耳）
+	# 整数周期无缝循环的丝滑科幻光束持续声（彻底消除 125ms 断续蜂鸣感）
 	var n := maxi(64, int(roundf(dur * MIX_RATE)))
-	var air_hi := _make_plasma_air(n, 2000.0, 4050.0, 88888, true)
-	var air_pulse := _make_plasma_air(n, 1400.0, 3200.0, 88891, true)
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var f1 := roundf(f0)
-	var f_fifth := roundf(f1 * 1.5)
-	var f2 := f1 * 2.0
-	var f3 := f1 * 3.0
-	var f4 := f1 * 4.0
 	for i in n:
 		var t := float(i) / float(MIX_RATE)
-		# 余弦反相交替相锁 + 温和呼吸感，确保循环接缝零跳变且久听丝滑晶透
-		var core := 0.13 * cos(TAU * f1 * t + 0.14 * sin(TAU * f2 * t))
-		var fifth := -0.12 * (cos(TAU * f_fifth * t) + cos(TAU * (f_fifth + 1.0) * t)) * 0.5 * (0.86 + 0.14 * cos(TAU * 3.0 * t))
-		var prism2 := 0.14 * (cos(TAU * f2 * t) + cos(TAU * (f2 + 2.0) * t)) * 0.5 * (0.86 + 0.14 * cos(TAU * 4.0 * t))
-		var prism3 := -0.08 * (cos(TAU * f3 * t) + cos(TAU * (f3 - 2.0) * t)) * 0.5 * (0.80 + 0.20 * cos(TAU * 5.0 * t))
-		var glint := 0.032 * cos(TAU * f4 * t) * (0.76 + 0.24 * cos(TAU * 7.0 * t))
-		var stream_air := 0.17 * air_hi[i] * (0.86 + 0.14 * cos(TAU * 4.0 * t)) + 0.22 * air_pulse[i] * (0.68 + 0.32 * cos(TAU * 22.0 * t))
-		out[i] = tanh((core + fifth + prism2 + prism3 + glint + stream_air) * gain * 1.08) / 1.08
+		var lfo := 0.90 + 0.10 * sin(TAU * 4.0 * t)
+		var wave := 0.58 * sin(TAU * f0 * t) + 0.26 * sin(TAU * (f0 * 1.5) * t) + 0.16 * sin(TAU * (f0 * 2.0) * t)
+		out[i] = wave * lfo * gain
 	var wav := _pack_pcm(out)
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	wav.loop_begin = 0
@@ -892,20 +717,18 @@ static func _synth_laser_beam_loop(f0: float, dur: float, gain: float) -> AudioS
 	return wav
 
 static func _synth_laser_hit(f0: float, f1: float, dur: float, gain: float) -> AudioStreamWAV:
-	# 清脆晶透的水晶光棱命中轻响（与 D 调光束流清亮共振，干脆轻巧不吵耳）
+	# 柔和低噪的晶透光棱命中轻响（避开 2–4kHz 刺耳人耳痛点频段，去除高通白噪嘶鸣）
 	var n := maxi(64, int(dur * MIX_RATE))
-	var air := _make_plasma_air(n, 2200.0, 5000.0, int(f0 * 19.0), false)
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var phase := 0.0
 	for i in n:
 		var u := float(i) / float(n)
-		var env := minf(1.0, u * 36.0) * pow(1.0 - u, 2.2)
-		var f_cur := lerpf(f0 * 1.06, f0 * 0.96, u)
+		var env := minf(1.0, u * 22.0) * pow(1.0 - u, 1.8)
+		var f_cur := lerpf(f0 * 1.06, f0 * 0.92, u)
 		phase += TAU * f_cur / float(MIX_RATE)
-		var tone := 0.52 * sin(phase) + 0.26 * sin(phase * 1.5) + 0.12 * sin(TAU * f1 * float(i) / float(MIX_RATE))
-		var sizzle := air[i] * pow(1.0 - u, 1.6) * 0.30
-		out[i] = clampf((tone + sizzle) * env * gain, -1.0, 1.0)
+		var tone := 0.68 * sin(phase) + 0.24 * sin(phase * 1.5) + 0.08 * sin(phase * 2.0)
+		out[i] = clampf(tone * env * gain, -1.0, 1.0)
 	return _pack_pcm(out)
 
 static func _synth_hum(f0: float, f1: float, dur: float, gain: float) -> AudioStreamWAV:
@@ -1135,43 +958,24 @@ func play(kind: String, pitch := 1.0, min_gap_ms := 40) -> void:
 	ensure_samples()
 	if muted or not _cache.has(kind):
 		return
-	# 四阶段棱镜激光音频引擎（启辉聚焦 → 平滑淡入持续光束流 → 满蓄锁束晶响 → 松手柔收）；玩家放入自定义 laser_tick 时走自定义文件
+	# 持续照射激光时使用专属无缝循环声道，彻底消除 125ms 断续节奏；玩家放入自定义 laser_tick 时走自定义文件
 	if kind == "laser_tick" and min_gap_ms > 0 and String(_sfx_info.get("laser_tick", {}).get("source", "")) == "builtin" and _builtin_beam_loop != null:
 		var now_b := Time.get_ticks_msec()
 		var prev_b: int = int(last_played.get(kind, -9999))
 		if now_b - prev_b >= min_gap_ms:
 			last_played[kind] = now_b
 			play_count += 1
-		# 敌方低频扫射（pitch < 0.80，如指挥官扫射）走单次厚重启辉，不抢占玩家持续光束声道
-		if pitch < 0.80:
-			if now_b - prev_b >= min_gap_ms and _builtin_beam_ignite != null:
-				_play_pool_stream(_builtin_beam_ignite, clampf(pitch * 1.06, 0.70, 0.86), -1.5)
-			return
-		var ratio := clampf((pitch - 0.85) / 0.40, 0.0, 1.0)
-		var started_now := not _beam_active
-		_beam_active = true
-		_beam_fade_out = 0.0
-		beam_hold_t = 0.18
-		_beam_target_db = volume_db + lerpf(-8.5, -1.5, pow(ratio, 0.75))
-		var locked_now := ratio >= 0.96 and not _beam_locked
-		if locked_now:
-			_beam_locked = true
 		if headless or not is_instance_valid(beam_player):
 			return
-		if started_now:
-			_beam_age = 0.0
-			if _builtin_beam_ignite != null:
-				_play_pool_stream(_builtin_beam_ignite, 1.0, -1.0)
-		if locked_now and _builtin_beam_lock != null:
-			_play_pool_stream(_builtin_beam_lock, 1.0, -1.8)
-		var target_p := lerpf(0.94, 1.08, ratio)
+		beam_hold_t = 0.22
+		var target_p := clampf(pitch, 0.82, 1.32)
+		beam_player.volume_db = volume_db - 0.5
 		if beam_player.stream != _builtin_beam_loop or not beam_player.playing:
 			beam_player.stream = _builtin_beam_loop
 			beam_player.pitch_scale = target_p
-			beam_player.volume_db = volume_db - 15.0
 			beam_player.play()
 		else:
-			beam_player.pitch_scale = lerpf(beam_player.pitch_scale, target_p, 0.22)
+			beam_player.pitch_scale = lerpf(beam_player.pitch_scale, target_p, 0.25)
 		return
 	var now := Time.get_ticks_msec()
 	var prev: int = int(last_played.get(kind, -9999))

@@ -1079,9 +1079,7 @@ func record_shop_dummy_hit(amount: float, hit_pt: Vector2, is_laser := false, is
 	shop_dummy_hits.append({"t": elapsed, "d": amount})
 	if amount >= 2.0:
 		spawn_popup(hit_pt, "−%.0f" % amount, Display.GOLD if amount >= 20.0 else Display.TEXT, 12)
-	if is_laser:
-		play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.90, 1.20, beam_ratio), 160)
-	else:
+	if not is_laser:
 		play_sfx("hit", rng.randf_range(0.95, 1.12), 80)
 
 func hp_total_ratio() -> float:
@@ -3585,9 +3583,7 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		if eff_amt >= (4.0 if src == "laser" else 2.0):
 			var dcol := Display.GOLD if is_crit else (Display.GOLD if eff_amt >= 22.0 else Display.TEXT)
 			spawn_popup(hit_pt, ("⚡暴击−%.0f" if is_crit else "−%.0f") % eff_amt, dcol, 13 if is_crit else 11)
-		if src == "laser":
-			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.90, 1.20, beam_ratio), 160)
-		else:
+		if src != "laser":
 			play_sfx("hit", rng.randf_range(0.95, 1.12), 80)
 		return
 	var shielded_hit := false
@@ -3639,9 +3635,7 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		if eff_amt <= 0.001:
 			if src != "laser" and absorb >= 3.0:
 				spawn_popup(hit_pt, "盾 −%.0f" % absorb, Display.CYAN, 11)
-			if src == "laser":
-				play_sfx("laser_hit", lerpf(1.00, 1.18, beam_ratio), 160)
-			else:
+			if src != "laser":
 				play_sfx("ui", 1.2, 70)
 			if pulse:
 				_shield_pulse(e.p, src)
@@ -3763,9 +3757,7 @@ func damage_enemy(index: int, amount: float, hit_pt: Vector2, src := "proj", arm
 		spawn_coin_drop(e)
 		maybe_drop(e)
 	else:
-		if src == "laser":
-			play_sfx("laser_hit_full" if beam_ratio >= 0.98 else "laser_hit", lerpf(0.90, 1.20, beam_ratio), 160)
-		else:
+		if src != "laser":
 			play_sfx("hit", rng.randf_range(0.92, 1.10), 80)
 	if pulse:
 		_shield_pulse(e.p, src)
