@@ -51,10 +51,10 @@ func _init() -> void:
 	emit_result(res, 0 if res.get("ok", false) else 0)
 
 func handle_schema() -> Dictionary:
-	var dialogs_script = load(OS.get_environment("FORGE_DIR") + "/dialogs.gd")
+	var presets_script = load(OS.get_environment("FORGE_DIR") + "/presets.gd")
 	var builtins := []
-	if dialogs_script != null:
-		for item in dialogs_script.builtins():
+	if presets_script != null:
+		for item in presets_script.builtins():
 			builtins.append({
 				"category": item.category,
 				"name": item.spec.name,

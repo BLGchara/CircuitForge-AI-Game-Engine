@@ -432,6 +432,28 @@ class McpServerTest(unittest.TestCase):
             self.assertLessEqual(ai_evolver._estimate_branches(child["steps"]), 12)
             sandbox.precheck_spec(child)
 
+    def test_prompt_parser_offline_and_clarification(self):
+        import prompt_parser
+
+        # Ambiguous fusion asks for trigger first, then scope
+        q1 = prompt_parser.ask_first("红蓝融合")
+        self.assertIsNotNone(q1)
+        self.assertIn("融合", q1["question"])
+        q2 = prompt_parser.ask_first("红蓝融合\n拖尾交叉")
+        self.assertIsNotNone(q2)
+        self.assertIn("生效", q2["question"])
+        self.assertIsNone(prompt_parser.ask_first("红蓝融合\n拖尾交叉\n指定弹对"))
+
+        # Complete offline parsing produces valid DSL spec
+        spec = prompt_parser.local("「星环」星形子弹，消耗2发，5颗小星星环绕，半径68，转速90，4W")
+        self.assertEqual(spec["name"], "星环")
+        self.assertEqual(spec["watts"], 4)
+        sandbox.precheck_spec(spec)
+
+        # Unsupported arbitrary effect rejected
+        with self.assertRaises(ValueError):
+            prompt_parser.local("召唤闪电穿墙黑洞")
+
 
 if __name__ == "__main__":
     unittest.main()

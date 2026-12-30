@@ -21,7 +21,7 @@
 
 - **更新日期**：2026-12-30
 - **当前更新者**：Antigravity (Gemini 全栈独立交付 `v0.95`)
-- **当前版本**：`v0.95`（架构深度拆分 + 引擎级高弹幕性能优化、上限扩容、4 处边界修复与 30 场双人格平衡复审：跨端对齐 Python `sandbox.py`「6 玩法 + 1 外观」校验；根治满上限开火空耗弹药并实现主发优先挤出+零出膛退弹兜底；两轮无状态委托拆分将 `arena.gd` 从 `10,016` 行腰斩至 `4,967` 行，抽出 `arena_render.gd` / `boss_director.gd` / `arena_skills.gd` / `arena_input.gd` / `arena_wave.gd`；将 `smoke.gd` 从 `8,420` 行拆为 `616` 行调度器 + `chara/tests/suites/` 5 套件并支持 `--only` 定向快测；新增 80px 空间网格 `Circuit.SpatialGrid`、3 帧索敌缓存、`Fusion.resolve()` 配对哈希+空间分桶、DPI 自适应静态地图 `SubViewport` 缓存与两趟合批 GPU 贴图弹幕渲染；三档同屏弹丸上限提升至 **`96 / 160 / 240` 发**，240 发满弹幕 P95 耗时 `17.532 → 9.293–13.436 ms`；同步外挂工作台 20 动作/7 步与自定义外观弹渲染，修复炸药桶同帧击退网格同步并清理死常量；30 场双人格平衡审计 **`HEALTHY`（0 异常 · 16/16 模块 `OK` · 三机师极差 16.4%）**；全量门禁 `5896 + 275 + 218 + 8 + 15 + 4` 全部 `0` 失败 + `benchmark_suite.py` `10/10` + RTX 4060 1080p 1.5× DPI 实拍全绿）
+- **当前版本**：`v0.95`（架构深度拆分 + 引擎级高弹幕性能优化、上限扩容、4 处边界修复、30 场双人格平衡复审与无头化收口：跨端对齐 Python `sandbox.py`「6 玩法 + 1 外观」校验；根治满上限开火空耗弹药并实现主发优先挤出+零出膛退弹兜底；两轮无状态委托拆分将 `arena.gd` 从 `10,016` 行腰斩至 `4,967` 行，抽出 `arena_render.gd` / `boss_director.gd` / `arena_skills.gd` / `arena_input.gd` / `arena_wave.gd`；将 `smoke.gd` 从 `8,420` 行拆为 `616` 行调度器 + `chara/tests/suites/` 5 套件并支持 `--only` 定向快测；新增 80px 空间网格 `Circuit.SpatialGrid`、3 帧索敌缓存、`Fusion.resolve()` 配对哈希+空间分桶、DPI 自适应静态地图 `SubViewport` 缓存与两趟合批 GPU 贴图弹幕渲染；三档同屏弹丸上限提升至 **`96 / 160 / 240` 发**，240 发满弹幕 P95 耗时 `17.532 → 9.293–13.436 ms`；移除 `chara/Forge.cmd` 及旧外挂 GUI 工作台与 `vendor/` 第三方依赖，抽取纯标准库 `prompt_parser.py` 与无头 `presets.gd` 保留全部 MCP / 平衡审计 / 压测 / C++20 资产；30 场双人格平衡审计 **`HEALTHY`（0 异常 · 16/16 模块 `OK` · 三机师极差 16.4%）**；全量门禁零失败 + RTX 4060 1080p 1.5× DPI 实拍全绿）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
@@ -35,6 +35,9 @@
     - **静态地图 `SubViewport` 缓存升级**：`arena_render.gd` 提取 `_static_map_cache_key(host, dpi)` 纳入 `terrain_id` 与 DPI 缩放（`1.0×–2.0×` 按 0.25 档对齐），1080p 下以 `1842×942` 锐利烘焙；`arena.gd` `_exit_tree()` 移除子节点冗余 `queue_free()`；
     - **炸药桶同帧击退同步空间网格**：`arena_wave.gd` `_detonate_barrel_tnt()` 在 `advancing_shots` 期间对击退后的敌机即时刷新 `host._enemy_grid.insert(...)`；
     - **清理死常量与补齐回归**：移除 `arena.gd` 未使用的 `CAP`/`MAX_SPARKS`/`MAX_RIPPLES` 与 `lab.gd` 未使用的 `MAX_SPARKS`/`MAX_RIPPLES`（保留 `arena.CHARGE_RULE` 与 `lab.CAP`）；在 `suite_modern.gd`、`CircuitForge/verify.gd` 与 `test_mcp.py` 补充全部专项回归。
+  - **移除旧外挂 GUI 工作台与 `Forge.cmd`（按方案 A 零依赖无头化）**：
+    - 彻底删除 `chara/Forge.cmd`、`CircuitForge/{forge.py,main.gd,viewer.gd,dialogs.gd,keys.gd,test_forge.py,requirements.txt}`、`CircuitForge/vendor/` 与旧版工作台截图目录 `CircuitForge/docs/`；游戏本体 `chara/` 与游戏内试制工坊/黑市制作台 100% 完整保留；
+    - 抽取零第三方依赖的 `CircuitForge/prompt_parser.py` 与纯无头 `CircuitForge/presets.gd`，无缝承接 `mcp_server.py` / `mcp_runner.gd` / `verify.gd` 共享逻辑，并在 `test_mcp.py` 补齐离线解析与多轮澄清单测，整个 `CircuitForge/` 现为 100% Python 标准库零外部包依赖。
   - **新弹幕上限（96/160/240）30 场双人格平衡复审 + RTX 4060 实拍**：
     - `python CircuitForge/balance_auditor.py --write-report` 全量 30 场复测判定 **`HEALTHY`（0 异常 · 16/16 飞行模块全 `OK` · 8 蓝图 `5.7–12.4 dmg/W` · 三机师拟人 DPS 极差 `16.4%` · 拟人 Diff 3 胜率平滑升至 `33.3%` · 黑市均持 `190.4 G`）**；
     - RTX 4060 1080p（`1.5×` DPI，`SubViewport 1842×942`）实拍验收地图边框、地形等高线与 201 发合批弹幕像素对齐锐利无偏移。
@@ -363,10 +366,9 @@
 | --- | --- | --- |
 | 游戏本体全量回归（5 领域套件，`--only` 可分跑） | `chara/tests/smoke.gd` | `Checks: 5896   Failures: 0`（`core 640 / mid 1653 / ui 2096 / combat 1315 / modern 192`） |
 | 窗口实机设置与战役持久化回归 | `chara/tests/smoke.gd -- --v510-window` | `Window checks: 275   Failures: 0` |
-| 工作台模块、预设与 20 动作/7 步同步校验 | `CircuitForge/verify.gd` | `Module checks 218 / failures 0` |
-| Python WebSocket 桥接单测 | `CircuitForge/test_forge.py` | `Ran 8 tests ... OK` |
-| MCP 协议 + 15 Tools + OS 沙盒 + 跨端 7 步/`nova` 进化测试 | `CircuitForge/test_mcp.py` | `Ran 15 tests ... OK` |
-| 端到端集成检查（含工作台活表单/沙盒） | `python forge.py --check` | `Multiline / Mouse / Library + Live Bare Sandbox / Questions + Live Trial` 全部 `PASS` |
+| 无头模块、内置预设与 20 动作/7 步校验 | `CircuitForge/verify.gd` | `Module checks 209 / failures 0` |
+| MCP 协议 + 15 Tools + Live RPC + OS 沙盒 + 离线解析测试 | `CircuitForge/test_mcp.py` | `Ran 16 tests ... OK`（纯标准库零依赖） |
+| 8 阶段实时 MCP + Live RPC 端到端演示检查 | `python demo_mcp_pipeline.py --check` | `8 / 8` 阶段全通过 |
 | 双人格 30 场全维度平衡审计（新 96/160/240 上限） | `python balance_auditor.py --write-report` | **`HEALTHY`（0 异常 · 16/16 模块 `OK` · 三机师拟人 DPS 极差 `16.4%` · 黑市 `190.4 G`）** |
 | 极端压力 & OS 级沙盒基准（`benchmark_suite.py`） | 240 发满弹幕战场 + 24 束障碍索敌激光 + Live RPC + 10 项攻防 | 240 弹战场 P95 `9.293–13.436 ms` · 合束误差 `0.000%` · Live RPC 提速 `683×` · 攻防 `10/10 (100%)` |
 
@@ -380,5 +382,5 @@
 ## 5. 关键注意事项 / 踩坑备忘
 
 - 仓库使用本地 Git 配置，推到 GitHub 前需将 `git config user.name` / `user.email` 改为本人 GitHub 账号信息。
-- `CircuitForge/vendor/` 已被 `.gitignore` 忽略；迁移新环境时在 `CircuitForge/` 运行 `python -m pip install -r requirements.txt --target vendor`。
+- `CircuitForge/` 现已 100% 去除第三方 Python 依赖（无需 `pip install` 或 `vendor/`），仅需 Python 3.12 标准库即可直接运行全部 MCP / 平衡审计 / 压测脚本。
 - Windows 下注意路径使用正斜杠设置 `FORGE_DIR`（见 `AGENTS.md` 中的 PowerShell 复测命令）。

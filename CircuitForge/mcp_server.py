@@ -352,19 +352,18 @@ def call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         elif name == "get_engine_schema":
             data = _select_adapter(arguments).get_schema()
         elif name == "parse_module_prompt":
-            # Only the legacy prompt bridge imports the vendored WebSocket server.
-            import forge
+            import prompt_parser
 
             prompt = str(arguments.get("prompt", "")).strip()
             followup = str(arguments.get("followup", "")).strip()
             if not (1 <= len(prompt) <= sandbox.MAX_PROMPT_CHARS):
                 raise sandbox.SandboxError("prompt 长度须在 1 至 800 字之间。")
             combined = prompt + ("\n" + followup if followup else "")
-            q = forge.ask_first(combined)
+            q = prompt_parser.ask_first(combined)
             if q:
                 data = {"ok": True, "needs_clarification": True, **q}
             else:
-                spec = forge.local(combined)
+                spec = prompt_parser.local(combined)
                 val = run_godot_action({"action": "validate", "spec": spec})
                 data = {"ok": True, "needs_clarification": False, "spec": spec, "validation": val}
         elif name == "validate_module_spec":

@@ -46,28 +46,25 @@
 | OS 级 Windows Job 沙盒 & 攻防拦截 | `python CircuitForge/benchmark_suite.py` | 10 类注入 / 穿越 / 未鉴权 / 并发 / OS 内存与进程配额 **`10 / 10 (100%)` 拦截**（峰值 `116.3 MB / 512 MB`） |
 | 8 阶段实时 MCP + 热更新现场演示 | `python CircuitForge/demo_mcp_pipeline.py` | 握手 / 编 DSL / 攻防 / A/B / 优化 / 进化 / AI 试玩 / **Live 热更与回滚**全通过 |
 | 双人格 30 场全维度 AI 平衡审计 | `python CircuitForge/balance_auditor.py --write-report` | **`HEALTHY`（0 异常）**：**16/16 弹道模块全 `OK`**，8 蓝图瓦效健康，双人格曲线均衡 |
-| 自动化回归门禁 | `smoke`（无头+窗口）+ `verify` + `test_forge` + `test_mcp` + `--check` | **`5862 + 275 + 206 + 8 + 13 + 4 = 6368` 全部 `0` 失败** |
+| 自动化回归门禁 | `smoke`（5 套件+窗口）+ `verify` + `test_mcp` | **`5896 + 275 + 209 + 16 = 6396` 全部 `0` 失败**（纯标准库零第三方依赖） |
 
 ---
 
 ## 🚀 快速体验与演示
 
 ```powershell
-# 1. 双击直接游玩《过载回路》（零 Python / 零 API 依赖）
+# 1. 双击直接游玩《过载回路 v0.95》（零 Python / 零 API 依赖，内置 AI 试制工坊）
 .\chara\Play.cmd
 
-# 2. 启动外挂式 Circuit Forge 弹道开发工作台
-.\chara\Forge.cmd
-
-# 3. 1 键现场演示 8 阶段标准 MCP 引擎通信 + 安全攻防 + 进化合成 + AI 试玩 + Live RPC 实时热更与回滚
+# 2. 1 键现场演示 8 阶段标准 MCP 引擎通信 + 安全攻防 + 进化合成 + AI 试玩 + Live RPC 实时热更与回滚
 python .\CircuitForge\demo_mcp_pipeline.py
 
-# 4. 运行双人格 30 场全维度自动化平衡性审计并更新 BALANCE_REPORT.md
+# 3. 运行双人格 30 场全维度自动化平衡性审计并更新 BALANCE_REPORT.md
 python .\CircuitForge\balance_auditor.py --write-report
 ```
 
 更多技术文档：
-- 完整演进开发日志（v0.08 → v0.94）：[DEVLOG.md](DEVLOG.md)
+- 完整演进开发日志（v0.08 → v0.95）：[DEVLOG.md](DEVLOG.md)
 - 自定义音效剪辑与 ComfyUI 角色素材替换手册：[chara/AUDIO_AND_ASSET_GUIDE.md](chara/AUDIO_AND_ASSET_GUIDE.md)
 - 系统架构图与 6 层 + OS 级安全沙盒详述：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 3 分钟面试实机讲解与追问速答：[INTERVIEW_DEMO.md](INTERVIEW_DEMO.md)

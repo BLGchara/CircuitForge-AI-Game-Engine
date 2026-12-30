@@ -9,8 +9,8 @@
 - `chara/`：**《过载回路 / Overload Circuit》游戏本体**（Godot 4.8，GDScript，Windows 键鼠）。
   - **硬约束**：`chara/` 必须能通过 `Play.cmd` 或 Godot F5 独立运行，**绝对禁止**在 `chara/` 中硬编码依赖 `CircuitForge/`、Python 服务或任何外部模型 SDK。
   - 所有界面与视觉效果采用纯代码程序化绘制（统一复用 `chara/scripts/instruments.gd`）。
-- `CircuitForge/`：**外挂式弹道开发工作台**（Python 3.12 + Godot 外部 `SceneTree` 启动脚本）。
-  - 通过 `chara/Forge.cmd` 启动 `forge.py`（本机 WebSocket 桥接 + 会话 token 鉴权），并挂载 `chara/scenes/lab.tscn`。
+- `CircuitForge/`：**无头 AI 游戏引擎控制面与自动化工程工具链**（纯 Python 3.12 标准库零第三方依赖 + Godot 4.8 无头沙盒脚本）。
+  - 提供标准 MCP（15 Tools + 3 Resources）、常驻低延迟 Live Engine RPC、6 层 + OS 级 Job Object 安全沙盒、30 场双人格平衡审计官、闭环进化合成器、可复现压测套件与 C++20 原型（游戏内玩家试制工坊已完整内置在 `chara/` 本体中，不再保留外挂 GUI 弹窗 `Forge.cmd`）。
   - 发布游戏时仅导出 `chara/`，不分发 `CircuitForge/`。
 
 ## 2. 核心文件索引
@@ -39,43 +39,45 @@
 | `chara/scripts/arena_input.gd` | 战役全量键鼠输入分发、Esc 分层菜单、4 步教学锁定、改装台/复盘/统计面板点击交互（无状态委托） |
 | `chara/scripts/arena_wave.gd` | 波次编排、10 种特色地形与障碍生成、9 种奇遇事件调度及炸药桶/液氮桶等战场道具引爆（无状态委托） |
 | `chara/tests/smoke.gd` + `chara/tests/suites/*.gd` | 精简回归入口（616 行，支持 `--only core\|mid\|ui\|combat\|modern` 与 `--v510-window`）+ 5 大领域测试套件（~5,900 项 + 275 窗口项） |
-| `CircuitForge/forge.py` | 本机 WebSocket 服务、本地规则解析、多轮澄清逻辑、可选 Anthropic API 请求 |
-| `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（12 Tools + 3 Resources） |
+| `CircuitForge/mcp_server.py` | 标准 MCP（JSON-RPC 2.0 over stdio）引擎通信服务（15 Tools + 3 Resources，纯标准库零依赖） |
+| `CircuitForge/live_rpc.py` + `live_engine_host.gd` | 常驻低延迟 Live Engine RPC（127.0.0.1 TCP NDJSON + 256-bit Bearer Token 热更与原子回滚） |
+| `CircuitForge/prompt_parser.py` + `presets.gd` | 供 MCP 使用的无头离线自然语言解析、多轮澄清与内置预设清单（零外部依赖） |
 | `CircuitForge/adapter.py` | 可插拔 `EngineAdapter` 抽象层（`overload-circuit` + 第二验证项目 `tower-defense-demo`） |
 | `CircuitForge/mcp_runner.gd` | 无头 Godot 4.8 沙盒执行器（校验/试射/优化/`audit_modules`/`batch_simulate`） |
 | `CircuitForge/ai_evolver.py` | 闭环多代进化式 DSL 芯片合成器（MCP Tool #11 `evolve_module`） |
 | `CircuitForge/balance_auditor.py` + `playtest_runner.gd` + `ai_playtester.py` | 双人格（`human` vs `pro`）30 场全维度自动平衡审计官（MCP Tool #12）与 `BALANCE_REPORT.md` 生成器 |
-| `CircuitForge/demo_mcp_pipeline.py` + `INTERVIEW_DEMO.md` | 1 键 7 阶段实时 MCP 现场演示脚本与 3 分钟面试讲解稿 |
-| `CircuitForge/sandbox.py` | 动态资源隔离、路径穿越防护、动作白名单预检与结构化审计日志 |
-| `CircuitForge/benchmark_suite.py` | 可复现 120 帧压测、能量守恒校验、MCP 延迟与安全攻防评测套件 |
+| `CircuitForge/demo_mcp_pipeline.py` + `INTERVIEW_DEMO.md` | 1 键 8 阶段实时 MCP + Live RPC 现场演示脚本与 3 分钟面试讲解稿 |
+| `CircuitForge/sandbox.py` | OS 级 Windows Job Object + 动态资源隔离、路径穿越防护、动作白名单预检与结构化审计日志 |
+| `CircuitForge/benchmark_suite.py` | 可复现 120 帧压测、能量守恒校验、MCP/Live RPC 延迟与安全攻防评测套件 |
 | `ARCHITECTURE.md` | 面向面试官的系统架构图、6 层安全沙盒说明与实测量化报告 |
-| `CircuitForge/main.gd` | 工作台主入口、20 动作/7 步表单与 JSON 双向同步、防抖校验、试装与单枪撤销 |
 | `CircuitForge/bench.gd` | 场景树外 60 Hz 独立沙盒试射与 10 组组合矩阵报告 |
-| `CircuitForge/viewer.gd` | 裸枪实时交互试射沙盒、试制/裸枪对照、自定义外观弹与星环融合渲染、激光开关与模板直选 |
-| `CircuitForge/dialogs.gd` | 多轮澄清弹窗与分类资源库（内置只读 + 本地持久化自建预设） |
-| `CircuitForge/verify.gd` | 工作台模块与预设无头测试 |
-| `CircuitForge/test_forge.py` | Python WebSocket 桥接服务单元测试 |
-| `CircuitForge/test_mcp.py` | MCP 协议握手、实机工具链路与沙盒安全攻防集成测试 |
+| `CircuitForge/verify.gd` | 无头模块、内置预设与 20 动作/7 步沙盒校验测试 |
+| `CircuitForge/test_mcp.py` | MCP 协议握手、实机工具链路、Live RPC、离线解析与沙盒安全攻防集成测试 |
 
 ## 3. 安全与工程红线
 
 1. **禁止任意代码执行**：无论本地规则还是 AI 生成，只能产出受 `pattern.gd` 校验的数据结构/注册动作，不得动态 `eval` 或执行未受控脚本。
 2. **凭据不入库**：任何 `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / 私人 Token 仅从环境变量读取，严禁写入代码或提交到 Git。
 3. **不破坏既有约束**：新增能力必须同时补充校验、执行逻辑、自动化测试与文档记录。
-4. **大文件不入库**：`Godot_v4.8-stable_win64.exe`、`.zip`、`chara/.godot/`、`CircuitForge/vendor/` 等由根 `.gitignore` 排除。
+4. **大文件不入库**：`Godot_v4.8-stable_win64.exe`、`.zip`、`chara/.godot/` 等由根 `.gitignore` 排除。
 
 ## 4. 每次改动后的标准验证命令（Windows PowerShell）
 
-在 `F:\godot\CircuitForge` 目录下执行以下全部检查（均不发起外部付费模型请求）：
+在 `F:\godot\CircuitForge` 目录下执行以下全部检查（零第三方依赖、不发起外部付费模型请求）：
 
 ```powershell
 $env:FORGE_DIR = (Get-Location).Path.Replace('\','/')
 $godot = '..\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe'
 & $godot --headless --path ../chara --script res://tests/smoke.gd
 & $godot --headless --path ../chara --script "$env:FORGE_DIR/verify.gd"
-python test_forge.py -v
 python test_mcp.py -v
-python forge.py --check
+```
+
+可选窗口实机与快速定向回归：
+
+```powershell
+& $godot --path ../chara --script res://tests/smoke.gd -- --v510-window
+& $godot --headless --path ../chara --script res://tests/smoke.gd -- --only modern
 ```
 
 ## 5. 多 Agent 交接约定（GPT ↔ Antigravity）

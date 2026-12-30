@@ -146,8 +146,8 @@ func _initialize() -> void:
 	check(ric.shots.is_empty(),"distance budget")
 	ric.free()
 	check_replays(bench,stars)
-	var Dialogs = load(OS.get_environment("FORGE_DIR")+"/dialogs.gd")
-	var presets: Array = Dialogs.builtins()
+	var Presets = load(OS.get_environment("FORGE_DIR")+"/presets.gd")
+	var presets: Array = Presets.builtins()
 	check(presets.size()>=15,"curated linkage presets loaded")
 	for entry in presets:
 		check(Pattern.validate(entry.spec)=="","preset valid: "+entry.spec.name)
@@ -156,7 +156,7 @@ func _initialize() -> void:
 			check(pb.install(1,entry.spec)=="","preset installs: "+entry.spec.name)
 			var pr: Dictionary = bench.run(pb,true)
 			check(pr.frames.size()>1,"preset simulates: "+entry.spec.name)
-	# v0.95 工作台 20 动作与 7 步（6 玩法 + 1 外观）同步校验与实测
+	# v0.95 20 动作与 7 步（6 玩法 + 1 外观）无头校验与实测
 	var seven_step := {
 		"name": "七步剑阵",
 		"watts": 8,
@@ -175,11 +175,6 @@ func _initialize() -> void:
 	check(b7.install(1, seven_step) == "", "v0.95 7-step spec installs")
 	var r7: Dictionary = bench.run(b7, true)
 	check(r7.frames.size() > 1 and r7.damage > 0.0, "v0.95 7-step spec simulates with damage")
-	var main_src: String = FileAccess.get_file_as_string(OS.get_environment("FORGE_DIR") + "/main.gd")
-	for op_tag in ["\"visual\":", "\"zone\":", "\"status\":", "\"motion\":", "\"utility\":", "\"nova\":", "\"bounce\":", "\"pierce\":"]:
-		check(main_src.contains(op_tag), "v0.95 main.gd form supports " + op_tag)
-	var viewer_src: String = FileAccess.get_file_as_string(OS.get_environment("FORGE_DIR") + "/viewer.gd")
-	check(viewer_src.contains("draw_custom_bullet") and viewer_src.contains("merge_stacks"), "v0.95 viewer.gd renders visual bullets and burn merge")
 	print("Module checks ",total," / failures ",failed)
 	quit(1 if failed else 0)
 

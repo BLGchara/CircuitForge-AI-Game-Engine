@@ -1,141 +1,51 @@
-# Circuit Forge · AI 游戏引擎控制面与弹道开发工作台
+# CircuitForge · 无头 AI 游戏引擎控制面与自动化工程工具链
 
-> **最新演进版本：`v3.4`**（已扩展为标准 **MCP 12 工具服务端**、双项目 `EngineAdapter`、闭环进化式芯片合成器 `evolve_module`、双人格 30 场平衡审计官 `audit_game_balance`、6 层安全沙盒与 C++20 原型）。  
-> 最新文档入口：[总览 README.md](../README.md) ｜ [完整开发日志 DEVLOG.md](../DEVLOG.md) ｜ [MCP 接入文档 MCP_README.md](MCP_README.md) ｜ [双人格平衡报告 BALANCE_REPORT.md](BALANCE_REPORT.md) ｜ [性能与安全压测 BENCHMARK_REPORT.md](BENCHMARK_REPORT.md)。  
-> 下文保留 `0.7–0.9` 早期交互工作台详细规则与操作说明。
+> **定位**：《过载回路 / Overload Circuit》（`chara/`）的无头开发控制面，**纯 Python 3.12 标准库零第三方依赖** + Godot 4.8 无头仿真沙盒。  
+> **解耦原则**：玩家游玩与游戏内 AI 试制工坊已完整内置在 `chara/` 本体中（双击 [chara/Play.cmd](../chara/Play.cmd) 独立运行）；发布游戏时仅导出 `chara/`，不分发 `CircuitForge/`。
 
-这是《过载回路》的开发者工具原型。普通版从 [Play.cmd](../chara/Play.cmd) 启动。开发版从 [Forge.cmd](../chara/Forge.cmd) 启动。两个入口使用同一份游戏代码。开发版另起一个本机 Python 服务，并通过外部 Godot 启动脚本创建工作台。发布游戏时只导出 chara 工程，不分发 CircuitForge 目录及 Forge.cmd。
+---
 
-## 0.9 · 弹道回放与枪型对照
+## 核心能力模块
 
-开发版靶场上方点「开发工具 F1」可打开工作台，右上角点「返回靶场」可退出。两个方向都保留 F1 快捷键。
-
-![棱镜激光分裂与试射数据](docs/legacy_screenshots/prism09.png)
-
-1. 顶栏点「棱镜激光」载入演示草稿。该预设会替换未保存的编辑内容，建议先把想保留的草稿存入资源库。演示默认三支、总夹角 42°、每支 45%。这些数值只属于这枚试制件。
-2. 回放左上角可选「当前」或折线、星弧各自的实体弹和激光基准。当前电路会保留其余组件，使用已装备试制件的位置或选中的槽位。四种基准只保留机型和指定弹种，试制件放在枪械后的第一格。
-3. 点击画布瞄准，切换固定靶与巡逻靶。默认半速，可切换 0.25、0.5、1、2 倍。拖动时间条会暂停，切换原装和试制时保留时刻，短回放停在最后一帧。数值面板停改约 0.18 秒后自动校验，JSON 编辑后点击「校验试射」。
-4. 激光在 1.20 秒满蓄后按实际光路分叉，棱镜标记分裂位置。只有先抵达分裂点才会出现分支。图内扣血随时间更新，下方总伤害来自完整一轮。实际伤害取决于穿透和命中情况，分支数乘单支倍率仅表示全部命中时的理论倍率。
-5. 裸枪试射期间点「回当前枪检查」，确认实际枪型、弹种和功耗后再决定是否装入。这个按钮不会替换装备。想在游戏里看到激光，可在靶场按 2 选默认星弧，再按 F1 回到工作台。
-
-[星环回放](docs/legacy_screenshots/preview09.png) · [融合回放](docs/legacy_screenshots/fusion09.png) · [靶场实机](docs/legacy_screenshots/lab09.png) · [枪械改装页](docs/legacy_screenshots/laser09.png)
-
-## 0.8 · 资源库和需求确认
-
-点顶部“试试融合”可在本地复现。先选“拖尾交叉”，在回复框补充“射程改为 4 倍”。下一轮输入“指定弹对”。如果已知道规则，可以一次输入“红蓝融合，拖尾交叉，指定弹对，射程4倍”。选择按钮只切换选项，确认后才继续。可以仅写回复。按 Esc 会取消追问，保留草稿。结果先进入工作台校验、试射，点击“装入电路并返回”才影响靶场。
-
-![澄清需求](docs/legacy_screenshots/clarify.png)
-
-“本地规则生成”对融合方式、范围、未指定颜色的光幕和部分增强需求使用预先编写的追问。其他输入依赖关键词。“AI 生成 / 修订”也先经过本地检查，必要时模型可返回一个问题和 2 至 3 个方案。使用 AI 时，回复、先前问题和已校验的试射信息可能随请求发给模型。任何生成内容都必须通过已注册动作的参数校验。不会自动新增可执行能力或分类。
-
-### 资源库
-
-- 分类固定为弹丸交互、视觉拖尾、弹道行为、复合模块。内置预设只读。载入后将替换当前草稿，想保留原稿时先另存。
-- 右侧填写名称并选择分类，点击“保存为新预设”。同类不允许重名。每个文件独立保存在 user://forge_presets/，本机重开仍可使用。旧版单槽草稿仍然可读写。
-- 修改时先载入、编辑，再换名另存。删除自建预设需点两次确认。载入和装配均复制内容，删除不会影响已装配的武器。
-
-![资源库](docs/legacy_screenshots/library.png)
-
-### 融合规则
-
-“光幕”选择红色、蓝色、紫色或红蓝双发。光幕弹带穿透与边界反弹。同一目标每 0.3 秒最多受到同一弹一次伤害。颜色渲染和逻辑标签分离。当前光幕与融合仅用于实体弹。
-
-| 触发方式 | 判定 |
+| 模块 | 职责 |
 | --- | --- |
-| 弹体相撞 | 两颗弹的相对运动路径进入 12 px 范围 |
-| 拖尾交叉 | 两条当前有效的拖尾中心线相交 |
-| 弹体触尾 | 任一弹体接触另一颗弹的历史拖尾 |
+| [mcp_server.py](mcp_server.py) + [mcp_runner.gd](mcp_runner.gd) | 标准 MCP（JSON-RPC 2.0 over stdio）15 Tools + 3 Resources，接入 Antigravity / Desktop GPT / Claude Desktop / Cursor |
+| [live_rpc.py](live_rpc.py) + [live_engine_host.gd](live_engine_host.gd) | 常驻本地 `127.0.0.1` TCP NDJSON 引擎进程 + 256-bit Bearer Token 鉴权，支持毫秒级 `live_hot_patch` 与 32 步原子 `live_hot_rollback` |
+| [sandbox.py](sandbox.py) | 6 层 + OS 级 Windows Job Object 安全沙盒（512 MB 内存上限、4 进程上限、关闭即杀整树、并发槽位保护、20 动作白名单预检、路径穿越拦截、密钥剥离、结构化审计日志） |
+| [adapter.py](adapter.py) | 可插拔跨项目 `EngineAdapter` 抽象层（`overload-circuit` 真实 Godot 引擎 + `tower-defense-demo` 异构验证项目） |
+| [ai_evolver.py](ai_evolver.py) | 闭环多代进化式 DSL 芯片合成器（MCP Tool #11 `evolve_module`） |
+| [balance_auditor.py](balance_auditor.py) + [ai_playtester.py](ai_playtester.py) + [playtest_runner.gd](playtest_runner.gd) | 双人格（`human` vs `pro`）30 场全维度平衡审计官（MCP Tool #12）与 [BALANCE_REPORT.md](BALANCE_REPORT.md) 自动生成器 |
+| [benchmark_suite.py](benchmark_suite.py) + [bench_runner.gd](bench_runner.gd) | 120 帧极限压测（含 240 发战场满弹幕）、过载合束能量守恒校验、Live RPC 延迟与 10 项安全攻防评测（[BENCHMARK_REPORT.md](BENCHMARK_REPORT.md)） |
+| [prompt_parser.py](prompt_parser.py) + [presets.gd](presets.gd) + [bench.gd](bench.gd) | 离线自然语言规则解析/多轮澄清、15+ 内置验证预设清单与 60 Hz 独立物理试射器 |
+| [demo_mcp_pipeline.py](demo_mcp_pipeline.py) | 1 键 8 阶段实时 MCP + 攻防 + 进化 + 试玩 + Live RPC 热更/回滚现场演示 |
+| `native_proto/` | 与 `beam.gd` 算法严格对齐的 C++20 零分配光学求交核心（`beam_kernel.hpp`，预留 GDExtension 下沉路径） |
 
-| 范围 | 条件 |
-| --- | --- |
-| 世界 | 当前或备用枪挂载的世界规则可作用于场内任意红蓝弹 |
-| 同枪 | 两弹的来源枪相同 |
-| 同模块 | 两弹的试制配方快照相同 |
-| 指定弹对 | 同一次发射配出的红蓝对，分支继承配对编号 |
+---
 
-默认红蓝双发从枪口两侧相向飞行。融合时消耗两颗原弹，生成独立的紫色光幕弹，不递归融合。伤害按双弹当前伤害之和乘增伤倍率，射程按较长的原弹设计射程乘射程倍率。紫弹按累计路程结束，不沿用原弹剩余寿命。模拟按 60 Hz 运行，融合场景最多观察 30 秒，静止靶总伤害仍封顶 225。图中紫线是融合后弹道。
+## 本机复测命令（Windows PowerShell · 零外部依赖）
 
-![红蓝融合](docs/legacy_screenshots/fusion.png)
-
-## 先试星环（0.7）
-
-输入框支持自动换行、回车换行和粘贴，最多 800 字，生成由按钮触发。选「星环」，也可直接输入“星形子弹，每次消耗两发，命中或到期后变成五颗小星星，半径68像素，快速环绕”。点击本地规则生成，修改参数后点击校验试射。在初始折线、固定三靶和其他参数不变时，半径 52 px 总伤害为 15，68 px 能扫到两侧靶，总伤害为 60。这是单组位置对照，不能直接推出实战强度。
-
-星形、耗弹和终结环绕是三个独立的实体弹属性。它们不占飞行时间步，激光显示“不适用”。默认环绕半径 52 px、90 转/分、持续 1.2 秒，每颗小星对每个目标最多结算一次 30% 主弹伤害。主弹在最终命中、寿命或射程耗尽时生成一圈小星，直接出界不触发。编辑 JSON 可修改持续时间和倍率。小星不能再次生成星环。
-
-## 90 秒演示
-
-1. 启动开发版。点击「星雨」，这枚芯片分成 5 发，覆盖 60 度，每发保留 30% 伤害，随后持续索敌。点击“本地规则生成”即可走一遍 Python 到 Godot 的消息流程，不联网。
-2. 左侧把 30% 改到 40%，点击“校验试射”。在默认折线的固定三靶试验中，五发全中时伤害从 22.5 增至 30。右侧金色数字比较原本装配与草稿。下方十组测试使用所选机型的裸枪，分别测试单装和追加四种模块。
-3. 点击“编辑 JSON”，把 count 改为 20，再校验。程序拒绝越界参数并禁用装配。改回 5 后重新试射。点击“装入电路并返回”，按住左键试枪。新弹丸使用新电路，在途实体弹保留发射时的动作。
-4. 按 F1 回到工作台，点击“撤销装配”。恢复替换前的弹道板，保留实际消耗的弹药与新拾取的物品。手动改动过弹道板时会阻止覆盖，可用 X 拆除。每把枪记录最近一次试制装配。
-5. 按 2 切到星弧，再按 F1，查看同一份草稿的光路。开火需蓄能 1.2 秒，光路触发点按设计距离显示。敌人遮挡会提前截断光束。每把枪限一个试制槽，有试制件时优先选它。若要换槽，先悬停按 X 快拆，再点目标槽。
-6. 按“保存草稿”会覆盖本机唯一的草稿槽 user://forge_module.json。下次启动可“读取草稿”。F1 或 Esc 只关闭工作台，未装入的草稿不会改动靶场。
-
-## 两种生成方式
-
-- 本地规则只识别固定关键词，按出现顺序组合。可试用“「火环」等待，分裂8发，360度，每发25%，爆炸，6W”。支持偏折、加速、减速、重弹、等待、索敌、分裂、爆炸。它不会理解任意语句，使用前请核对动作列表。
-- “AI 生成 / 修订”调用兼容 Anthropic Messages 的 HTTPS 服务。只有主动点击此按钮才会对外发送需求，以及界面上最近校验通过且未再编辑的草稿和十组数字报告。模型可能收费。配置在启动 Python 的环境中读取，变量为 ANTHROPIC_MODEL、ANTHROPIC_API_KEY 或 ANTHROPIC_AUTH_TOKEN，另可设置可信的 ANTHROPIC_BASE_URL 服务根地址。凭据不放入项目。显示“模型已配置”只代表检测到变量。
-- 可以先校验再输入“保留索敌，把单装实体弹总伤害调到 18 点附近，尽量减少分支”，点击 AI 修订。结果回来后重新实测。确认后才会替换电路。超时、非法回复和已过期的请求不替换草稿。服务未连接时可以手动编辑 JSON 和预览。
-
-## 模块格式
-
-```json
-{
-  "name": "星雨",
-  "watts": 4,
-  "steps": [
-    {"op": "split", "count": 5, "angle": 60, "ratio": 0.3},
-    {"op": "seek"}
-  ]
-}
-```
-
-| 动作 | 参数 | 含义 |
-| --- | --- | --- |
-| trail | tone 可取 red、blue、purple、dual | 赋予颜色标签、半透明拖尾、边界反弹与穿透 |
-| fusion | contact 可取 body、cross、touch，scope 可取 world、gun、module、pair，gain 1 到 3，range_scale 1 到 5 | 须配合 trail 使用，默认增伤倍率 1.5，射程倍率 3 |
-| star | 无 | 主弹变成五角星 |
-| ammo | cost 为 1 至 8 的整数 | 每次齐射的总消耗，余弹不足时自动装填 |
-| orbit | count 2 至 9，radius 16 至 100，rpm 15 至 180，seconds 0.3 至 2，ratio 0.05 至 1 | 最终命中或自然结束时生成小星环 |
-| split | count 为 2 到 9 的整数，angle 为 1 到 360，ratio 为 0.05 到 1 | 沿扇形均匀发射，每支继承后续动作。360 度时均匀绕圆排列 |
-| turn | degrees 为 −180 到 180 | 按角度偏转，正数顺时针 |
-| speed | factor 为 0.25 到 3 | 速度乘系数，再限制到 80 至 600 px/s。激光改变后续段长 |
-| wait | 无 | 占一个时间步 |
-| heavy | 无 | 使用原有重弹规则 |
-| seek | 无 | 持续索敌 |
-| blast | 无 | 最多一次，作为命中属性加载，不占时间步 |
-
-名称 1 到 5 字，功耗 1 到 18 W，每枚芯片 1 至 6 个动作，分裂与环绕数量乘积最多 12。全场仍受 120 发实体弹和 48 支激光的运行上限约束。功耗由设计者指定，校验器检查范围和电源余量，不保证数值平衡。没有开放任意代码执行，新增基础能力仍需程序员实现。分离的试射实例和动作白名单属于应用层限制，未实现操作系统级沙盒。
-
-## 怎么读测试报告
-
-预览在场景树外创建独立的靶场实例，固定 60 Hz，使用相同的开火、碰撞和伤害函数。三台靶机各有 75 点血，按设置静止或巡逻，试射期间不复活。统计实际扣血总量，上限为 225。实体弹发射一次，激光照射两秒，包含蓄能。两列的测试时长和耗弹量不同，不能直接作为每秒伤害比较。峰值按每帧结束时场上弹丸和光束数采样。回放按帧记录弹丸、命散副弹、环绕弹、光路和靶机状态，原装与试制使用同一视野。实体弹日志按步骤采集首次观察值，激光列表显示设计触发距离。超载或无效装配不写入当前电路。十组组合属于选定用例，不等于穷举。
-
-## 代码导览
-
-[dialogs.gd](dialogs.gd) 管理资源库和多轮选择窗口。[fusion.gd](../chara/scripts/fusion.gd) 管理碰撞、触发条件与融合。
-
-1. [forge.py](forge.py) 启动本机 WebSocket 服务和开发版 Godot，处理本地语句和可选模型请求。
-2. [main.gd](main.gd) 管理界面、请求编号、草稿、试装和回滚。主界面与 Python 桥都在游戏工程外。
-3. [pattern.gd](../chara/scripts/pattern.gd) 定义可接受的数据与分支规则。[circuit.gd](../chara/scripts/circuit.gd) 编译动作。
-4. [lab.gd](../chara/scripts/lab.gd) 推进实体弹。[beam.gd](../chara/scripts/beam.gd) 推进光路。[bench.gd](bench.gd) 调用同一套逻辑生成实测报告。
-
-## 移植到其他项目要改什么
-
-工作台是当前项目专用的 Godot SceneTree 启动脚本和 Python 辅助进程。它没有注册为 Godot EditorPlugin。试射会加载固定的 lab.tscn，访问 Circuit、弹匣、靶机和伤害记录。模型只能提交现有动作组成的 JSON，新增动作要同时修改能力描述、数据校验、执行和测试。
-
-提取通用工具时，优先分离消息收发、草稿历史和项目适配层。适配层至少需要能列出支持的动作及参数、验证配置、模拟一次、应用和撤销。新的游戏可以自己实现这些操作，无需使用本项目的弹匣或电路。用第二个小场景（例如塔防炮塔）验证切换适配层后同一套工作台能否继续工作。
-
-## 本机复测
-
-当前目录为 F:\godot\CircuitForge。Python 3.12 的 websockets 依赖已安装到本目录的 vendor。迁移机器时用 python -m pip install -r requirements.txt --target vendor 重建。以下检查不会调用远程模型。
+在 `F:\godot\CircuitForge` 目录下执行（不发起任何外部付费模型请求）：
 
 ```powershell
-python test_forge.py
-python forge.py --check
 $env:FORGE_DIR = (Get-Location).Path.Replace('\','/')
 $godot = '..\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe'
-& $godot --headless --path ../chara --script "$env:FORGE_DIR/verify.gd"
+
+# 1. 游戏本体全量回归（支持 --only core|mid|ui|combat|modern 定向快测）
 & $godot --headless --path ../chara --script res://tests/smoke.gd
+
+# 2. 窗口实机设置与战役持久化回归
+& $godot --path ../chara --script res://tests/smoke.gd -- --v510-window
+
+# 3. 沙盒模块、内置预设与 20 动作/7 步无头校验
+& $godot --headless --path ../chara --script "$env:FORGE_DIR/verify.gd"
+
+# 4. MCP 协议、15 工具、Live RPC、离线解析与安全攻防集成测试
+python test_mcp.py -v
+
+# 5. 可选：1 键 8 阶段演示 / 30 场平衡审计 / 压测套件
+python demo_mcp_pipeline.py --check
+python balance_auditor.py --write-report
+python benchmark_suite.py
 ```
+
+更多文档：[总览 README.md](../README.md) ｜ [架构文档 ARCHITECTURE.md](../ARCHITECTURE.md) ｜ [MCP 接入指南 MCP_README.md](MCP_README.md) ｜ [完整开发日志 DEVLOG.md](../DEVLOG.md)
