@@ -962,5 +962,35 @@ static func _test_v095_perf_and_modularization(ctx: SceneTree) -> void:
 		ctx.check(world.shots.size() == 4 and world.shots.all(func(s): return s.visuals.size() == 1 and s.visuals[0].shape == "crescent"), wtag + "环爆后四发子弹全部切换为月牙")
 		world.shots.clear()
 
+	# 11) 方案 A 语义联动激光造型（主束 visuals[0] 配色/尺寸/末端印记 + 分叉子束 visuals[1]）与冰圈防频闪淡入淡出
+	training.board = Circuit.new(1)
+	training.board.unlimited = true
+	training.board.clear_layer(false)
+	training.board.clear_layer(true)
+	ctx.check(training.board.install(1, dual_split.spec) == "", "v0.95 激光装入双阶段造型配方")
+	training.plan = training.board.compile_plan()
+	training.pilot = Vector2(180, 320)
+	training.aim = Vector2.RIGHT
+	training.beam_time = 2.0
+	training.beam_ratio = 1.0
+	training.beam.trace(training.plan, training.pilot, training.aim, 2.0, training.targets, training.hp, training.FIELD, true, 1.0 / 60.0)
+	var root_beams: Array = training.beam.paths.filter(func(p): return int(p.depth) == 0)
+	var child_beams: Array = training.beam.paths.filter(func(p): return int(p.depth) > 0)
+	ctx.check(not root_beams.is_empty() and root_beams[0].visual.label == "铁拳" and root_beams[0].visual.palette == "gold", "v0.95 激光主束继承主弹暖金铁拳造型语义")
+	ctx.check(not child_beams.is_empty() and child_beams.all(func(p): return p.visual.shape == "sword" and p.visual.palette == "ice"), "v0.95 激光分叉子束切换为第二阶段冰蓝飞剑造型")
+	training.queue_redraw()
+	await ctx.process_frame
+	# 冰圈防频闪：出生平滑淡入 + 满上限顶替进入柔和消融队列 + 大号冰圈自适应合并防叠白
+	var ev := Circuit.Events.new()
+	var big_ice := {"element": "ice", "effect": "slow", "radius": 68.0, "seconds": 2.4, "power": 0.45}
+	ev.spawn_zone(Vector2(300, 300), big_ice)
+	ctx.check(ev.zones.size() == 1 and is_equal_approx(float(ev.zones[0].born_t), 0.0), "v0.95 新生冰圈从 born_t=0 平滑淡入")
+	ctx.check(not ev.spawn_zone(Vector2(336, 300), big_ice, 14.0) and ev.zones.size() == 1, "v0.95 连续命中/激光 68px 冰圈在 36px 内原地合并续时防重影叠白")
+	for zi in 16:
+		ev.spawn_zone(Vector2(100 + zi * 50, 300), {"element": "ice", "effect": "slow", "radius": 34.0, "seconds": 2.0, "power": 0.4})
+	ctx.check(ev.zones.size() == Circuit.MAX_ZONES and ev.fading_zones.size() >= 2, "v0.95 超 14 块顶替旧场域转入视觉柔和消融队列，不瞬灭频闪")
+	ev.advance(training, 0.25)
+	ctx.check(ev.fading_zones.is_empty() and float(ev.zones[0].born_t) >= 0.24, "v0.95 消融残影 0.22s 后干净退场且存活场域完成淡入")
+
 	training.free()
 	a.free()

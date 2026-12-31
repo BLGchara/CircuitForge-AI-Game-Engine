@@ -822,6 +822,8 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 	var preview: Control = modal.bullet_preview
 	ctx.check(modal.review.ok and preview.is_visible_in_tree() and preview.size == Vector2(180, 96)
 		and preview.visuals[0].label == "铁拳" and not preview.get_rect().intersects(modal.preview_lbl.get_rect()), "打开工坊直接预览矢量铁拳")
+	ctx.check(modal.input is TextEdit and modal.input.wrap_mode == TextEdit.LINE_WRAPPING_BOUNDARY and modal.input.size.y >= 50
+		and modal.status_lbl.max_lines_visible >= 2 and modal.status_lbl.size.y >= 42, "工坊上下文字区升级为两行换行，长配方与长报错均不截断")
 	var labels: Array = modal.tune_panel.find_children("*", "Label", true, false).map(func(l): return l.text)
 	var buttons := _v59_buttons(ctx, modal.forge_page)
 	ctx.check(modal.tune_panel.find_children("*", "HSlider", true, false).size() == 5 and "💥 伤害倍率" in labels and "📐 子弹尺寸" in labels, "纯外观也有五项手感滑条")
@@ -864,7 +866,18 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 	buttons["+ 寒冰路径"].pressed.emit()
 	ctx.check(modal.review.ok and modal.review.frames == 36 and modal.working_spec.steps[-1] == ctx.V60Ice
 		and modal.tune_content.find_children("*", "HSlider", true, false).size() == 8
-		and modal.tune_content.get_children().any(func(c): return c is Label and c.text == "寒冰路径 · 半径"), "快捷玩法自动重测并生成专属滑条")
+		and modal.tune_content.get_children().any(func(c): return c is Label and c.text == "寒冰路径 · 半径")
+		and modal.quick_buttons["寒冰路径"].text == "✓ 寒冰路径 ×", "快捷玩法自动重测并生成专属滑条与开关态")
+	# 一键删除模块测试：快捷按钮二次点击移除 + 顶部已装积木 × 标签精准删除 + 仅剩 1 步防清空
+	modal.quick_buttons["寒冰路径"].pressed.emit()
+	ctx.check(modal.review.ok and modal.working_spec.steps.all(func(s): return s.op != "zone")
+		and modal.quick_buttons["寒冰路径"].text == "+ 寒冰路径", "快捷积木按钮再次点击直接卸下对应模块")
+	modal.quick_buttons["寒冰路径"].pressed.emit()
+	var chip_btns := _v59_buttons(ctx, modal.step_chips)
+	ctx.check(chip_btns.has("寒冰路径  ×"), "顶部已装积木标签条为每个动作生成一键删除按钮")
+	chip_btns["寒冰路径  ×"].pressed.emit()
+	ctx.check(modal.review.ok and modal.working_spec.steps.all(func(s): return s.op != "zone"), "点击顶部积木 × 标签精准移除指定动作")
+	modal.quick_buttons["寒冰路径"].pressed.emit()
 	var steps: Array = modal.working_spec.steps.duplicate(true)
 	modal.name_input.text = "寒铁"
 	modal.name_input.text_changed.emit(modal.name_input.text)
@@ -936,6 +949,10 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 	ctx.check(not modal.is_open and ctx.V57Forge.load_library(modal.library_path).any(func(it): return it.name == "存退芯"), "点击保存并退出落盘仓库并关闭工坊")
 	modal.open_modal("lab")
 	ctx.check(not modal.has_unsaved_changes(), "无新改动重新打开不误报未保存")
+	modal._use_prompt("星形")
+	ctx.check(not modal.remove_step(0) and modal.working_spec.steps.size() == 1 and "至少保留" in modal.status_lbl.text, "仅剩单个动作时禁止清空并给出提示")
+	modal.close_modal(true)
+	modal.open_modal("lab")
 	modal.close_modal()
 	ctx.check(not modal.is_open, "无未保存改动时直接安静关闭")
 

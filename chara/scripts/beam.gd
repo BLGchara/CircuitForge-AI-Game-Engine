@@ -43,6 +43,7 @@ var plan_seek_lv: int
 var plan_seek_dmg_mult: float
 var plan_speed: float
 var plan_stack_counts: Dictionary
+var plan_visuals: Array = []
 var has_obstacles: bool
 var has_mirrors: bool
 var target_count: int
@@ -147,6 +148,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 	plan_seek_dmg_mult = Circuit.seek_damage_mult(plan_seek_lv)
 	plan_speed = float(plan.get("speed", 200.0))
 	plan_stack_counts = plan.get("stack_counts", {})
+	plan_visuals = Circuit.Events.traits(plan, "visual")
 	has_obstacles = not obstacles.is_empty()
 	has_mirrors = not mirrors.is_empty()
 	target_count = targets.size()
@@ -206,7 +208,7 @@ func trace(plan: Dictionary, origin: Vector2, aim: Vector2, beam_time: float, po
 			# 满长前束在 96px 内只相交一次。每帧仍检查近靶、边界与光学表面。
 			if budget * maxf(20.0, base_spd * HEAD_SCALE * 2.2) >= 96.0 and _clear_muzzle(origin, plan.rays):
 				muzzle_key = [origin, aim, plan.rays, max_paths, base_spd, plan.rule, plan.get("base_reach", 300.0),
-					plan.get("star", false), plan.get("model", -1), plan.get("module_id", "")]
+					plan.get("star", false), plan.get("model", -1), plan.get("module_id", ""), plan_visuals]
 				if muzzle_key == _muzzle_key:
 					for path in _muzzle_paths:
 						raw_paths.append(path.duplicate())
@@ -353,10 +355,15 @@ func zone_points(trigger: String, prop_count := 0) -> PackedVector2Array:
 		var pts: PackedVector2Array = path.points
 		for i in range(1, pts.size()):
 			total += pts[i-1].distance_to(pts[i])
-	var stride := maxf(Circuit.ZONE_SPACING, total / (Circuit.MAX_ZONES - out.size()))
-	var offset := minf(total, stride * 0.5)
+	# 按 16px 分档步长 + 每条分支独立起算，防止单一靶机移动引起所有光束沿线冰圈整体漂移频闪。
+	var raw_stride := total / float(maxi(1, Circuit.MAX_ZONES - out.size()))
+	var stride := maxf(Circuit.ZONE_SPACING, ceilf(raw_stride / 16.0) * 16.0)
 	for path in paths:
 		var pts: PackedVector2Array = path.points
+		var path_len := 0.0
+		for i in range(1, pts.size()):
+			path_len += pts[i-1].distance_to(pts[i])
+		var offset := minf(path_len, stride * 0.5)
 		for i in range(1, pts.size()):
 			var length := pts[i-1].distance_to(pts[i])
 			while offset <= length and length > 0.0:
@@ -366,6 +373,11 @@ func zone_points(trigger: String, prop_count := 0) -> PackedVector2Array:
 				offset += stride
 			offset -= length
 	return out
+
+func _path_visual(depth: int) -> Dictionary:
+	if plan_visuals.is_empty():
+		return {}
+	return plan_visuals[1] if (depth > 0 and plan_visuals.size() >= 2) else plan_visuals[0]
 
 func push_path(line: PackedVector2Array, times: PackedFloat32Array, seg_bounced: PackedByteArray, state: Dictionary, scale: float, joint: bool, split: bool, growing: bool, node_kind := "", stage_idx := 0) -> void:
 	var bbox := Rect2(line[0], Vector2.ZERO)
@@ -377,6 +389,7 @@ func push_path(line: PackedVector2Array, times: PackedFloat32Array, seg_bounced:
 		"split": split, "fused": false, "super_fused": state.super_fused,
 		"node_kind": node_kind, "node_dir": ray_dir,
 		"depth": state.depth, "hue": state.hue, "tone": state.tone, "star": state.star,
+		"visual": _path_visual(int(state.depth)),
 		"growing": growing, "branch_id": state.branch_id, "parent_branch": state.parent_branch,
 		"pair": state.pair,
 		"gun_id": state.gun_id, "module_id": state.module_id, "stage_idx": stage_idx, "dropped": false

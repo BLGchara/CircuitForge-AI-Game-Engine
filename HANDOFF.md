@@ -50,7 +50,12 @@
       - **自由靶场停靠一体化工作台（`lab.gd` / `forge_modal.gd`）**：靶场按 `N` 或点 `✦ 试制工坊 N` 不再弹窗遮屏，而是无缝停靠融合——左上自动切换半高实时可射靶区 `DOCK_FIELD`（`236px` 高，支持边调滑条边开火/走位/换机师/`P` 切电）、中左保留并上移主动技/分支切换/羁绊条、左下铺开 `SLIDER_DOCK` 双列宽敞大字号（`13–14px`）实时热同步滑条区、右侧 `DOCK_CARD` 承接完整工坊主面板（内嵌 `-45°` 顶栏斜纹、终末地暖黄主行动键、全控件 `≥13px` 无 `11px` 挤字）；黑市/局外仓库模态窗同步升级终末地大字号与双页签布局。
       - **主弹 ➔ 分裂/环爆 双阶段造型语义（`circuit.gd` / `arena.gd` / `arena_render.gd` / `lab.gd` / `instruments.gd` / `nl_forge.gd` / `api_auditor.gd`）**：两枚 `visual` 槽位明确为主弹造型（`visuals[0]`）与分裂/环爆/命散后子弹造型（`visuals[1]`），主弹单层纯净绘制不叠绘，分支出膛瞬间切换至第二阶段造型与尺寸；工坊预览盒升级为 `主弹 ➔ 分裂/环爆` 并排动态演进预览；修复「分裂3发，…分裂后变成…」触发重复二次分裂的自然语言解析细节。
       - **超电无限模式引导 + 未保存退出守卫（`forge_modal.gd` / `lab.gd`）**：限电模式下点击 `⚡ 装入试用` 若超限则弹出确认窗询问是否一键切入无限电力并试用；存在未保存改动时退出工坊自动弹出「💾 保存并退出 / 不保存直接退出 / 继续编辑」三选确认，无改动或已保存时静默直接关闭。
-      - **全量验收与远端同步**：扩充 `suite_ui_forge.gd`、`suite_modern.gd` 与 `verify.gd` 回归，4 门禁全部 `0` 失败——`smoke.gd` 无头 **`6093 / 6093`**、`--v510-window` 实机窗口 **`305 / 305`**、`verify.gd` **`370 / 370`**、`test_mcp.py` **`18 / 18`** + RTX 4060 四屏实机截屏审图全绿，已提交并推送至 `origin/main`。
+      - **全量验收与远端同步**：扩充 `suite_ui_forge.gd`、`suite_modern.gd` 与 `verify.gd` 回归，4 门禁全部 `0` 失败——`smoke.gd` 无头 **`6093 / 6093`**、`--v510-window` 实机窗口 **`305 / 305`**、`verify.gd` **`370 / 370`**、`test_mcp.py` **`18 / 18`** + RTX 4060 四屏实机截屏审图全绿。
+    - **工坊交互精修、全界面去顶部三色彩条、方案 A 语义联动激光造型与冰圈护眼防频闪（Gemini 全面体检与独立交付）**：
+      - **上下防截断与一键删除模块（`forge_modal.gd` / `lab.gd`）**：配方框升级为两行换行 `PromptBox`（`TextEdit` 兼容封装，回车刷新不插换行且打字自动屏蔽靶区走位与开火），底部状态/报错栏放开两行完整显示，预览摘要增高防截断；左下 `SLIDER_DOCK` 顶部新增 `已装积木(点×删)` 快捷删除条（支持删除任意文本/按钮加入的积木，仅剩 1 步防清空），右侧「＋ 添玩法积木」同步升级为开关态（已装显示 `✓ 名称 ×`，再点即卸）。
+      - **全界面移除顶部三色彩条（`game.gd` / `lab.gd` / `arena_render.gd` / `panel.gd` / `tech_modal.gd` / `audio_studio.gd`）**：彻底清理全部 9 处 `Display.tricolor_rule(...)`，回归干练纯深炭与细边框。
+      - **方案 A 语义联动激光造型（`beam.gd` / `instruments.gd` / `lab.gd` / `arena_render.gd`）**：激光主束自动继承 `visuals[0]` 配色与粗细微调，按尾迹/叠饰渲染双股螺旋丝带、流光剑气/花瓣/星火与枪口聚能装饰环，在光束末端投射半透明主题造型印记；分叉子光束自动切换至 `visuals[1]` 第二阶段造型，工坊预览盒同步支持激光语义预览（`主束 ➔ 分叉/环爆`）。
+      - **冰圈与地面场域防频闪护眼重做（`circuit.gd` / `beam.gd` / `instruments.gd`）**：所有地面场域新增 `0.16s` 出生淡入与超限顶替 `0.22s` 柔和消融残影队列（`fading_zones`，零伤害/减速副作用）；激光 `zone_points("trail")` 改为 16px 分档步长 + 分支独立起算，配合连续激光/寒霜原地续时（`renew_pad`）彻底消除 5Hz 搬家频闪；柔化 `_ice_crystal` 磨砂冰晶质感与 `volt`/`burn_zone`/波纹高频闪动。全量 4 门禁 `6105 + 305 + 370 + 18` 零失败 + RTX 4060 三屏实机复审全绿，已提交推送至 `origin/main`。
   - **移除旧外挂 GUI 工作台与 `Forge.cmd`（按方案 A 零依赖无头化）**：
     - 彻底删除 `chara/Forge.cmd`、`CircuitForge/{forge.py,main.gd,viewer.gd,dialogs.gd,keys.gd,test_forge.py,requirements.txt}`、`CircuitForge/vendor/` 与旧版工作台截图目录 `CircuitForge/docs/`；游戏本体 `chara/` 与游戏内试制工坊/黑市制作台 100% 完整保留；
     - 抽取零第三方依赖的 `CircuitForge/prompt_parser.py` 与纯无头 `CircuitForge/presets.gd`，无缝承接 `mcp_server.py` / `mcp_runner.gd` / `verify.gd` 共享逻辑，并在 `test_mcp.py` 补齐离线解析与多轮澄清单测，整个 `CircuitForge/` 现为 100% Python 标准库零外部包依赖。
@@ -380,7 +385,7 @@
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体全量回归（5 领域套件，`--only` 可分跑） | `chara/tests/smoke.gd` | `Checks: 6093   Failures: 0`（含矢量图元、双阶段造型、停靠工坊几何与实时试射、超电确认、未保存退出守卫、全控件 `≥13px` 审计，零脚本报错） |
+| 游戏本体全量回归（5 领域套件，`--only` 可分跑） | `chara/tests/smoke.gd` | `Checks: 6105   Failures: 0`（含矢量图元、双阶段造型、方案 A 激光造型、护眼场域淡入淡出、工坊两行防截断与一键删积木、超电确认、未保存退出守卫、全控件 `≥13px` 审计，零脚本报错） |
 | 窗口实机设置与工坊 GPU 回归 | `chara/tests/smoke.gd -- --v510-window` | `Window checks: 305   Failures: 0`（RTX 4060 实机纹理回读、双列滑条拖拽、停靠布局与黑市模态校验全绿） |
 | 无头模块、内置预设与 21 动作/12+2 步校验 | `CircuitForge/verify.gd` | `Module checks 370 / failures 0` |
 | MCP 协议 + 15 Tools + Live RPC + OS 沙盒 + 矢量图元与离线解析测试 | `CircuitForge/test_mcp.py` | `Ran 18 tests ... OK`（纯标准库零依赖） |

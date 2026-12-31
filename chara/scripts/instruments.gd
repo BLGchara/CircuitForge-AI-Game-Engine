@@ -744,16 +744,25 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		var tone: String = path.get("tone", "")
 		var is_star: bool = path.get("star", false)
 		var is_super: bool = bool(path.get("super_fused", false))
+		var vis: Dictionary = path.get("visual", {})
+		var has_vis := not vis.is_empty()
+		var pal: Dictionary = VISUAL_PALETTES.get(String(vis.get("palette", "ice")), VISUAL_PALETTES.ice) if has_vis else {}
 		var col := MINT
 		if tone != "" and Fusion.COLORS.has(tone):
 			col = Color("E66BFF") if (tone == "purple" and is_super) else Fusion.COLORS[tone]
+		elif has_vis:
+			col = pal.main
 		elif is_star and path.depth == 0:
 			col = GOLD
 		elif path.depth > 0:
 			col = BLUE if path.hue < 0 else (IRIS if path.hue > 0 else CYAN)
 		# 平滑限幅 scale 波动，避免转圈擦到墙角/合束临界时整束粗细大幅闪烁跳变
 		var eff_scale: float = clampf(sqrt(float(path.scale)), 0.72, 1.24)
-		var w := clampf(width * eff_scale * pow(0.88, path.depth) * minf(zoom, 1.05) * (1.14 if is_super else 1.0), 1.4, 15.0 if is_super else 13.0) * (0.45 + 0.55 * alpha)
+		var vis_width_mult: float = lerpf(0.84, 1.28, clampf((float(vis.get("scale", 1.0)) - 0.75) / 0.80, 0.0, 1.0)) if has_vis else 1.0
+		var w := clampf(width * eff_scale * vis_width_mult * pow(0.88, path.depth) * minf(zoom, 1.05) * (1.14 if is_super else 1.0), 1.4, 16.5 if is_super else 15.0) * (0.45 + 0.55 * alpha)
+		var core_col: Color = Color("FFF8FF" if is_super else "F6FFFF", alpha)
+		if has_vis and tone == "":
+			core_col = Color(pal.core, alpha)
 		# 自适应渲染 LOD：低/中密采用统一均匀等宽三角光带，高密多分支保留完整外晕合批
 		if not dense:
 			if is_super and tone == "purple":
@@ -761,13 +770,13 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 			_draw_beam_ribbon(c, pts, Color(col, 0.06 * alpha), w * 3.6)
 			_draw_beam_ribbon(c, pts, Color(col, 0.17 * alpha), w * 2.15)
 			_draw_beam_ribbon(c, pts, Color(col, 0.90 * alpha), w)
-			_draw_beam_ribbon(c, pts, Color("FFF8FF" if is_super else "F6FFFF", alpha), maxf(1.3, w * (0.42 if is_super else 0.38)))
+			_draw_beam_ribbon(c, pts, core_col, maxf(1.3, w * (0.42 if is_super else 0.38)))
 		elif not very_dense:
 			if is_super and tone == "purple":
 				_draw_beam_ribbon(c, pts, Color(GOLD, 0.16 * alpha), w * 2.5)
 			_draw_beam_ribbon(c, pts, Color(col, 0.18 * alpha), w * 2.15)
 			_draw_beam_ribbon(c, pts, Color(col, 0.90 * alpha), w)
-			_draw_beam_ribbon(c, pts, Color("FFF8FF" if is_super else "F6FFFF", alpha), maxf(1.2, w * 0.38))
+			_draw_beam_ribbon(c, pts, core_col, maxf(1.2, w * 0.38))
 		else:
 			var wb: float = clampf(roundf(w * 2.0) * 0.5, 1.5, 15.0)
 			var hw_halo: float = wb * 2.15
@@ -782,7 +791,7 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 				batch_outer[ck] = {"col": Color(col, 0.88 * alpha), "w": ow, "pts": PackedVector2Array()}
 			var opt: PackedVector2Array = batch_outer[ck].pts
 			if not batch_core.has(w_key):
-				batch_core[w_key] = {"col": Color("FFF8FF" if is_super else "F6FFFF", alpha), "w": cw, "pts": PackedVector2Array()}
+				batch_core[w_key] = {"col": core_col, "w": cw, "pts": PackedVector2Array()}
 			var cpt: PackedVector2Array = batch_core[w_key].pts
 			var gpt: PackedVector2Array
 			var add_gold := is_super and tone == "purple"
@@ -799,18 +808,64 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 				if add_gold:
 					gpt.append(pa); gpt.append(pb)
 		if alpha > 0.5 and not very_dense:
+			var tfx: String = String(vis.get("trail_fx", "none")) if has_vis else "none"
+			var vshape: String = String(vis.get("shape", "")) if has_vis else ""
+			var rim_col: Color = pal.rim if (has_vis and tone == "") else Color(1, 1, 1, 1)
+			if tfx == "ribbon" and not dense:
+				var rib_a := PackedVector2Array()
+				var rib_b := PackedVector2Array()
+				var acc := 0.0
+				for j in range(1, pts.size()):
+					var seg_v := pts[j] - pts[j - 1]
+					var seg_len := seg_v.length()
+					if seg_len < 1.0:
+						continue
+					var nrm := (seg_v / seg_len).orthogonal()
+					var steps := maxi(2, mini(14, int(seg_len / 22.0)))
+					for si in range(0 if j == 1 else 1, steps + 1):
+						var frac := float(si) / float(steps)
+						var cur_p := pts[j - 1].lerp(pts[j], frac)
+						var wave := sin((acc + seg_len * frac) * 0.085 - t * 8.5) * maxf(3.8, w * 0.92)
+						rib_a.append(cur_p + nrm * wave)
+						rib_b.append(cur_p - nrm * wave)
+					acc += seg_len
+				if rib_a.size() >= 2:
+					c.draw_polyline(rib_a, Color(rim_col, 0.48 * alpha), 1.5, true)
+					c.draw_polyline(rib_b, Color(col, 0.36 * alpha), 1.2, true)
 			var stride := 130.0 if dense else 84.0
 			var travel := fposmod(t * 210.0 + path.hue * 29.0, stride)
 			var dot_r := w * 0.52
+			var glyph_idx := 0
 			for j in range(1, pts.size()):
-				var dist := pts[j - 1].distance_to(pts[j])
+				var seg_v := pts[j] - pts[j - 1]
+				var dist := seg_v.length()
+				if dist < 0.01:
+					continue
+				var fwd := seg_v / dist
+				var side := fwd.orthogonal()
 				while travel < dist:
 					var dot := pts[j - 1].lerp(pts[j], travel / dist)
 					if dense:
-						c.draw_rect(Rect2(dot - Vector2(dot_r, dot_r), Vector2(dot_r * 2.0, dot_r * 2.0)), Color(1, 1, 1, 0.78 * alpha))
+						c.draw_rect(Rect2(dot - Vector2(dot_r, dot_r), Vector2(dot_r * 2.0, dot_r * 2.0)), Color(rim_col, 0.78 * alpha))
+					elif tfx == "petals" or vshape in ["petal", "butterfly"]:
+						var drift := side * sin(t * 4.2 + float(glyph_idx) * 1.9) * (w * 0.72 + 2.5)
+						var gp := dot + drift
+						var gsz := maxf(3.0, dot_r * 1.15)
+						c.draw_colored_polygon(PackedVector2Array([gp + fwd * gsz, gp + side * (gsz * 0.58), gp - fwd * gsz, gp - side * (gsz * 0.58)]), Color(rim_col, 0.74 * alpha))
+					elif tfx == "sparks":
+						var drift := side * (1.0 if glyph_idx % 2 == 0 else -1.0) * (w * 0.55 + 1.5)
+						c.draw_line(dot + drift - fwd * (dot_r * 1.8), dot + drift + fwd * (dot_r * 1.5), Color(rim_col, 0.80 * alpha), 1.6, true)
+					elif tfx == "mist":
+						var drift := side * sin(t * 3.0 + float(glyph_idx) * 2.3) * (w * 0.75)
+						c.draw_circle(dot + drift, maxf(3.2, dot_r * 1.35), Color(rim_col, 0.28 * alpha))
+						c.draw_circle(dot, dot_r * 0.65, Color(core_col, 0.72 * alpha))
+					elif vshape in ["sword", "blade", "crescent", "trident"]:
+						var csz := maxf(4.2, w * 0.78)
+						c.draw_polyline(PackedVector2Array([dot - fwd * csz + side * csz, dot + fwd * (csz * 0.85), dot - fwd * csz - side * csz]), Color(rim_col, 0.78 * alpha), 1.6, true)
 					else:
-						c.draw_circle(dot, dot_r, Color(1, 1, 1, 0.8 * alpha))
+						c.draw_circle(dot, dot_r, Color(rim_col if has_vis else Color.WHITE, 0.8 * alpha))
 					travel += stride
+					glyph_idx += 1
 				travel -= dist
 		var nkind: String = path.get("node_kind", "")
 		if path.get("fused", false) or nkind == "fused":
@@ -820,7 +875,8 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		elif path.joint and nkind != "":
 			mod_nodes.append([pts[-1], nkind, path.get("node_dir", Vector2.RIGHT), col])
 		elif not path.joint:
-			ends.append([pts[-1], col, w, is_star, path.get("growing", false)])
+			var edir := (pts[-1] - pts[-2]).normalized() if pts.size() >= 2 and pts[-1].distance_squared_to(pts[-2]) > 0.01 else Vector2.RIGHT
+			ends.append([pts[-1], col, w, is_star, path.get("growing", false), vis, edir])
 	if very_dense:
 		for g_item in batch_gold.values():
 			if not g_item.pts.is_empty():
@@ -850,8 +906,17 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 		var ew: float = end[2]
 		var estar: bool = end[3]
 		var growing: bool = end[4]
+		var evis: Dictionary = end[5] if end.size() > 5 else {}
+		var edir: Vector2 = end[6] if end.size() > 6 else Vector2.RIGHT
 		glow(c, ep, ew * (1.25 if growing else 0.90), Color(ecol, ecol.a * alpha))
-		if estar:
+		if not evis.is_empty() and alpha > 0.14:
+			var epal: Dictionary = VISUAL_PALETTES.get(String(evis.get("palette", "ice")), VISUAL_PALETTES.ice)
+			var izoom := clampf((0.64 + ew * 0.042) * minf(zoom, 1.05), 0.62, 1.15)
+			if not very_dense:
+				var ring_r := maxf(8.0, ew * 1.45) * (0.94 + 0.06 * sin(t * 5.0))
+				c.draw_arc(ep, ring_r, 0.0, TAU, 18, Color(epal.rim, 0.44 * alpha), 1.4, not dense)
+			draw_custom_bullet(c, ep, edir, 7.0, evis, t, dense, Vector2.ZERO, [], true, izoom)
+		elif estar:
 			var sr := maxf(6.5, ew * 1.1)
 			c.draw_colored_polygon(Pattern.star_points(ep, sr, t * 3.2), Color(GOLD, alpha))
 			c.draw_rect(Rect2(ep - Vector2(sr * 0.28, sr * 0.28), Vector2(sr * 0.56, sr * 0.56)), Color(1, 1, 1, alpha))
@@ -991,9 +1056,53 @@ static func beam(c:CanvasItem, paths:Array, contacts:Array, width:float, t:float
 const ELEMENT_COLORS := {"fire":Color("FF7938"), "poison":Color("64FA92"), "void":Color("AF75FF"), "volt":Color("46D9FF")}
 const STATUS_COLORS := {"burn":Color("FF843C"), "poison":Color("65FF8D"), "chill":CYAN, "vuln":Color("FF5784"), "confuse":IRIS}
 
+static func draw_beam_emitter(c: CanvasItem, emit_p: Vector2, aim_dir: Vector2, beam_ratio: float, plan: Dictionary, elapsed: float) -> void:
+	var Fusion = preload("res://scripts/fusion.gd")
+	var vis: Dictionary = plan.get("visual", {})
+	var tone: String = String(plan.get("tone", ""))
+	var er: float = lerpf(4.8, 11.8, beam_ratio)
+	var col: Color = CYAN
+	var rim: Color = Color("F0FFFF")
+	if tone != "" and Fusion.COLORS.has(tone):
+		col = Fusion.COLORS[tone]
+	elif not vis.is_empty():
+		var pal: Dictionary = VISUAL_PALETTES.get(String(vis.get("palette", "ice")), VISUAL_PALETTES.ice)
+		col = pal.main
+		rim = pal.rim
+		er *= lerpf(0.88, 1.22, clampf((float(vis.get("scale", 1.0)) - 0.75) / 0.80, 0.0, 1.0))
+	glow(c, emit_p, er * 1.45, col)
+	c.draw_arc(emit_p, er, elapsed * 5.0, elapsed * 5.0 + PI * 1.4, 20, Color(rim, 0.86), 1.6, true)
+	c.draw_circle(emit_p, er * 0.40, Color.WHITE)
+	if vis.is_empty():
+		return
+	var acc := String(vis.get("accent", "none"))
+	var fwd := aim_dir.normalized() if aim_dir.length_squared() > 0.01 else Vector2.RIGHT
+	var side := fwd.orthogonal()
+	match acc:
+		"halo":
+			c.draw_arc(emit_p, er * 1.48, -elapsed * 3.8, -elapsed * 3.8 + PI * 1.45, 22, Color(rim, 0.72), 1.5, true)
+		"core_star":
+			c.draw_colored_polygon(fast_star_points(emit_p, er * 1.22, elapsed * 2.6), Color(rim, 0.82))
+			c.draw_circle(emit_p, er * 0.36, Color.WHITE)
+		"twin_wings":
+			for sgn in [-1.0, 1.0]:
+				var wpts := PackedVector2Array([
+					emit_p + fwd * (er * 0.3) + side * (sgn * er * 0.5),
+					emit_p - fwd * (er * 0.7) + side * (sgn * er * 1.65),
+					emit_p - fwd * (er * 1.2) + side * (sgn * er * 0.95)
+				])
+				c.draw_polyline(wpts, Color(rim, 0.78), 1.8, true)
+		"crossguard", "aura_arc":
+			var ang := fwd.angle()
+			c.draw_arc(emit_p + fwd * (er * 0.35), er * 1.25, ang - 1.1, ang + 1.1, 14, Color(rim, 0.80), 1.9, true)
+
 static func draw_events(c: CanvasItem, events, elapsed: float) -> void:
+	for fz in events.fading_zones:
+		var ratio := clampf(float(fz.fade_life) / maxf(0.01, float(fz.fade_max)), 0.0, 1.0)
+		element_zone(c, fz.p, fz.radius, ratio * 0.33, elapsed, fz.element, int(fz.get("stacks", 1)), 0.0, ratio)
 	for z in events.zones:
-		element_zone(c, z.p, z.radius, z.life / z.max_life, elapsed, z.element, int(z.get("stacks", 1)), float(z.get("merge_flash", 0.0)))
+		var born := clampf(float(z.get("born_t", 0.20)) / 0.16, 0.0, 1.0)
+		element_zone(c, z.p, z.radius, z.life / maxf(0.01, z.max_life), elapsed, z.element, int(z.get("stacks", 1)), float(z.get("merge_flash", 0.0)), born)
 	for turret in events.turrets:
 		var p: Vector2 = turret.p + Vector2(0, -10 + sin(elapsed * 6.0) * 3.0)
 		glow(c, p, 14.0, CYAN)
@@ -1011,35 +1120,37 @@ static func status_particles(c: CanvasItem, p: Vector2, r: float, states: Dictio
 			var dot := p + Vector2.from_angle(k * TAU / 5 + t) * (r + 5) - Vector2(0, phase * 12)
 			c.draw_circle(dot, 2.6 - phase, Color(col, 1.0 - phase * 0.65))
 
-static func element_zone(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float, element: String, stacks := 1, merge_flash := 0.0) -> void:
+static func element_zone(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float, element: String, stacks := 1, merge_flash := 0.0, fade_mult := 1.0) -> void:
+	if fade_mult <= 0.01:
+		return
 	if element == "ice":
-		_ice_crystal(c, p, r, life_ratio, elapsed)
+		_ice_crystal(c, p, r, life_ratio, elapsed, fade_mult)
 		return
 	if element == "void":
-		_void_singularity(c, p, r, life_ratio, elapsed, stacks, merge_flash)
+		_void_singularity(c, p, r, life_ratio, elapsed, stacks, merge_flash, fade_mult)
 		return
 	var col: Color = ELEMENT_COLORS[element]
-	var alpha := clampf(life_ratio * 3.0, 0.0, 1.0)
+	var alpha := clampf(life_ratio * 3.0, 0.0, 1.0) * fade_mult
 	var time := elapsed + p.x * 0.03
-	c.draw_circle(p, r, Color(col, alpha * 0.19))
-	c.draw_arc(p, r, 0, TAU, 32, Color(col, alpha * 0.62), 1.6, true)
+	c.draw_circle(p, r, Color(col, alpha * 0.14))
+	c.draw_arc(p, r, 0, TAU, 32, Color(col, alpha * 0.46), 1.4, true)
 	for k in 8:
-		var phase := fposmod(time * 1.6 + k * 0.37, 1.0)
-		var axis := Vector2.from_angle(k * TAU / 8 + time * 0.6)
-		var q := p + axis * r * (0.44 + 0.31 * sin(k * 3.7 + time))
+		var phase := fposmod(time * 1.4 + k * 0.37, 1.0)
+		var axis := Vector2.from_angle(k * TAU / 8 + time * 0.5)
+		var q := p + axis * r * (0.44 + 0.28 * sin(k * 3.7 + time))
 		match element:
 			"fire":
-				c.draw_line(q, q - Vector2(3, 14) * phase, Color(col, alpha * (1.0 - phase)), 3.0)
-				c.draw_circle(q - Vector2(3, 14) * phase, 1.5, Color(GOLD, alpha))
+				c.draw_line(q, q - Vector2(3, 14) * phase, Color(col, alpha * (1.0 - phase) * 0.85), 2.6)
+				c.draw_circle(q - Vector2(3, 14) * phase, 1.4, Color(GOLD, alpha * 0.85))
 			"poison":
-				c.draw_arc(q, 2.0 + 5.0 * phase, 0.0, TAU, 12, Color(col, alpha * (1.0 - phase)), 1.5)
+				c.draw_arc(q, 2.0 + 5.0 * phase, 0.0, TAU, 12, Color(col, alpha * (1.0 - phase) * 0.85), 1.4)
 			"volt":
-				var bend := axis.orthogonal() * r * sin(time * 25 + k) * 0.22
+				var bend := axis.orthogonal() * r * sin(time * 8.5 + k * 1.7) * 0.18
 				c.draw_polyline(PackedVector2Array([p + axis * r * 0.2, p + axis * r * 0.55 + bend,
-					p + axis * r * 0.58 - bend, p + axis * r * 0.9]), Color(col, alpha * (0.45 + phase * 0.5)), 1.6, true)
+					p + axis * r * 0.58 - bend, p + axis * r * 0.9]), Color(col, alpha * (0.30 + phase * 0.34)), 1.4, true)
 
-static func _void_singularity(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float, stacks := 1, merge_flash := 0.0) -> void:
-	var alpha := clampf(life_ratio * 3.2, 0.0, 1.0)
+static func _void_singularity(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float, stacks := 1, merge_flash := 0.0, fade_mult := 1.0) -> void:
+	var alpha := clampf(life_ratio * 3.2, 0.0, 1.0) * fade_mult
 	var t := elapsed + p.x * 0.02
 	var col := Color("C28BFF") if stacks >= 2 else Color("AF75FF")
 	var core_r := clampf(r * 0.20, 10.0, 20.0)
@@ -1065,29 +1176,30 @@ static func _void_singularity(c: CanvasItem, p: Vector2, r: float, life_ratio: f
 		var mf := clampf(merge_flash / 0.28, 0.0, 1.0)
 		c.draw_arc(p, lerpf(r * 1.06, core_r + 6.0, mf), 0.0, TAU, 28, Color("F4DCFF", mf * 0.88), 2.8 * mf, true)
 
-static func _ice_crystal(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float) -> void:
-	var fade := clampf(life_ratio * 3.0, 0.0, 1.0)
-	var ice := Color("80DFFF")
-	var facet := Color("DBFBFF")
+static func _ice_crystal(c: CanvasItem, p: Vector2, r: float, life_ratio: float, elapsed: float, fade_mult := 1.0) -> void:
+	var fade := clampf(life_ratio * 3.0, 0.0, 1.0) * fade_mult
+	if fade <= 0.01:
+		return
+	var ice := Color("76D4F2")
+	var facet := Color("BBEFFF")
 	var hex := PackedVector2Array()
 	var rays := PackedVector2Array()
-	var phase := elapsed * 2.0 + p.x * 0.07 + p.y * 0.11
-	c.draw_circle(p, r * 1.07, Color(ice, 0.06 * fade))
-	c.draw_arc(p, r * 0.92, 0.0, TAU, 24, Color(ice, 0.11 * fade), 6.0)
+	var breath := 0.88 + 0.12 * sin(elapsed * 1.2 + p.x * 0.04 + p.y * 0.06)
+	c.draw_circle(p, r * 1.04, Color(ice, 0.04 * fade))
+	c.draw_arc(p, r * 0.90, 0.0, TAU, 24, Color(ice, 0.07 * fade), 4.0)
 	for i in 6:
 		var axis := Vector2.from_angle(i * TAU / 6.0 + PI / 6.0)
 		hex.append(p + axis * r * 0.93)
 		rays.append(p)
-		rays.append(p + axis * r * 0.66)
+		rays.append(p + axis * r * 0.62)
 		for sign_i in [-1, 1]:
 			rays.append(p + axis * r * 0.32)
-			rays.append(p + axis.rotated(sign_i * 0.31) * r * 0.48)
-		var glint := 0.5 + 0.5 * sin(phase + i * 2.4)
-		c.draw_circle(p + axis * r * (0.78 + glint * 0.18), 0.7 + glint, Color(facet, fade * glint))
-	c.draw_colored_polygon(hex, Color(ice, 0.14 * fade))
+			rays.append(p + axis.rotated(sign_i * 0.31) * r * 0.46)
+		c.draw_circle(p + axis * r * 0.88, 1.15, Color(facet, 0.28 * fade * breath))
+	c.draw_colored_polygon(hex, Color(ice, 0.09 * fade))
 	hex.append(hex[0])
-	c.draw_polyline(hex, Color(ice, 0.64 * fade), 1.2, true)
-	c.draw_multiline(rays, Color(facet, 0.56 * fade), 1.0)
+	c.draw_polyline(hex, Color(ice, 0.36 * fade * breath), 1.15, true)
+	c.draw_multiline(rays, Color(facet, 0.24 * fade), 1.0)
 
 static func burn_zone(c: CanvasItem, center: Vector2, radius: float, life_ratio: float, phase: float, t: float, ember_count := 5, merge_stacks := 1, merge_flash := 0.0) -> void:
 	var fade: float = clampf(life_ratio * 3.2, 0.0, 1.0)
@@ -1120,7 +1232,7 @@ static func burn_zone(c: CanvasItem, center: Vector2, radius: float, life_ratio:
 		var side := Vector2(-out_dir.y, out_dir.x)
 		var flen := clampf(r_draw * (0.29 + float(stacks - 1) * 0.03), 12.0, 30.0) * flick
 		var fw := clampf(r_draw * 0.135, 5.5, 11.5)
-		var sway := sin(t * 15.0 + float(fi) * 1.7) * 3.4
+		var sway := sin(t * 8.5 + float(fi) * 1.7) * 2.8
 		var tip := base_p + out_dir * flen + side * sway
 		c.draw_colored_polygon(PackedVector2Array([base_p - side * fw, tip, base_p + side * fw]), Color(outer_col, 0.58 * fade))
 		var inner_tip := base_p + out_dir * (flen * 0.68) + side * (sway * 0.6)
@@ -1768,7 +1880,7 @@ static func draw_custom_bullet_layers(c: CanvasItem, p: Vector2, v: Vector2, dam
 	if not visuals.is_empty():
 		draw_custom_bullet(c, p, v, damage, visuals[0], elapsed, dense, base_offset, trail)
 
-static func draw_stage_preview(c: CanvasItem, rect: Rect2, visuals: Array, elapsed: float, font: Font) -> void:
+static func draw_stage_preview(c: CanvasItem, rect: Rect2, visuals: Array, elapsed: float, font: Font, laser_mode := false) -> void:
 	c.draw_rect(rect, FIELD)
 	var grid_col := Color(Color.WHITE, 0.06)
 	for x in range(0, int(rect.size.x), 16):
@@ -1788,8 +1900,16 @@ static func draw_stage_preview(c: CanvasItem, rect: Rect2, visuals: Array, elaps
 		var p := center
 		if dual:
 			p.x += rect.size.x * (-0.26 if i == 0 else 0.26)
-			c.draw_string(font, Vector2(p.x - 40, rect.end.y - 8), "主弹" if i == 0 else "分裂/环爆", HORIZONTAL_ALIGNMENT_CENTER, 80, 13, TEXT)
+			var stage_lbl := ("主束" if laser_mode else "主弹") if i == 0 else ("分叉/环爆" if laser_mode else "分裂/环爆")
+			c.draw_string(font, Vector2(p.x - 42, rect.end.y - 7), stage_lbl, HORIZONTAL_ALIGNMENT_CENTER, 84, 13, TEXT)
 		p.y += 1.8 * sin(elapsed * 3.0)
+		if laser_mode:
+			var bcol := MINT if visuals.is_empty() else (GOLD if visuals[i].get("shape") == "star" else visual_color(visuals[i], MINT))
+			var b0 := Vector2(p.x - (34.0 if dual else 66.0), p.y)
+			var b1 := p
+			c.draw_line(b0, b1, Color(bcol, 0.22), 11.0, true)
+			c.draw_line(b0, b1, Color(bcol, 0.90), 4.8, true)
+			c.draw_line(b0, b1, Color.WHITE, 1.8, true)
 		if visuals.is_empty():
 			glow(c, p, 16.0, MINT)
 			c.draw_circle(p, 8.0, MINT)
@@ -1798,8 +1918,10 @@ static func draw_stage_preview(c: CanvasItem, rect: Rect2, visuals: Array, elaps
 			glow(c, p, 16.0, GOLD)
 			c.draw_colored_polygon(fast_star_points(p, 16.0, elapsed * 2.0), GOLD)
 		else:
-			var trail := [p - Vector2(33, 0), p - Vector2(26, 0), p - Vector2(20, 0)]
-			draw_custom_bullet(c, p, Vector2.RIGHT, 6.0, visuals[i], elapsed, false, Vector2.ZERO, trail, false, 1.52 if dual else 1.95)
+			var trail := [] if laser_mode else [p - Vector2(33, 0), p - Vector2(26, 0), p - Vector2(20, 0)]
+			draw_custom_bullet(c, p, Vector2.RIGHT, 6.0, visuals[i], elapsed, false, Vector2.ZERO, trail, laser_mode, (1.35 if dual else 1.70) if laser_mode else (1.52 if dual else 1.95))
+	if laser_mode and not dual:
+		c.draw_string(font, Vector2(rect.position.x + 8, rect.end.y - 7), "激光语义预览", HORIZONTAL_ALIGNMENT_LEFT, 120, 13, CYAN)
 
 static func visual_color(vis: Dictionary, fallback := MINT) -> Color:
 	var pk := String(vis.get("palette", ""))

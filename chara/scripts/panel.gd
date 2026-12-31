@@ -1361,7 +1361,6 @@ static func draw_resonance_codex(c: CanvasItem, font: Font, board, mp: Vector2, 
 	var accent := Display.EF_YELLOW
 	c.draw_rect(card, Display.PANEL)
 	c.draw_rect(card, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
-	Display.tricolor_rule(c, Rect2(card.position.x, card.position.y, card.size.x, 3))
 	var all_list: Array = board.resonance_progress()
 	var t1_list: Array = []
 	var t2_list: Array = []

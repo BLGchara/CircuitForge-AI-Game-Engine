@@ -308,7 +308,6 @@ func _draw_studio() -> void:
 	canvas.draw_rect(Rect2(0, 0, 1280, 720), Color("080808", 0.90))
 	canvas.draw_rect(PANEL_RECT, Display.PANEL)
 	canvas.draw_rect(PANEL_RECT, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
-	Display.tricolor_rule(canvas, Rect2(PANEL_RECT.position.x, PANEL_RECT.position.y, PANEL_RECT.size.x, 3))
 
 	# 顶部标题
 	canvas.draw_rect(Rect2(56, 48, 46, 22), Display.EF_YELLOW)

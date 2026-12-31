@@ -16,6 +16,7 @@ const MODAL_CARD := Rect2(140, 38, 1000, 644)
 class BulletPreviewBox extends Control:
 	var visuals: Array = []
 	var star := false
+	var laser_mode := false
 	var elapsed := 0.0
 	var font: Font
 
@@ -25,9 +26,10 @@ class BulletPreviewBox extends Control:
 		clip_contents = true
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	func update_steps(steps: Array) -> void:
+	func update_steps(steps: Array, is_laser := false) -> void:
 		visuals = steps.filter(func(s): return s.op == "visual")
 		star = steps.any(func(s): return s.op == "star")
+		laser_mode = is_laser
 		queue_redraw()
 
 	func _process(dt: float) -> void:
@@ -37,7 +39,29 @@ class BulletPreviewBox extends Control:
 
 	func _draw() -> void:
 		var stages := [{"shape":"star"}] if star and visuals.is_empty() else visuals
-		Display.draw_stage_preview(self, Rect2(Vector2.ZERO, size), stages, elapsed, font)
+		Display.draw_stage_preview(self, Rect2(Vector2.ZERO, size), stages, elapsed, font, laser_mode)
+
+class PromptBox extends TextEdit:
+	var max_length := 300
+	var caret_column: int:
+		get: return get_caret_column()
+		set(value): set_caret_column(value)
+
+	func _init() -> void:
+		wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+		scroll_past_end_of_file = false
+		scroll_smooth = true
+		context_menu_enabled = true
+
+	func sanitize_single_paragraph() -> void:
+		var cleaned := text.replace("\r", "").replace("\n", " ")
+		if cleaned.length() > max_length:
+			cleaned = cleaned.left(max_length)
+		if cleaned != text:
+			var col := mini(get_caret_column(), cleaned.length())
+			text = cleaned
+			set_caret_line(0)
+			set_caret_column(col)
 
 const CORE_PARAMS := [
 	["damage", "mult", "💥 伤害倍率", 1.0],
@@ -87,7 +111,7 @@ var provider := ""
 var host: Node
 var backdrop := ColorRect.new()
 var card := Panel.new()
-var input := LineEdit.new()
+var input := PromptBox.new()
 var docked_lab := false
 var _dirty_draft := false
 var _live_trial := false
@@ -117,6 +141,9 @@ var layer_btn: Button
 var second_visual_btn: Button
 var editing_layer := 0
 var tune_panel := Panel.new()
+var step_bar := ScrollContainer.new()
+var step_chips := HBoxContainer.new()
+var quick_buttons := {}
 var tune_scroll := ScrollContainer.new()
 var tune_content := Control.new()
 var tune_visual_btn: Button
@@ -249,25 +276,26 @@ func _ready() -> void:
 	for container in [forge_page, lib_row]:
 		card.add_child(container)
 	status_lbl = _label(card, "", Rect2(), Display.MINT, 13)
-	status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_lbl.add_theme_constant_override("line_spacing", 3)
 	status_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_field(forge_page, name_input, "自命名(选填)", Rect2(0, 0, 116, 40), 5)
-	_field(forge_page, input, "一句话描述创意", Rect2(122, 0, 314, 40), 300)
-	input.text_changed.connect(func(_t): refresh_parse())
+	_field(forge_page, name_input, "自命名(选填)", Rect2(0, 0, 116, 54), 5)
+	_prompt_field(forge_page, input, "一句话描述创意", Rect2(122, 0, 314, 54), 300)
+	input.text_changed.connect(_on_prompt_changed)
 	name_input.text_changed.connect(_on_name_changed)
-	_accent(_button(forge_page, "🎲 ECHO 创意随机", Rect2(0, 50, 174, 36), Display.GOLD, _inspire))
-	_button(forge_page, "📋 换一个模板", Rect2(182, 50, 146, 36), Display.DIM, _next_template)
-	_button(forge_page, "📖 术语", Rect2(336, 50, 100, 36), Display.DIM, show_glossary)
-	watts_lbl = _label(forge_page, "", Rect2(0, 98, 436, 34), Display.MINT, 14)
+	_accent(_button(forge_page, "🎲 ECHO 创意随机", Rect2(0, 62, 174, 34), Display.GOLD, _inspire))
+	_button(forge_page, "📋 换一个模板", Rect2(182, 62, 146, 34), Display.DIM, _next_template)
+	_button(forge_page, "📖 术语", Rect2(336, 62, 100, 34), Display.DIM, show_glossary)
+	watts_lbl = _label(forge_page, "", Rect2(0, 102, 436, 32), Display.MINT, 14)
 	watts_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	watts_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	var bold := FontVariation.new()
 	bold.base_font = host.font
 	bold.variation_embolden = 0.45
 	watts_lbl.add_theme_font_override("font", bold)
-	supply_lbl = _label(forge_page, "", Rect2(4, 136, 326, 30), Display.READ_BODY, 13)
+	supply_lbl = _label(forge_page, "", Rect2(4, 138, 326, 28), Display.READ_BODY, 13)
 	supply_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	tune_rebalance_btn = _button(forge_page, "AI 调平", Rect2(336, 136, 100, 30), Display.GOLD, _trigger_rebalance)
+	tune_rebalance_btn = _button(forge_page, "AI 调平", Rect2(336, 138, 100, 28), Display.GOLD, _trigger_rebalance)
 	bullet_preview.font = host.font
 	forge_page.add_child(bullet_preview)
 	preview_lbl = _label(forge_page, "", Rect2(), Display.READ_BODY, 13)
@@ -281,7 +309,7 @@ func _ready() -> void:
 	alternative_btn = _button(forge_page, "✨ 采纳近似平替", Rect2(), Display.MINT, _adopt_alternative)
 	alternative_btn.hide()
 	auto_save.text = "购买时同步保存至局外仓库"
-	auto_save.position = Vector2(516, 112)
+	auto_save.position = Vector2(516, 106)
 	auto_save.size = Vector2(258, 34)
 	auto_save.add_theme_font_override("font", host.font)
 	auto_save.add_theme_font_size_override("font_size", 13)
@@ -308,27 +336,28 @@ func _layout(docked: bool) -> void:
 		_place(nav[i], Rect2(row[i][0], 13, row[i][1], 36))
 	_place(page_title, Rect2(160, 596, 138, 38) if docked else Rect2(726, 10, 132, 44))
 	page_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_place(forge_page, Rect2(12, 64, 436, 522) if docked else Rect2(24, 72, 952, 488))
-	_place(lib_row, Rect2(12, 66, 436, 574) if docked else Rect2(24, 76, 952, 550))
-	status_lbl.max_lines_visible = 1 if docked else 3
+	_place(forge_page, Rect2(12, 60, 436, 520) if docked else Rect2(24, 66, 952, 498))
+	_place(lib_row, Rect2(12, 64, 436, 574) if docked else Rect2(24, 76, 952, 550))
+	status_lbl.max_lines_visible = 2 if docked else 3
 	status_lbl.clip_text = true
-	_place(status_lbl, Rect2(12, 594, 436, 30) if docked else Rect2(24, 574, 440, 52))
-	_place(save_btn, Rect2(12, 638, 212, 44) if docked else Rect2(478, 576, 226, 44))
-	_place(install_btn, Rect2(236, 638, 212, 44) if docked else Rect2(716, 576, 260, 44))
-	var origin := Vector2(0, 180) if docked else Vector2(516, 0)
+	_place(status_lbl, Rect2(12, 586, 436, 46) if docked else Rect2(24, 572, 440, 54))
+	_place(save_btn, Rect2(12, 640, 212, 44) if docked else Rect2(478, 576, 226, 44))
+	_place(install_btn, Rect2(236, 640, 212, 44) if docked else Rect2(716, 576, 260, 44))
+	var origin := Vector2(0, 172) if docked else Vector2(516, 0)
 	bullet_preview.position = origin
-	_place(preview_lbl, Rect2(origin + Vector2(188, 0), Vector2(248, 60)))
-	_place(report_btn, Rect2(origin + Vector2(188, 64), Vector2(248, 32)))
+	_place(preview_lbl, Rect2(origin + Vector2(188, 0), Vector2(248, 62)))
+	_place(report_btn, Rect2(origin + Vector2(188, 66), Vector2(248, 30)))
 	tab_left.text = "🎨 造型定制" if docked else "调数值"
 	tab_right.text = "＋ 添玩法积木" if docked else "造型与加积木"
-	_place(tab_left, Rect2(0, 296, 212, 36) if docked else Rect2(0, 178, 470, 36))
-	_place(tab_right, Rect2(224, 296, 212, 36) if docked else Rect2(482, 178, 470, 36))
-	shape_controls.position = Vector2(0, 348) if docked else Vector2(14, 250)
-	block_controls.position = Vector2(0, 348) if docked else Vector2(502, 250)
-	_place(tune_panel, SLIDER_DOCK if docked else Rect2(164, 336, 952, 256))
+	_place(tab_left, Rect2(0, 274, 212, 34) if docked else Rect2(0, 174, 470, 34))
+	_place(tab_right, Rect2(224, 274, 212, 34) if docked else Rect2(482, 174, 470, 34))
+	shape_controls.position = Vector2(0, 318) if docked else Vector2(14, 224)
+	block_controls.position = Vector2(0, 318) if docked else Vector2(502, 224)
+	_place(tune_panel, SLIDER_DOCK if docked else Rect2(164, 322, 952, 274))
 	tune_title.size.x = tune_panel.size.x - 32
-	tune_scroll.size = tune_panel.size - Vector2(16, 50)
-	_place(alternative_btn, Rect2(0, 340, 436, 42) if docked else Rect2(0, 242, 436, 42))
+	_place(step_bar, Rect2(12, 40, tune_panel.size.x - 24, 34))
+	_place(tune_scroll, Rect2(8, 78, tune_panel.size.x - 16, tune_panel.size.y - 86))
+	_place(alternative_btn, Rect2(0, 322, 436, 42) if docked else Rect2(0, 232, 436, 42))
 	_second_tab = false
 	_layout_core()
 
@@ -336,13 +365,37 @@ func _dim_background(dim: bool) -> void:
 	backdrop.color = Color("080808dc") if dim else Color.TRANSPARENT
 	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP if dim else Control.MOUSE_FILTER_IGNORE
 
+func _prompt_field(parent: Control, edit: PromptBox, hint: String, rect: Rect2, limit: int) -> void:
+	edit.position = rect.position
+	edit.size = rect.size
+	edit.max_length = limit
+	edit.placeholder_text = hint
+	edit.add_theme_font_override("font", host.font)
+	edit.add_theme_font_size_override("font_size", 14)
+	edit.add_theme_color_override("font_color", Display.TEXT)
+	edit.add_theme_color_override("font_placeholder_color", Display.DIM)
+	edit.add_theme_constant_override("line_spacing", 2)
+	var norm := _box(Display.FIELD, Color(1.0, 1.0, 1.0, 0.15), 2)
+	norm.content_margin_top = 4
+	norm.content_margin_bottom = 4
+	var foc := _box(Display.FIELD, Display.EF_YELLOW, 2)
+	foc.content_margin_top = 4
+	foc.content_margin_bottom = 4
+	edit.add_theme_stylebox_override("normal", norm)
+	edit.add_theme_stylebox_override("focus", foc)
+	parent.add_child(edit)
+
+func _on_prompt_changed() -> void:
+	input.sanitize_single_paragraph()
+	refresh_parse()
+
 func _field(parent: Control, edit: LineEdit, hint: String, rect: Rect2, limit: int) -> void:
 	edit.position = rect.position
 	edit.size = rect.size
 	edit.max_length = limit
 	edit.placeholder_text = hint
 	edit.add_theme_font_override("font", host.font)
-	edit.add_theme_font_size_override("font_size", 15)
+	edit.add_theme_font_size_override("font_size", 14)
 	edit.add_theme_color_override("font_color", Display.TEXT)
 	edit.add_theme_stylebox_override("normal", _box(Display.FIELD, Color(1.0, 1.0, 1.0, 0.15), 2))
 	edit.add_theme_stylebox_override("focus", _box(Display.FIELD, Display.EF_YELLOW, 2))
@@ -362,10 +415,15 @@ func _report_area(parent: Control, rect: Rect2) -> Label:
 	return label
 
 func _build_tune_panel() -> void:
-	_surface(tune_panel, 38.0)
+	_surface(tune_panel, 36.0)
 	backdrop.add_child(tune_panel)
-	tune_title = _label(tune_panel, "", Rect2(16, 8, 710, 24), Display.EF_YELLOW, 14)
-	tune_scroll.position = Vector2(8, 42)
+	tune_title = _label(tune_panel, "", Rect2(16, 6, 710, 24), Display.EF_YELLOW, 14)
+	step_bar.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	step_bar.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	tune_panel.add_child(step_bar)
+	step_chips.add_theme_constant_override("separation", 6)
+	step_bar.add_child(step_chips)
+	tune_scroll.position = Vector2(8, 78)
 	tune_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	tune_panel.add_child(tune_scroll)
 	tune_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -392,7 +450,7 @@ func _build_tune_panel() -> void:
 	tune_visual_btn = _button(shape_controls, "", Rect2(0, 134, 212, 32), Display.DIM, toggle_visual_step)
 	for i in QUICK_BLOCKS.size():
 		var title: String = QUICK_BLOCKS.keys()[i]
-		_button(block_controls, "+ " + title, Rect2(149 * (i % 3), 44 * (i / 3), 138, 34), Display.DIM, quick_add.bind(title))
+		quick_buttons[title] = _button(block_controls, "+ " + title, Rect2(149 * (i % 3), 44 * (i / 3), 138, 34), Display.DIM, _toggle_quick_block.bind(title))
 	tune_panel.hide()
 
 func _layout_param(index: int, title: Label, slider: HSlider, value: Label) -> void:
@@ -429,6 +487,7 @@ func _refresh_sections() -> void:
 		# 未识别的提案及仓库页仍保留靶场下方说明区。
 		tune_panel.show()
 		tune_title.text = "配方待审核   /   修改描述后可调数值" if forge_page.visible else "试射参数   /   返回打造可继续编辑"
+	step_bar.visible = available
 	tune_scroll.visible = available
 
 func _mark_tab(btn: Button, selected: bool) -> void:
@@ -532,6 +591,111 @@ func _refresh_pinned_controls() -> void:
 		btn.clip_text = true
 		btn.tooltip_text = btn.text
 		btn.disabled = first < 0
+	_refresh_step_chips()
+
+func _matching_quick_step(title: String) -> int:
+	if not QUICK_BLOCKS.has(title):
+		return -1
+	var tmpl: Dictionary = QUICK_BLOCKS[title]
+	var steps: Array = working_spec.get("steps", [])
+	for i in steps.size():
+		var s: Dictionary = steps[i]
+		if s.op != tmpl.op:
+			continue
+		match s.op:
+			"zone":
+				if s.element == tmpl.element and s.trigger == tmpl.trigger and s.effect == tmpl.effect:
+					return i
+			"status", "utility":
+				if s.kind == tmpl.kind:
+					return i
+			"motion":
+				if s.style == tmpl.style:
+					return i
+			_:
+				return i
+	return -1
+
+func _chip_label(step: Dictionary, si: int) -> String:
+	if step.op == "visual":
+		var is_primary := si == _step_index("visual")
+		var shape_name := str(step.get("label", Pattern.RULES.visual.shape.get(step.get("shape", ""), "造型")))
+		return ("主弹·" if is_primary else "子弹·") + shape_name
+	return _effect_name(step)
+
+func _refresh_step_chips() -> void:
+	for ch in step_chips.get_children():
+		step_chips.remove_child(ch)
+		ch.queue_free()
+	var steps: Array = working_spec.get("steps", [])
+	var tag_lbl := Label.new()
+	tag_lbl.text = "已装积木(点×删)："
+	tag_lbl.add_theme_font_override("font", host.font)
+	tag_lbl.add_theme_font_size_override("font_size", 13)
+	tag_lbl.add_theme_color_override("font_color", Display.DIM)
+	tag_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	tag_lbl.custom_minimum_size = Vector2(0, 28)
+	step_chips.add_child(tag_lbl)
+	var can_remove := steps.size() > 1
+	for si in steps.size():
+		var step: Dictionary = steps[si]
+		var caption := _chip_label(step, si) + ("  ×" if can_remove else "")
+		var b := Button.new()
+		b.text = caption
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(0, 28)
+		b.add_theme_font_override("font", host.font)
+		b.add_theme_font_size_override("font_size", 13)
+		var is_vis: bool = String(step.op) == "visual"
+		var accent := Display.CYAN if is_vis else Display.EF_YELLOW
+		b.add_theme_color_override("font_color", Display.TEXT)
+		b.add_theme_color_override("font_hover_color", Color.WHITE)
+		b.add_theme_color_override("font_pressed_color", Color.WHITE)
+		b.add_theme_color_override("font_disabled_color", Display.DIM)
+		var norm := _box(Display.SURFACE_ELEV, Color(accent, 0.55), 2, accent)
+		norm.content_margin_left = 8
+		norm.content_margin_right = 8
+		b.add_theme_stylebox_override("normal", norm)
+		b.add_theme_stylebox_override("hover", _box(Display.RED, Display.RED, 2))
+		b.add_theme_stylebox_override("pressed", _box(Color("B83B44"), Color("B83B44"), 2))
+		b.add_theme_stylebox_override("disabled", _box(Display.SURFACE_SUB, Color(1.0, 1.0, 1.0, 0.12), 2))
+		b.disabled = not can_remove
+		b.tooltip_text = "点击移除「%s」" % _chip_label(step, si) if can_remove else "至少保留 1 个模块"
+		b.pressed.connect(remove_step.bind(si))
+		step_chips.add_child(b)
+	for title in quick_buttons:
+		var qb: Button = quick_buttons[title]
+		var active := _matching_quick_step(title) >= 0
+		qb.text = ("✓ " + title + " ×") if active else ("+ " + title)
+		qb.tooltip_text = ("已装入，点击移除「%s」" if active else "点击添加「%s」") % title
+		if active:
+			qb.add_theme_color_override("font_color", Display.MINT)
+			qb.add_theme_color_override("font_hover_color", Color.WHITE)
+			qb.add_theme_stylebox_override("normal", _box(Color("162622"), Display.MINT, 2, Display.MINT))
+			qb.add_theme_stylebox_override("hover", _box(Display.RED, Display.RED, 2))
+		else:
+			qb.add_theme_color_override("font_color", Display.TEXT)
+			qb.add_theme_color_override("font_hover_color", Display.INK_DARK)
+			qb.add_theme_stylebox_override("normal", _box(Display.CARD, Color(1.0, 1.0, 1.0, 0.14), 2))
+			qb.add_theme_stylebox_override("hover", _box(Display.EF_YELLOW, Display.EF_YELLOW, 2))
+
+func _toggle_quick_block(title: String) -> bool:
+	var idx := _matching_quick_step(title)
+	if idx >= 0:
+		return remove_step(idx)
+	return quick_add(title)
+
+func remove_step(step_idx: int) -> bool:
+	if not _can_tune() or step_idx < 0 or step_idx >= working_spec.steps.size():
+		return false
+	if working_spec.steps.size() <= 1:
+		status_lbl.text = "至少保留 1 个模块，可先新增其他积木再移除当前项。"
+		status_lbl.add_theme_color_override("font_color", Display.GOLD)
+		return false
+	var candidate := working_spec.duplicate(true)
+	candidate.steps.remove_at(step_idx)
+	editing_layer = 0
+	return _commit_edit(candidate, true)
 
 func _effect_name(step: Dictionary) -> String:
 	match step.op:
@@ -854,7 +1018,7 @@ func show_forge() -> void:
 		return
 	lib_row.hide()
 	page_title.visible = not docked_lab
-	_place(status_lbl, Rect2(12, 594, 436, 30) if docked_lab else Rect2(24, 574, 440, 52))
+	_place(status_lbl, Rect2(12, 586, 436, 46) if docked_lab else Rect2(24, 572, 440, 54))
 	forge_page.show()
 	forge_tab.disabled = true
 	library_tab.disabled = _teaching()
@@ -904,11 +1068,17 @@ func _show_warehouse(room: String, reload_saved: bool) -> void:
 	status_lbl.add_theme_color_override("font_color", Display.DIM)
 
 func _input(event: InputEvent) -> void:
-	# 在 LineEdit 处理按键之前关闭弹窗，避免同一次 Esc 传到下层菜单。
-	if is_open and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-		handle_escape()
-		if get_viewport() != null:
-			get_viewport().set_input_as_handled()
+	# 在输入框处理按键之前处理 Esc 关闭与回车防换行，避免同一次 Esc 传到下层菜单。
+	if is_open and event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE:
+			handle_escape()
+			if get_viewport() != null:
+				get_viewport().set_input_as_handled()
+		elif event.keycode in [KEY_ENTER, KEY_KP_ENTER] and input.has_focus():
+			input.release_focus()
+			refresh_parse()
+			if get_viewport() != null:
+				get_viewport().set_input_as_handled()
 
 func handle_escape() -> void:
 	if is_instance_valid(subdialog):
@@ -1232,7 +1402,8 @@ func refresh_supply() -> void:
 	_refresh_preview()
 
 func _refresh_preview() -> void:
-	bullet_preview.update_steps(working_spec.get("steps", []))
+	var is_laser := bool(host.plan.get("laser", false)) if "plan" in host and host.plan is Dictionary else false
+	bullet_preview.update_steps(working_spec.get("steps", []), is_laser)
 	var watts := int(review.get("unclamped_watts", review.get("watts", 0)))
 	var limit: int = host.board.limit()
 	var projected: int = host.projected_power(parsed_spec) if docked_lab and review.ok else host.board.power() + watts

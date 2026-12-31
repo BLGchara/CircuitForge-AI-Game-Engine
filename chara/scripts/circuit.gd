@@ -1122,6 +1122,7 @@ class Events:
 	const STACK_CD := 0.22
 	const STACK_WEIGHTS := [1.0, 0.5, 0.25]
 	var zones := []
+	var fading_zones := []
 	var turrets := []
 	var beam_wait := 0.0
 	var device_wait := 0.0
@@ -1130,11 +1131,24 @@ class Events:
 
 	func reset() -> void:
 		zones.clear()
+		fading_zones.clear()
 		turrets.clear()
 		beam_wait = 0.0
 		device_wait = 0.0
 		leech_wait = 0.0
 		void_wait = 0.0
+
+	func _evict_zone(idx: int) -> void:
+		if idx < 0 or idx >= zones.size():
+			return
+		var old: Dictionary = zones[idx]
+		zones.remove_at(idx)
+		if fading_zones.size() >= 20:
+			fading_zones.pop_front()
+		fading_zones.append({
+			"p": old.p, "radius": float(old.radius), "element": String(old.element),
+			"stacks": int(old.get("stacks", 1)), "fade_life": 0.22, "fade_max": 0.22
+		})
 
 	# 引力黑洞专项生成：优先与覆盖重叠的现有黑洞吞并叠层（平滑移向敌群质心、扩大半径并封顶寿命），
 	# 独立节流且同屏上限 2 座（绝不把火海/冰域挤出 MAX_ZONES）。
@@ -1184,12 +1198,12 @@ class Events:
 			for vi in void_idx:
 				if float(zones[vi].life) < float(zones[drop_i].life):
 					drop_i = vi
-			zones.remove_at(drop_i)
+			_evict_zone(drop_i)
 		elif zones.size() >= MAX_ZONES:
-			zones.pop_front()
+			_evict_zone(0)
 		zones.append({
 			"p": center, "radius": radius, "base_radius": radius,
-			"life": seconds, "max_life": seconds,
+			"life": seconds, "max_life": seconds, "born_t": 0.0,
 			"power": power, "base_power": power, "pull_mult": 1.0,
 			"effect": "pull", "element": "void",
 			"stacks": 1, "merge_flash": 0.22, "merge_cd": 0.38
@@ -1198,22 +1212,24 @@ class Events:
 			void_wait = 0.42
 		return true
 
-	func spawn_zone(p: Vector2, op: Dictionary) -> bool:
+	func spawn_zone(p: Vector2, op: Dictionary, renew_pad := 0.0) -> bool:
 		if op.element == "void" and op.effect == "pull":
 			return spawn_void(p, float(op.radius), float(op.seconds), float(op.power), true)
 		for i in zones.size():
 			var z: Dictionary = zones[i]
-			if z.element == op.element and z.effect == op.effect and p.distance_squared_to(z.p) <= 784.0:
-				z.life = maxf(z.life, op.seconds)
-				z.max_life = maxf(z.max_life, op.seconds)
-				z.power = maxf(z.power, op.power)
-				z.radius = maxf(z.radius, op.radius)
-				zones.remove_at(i)
-				zones.append(z)
-				return false
+			if z.element == op.element and z.effect == op.effect:
+				var merge_r := 28.0 + renew_pad
+				if p.distance_squared_to(z.p) <= merge_r * merge_r:
+					z.life = maxf(z.life, op.seconds)
+					z.max_life = maxf(z.max_life, op.seconds)
+					z.power = maxf(z.power, op.power)
+					z.radius = maxf(z.radius, op.radius)
+					zones.remove_at(i)
+					zones.append(z)
+					return false
 		if zones.size() >= MAX_ZONES:
-			zones.pop_front()
-		zones.append({"p":p, "radius":op.radius, "life":op.seconds, "max_life":op.seconds,
+			_evict_zone(0)
+		zones.append({"p":p, "radius":op.radius, "life":op.seconds, "max_life":op.seconds, "born_t":0.0,
 			"power":op.power, "effect":op.effect, "element":op.element})
 		return true
 
@@ -1250,12 +1266,13 @@ class Events:
 			var quota := floori(float(MAX_ZONES) / maxi(1, layers.size()))
 			for zone in layers:
 				var points: PackedVector2Array = trace.zone_points(zone.trigger, prop_count)
+				var renew_pad := 10.0 if zone.trigger == "trail" else 0.0
 				var created := false
 				for i in mini(points.size(), quota):
 					var idx := i if points.size() <= quota else roundi(float(i) * (points.size() - 1) / (quota - 1))
-					created = spawn_zone(points[idx], zone) or created
+					created = spawn_zone(points[idx], zone, renew_pad) or created
 				if not points.is_empty():
-					beam_wait = 0.20
+					beam_wait = 0.26 if zone.trigger == "trail" else 0.20
 				if created:
 					world.play_sfx(SOUNDS[zone.element], 1.0, 120)
 		var utilities := Events.traits(plan, "utility")
@@ -1306,12 +1323,17 @@ class Events:
 		void_wait = maxf(0.0, void_wait - dt)
 		for i in range(zones.size() - 1, -1, -1):
 			zones[i].life -= dt
+			zones[i]["born_t"] = float(zones[i].get("born_t", 0.2)) + dt
 			if zones[i].has("merge_flash"):
 				zones[i].merge_flash = maxf(0.0, float(zones[i].merge_flash) - dt)
 			if zones[i].has("merge_cd"):
 				zones[i].merge_cd = maxf(0.0, float(zones[i].merge_cd) - dt)
 			if zones[i].life <= 0.000001:
 				zones.remove_at(i)
+		for i in range(fading_zones.size() - 1, -1, -1):
+			fading_zones[i].fade_life = float(fading_zones[i].fade_life) - dt
+			if float(fading_zones[i].fade_life) <= 0.000001:
+				fading_zones.remove_at(i)
 		for i in range(turrets.size() - 1, -1, -1):
 			var turret: Dictionary = turrets[i]
 			turret.wait -= minf(dt, turret.life)
@@ -1411,7 +1433,7 @@ class Events:
 			if fl >= 2:
 				inflict(world, e, {"kind": "vuln", "strength": 0.15, "seconds": 2.4})
 			if fl >= 3:
-				spawn_zone(hit_pt, {"element": "ice", "effect": "slow", "radius": 68.0, "seconds": 2.4, "power": 0.45})
+				spawn_zone(hit_pt, {"element": "ice", "effect": "slow", "radius": 68.0, "seconds": 2.4, "power": 0.45}, 14.0)
 		var bl := int(spec.get("burn_level", 0))
 		if bl > 0:
 			var bb := int(spec.get("burn_boosted", 0))

@@ -704,9 +704,8 @@ func draw_title_screen() -> void:
 	for s in stars:
 		draw_circle(s.p, float(s.r) * 0.72, Color(1.0, 1.0, 1.0, float(s.a) * 0.24))
 
-	# 顶部 1:1:4 印刷三色极细标尺（整屏仅此 1 条） + 终末地深炭顶栏
+	# 顶部终末地深炭顶栏
 	draw_rect(Rect2(0, 0, 1280, 78), Display.PANEL)
-	Display.tricolor_rule(self, Rect2(0, 0, 1280, 3))
 	draw_line(Vector2(0, 78), Vector2(1280, 78), Color(1.0, 1.0, 1.0, 0.14), 1.0)
 	draw_rect(Rect2(92, 30, 64, 24), Display.EF_YELLOW)
 	txt(Vector2(92, 47), "VER 0.95", 11, Display.INK_DARK, 64)
@@ -1015,8 +1014,7 @@ func _draw_settings(mp: Vector2) -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("080808", 0.90))
 	draw_rect(SETTINGS_CARD, Display.PANEL)
 	draw_rect(SETTINGS_CARD, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
-	Display.tricolor_rule(self, Rect2(SETTINGS_CARD.position.x, SETTINGS_CARD.position.y, SETTINGS_CARD.size.x, 3))
-	var head_r := Rect2(SETTINGS_CARD.position.x, SETTINGS_CARD.position.y + 3, SETTINGS_CARD.size.x, 53)
+	var head_r := Rect2(SETTINGS_CARD.position.x + 1, SETTINGS_CARD.position.y + 1, SETTINGS_CARD.size.x - 2, 55)
 	draw_rect(head_r, Color("1C1C1E"))
 	Display.stripe_band(self, head_r, Color(1.0, 1.0, 1.0, 0.045), 9.0)
 	draw_line(Vector2(SETTINGS_CARD.position.x, SETTINGS_CARD.position.y + 56), Vector2(SETTINGS_CARD.end.x, SETTINGS_CARD.position.y + 56), Color(1.0, 1.0, 1.0, 0.14), 1.0)
@@ -1115,10 +1113,9 @@ func draw_setup_screen() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
 	var cdata: Dictionary = Roster.CHARACTERS[selected_char]
 	var ddata: Dictionary = Roster.DIFFICULTIES[selected_diff - 1]
-	# 角落极淡地质等高线 + 顶边 1:1:4 印刷三色细线（零均匀网格噪声）
+	# 角落极淡地质等高线 + 深炭顶栏（零均匀网格噪声）
 	Display.contours(self, Rect2(0, 114, 1280, 606), 2031, 1.05, true)
 	draw_rect(Rect2(0, 0, 1280, 114), Display.PANEL)
-	Display.tricolor_rule(self, Rect2(0, 0, 1280, 3))
 	draw_line(Vector2(0, 114), Vector2(1280, 114), Color(1.0, 1.0, 1.0, 0.14), 1.0)
 	draw_rect(Rect2(56, 38, 6, 40), Display.EF_YELLOW)
 	txt(Vector2(76, 62), "出击整备", 26, Display.INK_SLATE)

@@ -208,7 +208,8 @@ func _range_blocked() -> bool:
 		not is_forge_docked() or is_instance_valid(nl_modal.subdialog)))
 
 func _typing() -> bool:
-	return is_forge_docked() and get_viewport().gui_get_focus_owner() is LineEdit
+	var focused := get_viewport().gui_get_focus_owner()
+	return is_forge_docked() and (focused is LineEdit or focused is TextEdit)
 
 func active_skill_branch() -> String:
 	var cid := String(char_data.get("id", "vanguard"))
@@ -1895,9 +1896,8 @@ func label(p: Vector2, value: String, size: int, color: Color) -> void:
 func _draw_static_chrome() -> void:
 	var c := _static_bg
 	c.draw_rect(Rect2(0,0,1280,720),INK)
-	# 终末地纯中性深炭顶部仪表栏 + 1:1:4 印刷三色极细顶标
+	# 终末地纯中性深炭顶部仪表栏
 	c.draw_rect(Rect2(0,0,808,68),Display.PANEL)
-	Display.tricolor_rule(c, Rect2(0, 0, 808, 3))
 	c.draw_line(Vector2(0,68),Vector2(808,68),Color(1.0, 1.0, 1.0, 0.14),1.0)
 	c.draw_rect(Rect2(34,20,5,28),Display.EF_YELLOW)
 	c.draw_string(font,Vector2(48,43),"自由靶场",HORIZONTAL_ALIGNMENT_LEFT,-1,24,Display.INK_SLATE)
@@ -1971,11 +1971,7 @@ func _draw() -> void:
 	Display.beam_pulls(self,beam.pull_links,elapsed)
 	Display.homing_pulls(self,shots,active_field(),elapsed)
 	if beam_time > 0.0:
-		var emit_p: Vector2 = pilot + aim * 26.0
-		var er: float = lerpf(4.5, 11.5, beam_ratio)
-		Display.glow(self, emit_p, er * 1.4, Display.CYAN if plan.tone == "" else Fusion.COLORS.get(plan.tone, Display.CYAN))
-		draw_arc(emit_p, er, elapsed * 5.0, elapsed * 5.0 + PI * 1.4, 20, Color("F0FFFF", 0.85), 1.6, true)
-		draw_circle(emit_p, er * 0.4, Color.WHITE)
+		Display.draw_beam_emitter(self, pilot + aim * 26.0, aim, beam_ratio, plan, elapsed)
 	for burst in bursts:
 		var t: float = burst.time/0.25
 		Display.glow(self, burst.p, BLAST_RADIUS * 0.42, Color(GOLD, t * 0.42))
@@ -1983,7 +1979,7 @@ func _draw() -> void:
 		draw_arc(burst.p,BLAST_RADIUS*(1-t*t)*0.72,0,TAU,22,Color(Display.HOT,t*0.45),1.4,false)
 	for rip in ripples:
 		var f: float = 1.0 - rip.life/rip.max_life
-		draw_arc(rip.p,lerpf(8.0,rip.radius,f),0,TAU,20,Color(rip.color,(1.0-f)*0.85),2.0*(1.0-f*0.5),false)
+		draw_arc(rip.p,lerpf(8.0,rip.radius,f),0,TAU,20,Color(rip.color,(1.0-f)*0.62),1.8*(1.0-f*0.5),false)
 	for loot in pickups:
 		Display.glow(self,loot.p,11.0,GOLD)
 		var spin := elapsed*3.5

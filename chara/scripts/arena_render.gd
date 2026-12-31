@@ -1699,8 +1699,7 @@ static func draw_end_overlay(host: Node2D) -> void:
 	var card = Rect2(226, 72, 828, 574)
 	host.draw_rect(card, Display.PANEL)
 	host.draw_rect(card, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
-	Display.tricolor_rule(host, Rect2(card.position.x, card.position.y, card.size.x, 3))
-	Display.stripe_band(host, Rect2(card.position.x, card.position.y + 3, card.size.x, 98), Color(1.0, 1.0, 1.0, 0.035), 9.0)
+	Display.stripe_band(host, Rect2(card.position.x + 1, card.position.y + 1, card.size.x - 2, 100), Color(1.0, 1.0, 1.0, 0.035), 9.0)
 	# 顶部标题 + 六角评级徽章
 	label(host, Vector2(card.position.x + 34, 126), "行动完成 | %s已摧毁" % Roster.BOSS_ARCHETYPES[host.campaign_boss_id].name if win else "机体过载", 26, accent)
 	label(host, Vector2(card.position.x + 34, 156), "%s   |   %s   |   用时 %.1fs" % [host.char_data.name, host.diff_data.name, host.run_time], 13, Display.DIM)
@@ -1811,7 +1810,6 @@ static func draw_stats_overlay(host: Node2D, c: CanvasItem) -> void:
 		c.draw_string(host.font, Vector2(tbar.position.x, tbar.position.y + 23), "引导 4/6：查看下方暖金「主动技实时解析」与芯片加成，随后按 I / Esc 或点关闭继续！", HORIZONTAL_ALIGNMENT_CENTER, tbar.size.x, 12, Display.INK_SLATE)
 	c.draw_rect(card, Display.PANEL)
 	c.draw_rect(card, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
-	Display.tricolor_rule(c, Rect2(card.position.x, card.position.y, card.size.x, 3))
 	var mp = host.get_global_mouse_position()
 	var tabs = ["机师属性  &  主动技", "本局已选 Buff（%d 项）" % st.buff_entries.size()]
 	for i in 2:
@@ -2106,7 +2104,6 @@ static func draw_settings_overlay(host: Node2D, c: CanvasItem) -> void:
 		var card_h = Rect2(160, 68, 960, 584)
 		c.draw_rect(card_h, Display.PANEL)
 		c.draw_rect(card_h, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
-		Display.tricolor_rule(c, Rect2(card_h.position.x, card_h.position.y, card_h.size.x, 3))
 		Display.section_bar(c, host.font, 188.0, 1092.0, 105.0, "玩家机制手册", "FIELD MANUAL", Display.EF_YELLOW, 18)
 		var hstage = host.settings_handbook_stage()
 		c.draw_rect(hstage, Color("131315"))
@@ -2320,11 +2317,7 @@ static func _draw_sparks(host: Node2D) -> void:
 
 static func _draw_beam_emitter(host: Node2D) -> void:
 	if host.beam_time > 0.0:
-		var emit_p: Vector2 = host.pilot + host.aim * 26.0
-		var er: float = lerpf(4.5, 11.5, host.beam_ratio)
-		Display.glow(host, emit_p, er * 1.4, Display.CYAN if host.plan.tone == "" else Fusion.COLORS.get(host.plan.tone, Display.CYAN))
-		host.draw_arc(emit_p, er, host.elapsed * 5.0, host.elapsed * 5.0 + PI * 1.4, 20, Color("F0FFFF", 0.85), 1.6, true)
-		host.draw_circle(emit_p, er * 0.4, Color.WHITE)
+		Display.draw_beam_emitter(host, host.pilot + host.aim * 26.0, host.aim, host.beam_ratio, host.plan, host.elapsed)
 
 static func draw(host: Node2D) -> void:
 	host.draw_rect(Rect2(0, 0, 1280, 720), Display.BASE)
