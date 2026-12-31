@@ -292,7 +292,7 @@ static func trigger_skill(host: Node2D) -> bool:
 						var away = host.pilot.direction_to(ep)
 						if away.is_zero_approx():
 							away = Vector2.RIGHT
-						host.enemies[ei].p = host.push_out_of_obstacles(ep + away * (92.0 if is_overcharged else 68.0), float(host.enemies[ei].radius))
+						host.apply_enemy_knockback(host.enemies[ei], away, 92.0 if is_overcharged else 68.0, 0.30 if is_overcharged else 0.28, Display.EF_YELLOW if is_overcharged else Display.CYAN)
 					host._damage_skill_target(ei, push_dmg, host.pilot, sp, 0.70)
 			var wave_n = 14 if is_overcharged else 8
 			var wave_spec = _skill_shot(host, sp, (200.0 if is_overcharged else 155.0) * sp.range_scale, 0.44 * sp.range_scale)

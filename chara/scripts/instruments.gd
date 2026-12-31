@@ -1105,12 +1105,17 @@ static func draw_events(c: CanvasItem, events, elapsed: float) -> void:
 		element_zone(c, z.p, z.radius, z.life / maxf(0.01, z.max_life), elapsed, z.element, int(z.get("stacks", 1)), float(z.get("merge_flash", 0.0)), born)
 	for turret in events.turrets:
 		var p: Vector2 = turret.p + Vector2(0, -10 + sin(elapsed * 6.0) * 3.0)
-		glow(c, p, 14.0, CYAN)
-		c.draw_line(turret.p, p, Color(CYAN, 0.5), 1.5)
-		c.draw_circle(p, 8.0, Color("122C48"))
-		c.draw_arc(p, 9, elapsed * 4, elapsed * 4 + TAU * 0.8, 16, CYAN, 2.0, true)
-		c.draw_line(p + Vector2(-12,0), p + Vector2(12,0), MINT, 3.0)
-		c.draw_circle(p, 3.6 if turret.wait > 0.3 else 2.0, Color.WHITE)
+		var tvis: Dictionary = turret.get("visual", {})
+		var tcol: Color = visual_color(tvis, CYAN) if not tvis.is_empty() else CYAN
+		glow(c, p, 14.0, tcol)
+		c.draw_line(turret.p, p, Color(tcol, 0.5), 1.5)
+		c.draw_circle(p, 8.5, Color(tcol, 0.22).blend(Color("122C48", 0.92)))
+		c.draw_arc(p, 10.5, elapsed * 4.0, elapsed * 4.0 + TAU * 0.78, 16, tcol, 2.0, true)
+		if not tvis.is_empty():
+			draw_custom_bullet(c, p, Vector2.from_angle(sin(elapsed * 2.2) * 0.22), float(turret.get("damage", 16.0)), tvis, elapsed, true, Vector2.ZERO, [], false, 0.70)
+		else:
+			c.draw_line(p + Vector2(-12,0), p + Vector2(12,0), MINT, 3.0)
+			c.draw_circle(p, 3.6 if turret.wait > 0.3 else 2.0, Color.WHITE)
 
 static func status_particles(c: CanvasItem, p: Vector2, r: float, states: Dictionary, t: float) -> void:
 	for kind in states:

@@ -852,7 +852,7 @@ func modify(action: String) -> void:
 				var res: Dictionary = board.predict_best(bp_specs, goal_id)
 				predict_goal_idx = (predict_goal_idx + 1) % Circuit.PREDICT_GOALS.size()
 				var extra_c := (" · 含试制「%s」" % res.custom) if res.custom != "" else ""
-				tip = "AI 智能预测【%s】%s：评分 %.1f，功耗 %d/%dW（再按 G 切换下一目标 / Ctrl+Z 撤销）" % [res.goal_label, extra_c, res.score, res.power, res.limit]
+				tip = "AI 智能预测【%s】%s · 评分 %.1f · %d/%dW · 按 G 切换目标" % [res.goal_label, extra_c, res.score, res.power, res.limit]
 			"core":
 				board.core = (board.core+1)%board.CORE_NAMES.size()
 				tip = board.CORE_DESCS[board.core]
@@ -867,7 +867,7 @@ func modify(action: String) -> void:
 				board.clear_layer(inside)
 				if not inside:
 					selected = 1
-				tip = "已清空当前层，可自由重搭（Ctrl+Z 撤销）。"
+				tip = "已清空当前层，按 Ctrl+Z 可撤销。"
 			"rotate":
 				if not inside:
 					board.rotate_slot(selected)

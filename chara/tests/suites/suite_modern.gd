@@ -992,5 +992,67 @@ static func _test_v095_perf_and_modularization(ctx: SceneTree) -> void:
 	ev.advance(training, 0.25)
 	ctx.check(ev.fading_zones.is_empty() and float(ev.zones[0].born_t) >= 0.24, "v0.95 消融残影 0.22s 后干净退场且存活场域完成淡入")
 
+	# 12) v0.96 离子力场盾与破甲反击平滑物理击退（告别瞬移，附带拖尾残影与撞墙止滑）
+	a.setup_run(0, 1, 9601)
+	a.start_wave(2)
+	a.obstacles.clear()
+	a.tech_skill_branch["vanguard"] = "b"
+	a.pilot = Vector2(360, 340)
+	var kb_enemy := a.make_enemy("scout", Vector2(430, 340))
+	kb_enemy.hp = 999.0
+	kb_enemy.max_hp = 999.0
+	a.enemies = [kb_enemy]
+	a.skill_energy = 2.0
+	var kb_start: Vector2 = kb_enemy.p
+	ctx.check(a.trigger_skill(), "v0.96 零式 B 离子力场盾触发")
+	var kb_frame0: float = Vector2(kb_enemy.p).distance_to(kb_start)
+	ctx.check(float(kb_enemy.get("knock_t", 0.0)) > 0.15 and kb_frame0 < 22.0, "v0.96 离子力场盾首帧仅施加微冲量而非瞬移出屏")
+	a.advance_enemies(0.10)
+	var kb_mid: float = Vector2(kb_enemy.p).distance_to(kb_start)
+	ctx.check(kb_mid > kb_frame0 + 20.0 and float(kb_enemy.get("knock_t", 0.0)) > 0.05 and not kb_enemy.get("knock_trail", []).is_empty(), "v0.96 击退中段平滑减速滑行并保留动态残影轨迹")
+	a.advance_enemies(0.25)
+	var kb_end: float = Vector2(kb_enemy.p).distance_to(kb_start)
+	ctx.check(kb_end > 55.0 and is_equal_approx(float(kb_enemy.get("knock_t", 0.0)), 0.0), "v0.96 击退自然减速收尾且总推距达标")
+	a.queue_redraw()
+	await ctx.process_frame
+
+	# 13) v0.96 浮游炮与衍生子弹共享第二阶段子造型视觉
+	var turret_vis_spec := NlForge.parse("暖金拳头，分裂后变成冰蓝飞剑，召唤浮游炮")
+	ctx.check(turret_vis_spec.ok, "v0.96 离线解析铁拳+冰剑子造型+浮游炮配方")
+	training.board = Circuit.new(0)
+	training.board.unlimited = true
+	training.board.clear_layer(false)
+	training.board.clear_layer(true)
+	ctx.check(training.board.install(1, turret_vis_spec.spec) == "", "v0.96 实弹装入双造型浮游炮配方")
+	var tv_plan: Dictionary = training.board.compile_plan()
+	training.shots.clear()
+	training.events.reset()
+	training.launch(Vector2(280, 280), Vector2.RIGHT * 220.0, tv_plan, tv_plan.damage)
+	training.events.impact(training, training.shots[0], "hit", tv_plan.damage)
+	ctx.check(training.events.turrets.size() == 1 and training.events.turrets[0].get("visual", {}).get("shape", "") == "sword" and training.events.turrets[0].get("visual", {}).get("palette", "") == "ice", "v0.96 浮游炮继承第二阶段冰蓝飞剑造型")
+	training.shots.clear()
+	training.events.advance(training, 0.45)
+	ctx.check(not training.shots.is_empty() and training.shots[0].get("visual", {}).get("shape", "") == "sword", "v0.96 浮游炮发射的子弹同步继承冰蓝飞剑外观")
+
+	# 14) v0.96 智能预测现代化：识别新元素模块、3 叠满质变与二阶羁绊，并自动填满空槽
+	var pred_b := Circuit.new(0)
+	pred_b.unlimited = true
+	var pred_res: Dictionary = pred_b.predict_best([], "aoe")
+	var filled_n := 0
+	for s_i in range(1, pred_b.grid.size()):
+		if pred_b.grid[s_i] != "":
+			filled_n += 1
+	ctx.check(filled_n >= 10 and pred_res.score > 5000.0 and not pred_b.compile_plan().resonances.is_empty(), "v0.96 无限电力智能预测自动铺满槽位并激活现代羁绊共振")
+	var pred_lim := Circuit.new(0)
+	pred_lim.unlimited = false
+	var pred_lim_res: Dictionary = pred_lim.predict_best([], "burst")
+	var lim_filled := 0
+	for s_i in range(1, pred_lim.grid.size()):
+		if pred_lim.grid[s_i] != "":
+			lim_filled += 1
+	var lim_plan: Dictionary = pred_lim.compile_plan()
+	var lim_has_t2: bool = lim_plan.resonances.any(func(r): return int(r.get("tier", 1)) >= 2)
+	ctx.check(pred_lim.power() == pred_lim.limit() and lim_filled >= 3 and lim_has_t2 and pred_lim_res.score > 300.0, "v0.96 限电智能预测精准用满 18/18W 预算并激活二阶现代羁绊")
+
 	training.free()
 	a.free()

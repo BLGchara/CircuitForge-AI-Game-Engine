@@ -596,7 +596,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif bgm_badge_btn().has_point(mp):
 				_save_audio(Sfx.cycle_bgm())
 				title_sfx.play("ui")
-				show_toast("♪ 主页配乐已切换为「%s」（战斗配乐独立控制）" % ("静音" if Sfx.bgm_muted else Sfx.track_label(Sfx.selected_bgm)), 2.2)
+				show_toast("♪ 主页配乐已切换为「%s」" % ("静音" if Sfx.bgm_muted else Sfx.track_label(Sfx.selected_bgm)), 2.2)
 			elif bgm_mode_btn().has_point(mp):
 				_save_audio(Sfx.toggle_title_bgm_mode())
 				title_sfx.play("ui")
@@ -708,7 +708,7 @@ func draw_title_screen() -> void:
 	draw_rect(Rect2(0, 0, 1280, 78), Display.PANEL)
 	draw_line(Vector2(0, 78), Vector2(1280, 78), Color(1.0, 1.0, 1.0, 0.14), 1.0)
 	draw_rect(Rect2(92, 30, 64, 24), Display.EF_YELLOW)
-	txt(Vector2(92, 47), "VER 0.95", 11, Display.INK_DARK, 64)
+	txt(Vector2(92, 47), "VER 0.96", 11, Display.INK_DARK, 64)
 	txt(Vector2(170, 47), "OVERLOAD CIRCUIT   |   TACTICAL SANDBOX", 11, Display.DIM)
 
 	# 右侧复合主视觉：精密光路标尺 × 暖金星轨与通透三棱镜 + 1px 工程引线锚点
@@ -1056,7 +1056,7 @@ func _draw_settings(mp: Vector2) -> void:
 	if settings_tab == 0:
 		var tier: Dictionary = SandboxBudget.TIERS[int(p.perf_tier)]
 		_settings_card("fullscreen", "显示模式", "切换全屏沉浸模式或 1280×720 标准窗口", "全屏模式" if p.fullscreen else "窗口模式", Display.EF_YELLOW, mp)
-		_settings_card("perf_tier", "沙盒性能预算档位", "决定同屏最大激光分支、弹幕上限与高特效开关（点击轮换）", "%s | %s" % [tier.name, tier.desc], Display.EF_YELLOW, mp)
+		_settings_card("perf_tier", "沙盒性能预算档位", "决定同屏最大激光分支、弹幕上限与高特效开关", "%s | %s" % [tier.name, tier.desc], Display.EF_YELLOW, mp)
 		var pr := settings_item_rect("perf_tier")
 		for k in 3:
 			var seg := Rect2(pr.position.x + 20 + k * 96, pr.end.y - 16, 86, 5)

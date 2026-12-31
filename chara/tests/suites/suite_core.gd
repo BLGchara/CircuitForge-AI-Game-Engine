@@ -644,7 +644,7 @@ static func test_v47_multi_stack(ctx: SceneTree) -> void:
 	for i in Circuit.FLIGHT_PARTS.size():
 		var part: String = Circuit.FLIGHT_PARTS[i]
 		ctx.check(Circuit.module_collect_cap(part) == 3 and not Circuit.is_non_stackable_flight(part)
-			and Circuit.PREDICT_MAX_COPY[part] == 2, part + "可收集 3 枚、预测最多 2 枚")
+			and Circuit.PREDICT_MAX_COPY[part] == 3, part + "可收集 3 枚且智能预测支持 3 叠专精")
 		var board: Circuit = _v47_board(ctx, part, 3)
 		var full: Dictionary = board.compile_plan()
 		ctx.check(full.stack_counts.get(part) == 3 and full.masteries.size() == 1 and full.masteries[0].part == part
@@ -1727,9 +1727,9 @@ static func test_campaign(ctx: SceneTree) -> void:
 			pb.owned[gp] = 2
 		pb.predict_best([], String(g_info.id))
 		for fp in Circuit.FLIGHT_PARTS:
-			if pb.grid.count(fp) > 2:
+			if pb.grid.count(fp) > Circuit.MAX_SAME_MODULE:
 				predict_caps_ok = false
-	ctx.check(predict_caps_ok, "全部 4 目标智能预测每款弹道芯片最多推荐 2 枚")
+	ctx.check(predict_caps_ok, "全部 4 目标智能预测严格遵守同款 3 枚上限并支持 3 叠专精")
 	var pen_b = Circuit.new(0, 0)
 	pen_b.owned["索敌"] = 3
 	pen_b.clear_layer(false)

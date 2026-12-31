@@ -361,7 +361,7 @@ static func _forge_window(ctx: SceneTree, modal: CanvasLayer, prefix: String) ->
 		and modal.working_spec.steps[1].op == "damage" and modal.working_spec.steps[1].mult > 2.0, "窗口拖动伤害滑条连续定瓦且只新增一个动作")
 	slider.value = 1.0
 	for title in ["寒冰路径","牵引路径","雷电终点","分裂"]:
-		modal.quick_add(title)
+		modal.quick_add(title, false)
 	await _v510_frame(ctx)
 	await _v510_frame(ctx)
 	ctx.check(modal.bullet_preview.elapsed > elapsed and modal.bullet_preview.is_visible_in_tree(), "实机预览持续推进动画")
@@ -376,6 +376,17 @@ static func _forge_window(ctx: SceneTree, modal: CanvasLayer, prefix: String) ->
 	modal._select_tab(false)
 	await _v510_frame(ctx)
 	ctx.check(modal.tune_scroll.scroll_vertical > 0, "新增玩法后自动滚到末尾参数")
+	# 实机验证分阶段模块化编辑视图与单模块微调卡布局零重叠
+	modal.select_stage("flight")
+	await _v510_frame(ctx)
+	_check_forge_layout(ctx, modal.tune_panel, "阶段编辑参数栏")
+	_check_forge_layout(ctx, modal.tune_content, "阶段编辑内容区")
+	modal.select_step(2, false)
+	await _v510_frame(ctx)
+	_check_forge_layout(ctx, modal.tune_panel, "单模块微调参数栏")
+	_check_forge_layout(ctx, modal.tune_content, "单模块微调内容区")
+	modal.select_overview()
+	await _v510_frame(ctx)
 	modal.toggle_second_visual()
 	await _v510_frame(ctx)
 	_check_forge_layout(ctx, modal.tune_panel, "双阶段造型参数栏")
@@ -865,19 +876,29 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 	ctx.check(preview.visuals[0].scale == 1.5 and preview.visuals[0].spin == 4.0 and modal.review.watts > initial, "尺寸与自转即时更新实弹预览和定瓦")
 	buttons["+ 寒冰路径"].pressed.emit()
 	ctx.check(modal.review.ok and modal.review.frames == 36 and modal.working_spec.steps[-1] == ctx.V60Ice
+		and modal.selected_step_idx == modal.working_spec.steps.size() - 1
 		and modal.tune_content.find_children("*", "HSlider", true, false).size() == 8
 		and modal.tune_content.get_children().any(func(c): return c is Label and c.text == "寒冰路径 · 半径")
-		and modal.quick_buttons["寒冰路径"].text == "✓ 寒冰路径 ×", "快捷玩法自动重测并生成专属滑条与开关态")
-	# 一键删除模块测试：快捷按钮二次点击移除 + 顶部已装积木 × 标签精准删除 + 仅剩 1 步防清空
+		and modal.quick_buttons["寒冰路径"].text == "✓ 寒冰路径 ×", "快捷玩法自动聚焦模块化微调卡并生成专属滑条与开关态")
+	# 模块化微调：在单模块卡里直接切换触发阶段（沿途路径 -> 终点）和元素（寒冰 -> 雷电），芯片自动跨阶段迁移
+	var mod_btns := _v59_buttons(ctx, modal.tune_content)
+	ctx.check(mod_btns.has("终点") and mod_btns.has("雷电") and mod_btns.has("✕ 移除"), "单模块微调卡提供触发时机/元素切换与独立移除按钮")
+	mod_btns["终点"].pressed.emit()
+	ctx.check(modal.review.ok and modal.working_spec.steps[modal.selected_step_idx].trigger == "end"
+		and "寒冰终点" in modal.preview_lbl.text, "在单模块卡切换触发时机后芯片实时迁移至终点阶段并刷新流程摘要")
+	_v59_buttons(ctx, modal.tune_content)["沿途路径"].pressed.emit()
+	ctx.check(modal.review.ok and modal.working_spec.steps[modal.selected_step_idx].trigger == "trail", "单模块卡切回沿途路径")
+	# 一键删除模块测试：快捷按钮二次点击移除 + 单模块卡 ✕ 移除 + 仅剩 1 步防清空
 	modal.quick_buttons["寒冰路径"].pressed.emit()
 	ctx.check(modal.review.ok and modal.working_spec.steps.all(func(s): return s.op != "zone")
 		and modal.quick_buttons["寒冰路径"].text == "+ 寒冰路径", "快捷积木按钮再次点击直接卸下对应模块")
 	modal.quick_buttons["寒冰路径"].pressed.emit()
 	var chip_btns := _v59_buttons(ctx, modal.step_chips)
-	ctx.check(chip_btns.has("寒冰路径  ×"), "顶部已装积木标签条为每个动作生成一键删除按钮")
-	chip_btns["寒冰路径  ×"].pressed.emit()
-	ctx.check(modal.review.ok and modal.working_spec.steps.all(func(s): return s.op != "zone"), "点击顶部积木 × 标签精准移除指定动作")
+	ctx.check(chip_btns.has("寒冰路径") and chip_btns.has("总览") and chip_btns.has("飞行·按序"), "四阶段流程条为阶段与每个模块生成可选中标签")
+	_v59_buttons(ctx, modal.tune_content)["✕ 移除"].pressed.emit()
+	ctx.check(modal.review.ok and modal.working_spec.steps.all(func(s): return s.op != "zone"), "单模块微调卡点击 ✕ 移除精准删掉当前模块")
 	modal.quick_buttons["寒冰路径"].pressed.emit()
+	modal.select_overview()
 	var steps: Array = modal.working_spec.steps.duplicate(true)
 	modal.name_input.text = "寒铁"
 	modal.name_input.text_changed.emit(modal.name_input.text)
@@ -949,6 +970,32 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 	ctx.check(not modal.is_open and ctx.V57Forge.load_library(modal.library_path).any(func(it): return it.name == "存退芯"), "点击保存并退出落盘仓库并关闭工坊")
 	modal.open_modal("lab")
 	ctx.check(not modal.has_unsaved_changes(), "无新改动重新打开不误报未保存")
+	# v0.96 回归：点击输入框外部自动释放焦点 + 可重复飞行动作多次追加（双分裂） + 飞行时序重排（◀ 提前 / ▶ 延后） + 阶段面板编辑
+	modal.input.grab_focus()
+	ctx.check(modal.input.has_focus(), "v0.96 输入框获得焦点")
+	var out_click := InputEventMouseButton.new()
+	out_click.button_index = MOUSE_BUTTON_LEFT
+	out_click.pressed = true
+	out_click.position = Vector2(200, 200)
+	modal._input(out_click)
+	ctx.check(not modal.input.has_focus(), "v0.96 点击输入框外部后自动释放焦点，防止按键串入描述框")
+	modal._use_prompt("拳头型子弹")
+	modal.quick_buttons["先飞一段"].pressed.emit()
+	modal.quick_buttons["分裂"].pressed.emit()
+	modal.quick_buttons["分裂"].pressed.emit()
+	var split_steps: Array = modal.working_spec.steps.filter(func(s): return s.op == "split")
+	ctx.check(split_steps.size() == 2 and modal.quick_buttons["分裂"].text == "+ 分裂 · 2", "v0.96 可重复飞行积木连续点击可叠加双分裂而非误删旧模块")
+	var fl_chips := _v59_buttons(ctx, modal.step_chips)
+	ctx.check(fl_chips.has("延时") and fl_chips.has("分裂#1") and fl_chips.has("分裂#2"), "v0.96 重复飞行动作自动编号 分裂#1 / 分裂#2 并展示在飞行·按序阶段")
+	# 选中分裂#1 点击 ◀ 提前，与前面的延时对调执行顺序
+	var wait_i: int = modal._step_index("wait")
+	var split1_i: int = modal._step_index("split", 0)
+	ctx.check(wait_i < split1_i, "v0.96 初始顺序为先飞一段在前、分裂#1在后")
+	modal.select_step(split1_i, false)
+	_v59_buttons(ctx, modal.tune_content)["◀ 提前"].pressed.emit()
+	ctx.check(modal._step_index("split", 0) < modal._step_index("wait") and modal.selected_step_idx == modal._step_index("split", 0), "v0.96 点 ◀ 提前实时调换飞行时序且焦点跟随移动")
+	modal.select_stage("end")
+	ctx.check(modal.selected_stage == "end" and _v59_buttons(ctx, modal.tune_content).has("+ 浮游炮"), "v0.96 点击阶段标签切换至该阶段专属添加与管理面板")
 	modal._use_prompt("星形")
 	ctx.check(not modal.remove_step(0) and modal.working_spec.steps.size() == 1 and "至少保留" in modal.status_lbl.text, "仅剩单个动作时禁止清空并给出提示")
 	modal.close_modal(true)

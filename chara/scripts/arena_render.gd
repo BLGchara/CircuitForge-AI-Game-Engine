@@ -866,6 +866,34 @@ static func draw_enemy_unit(host: Node2D, e: Dictionary) -> void:
 	var r: float = float(e.radius)
 	var flash: bool = float(e.flash) > 0.0
 	var ratio: float = clampf(float(e.hp) / maxf(1.0, float(e.max_hp)), 0.0, 1.0)
+	var kt: float = float(e.get("knock_t", 0.0))
+	if kt > 0.0:
+		var kmax: float = maxf(0.01, float(e.get("knock_max_t", 0.24)))
+		var kfrac: float = clampf(kt / kmax, 0.0, 1.0)
+		var kcol: Color = e.get("knock_col", Display.CYAN)
+		var ktrail: Array = e.get("knock_trail", [])
+		if not ktrail.is_empty():
+			var pts := PackedVector2Array()
+			for tp in ktrail:
+				pts.append(Vector2(tp))
+			pts.append(p)
+			if pts.size() >= 2:
+				host.draw_polyline(pts, Color(kcol, 0.56 * kfrac), maxf(3.0, r * 0.42 * kfrac), true)
+			for idx in ktrail.size():
+				var tf: float = float(idx + 1) / float(ktrail.size() + 1)
+				var ghost_p: Vector2 = Vector2(ktrail[idx])
+				host.draw_circle(ghost_p, r * (0.64 + 0.26 * tf), Color(kcol, 0.26 * tf * kfrac))
+				host.draw_arc(ghost_p, r * (0.76 + 0.24 * tf), 0.0, TAU, 18, Color(kcol, 0.52 * tf * kfrac), 1.8, true)
+		var kv: Vector2 = e.get("knock_v", Vector2.ZERO)
+		if kv.length_squared() > 1.0:
+			var kdir: Vector2 = kv.normalized()
+			var kperp: Vector2 = kdir.orthogonal()
+			var kang: float = kdir.angle()
+			host.draw_arc(p, r + 5.0 + 5.0 * kfrac, kang - 1.15, kang + 1.15, 16, Color(kcol, 0.88 * kfrac), 2.8, true)
+			for si_k in [-1.0, 0.0, 1.0]:
+				var slen: float = (34.0 if si_k == 0.0 else 24.0) * (0.45 + 0.55 * kfrac)
+				var s_head: Vector2 = p - kdir * (r * 0.65) + kperp * (si_k * r * 0.55)
+				host.draw_line(s_head, s_head - kdir * slen, Color(kcol, (0.78 if si_k == 0.0 else 0.52) * kfrac), 2.2 if si_k == 0.0 else 1.5, true)
 	if e.kind == "sniper" and float(e.telegraph) > 0.0:
 		_draw_enemy_telegraph(host, p, e.aim_dir, 720.0, false)
 	if e.kind == "commander" and float(e.telegraph) > 0.0:

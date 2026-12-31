@@ -1249,15 +1249,30 @@ class Events:
 			if created:
 				world.play_sfx(SOUNDS[op.element], 1.0, 120)
 
+	static func _resolve_device_visual(source: Dictionary) -> Dictionary:
+		var child_vis: Dictionary = source.get("child_visual", {})
+		if not child_vis.is_empty():
+			return child_vis
+		var stages: Array = source.get("visuals", NO_TRAITS)
+		if stages.size() >= 2 and stages[1] is Dictionary and not stages[1].is_empty():
+			return stages[1]
+		var vis: Dictionary = source.get("visual", {})
+		if not vis.is_empty():
+			return vis
+		if not stages.is_empty() and stages[0] is Dictionary and not stages[0].is_empty():
+			return stages[0]
+		return {}
+
 	# 装置只在第一处命中或终点部署一轮，装置弹无事件词条。
 	func impact(world, b: Dictionary, event: String, damage: float) -> void:
 		for zone in Events.traits(b, "zone"):
 			if zone.trigger == event and spawn_zone(b.p, zone):
 				world.play_sfx(SOUNDS[zone.element], 1.0, 120)
 		if not b.get("deployed", false):
+			var dvis := _resolve_device_visual(b)
 			for op in Events.traits(b, "utility"):
 				b.deployed = true
-				deploy(world, b.p, op, damage)
+				deploy(world, b.p, op, damage, dvis)
 
 	func beam_events(world, trace, plan: Dictionary, damage: float, prop_count := 0) -> void:
 		if beam_wait <= 0.000001:
@@ -1278,40 +1293,50 @@ class Events:
 		var utilities := Events.traits(plan, "utility")
 		if device_wait > 0.000001 or utilities.is_empty():
 			return
+		var dvis := _resolve_device_visual(plan)
 		for hit in trace.contacts:
 			if hit.target >= prop_count:
 				for op in utilities:
-					deploy(world, hit.point, op, damage * hit.scale)
+					deploy(world, hit.point, op, damage * hit.scale, dvis)
 				device_wait = 0.8
 				return
 		for tip in trace.tips:
 			if tip.complete:
 				for op in utilities:
-					deploy(world, tip.p, op, damage * tip.scale)
+					deploy(world, tip.p, op, damage * tip.scale, dvis)
 				device_wait = 0.8
 				return
 
-	func _bolt(world, p: Vector2, damage: float, seconds: float) -> bool:
+	func _bolt(world, p: Vector2, damage: float, seconds: float, vis := {}) -> bool:
 		var target: Variant = world.device_target(p)
 		if target == null:
 			return false
 		var dir := p.direction_to(target)
 		if dir.is_zero_approx():
 			dir = Vector2.RIGHT
-		world.launch(p, dir * 360.0, {"shard":true, "life":seconds, "distance":360.0 * seconds}, damage)
+		var spec := {"shard":true, "life":seconds, "distance":360.0 * seconds}
+		if not vis.is_empty():
+			var bolt_vis: Dictionary = vis.duplicate(true)
+			bolt_vis["scale"] = clampf(float(bolt_vis.get("scale", 1.0)) * 0.84, 0.75, 1.15)
+			spec["visual"] = bolt_vis
+			spec["visuals"] = [bolt_vis]
+		world.launch(p, dir * 360.0, spec, damage)
 		return true
 
-	func deploy(world, p: Vector2, op: Dictionary, damage: float) -> void:
+	func deploy(world, p: Vector2, op: Dictionary, damage: float, vis := {}) -> void:
 		var scaled := damage * float(op.power)
 		if op.kind == "turret":
 			if turrets.size() >= 2:
 				turrets.pop_front()
-			turrets.append({"p":p, "life":op.seconds, "damage":scaled, "wait":0.0})
+			var entry := {"p":p, "life":op.seconds, "damage":scaled, "wait":0.0}
+			if not vis.is_empty():
+				entry["visual"] = vis.duplicate(true)
+			turrets.append(entry)
 			world.play_sfx("skill_cast", 1.1, 150)
 		else:
 			var origins: Array = world.take_enemy_shots(p)
 			for origin in origins:
-				_bolt(world, origin, scaled, op.seconds)
+				_bolt(world, origin, scaled, op.seconds, vis)
 			if world.ripples.size() < world.budget.effective_max_ripples():
 				world.ripples.append({"p":p,"life":0.32,"max_life":0.32,"radius":96.0,"color":Color("62ECFF")})
 			world.play_sfx("fusion", 1.15, 150)
@@ -1339,7 +1364,7 @@ class Events:
 			turret.wait -= minf(dt, turret.life)
 			while turret.wait < 0.0:
 				turret.wait += 0.40
-				if _bolt(world, turret.p, turret.damage, 1.6):
+				if _bolt(world, turret.p, turret.damage, 1.6, turret.get("visual", {})):
 					world.play_sfx("shoot", 1.3, 90)
 			turret.life -= dt
 			if turret.life <= 0.000001:
@@ -2102,11 +2127,11 @@ const PREDICT_GOALS := [
 	{"id": "sustain", "label": "🔋 轻快续航", "desc": "优先快换、扩容、速射与低负荷稳定手感"}
 ]
 
-# 推荐优先凑共振，再补同款第二枚，第三枚留给手动专精。
+# 支持完整 3 叠专精与 12 组一/二阶羁绊探索，由评分与空槽补满统一择优。
 const PREDICT_MAX_COPY := {
-	"索敌": 2, "命散": 2, "偏折": 2, "减速": 2, "延时": 2,
-	"加速": 2, "重弹": 2, "反弹": 2, "穿甲": 2, "爆炸": 2, "分裂": 2, "链雷": 2,
-	"寒霜": 2, "灼烧": 2, "汲取": 2, "引力": 2
+	"索敌": 3, "命散": 3, "偏折": 3, "减速": 3, "延时": 3,
+	"加速": 3, "重弹": 3, "反弹": 3, "穿甲": 3, "爆炸": 3, "分裂": 3, "链雷": 3,
+	"寒霜": 3, "灼烧": 3, "汲取": 3, "引力": 3
 }
 
 static func is_non_stackable_flight(_part: String) -> bool:
@@ -2186,8 +2211,25 @@ func evaluate_build_score(goal := "burst", shield_wave := false) -> float:
 					has_seek = true
 				"加速": speed_bonus += 0.06
 				"加速Ⅱ": speed_bonus += 0.11
-	# 偏折和索敌协同，激光的常驻增伤已计入 dps。
-	var utility: float = 1.0 + 0.02 * float(p.masteries.size())
+	# 偏折、满叠 3 专精、4 枚元素模块与 12 组一/二阶羁绊完整纳入估值。
+	var utility: float = 1.0 + 0.03 * float(p.masteries.size())
+	var sc_map: Dictionary = p.get("stack_counts", {})
+	if int(sc_map.get("爆炸", 0)) >= 3:
+		utility += 0.07
+	if int(sc_map.get("链雷", 0)) >= 3:
+		utility += 0.07
+	if int(sc_map.get("寒霜", 0)) >= 3:
+		utility += 0.08
+	if int(sc_map.get("灼烧", 0)) >= 3:
+		utility += 0.07
+	if int(sc_map.get("引力", 0)) >= 3:
+		utility += 0.06
+	if int(sc_map.get("分裂", 0)) >= 3:
+		utility += 0.06
+	if int(sc_map.get("反弹", 0)) >= 3:
+		utility += 0.06
+	if int(sc_map.get("穿甲", 0)) >= 3:
+		utility += 0.06
 	if p.turn_level > 0:
 		if not p.laser:
 			utility *= turn_base_damage_mult(p.turn_level, p.turn_boosted)
@@ -2196,6 +2238,14 @@ func evaluate_build_score(goal := "burst", shield_wave := false) -> float:
 			utility *= 1.12 + 0.30 * (turn_shield_damage_mult(p.turn_level, p.turn_boosted) - 1.0)
 	if p.slow_level > 0:
 		utility *= 0.86 if p.slow_level == 1 else (1.04 if p.slow_level == 2 else 1.12)
+	var frost_lv := int(p.get("frost_level", 0))
+	var burn_lv := int(p.get("burn_level", 0))
+	var leech_lv := int(p.get("leech_level", 0))
+	var grav_lv := int(p.get("gravity_level", 0))
+	var elem_mult := 1.0 + 0.14 * float(frost_lv) + 0.04 * float(p.get("frost_boosted", 0))
+	elem_mult += 0.16 * float(burn_lv) + 0.05 * float(p.get("burn_boosted", 0))
+	elem_mult += 0.09 * float(leech_lv)
+	elem_mult += 0.13 * float(grav_lv) + 0.04 * float(p.get("gravity_boosted", 0))
 	var blast_mult: float = 1.0 + 0.24 * float(p.blast)
 	var pierce_mult: float = 1.0 + (0.28 if p.pierce > 0 or p.tone != "" else 0.0) + 0.10 * float(p.get("armor_pierce", 0))
 	var armed_mult: float = [1.0, 1.24, 1.38, 1.46][p.armed_level]
@@ -2204,13 +2254,22 @@ func evaluate_build_score(goal := "burst", shield_wave := false) -> float:
 	var crit_mult: float = 1.0 + float(p.get("crit_chance", 0.0)) * 0.75
 	var orbit_mult: float = 1.0 + (float(p.orbit.count) * float(p.orbit.ratio) * 0.42 if not p.orbit.is_empty() else 0.0)
 	var fusion_mult: float = float(p.rule.gain) * (1.28 if (p.laser and p.get("focused", false)) else (1.22 if (p.laser and int(p.get("ricochet", 0)) > 0) else 1.05)) if not p.rule.is_empty() else 1.0
+	var res_list: Array = p.get("resonances", [])
+	var rmod := resonance_mods(res_list)
 	var res_mult := 1.0
-	for r in p.get("resonances", []):
+	for r in res_list:
 		res_mult += float(r.get("dmg_bonus", 0.0))
+		if int(r.get("tier", 1)) >= 2:
+			res_mult += 0.22
+	if rmod.thermal_shock: res_mult += 0.20
+	if rmod.cryo_stun: res_mult += 0.16
+	if rmod.scorch_earth: res_mult += 0.16
+	if rmod.vortex_rebound: res_mult += 0.15
+	if rmod.siphon_overcharge: res_mult += 0.13
 	var raw_score: float
 	if p.laser:
 		var reach_factor: float = clampf(float(p.reach) / 300.0, 0.65, 1.45)
-		var base_dps: float = float(p.dps) * rays * split_mult * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * reach_factor * orbit_mult * fusion_mult * res_mult
+		var base_dps: float = float(p.dps) * rays * split_mult * elem_mult * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * reach_factor * orbit_mult * fusion_mult * res_mult
 		var sustain: float = float(p.capacity) * SECONDS_PER_ROUND / maxf(1.0, float(p.cost))
 		var uptime: float = sustain / (sustain + float(p.reload))
 		var charge_factor: float = clampf(1.2 / maxf(0.4, float(p.charge)), 0.86, 1.16)
@@ -2222,7 +2281,7 @@ func evaluate_build_score(goal := "burst", shield_wave := false) -> float:
 		var mag_shots: float = maxf(1.0, floorf(float(p.capacity) / maxf(1.0, float(p.cost))))
 		var cycle_time: float = mag_shots * float(p.interval) + float(p.reload)
 		var sustained_dps: float = ((shot_dmg + avg_bonus) * rays * mag_shots) / maxf(0.2, cycle_time)
-		raw_score = (burst_dps * 0.45 + sustained_dps * 0.55) * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * speed_bonus * orbit_mult * fusion_mult * res_mult
+		raw_score = (burst_dps * 0.45 + sustained_dps * 0.55) * elem_mult * blast_mult * pierce_mult * armed_mult * rico_mult * chain_mult * crit_mult * seek_bonus * speed_bonus * orbit_mult * fusion_mult * res_mult
 	# 按选定策略目标施加差异化评分权重，确保 4 个目标产出截然不同且各具特色的配装
 	var goal_mult := 1.0
 	match goal:
@@ -2230,26 +2289,71 @@ func evaluate_build_score(goal := "burst", shield_wave := false) -> float:
 			if has_seek: goal_mult += 0.45
 			if int(p.get("ricochet", 0)) > 0: goal_mult += 0.40
 			if int(p.get("armor_pierce", 0)) > 0 or p.pierce > 0: goal_mult += 0.32
+			if rmod.vortex_rebound: goal_mult += 0.16
 			if p.get("focused", false): goal_mult += 0.14
 		"aoe":
 			if int(p.get("chain_lightning", 0)) > 0: goal_mult += 0.55
 			if int(p.blast) > 0: goal_mult += 0.42
 			if p.armed: goal_mult += 0.38
+			if rmod.cryo_stun or rmod.scorch_earth or rmod.thermal_shock: goal_mult += 0.22
+			if grav_lv > 0: goal_mult += 0.14
 			if rays >= 3.0: goal_mult += 0.22
 		"sustain":
 			if gun.has("快换"): goal_mult += 0.36
 			if gun.has("扩容"): goal_mult += 0.34
 			if gun.has("速射"): goal_mult += 0.28
 			if gun.has("高速"): goal_mult += 0.18
+			if leech_lv > 0: goal_mult += 0.20
+			if rmod.siphon_overcharge or rmod.overclock_eternity: goal_mult += 0.22
 			if float(p.reload) <= 1.15: goal_mult += 0.24
 			if int(p.cost) <= 1 and not gun.has("慢射"): goal_mult += 0.18
 		_: # burst
 			if float(p.get("crit_chance", 0.0)) > 0.0: goal_mult += 0.24
 			if split_mult > 1.1: goal_mult += 0.22
+			if rmod.thermal_shock or rmod.cataclysm: goal_mult += 0.18
 			if gun.has("首击") or gun.has("尾弹"): goal_mult += 0.14
 	return raw_score * goal_mult * utility
 
-# AI 智能预测：支持 4 种策略目标（burst / seek / aoe / sustain），同时优化整枪配件、弹道芯片、实验性试制模块与 Ⅱ 级升级。
+# AI 智能预测：支持 4 种策略目标（burst / seek / aoe / sustain），同时优化整枪配件、全 16 弹道芯片（含元素、12 组一/二阶羁绊与满叠 3 专精）、试制模块与 Ⅱ 级升级，并贪心填满剩余有效槽位。
+func _fill_remaining_slots(route: Array, start_slot: int, priority: Array, goal: String, shield_wave: bool) -> void:
+	var slot_i := start_slot
+	while slot_i < route.size() and grid[route[slot_i]] != "":
+		slot_i += 1
+	if slot_i >= route.size():
+		return
+	var pool: Array = []
+	for fp in priority:
+		if fp in FLIGHT_PARTS and fp not in pool:
+			pool.append(fp)
+	for fp in FLIGHT_PARTS:
+		if fp not in pool:
+			pool.append(fp)
+	var cur_score: float = evaluate_build_score(goal, shield_wave)
+	while slot_i < route.size():
+		var best_part := ""
+		var best_sc: float = cur_score
+		var fallback_part := ""
+		var fallback_sc: float = -1.0
+		var slot: int = route[slot_i]
+		for fp in pool:
+			if not is_unlocked(fp) or available(fp) <= 0 or grid.count(fp) >= MAX_SAME_MODULE:
+				continue
+			if not equip(false, slot, fp):
+				continue
+			var sc: float = evaluate_build_score(goal, shield_wave)
+			equip(false, slot, "")
+			if sc > best_sc:
+				best_sc = sc
+				best_part = fp
+			elif sc > fallback_sc:
+				fallback_sc = sc
+				fallback_part = fp
+		var chosen := best_part if best_part != "" else fallback_part
+		if chosen == "" or not equip(false, slot, chosen):
+			break
+		cur_score = best_sc if best_part != "" else fallback_sc
+		slot_i += 1
+
 func predict_best(extra_blueprints: Array = [], goal := "burst", shield_wave := false) -> Dictionary:
 	var candidate_specs: Array = [{}]
 	if not design.is_empty() and Pattern.validate(design) == "":
@@ -2272,41 +2376,51 @@ func predict_best(extra_blueprints: Array = [], goal := "burst", shield_wave := 
 		["扇射","尾弹","慢射","穿透","暴击"],
 		["并排","收束","尾弹","速射","暴击"],
 		["收束","扩容","快换","速射","高速"],
-		["扇射","速射"]
+		["扇射","速射"],
+		["暴击","速射"]
 	]
+	# 每组目标均覆盖经典羁绊 + 元素一/二阶升华羁绊（极寒焚天/绝零雷狱/奇点星爆/永动超频）+ 叠 3 专精路线
 	var flight_orders := [
-		["分裂","索敌","加速","爆炸","穿甲","重弹","反弹","链雷","命散","偏折","延时"],
-		["反弹","索敌","穿甲","分裂","加速","偏折","重弹","爆炸","延时"],
-		["链雷","爆炸","命散","分裂","加速","索敌","反弹","穿甲","重弹","延时","减速"],
-		["加速","重弹","反弹","索敌","延时","穿甲","分裂","爆炸"]
+		["分裂","索敌","寒霜","灼烧","爆炸","加速","穿甲","重弹","链雷","引力","反弹","命散","偏折","汲取","延时"],
+		["寒霜","灼烧","爆炸","重弹","分裂","加速","链雷","索敌","穿甲","引力","反弹","命散","偏折","汲取","延时"],
+		["链雷","寒霜","爆炸","命散","分裂","引力","灼烧","加速","索敌","反弹","穿甲","重弹","偏折","汲取","延时"],
+		["加速","重弹","穿甲","汲取","反弹","引力","索敌","分裂","寒霜","灼烧","爆炸","偏折","延时"]
 	]
 	if goal == "seek":
 		flight_orders = [
-			["反弹","索敌","穿甲","分裂","加速","偏折","延时","重弹","爆炸"],
-			["分裂","索敌","反弹","穿甲","加速","偏折","链雷","爆炸"]
+			["反弹","偏折","引力","索敌","穿甲","分裂","寒霜","链雷","加速","灼烧","爆炸","汲取","重弹","延时"],
+			["分裂","索敌","反弹","穿甲","寒霜","链雷","偏折","加速","引力","灼烧","爆炸","汲取","延时"]
 		]
 	elif goal == "aoe":
 		flight_orders = [
-			["链雷","爆炸","命散","分裂","加速","索敌","穿甲","反弹","重弹"],
-			["分裂","链雷","爆炸","命散","加速","索敌","重弹"]
+			["寒霜","链雷","爆炸","分裂","命散","引力","灼烧","加速","索敌","穿甲","反弹","重弹","汲取","延时"],
+			["寒霜","灼烧","爆炸","重弹","链雷","命散","分裂","引力","加速","索敌","穿甲","反弹","延时"]
 		]
 	elif goal == "sustain":
 		gun_templates = [
 			["收束","扩容","快换","速射","高速"],
 			["扇射","收束","扩容","快换","速射"],
-			["扩容","尾弹","速射","高速","暴击"]
+			["扩容","尾弹","速射","高速","暴击"],
+			["快换","速射"]
 		]
 		flight_orders = [
-			["加速","穿甲","反弹","索敌","重弹","延时","链雷","分裂"],
-			["加速","索敌","反弹","爆炸","命散","延时","穿甲","重弹"]
+			["汲取","穿甲","加速","偏折","反弹","引力","寒霜","灼烧","索敌","分裂","链雷","爆炸","重弹","延时"],
+			["加速","索敌","汲取","寒霜","灼烧","反弹","爆炸","穿甲","引力","分裂","重弹","延时"]
 		]
 	if shield_wave:
-		flight_orders.push_front(["偏折","索敌","穿甲","分裂","加速","重弹","爆炸"])
+		flight_orders.push_front(["偏折","索敌","穿甲","引力","反弹","分裂","寒霜","灼烧","加速","重弹","爆炸"])
 	var fallback_gun := ["扇射","并排","暴击","穿透","速射","高速","尾弹","首击","扩容","快换","收束"]
 	if goal == "sustain":
 		fallback_gun = ["扩容","快换","速射","高速","收束","穿透","暴击","尾弹","首击","扇射"]
 	elif goal == "seek":
 		fallback_gun = ["穿透","高速","收束","快换","速射","暴击","扩容","扇射","尾弹","首击"]
+	var up_flight := ["分裂","链雷","灼烧","寒霜","引力","索敌","反弹","穿甲","加速"]
+	if goal == "seek": up_flight = ["反弹","偏折","穿甲","引力","索敌","分裂","寒霜","加速"]
+	elif goal == "aoe": up_flight = ["链雷","寒霜","灼烧","引力","分裂","加速","索敌"]
+	elif goal == "sustain": up_flight = ["加速","穿甲","寒霜","灼烧","反弹","索敌"]
+	if shield_wave:
+		up_flight.push_front("偏折")
+	var best_priority: Array = flight_orders[0]
 	for custom_spec in candidate_specs:
 		# 每种试制件只试装一次，枪械模板也只装一次，弹道候选各自复制再升级。
 		var base = copy_board()
@@ -2327,65 +2441,73 @@ func predict_best(extra_blueprints: Array = [], goal := "burst", shield_wave := 
 					if empty_s >= base_s and empty_s < base_s + 3:
 						equipped.equip(true, empty_s, gp)
 			for f_ord in flight_orders:
-				var cand = equipped.copy_board()
-				var slot_i: int = first_slot
-				# 双阶段配装：第一轮每款最多放 1 枚优先凑出丰富羁绊（杜绝「索敌→索敌→索敌」无脑堆叠！）
-				for fp in f_ord:
-					if slot_i >= route.size():
-						break
-					if not cand.is_unlocked(fp) or cand.available(fp) <= 0:
-						continue
-					if cand.grid.count(fp) >= 1:
-						continue
-					if cand.equip(false, route[slot_i], fp):
-						slot_i += 1
-				# 第二轮按策略顺序补叠，保留供电与库存检查。
-				for fp in f_ord:
-					if slot_i >= route.size():
-						break
-					if not cand.is_unlocked(fp):
-						continue
-					var cap_f: int = mini(MAX_SAME_MODULE, int(PREDICT_MAX_COPY.get(fp, 1)))
-					while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < cap_f:
-						if not cand.equip(false, route[slot_i], fp):
+				for max_stack in [2, 3]:
+					var cand = equipped.copy_board()
+					var slot_i: int = first_slot
+					# 第一轮每款 1 枚优先凑出核心与二阶升华羁绊；第二轮按策略顺序叠加至 2 或 3 枚触发满叠专精！
+					for fp in f_ord:
+						if slot_i >= route.size():
 							break
-						slot_i += 1
-				for gp in fallback_gun:
-					if cand.is_unlocked(gp) and cand.available(gp) > 0 and not cand.gun.has(gp):
-						var base_s := (GUN_PARTS.find(gp) / 3) * 3
-						var empty_s: int = cand.gun.find("", base_s)
-						if empty_s >= base_s and empty_s < base_s + 3:
-							cand.equip(true, empty_s, gp)
-				for up_part in (["扩容"] if goal == "sustain" else []):
-					for s_idx in cand.gun.size():
-						if cand.gun[s_idx] == up_part:
-							cand.upgrade(true, s_idx)
-				var up_flight := ["分裂","链雷","索敌","反弹","穿甲","加速"]
-				if goal == "seek": up_flight = ["反弹","穿甲","索敌","分裂","加速"]
-				elif goal == "aoe": up_flight = ["链雷","分裂","加速","索敌"]
-				elif goal == "sustain": up_flight = ["加速","穿甲","反弹","索敌"]
-				if shield_wave:
-					up_flight.push_front("偏折")
-				# INITIAL 路径从枪口连续填充，初始无升级。仅常驻索敌计阶，定时索敌不计入。
-				var seek_level: int = cand.grid.count("索敌")
-				if cand.innate_laser and seek_level > 0:
-					seek_level += 1
-				for up_part in up_flight:
-					for s_idx in cand.grid.size():
-						if cand.grid[s_idx] != up_part:
+						if not cand.is_unlocked(fp) or cand.available(fp) <= 0:
 							continue
-						if up_part == "索敌" and (seek_level >= 3 or cand.innate_laser):
+						if cand.grid.count(fp) >= 1:
+							continue
+						if cand.equip(false, route[slot_i], fp):
+							slot_i += 1
+					for fp in f_ord:
+						if slot_i >= route.size():
 							break
-						if cand.upgrade(false, s_idx) and up_part == "索敌":
-							seek_level += 1
-				for s_idx in cand.gun.size():
-					if cand.gun[s_idx] == "扩容":
-						cand.upgrade(true, s_idx)
-				var sc: float = cand.evaluate_build_score(goal, shield_wave)
-				if sc > best_score:
-					best_score = sc
-					best_board = cand
+						if not cand.is_unlocked(fp):
+							continue
+						var cap_f: int = mini(max_stack, int(PREDICT_MAX_COPY.get(fp, 3)))
+						while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < cap_f:
+							if not cand.equip(false, route[slot_i], fp):
+								break
+							slot_i += 1
+					# 若当前列表未装满且仍有可用电力/空槽，补装其余已解锁可用弹道件（含低瓦 1W 件），绝不白白留空槽。
+					if slot_i < route.size():
+						for fp in FLIGHT_PARTS:
+							if slot_i >= route.size():
+								break
+							if not cand.is_unlocked(fp):
+								continue
+							while slot_i < route.size() and cand.available(fp) > 0 and cand.grid.count(fp) < MAX_SAME_MODULE:
+								if not cand.equip(false, route[slot_i], fp):
+									break
+								slot_i += 1
+					for gp in fallback_gun:
+						if cand.is_unlocked(gp) and cand.available(gp) > 0 and not cand.gun.has(gp):
+							var base_s := (GUN_PARTS.find(gp) / 3) * 3
+							var empty_s: int = cand.gun.find("", base_s)
+							if empty_s >= base_s and empty_s < base_s + 3:
+								cand.equip(true, empty_s, gp)
+					for up_part in (["扩容"] if goal == "sustain" else []):
+						for s_idx in cand.gun.size():
+							if cand.gun[s_idx] == up_part:
+								cand.upgrade(true, s_idx)
+					var seek_level: int = cand.grid.count("索敌")
+					if cand.innate_laser and seek_level > 0:
+						seek_level += 1
+					for up_part in up_flight:
+						for s_idx in cand.grid.size():
+							if cand.grid[s_idx] != up_part:
+								continue
+							if up_part == "索敌" and (seek_level >= 3 or cand.innate_laser):
+								break
+							if cand.upgrade(false, s_idx) and up_part == "索敌":
+								seek_level += 1
+					for s_idx in cand.gun.size():
+						if cand.gun[s_idx] == "扩容":
+							cand.upgrade(true, s_idx)
+					var sc: float = cand.evaluate_build_score(goal, shield_wave)
+					if sc > best_score:
+						best_score = sc
+						best_board = cand
+						best_priority = f_ord
 	if best_score > 0.0:
+		# 对胜出构筑做一次精准贪心空槽补满 + 升级复查，确保电力与空槽物尽其用。
+		best_board._fill_remaining_slots(route, 0, best_priority, goal, shield_wave)
+		best_score = best_board.evaluate_build_score(goal, shield_wave)
 		gun = best_board.gun.duplicate()
 		grid = best_board.grid.duplicate()
 		dirs = best_board.dirs.duplicate()

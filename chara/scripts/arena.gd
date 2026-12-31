@@ -4557,6 +4557,34 @@ func advance_enemies(dt: float) -> void:
 	for e in enemies:
 		if e.hp <= 0.0:
 			continue
+		var knock_scale := 1.0
+		var kt: float = float(e.get("knock_t", 0.0))
+		if kt > 0.0:
+			var kmax: float = maxf(0.01, float(e.get("knock_max_t", 0.24)))
+			var step_dt: float = minf(dt, kt)
+			var frac: float = maxf(0.0, (kt - 0.5 * step_dt) / kmax)
+			var kv: Vector2 = e.get("knock_v", Vector2.ZERO)
+			var move_vec: Vector2 = kv * frac * step_dt
+			var prev_kp: Vector2 = Vector2(e.p)
+			var next_kp: Vector2 = push_out_of_obstacles(prev_kp + move_vec, float(e.radius))
+			var actual_len: float = (next_kp - prev_kp).length()
+			e.p = next_kp
+			var trail: Array = e.get("knock_trail", [])
+			if trail.is_empty() or Vector2(trail[-1]).distance_squared_to(prev_kp) >= 36.0:
+				trail.append(prev_kp)
+				if trail.size() > 5:
+					trail.pop_front()
+				e["knock_trail"] = trail
+			kt = maxf(0.0, kt - dt)
+			if move_vec.length() > 2.5 and actual_len < move_vec.length() * 0.35:
+				kt = 0.0
+				_hit_sparks(next_kp, 3)
+			e["knock_t"] = kt
+			if kt <= 0.0:
+				e["knock_v"] = Vector2.ZERO
+				e["knock_trail"] = []
+			else:
+				knock_scale = clampf(1.0 - kt / kmax, 0.0, 1.0)
 		if float(e.get("stun_t", 0.0)) > 0.0:
 			e.stun_t = maxf(0.0, float(e.stun_t) - dt)
 			e.flash = maxf(0.0, float(e.flash) - dt)
@@ -4753,7 +4781,7 @@ func advance_enemies(dt: float) -> void:
 					if String(pr.get("kind", "")) == "decoy_beacon" and float(pr.get("active_t", 0.0)) > 0.0 and Vector2(e.p).distance_squared_to(Vector2(pr.p)) <= 52900.0:
 						desired_v = Vector2(e.p).direction_to(Vector2(pr.p)) * e.speed
 						break
-		e.p = push_out_of_obstacles(e.p + desired_v * dt * eff_slow_mult, float(e.radius))
+		e.p = push_out_of_obstacles(e.p + desired_v * dt * eff_slow_mult * knock_scale, float(e.radius))
 		# 敌机冲撞危险炸药桶也会磨损其耐久（静默磨损避免 60Hz 擦碰触发高频哒哒音效）
 		if has_tnt:
 			for pi in range(props.size() - 1, -1, -1):
@@ -4934,7 +4962,7 @@ func hurt_player(dmg: float) -> void:
 				var e_n: Dictionary = enemies[ei]
 				if float(e_n.hp) > 0.0 and String(e_n.kind) not in ["boss", "prism_node"] and Vector2(e_n.p).distance_to(pilot) <= 140.0:
 					var kd := pilot.direction_to(Vector2(e_n.p))
-					e_n.p = push_out_of_obstacles(Vector2(e_n.p) + (kd if not kd.is_zero_approx() else Vector2.RIGHT) * 72.0, float(e_n.radius))
+					apply_enemy_knockback(e_n, kd, 72.0, 0.26, Display.CYAN)
 					if advancing_shots and not bool(e_n.get("titan", false)):
 						_enemy_grid.insert_enemy(ei, e_n.p, float(e_n.radius))
 			SandboxBudget.push_ripple(ripples, budget.effective_max_ripples(), {"p": pilot, "life": 0.36, "max_life": 0.36, "radius": 140.0, "color": Display.CYAN}, true)
@@ -4962,6 +4990,21 @@ func hurt_player(dmg: float) -> void:
 	elif skill_energy >= SKILL_COST_BASIC - SKILL_EPSILON and not tutorial_mode and not echo_tips_shown.has("skill"):
 		echo_tips_shown["skill"] = true
 		announce("🤖 ECHO：专属主动技已就绪！按 E 或右键可瞬开爆发/保命！", 2.5)
+
+func apply_enemy_knockback(e: Dictionary, dir: Vector2, dist: float, duration := 0.24, col := Display.CYAN) -> void:
+	if dist <= 0.5:
+		return
+	var d := dir.normalized() if not dir.is_zero_approx() else Vector2.RIGHT
+	var dur := maxf(0.08, duration)
+	var origin: Vector2 = Vector2(e.p)
+	var jolt := dist * 0.12
+	e.p = push_out_of_obstacles(origin + d * jolt, float(e.radius))
+	var rem_dist := maxf(0.0, dist - jolt)
+	e["knock_v"] = d * (rem_dist * 2.0 / dur)
+	e["knock_t"] = dur
+	e["knock_max_t"] = dur
+	e["knock_col"] = col
+	e["knock_trail"] = [origin]
 
 func collect_drops(dt: float) -> void:
 	for i in range(pickups.size() - 1, -1, -1):
