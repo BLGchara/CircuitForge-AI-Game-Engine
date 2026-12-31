@@ -55,7 +55,7 @@ func _choose_reward(arena) -> int:
 			"wildcard_core": score = 4.4
 			"overclock": score = 4.6
 			"power_cell": score = 4.8 if hp_ratio < 0.65 else 3.7
-			"hp_to_dmg": score = 5.1 if hp_ratio >= 0.8 else 3.6
+			"hp_to_dmg": score = 5.1 if (hp_ratio >= 0.8 and float(arena.player_max_hp) >= 70.0) else 2.4
 			"endless_core": score = 5.3 if hp_ratio < 0.8 else 4.4
 			"endless_reactor": score = 4.5
 			"vamp_relic": score = 5.2 if hp_ratio < 0.85 or low_hp else 3.8
@@ -86,23 +86,32 @@ func _choose_shop(arena) -> void:
 			continue
 		arena.buy_shop_item(si)
 
+func _has_los(arena, a_p: Vector2, b_p: Vector2) -> bool:
+	var d := a_p.distance_to(b_p)
+	if d <= 4.0:
+		return true
+	var end_p: Vector2 = arena.raycast_arena(a_p, (b_p - a_p) / d, d)
+	return end_p.distance_squared_to(b_p) <= 16.0
+
 func _choose_target(arena) -> Vector2:
 	var pilot: Vector2 = arena.pilot
-	# 1. Opportunistically detonate crystals / TNT barrels when an enemy is within blast radius, or grab energy orbs
+	# 1. Opportunistically detonate crystals / TNT barrels when an enemy is within blast radius, or grab visible energy orbs
 	for pr in arena.props:
 		var pk: String = String(pr.get("kind", ""))
 		var pp: Vector2 = pr.p
+		if not _has_los(arena, pilot, pp):
+			continue
 		if pk == "crystal" or (pk == "barrel_tnt" and not bool(pr.get("primed", false))):
 			var br: float = float(pr.get("blast_r", 165.0))
 			if pilot.distance_to(pp) > br + 12.0:
 				for e in arena.enemies:
 					if float(e.hp) > 0.0 and Vector2(e.p).distance_to(pp) <= br:
 						return pp
-		elif pk == "energy_orb" and float(arena.surge_free_ammo_t) <= 0.5:
+		elif pk == "energy_orb" and float(arena.surge_free_ammo_t) <= 0.5 and pilot.distance_to(pp) < 420.0:
 			return pp
-		elif pk == "capacitor" and (float(arena.dash_cd) > 0.5 or float(arena.skill_energy) <= float(arena.SKILL_ENERGY_MAX) - 1.0):
+		elif pk == "capacitor" and (float(arena.dash_cd) > 0.5 or float(arena.skill_energy) <= float(arena.SKILL_ENERGY_MAX) - 1.0) and pilot.distance_to(pp) < 420.0:
 			return pp
-	# 2. Target highest-priority living enemy (closer + commander/boss/sniper bonus)
+	# 2. Target highest-priority living enemy (strongly prefer clear line-of-sight targets)
 	var best_p := Vector2.ZERO
 	var best_score := -INF
 	for e in arena.enemies:
@@ -115,6 +124,8 @@ func _choose_target(arena) -> Vector2:
 		if ek == "sniper": prio = 1.45
 		elif ek == "commander" or ek == "boss": prio = 1.35
 		elif ek == "warden": prio = 1.15
+		if not _has_los(arena, pilot, ep):
+			prio *= 0.25
 		var s := prio * 1000.0 / dist
 		if s > best_score:
 			best_score = s

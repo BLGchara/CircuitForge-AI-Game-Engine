@@ -79,7 +79,8 @@
   - 出膛快捷区移除旧版 `+ 星形`，替换为 `+ 伤害增幅 / + 红蓝光幕 / + 红蓝融合`（一键融合自动补齐红蓝光幕）；
   - 模块库支持 **`存本阶段`** 将整段多步连招打包为 1 条 `combo` 模组，四阶段面板常驻展示 **`我的收藏`** 栏；
   - [pattern.gd](chara/scripts/pattern.gd) + [circuit.gd](chara/scripts/circuit.gd) + [CircuitForge/sandbox.py](CircuitForge/sandbox.py) 新增安全自绘轨迹微 DSL（`motion.style="custom"` + 2–8 相对航点 `[-1.5, 1.5]`，余弦缓动闭合零跳变），内置 6 种原型与轨迹目录选择器 `open_motion_picker()`；
-  - [api_auditor.gd](chara/scripts/api_auditor.gd) + [nl_forge.gd](chara/scripts/nl_forge.gd) + [forge_modal.gd](chara/scripts/forge_modal.gd) 为四阶段面板、外形目录与轨迹目录统一接入 **`AI 定制`** 局部定制弹窗（6 范围 × 3 示例共 18 条本地秒解析 + 外接 AI 微 DSL 生成），仅合并目标阶段绝不覆盖其他阶段；全量门禁 **`6248 + 309 + 370 + 19 = 6946`** 全 0 失败。
+  - [api_auditor.gd](chara/scripts/api_auditor.gd) + [nl_forge.gd](chara/scripts/nl_forge.gd) + [forge_modal.gd](chara/scripts/forge_modal.gd) 为四阶段面板、外形目录与轨迹目录统一接入 **`AI 定制`** 局部定制弹窗（6 范围 × 3 示例共 18 条本地秒解析 + 外接 AI 微 DSL 生成），仅合并目标阶段绝不覆盖其他阶段；
+  - 30 场双人格平衡校准：修复试玩机器人隔墙寻靶偏差并将高机动脆皮「绯刃 · 过载」伤害倍率由 `+15% → +24%`，复测判定 **`HEALTHY`（0 异常 · 三机师拟人胜率齐平 `60%` / 高玩 `100%` · 黑市 `190.0 G` · 16/16 模块全 `OK`）**；全量门禁 **`6248 + 309 + 370 + 19 = 6946`** 全 0 失败。
 
 ### v0.95 · 跨端校验对齐、满上限防空耗、万行 `arena.gd` 三模块拆分与 240 发高弹幕引擎级性能优化（2026-12-30 · Gemini 全栈交付）
 - **1. 跨端配方校验对齐与满上限开火防空耗（节点 A，提交 `a35b23e`）**：

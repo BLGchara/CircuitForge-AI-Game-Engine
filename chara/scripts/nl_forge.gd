@@ -207,7 +207,7 @@ const GLOSSARY := [
 	{"op":"orbit","name":"星焰燃烧","category":"命中与穿透","summary":"命中和终结时留下持续灼烧区。","params":"2–9 颗 · 半径 16–100 · 转速 15–180\n持续 0.3–2 秒 · 每颗 5–100%","example":"5颗小星星环绕，半径58，转速110，持续1.2秒","insert_snippet":"5颗小星星环绕"},
 	{"op":"zone","name":"元素场域","category":"场域与状态","summary":"沿途、命中点或终点生成区域。元素决定外观，可搭配减速易伤、持续伤害、牵引或感电。","params":"半径20–88 · 0.8–3.5秒 · 10–55%","example":"终点生成引力黑洞，半径64，持续2秒","insert_snippet":"寒冰路径，持续2秒，减速40%"},
 	{"op":"status","name":"附加状态","category":"场域与状态","summary":"命中附加寒缓、燃烧、剧毒、易伤、混乱或汲取。首领免疫混乱，汲取每次最多回复2点。","params":"1–4秒 · 强度10–50%","example":"命中附加剧毒，持续3秒","insert_snippet":"混乱敌人"},
-	{"op":"motion","name":"特殊轨迹","category":"轨迹","summary":"实弹回旋、蛇行或螺旋展开，激光轻微摆动。","params":"振幅12–72 · 频率1–6","example":"蛇形弹，振幅24，频率2","insert_snippet":"回旋飞镖"},
+	{"op":"motion","name":"特殊轨迹","category":"轨迹","summary":"实弹回旋、蛇行、螺旋或 6 种自绘航点轨迹（含 AI 局部自绘），激光轻微摆动。","params":"振幅12–72 · 频率1–6 · 航点 2–8 组","example":"蛇形弹，振幅24，频率2","insert_snippet":"回旋飞镖"},
 	{"op":"utility","name":"战术装置","category":"装置","summary":"命中或终结时召唤浮游炮，或转化附近至多6颗敌弹。全场最多2座炮。","params":"持续1.5–4.5秒 · 威力20–60%","example":"召唤浮游炮，持续3秒，威力35%","insert_snippet":"转化敌弹"},
 	{"op":"blast","name":"爆炸","category":"命中与穿透","summary":"命中时溅射附近的敌人。","params":"无参数","example":"命中敌人后爆炸","insert_snippet":"爆炸"},
 	{"op":"pierce","name":"自制穿透","category":"命中与穿透","summary":"穿过目标继续飞行，也适用于激光。","params":"1–4 次","example":"穿刺三次","insert_snippet":"穿透2个"},
