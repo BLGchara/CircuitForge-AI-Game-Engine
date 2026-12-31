@@ -17,7 +17,7 @@ const RULES := {
 		"radius":[20,88],"seconds":[0.8,3.5],"power":[0.10,0.55]},
 	"status":{"kind":{"chill":"寒缓","burn":"燃烧","poison":"剧毒","vuln":"破甲易伤","confuse":"混乱","leech":"微量汲取"},
 		"seconds":[1.0,4.0],"strength":[0.10,0.50]},
-	"motion":{"style":{"boomerang":"回旋折返","wave":"蛇形波浪","spiral":"螺旋展开"},"amp":[12,72],"freq":[1.0,6.0]},
+	"motion":{"style":{"boomerang":"回旋折返","wave":"蛇形波浪","spiral":"螺旋展开","custom":"自绘轨迹"},"amp":[12,72],"freq":[1.0,6.0]},
 	"utility":{"kind":{"turret":"迷你浮游炮","convert_shots":"转化敌弹"},"seconds":[1.5,4.5],"power":[0.20,0.60]},
 	"orbit":{"count":[2,9],"radius":[16,100],"rpm":[15,180],"seconds":[0.3,2.0],"ratio":[0.05,1.0]},
 	"split":{"count":[2,9],"angle":[1,360],"ratio":[0.05,1.0]},
@@ -43,6 +43,8 @@ const SUBTYPE := {"zone":"effect","status":"kind","motion":"style","utility":"ki
 const DISTINCT_LIMITS := {"zone":MAX_DISTINCT_ZONE,"status":MAX_DISTINCT_STATUS,
 	"motion":MAX_DISTINCT_MOTION,"utility":MAX_DISTINCT_UTILITY}
 const MAX_PRIMITIVES := 8
+const MIN_WAYPOINTS := 2
+const MAX_WAYPOINTS := 8
 const PRIMITIVE_TONES := ["main","rim","core","dark"]
 const PRIMITIVE_RULES := {
 	"circle":{"x":[-12,12],"y":[-12,12],"r":[0.8,10.0]},
@@ -92,6 +94,15 @@ static func validate_primitives(items: Variant) -> String:
 				return "图元参数 %s 缺失或越界。" % key
 	return ""
 
+# 自绘轨迹微 DSL 同样是封闭数据结构：2–8 个相对航点 [fx, fy] ∈ [-1.5, 1.5]，严禁越界或未知字段。
+static func validate_waypoints(items: Variant) -> String:
+	if not items is Array or items.size() < MIN_WAYPOINTS or items.size() > MAX_WAYPOINTS:
+		return "自绘轨迹需要 2 至 8 个相对航点。"
+	for pt in items:
+		if not pt is Array or pt.size() != 2 or not number(pt[0], -1.5, 1.5) or not number(pt[1], -1.5, 1.5):
+			return "轨迹航点须为一对 -1.5 至 1.5 的相对坐标。"
+	return ""
+
 static func _clean_label(label: String) -> String:
 	var result := ""
 	for c in label:
@@ -123,6 +134,13 @@ static func clamp_spec(data: Variant) -> Dictionary:
 					var error := validate_primitives(step.get("primitives"))
 					if error != "":
 						return {"spec":copy, "adjustments":notes, "error":error}
+			elif step.op == "motion":
+				if step.get("label") is String:
+					step.label = _clean_label(step.label)
+				if step.has("waypoints") or step.get("style") == "custom":
+					var merr := validate_waypoints(step.get("waypoints"))
+					if merr != "":
+						return {"spec":copy, "adjustments":notes, "error":merr}
 			var limits: Dictionary = RULES[step.op]
 			for key in limits:
 				if limits[key] is Dictionary or not step.has(key):
@@ -182,6 +200,18 @@ static func validate(data: Variant) -> String:
 					return error
 		elif non_visual > MAX_GAMEPLAY_STEPS:
 			return "玩法动作超出边界：最多 12 步。"
+		if step.op == "motion":
+			if step.has("label"):
+				optional += 1
+				if not step.label is String or step.label != _clean_label(step.label):
+					return "轨迹标签最多 8 字，不能含控制字符。"
+			if step.has("waypoints") or step.get("style") == "custom":
+				optional += 1
+				if step.get("style") != "custom":
+					return "仅自绘轨迹允许附带航点列表。"
+				var merr := validate_waypoints(step.get("waypoints"))
+				if merr != "":
+					return merr
 		if step.size()!=limits.size()+1+optional:
 			return "「%s」参数缺失或含多余字段（需要 %d 项参数）。" % [TITLES[step.op], limits.size()]
 		for key in limits:

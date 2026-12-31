@@ -1058,6 +1058,68 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 	ctx.check(not bool(over_30.ok) and "30" in String(over_30.error) and ctx.V57Forge.load_module_library(mpath).size() == 30, "v0.97 模块库严格强制 30 枚上限")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(mpath))
 	modal.module_library = []
+	# v0.98 回归：移除出膛星形 + 红蓝融合一键补齐 + 四阶段常驻我的收藏 + 多步阶段组合存库复用 + 自绘轨迹目录 + 局部 AI 定制
+	ctx.check("星形" not in modal.STAGE_QUICK["muzzle"] and "红蓝融合" in modal.STAGE_QUICK["muzzle"] and "伤害增幅" in modal.STAGE_QUICK["muzzle"], "v0.98 出膛阶段快捷区已移除多余星形并换上实用出膛选项")
+	modal._use_prompt("暖金拳头")
+	modal.select_stage("muzzle")
+	var muz_btns := _v59_buttons(ctx, modal.tune_content)
+	ctx.check(not muz_btns.has("+ 星形") and muz_btns.has("+ 红蓝融合") and muz_btns.has("AI 定制") and muz_btns.has("存本阶段"), "v0.98 出膛阶段面板无星形且具备 AI 定制与存本阶段入口")
+	ctx.check(modal.tune_content.find_children("*", "Label", true, false).any(func(l): return l.text == "我的收藏"), "v0.98 阶段面板零收藏时仍常驻展示「我的收藏」引导栏")
+	muz_btns["+ 红蓝融合"].pressed.emit()
+	ctx.check(modal.review.ok and modal.working_spec.steps.any(func(s): return s.op == "trail") and modal.working_spec.steps.any(func(s): return s.op == "fusion"), "v0.98 一键添加红蓝融合自动补齐红蓝光幕并原子过审")
+	# 阶段组合模组打包存库 & 跨配方一键插入
+	modal._use_prompt("暖金拳头，先飞一段，分裂3发，寒冰路径")
+	modal.select_stage("flight")
+	ctx.check(modal.save_stage_to_module_library("flight", "折跃冰路") and modal.module_library.size() == 1 and modal.module_library[0].category == "combo" and modal.module_library[0].steps.size() == 3, "v0.98 飞行阶段多步组合一键打包为单条 combo 模组存入模块库")
+	modal._use_prompt("樱粉爱心")
+	modal.select_stage("flight")
+	var fl_combo_btns := _v59_buttons(ctx, modal.tune_content)
+	ctx.check(fl_combo_btns.has("+ ✦折跃冰路(3步)"), "v0.98 飞行阶段「我的收藏」以步数徽章展示已打包组合模组")
+	fl_combo_btns["+ ✦折跃冰路(3步)"].pressed.emit()
+	ctx.check(modal.review.ok and modal.working_spec.steps.any(func(s): return s.op == "wait") and modal.working_spec.steps.any(func(s): return s.op == "split") and modal.working_spec.steps.any(func(s): return s.op == "zone"), "v0.98 一键插入 3 步飞行组合模组且保留原主弹爱心外形")
+	# 轨迹目录选择器与 6 种自绘轨迹原型
+	modal.quick_add("蛇形轨迹")
+	var m_idx: int = modal._step_index("motion")
+	modal.open_motion_picker(m_idx)
+	var mp_btns := _v59_buttons(ctx, modal.subdialog)
+	ctx.check(is_instance_valid(modal.subdialog) and mp_btns.has("AI 定制轨迹") and mp_btns.has("8字绕飞   ·   4航点") and mp_btns.has("急停突刺   ·   3航点"), "v0.98 轨迹选择目录展示基础样式、6 种自绘航点原型与 AI 定制入口")
+	mp_btns["8字绕飞   ·   4航点"].pressed.emit()
+	ctx.check(not is_instance_valid(modal.subdialog) and modal.review.ok and modal.working_spec.steps[modal._step_index("motion")].style == "custom" and modal.working_spec.steps[modal._step_index("motion")].label == "8字绕飞", "v0.98 轨迹目录直选 8 字绕飞自绘轨迹原型")
+	ctx.check(modal.save_step_to_module_library(modal._step_index("motion"), "极速8字"), "v0.98 自绘轨迹支持独立存入模块库")
+	modal.open_motion_picker(modal._step_index("motion"))
+	ctx.check(_v59_buttons(ctx, modal.subdialog).has("✦ 极速8字"), "v0.98 收藏的自绘轨迹自动出现在轨迹目录我的模块库分区")
+	modal._close_subdialog()
+	# 局部 AI 定制：校验全部 6 个范围的 18 条快捷示例均能 100% 本地解析，并验证局部定制绝不覆盖其他阶段
+	for sc_k in modal.STAGE_AI_HINTS:
+		for ex_s in modal.STAGE_AI_HINTS[sc_k].examples:
+			var sp_r: Dictionary = ctx.V57Forge.parse_stage_prompt(sc_k, ex_s)
+			ctx.check(bool(sp_r.ok) and not (sp_r.steps as Array).is_empty(), "v0.98 局部 AI 快捷示例可本地解析 [%s] %s" % [sc_k, ex_s])
+	modal._use_prompt("暖金拳头，终点雷池")
+	modal.open_stage_ai_dialog("flight", -1)
+	ctx.check(is_instance_valid(modal.subdialog) and is_instance_valid(modal.stage_ai_input), "v0.98 打开飞行阶段 AI 局部定制弹窗")
+	modal.stage_ai_input.text = "心形回环，频率2.0"
+	modal._run_stage_ai_local()
+	ctx.check(not is_instance_valid(modal.subdialog) and modal.review.ok
+		and modal.working_spec.steps.any(func(s): return s.op == "visual" and s.get("label", "") == "铁拳")
+		and modal.working_spec.steps.any(func(s): return s.op == "zone" and s.trigger == "end")
+		and modal.working_spec.steps.any(func(s): return s.op == "motion" and s.style == "custom" and s.label == "心形回环"),
+		"v0.98 飞行阶段 AI 局部定制写入自绘轨迹的同时完整保留出膛铁拳与终点雷池")
+	# 外接局部 AI JSON 解析验证（含自绘轨迹 waypoints 软钳制与非法越界拒绝）
+	var ext_m_ok: Dictionary = ctx.V59Api.parse_stage_audit_response(0, 200, _v59_response(ctx, JSON.stringify({
+		"approved": true,
+		"steps": [{"op": "motion", "style": "custom", "label": "回旋双环", "amp": 36, "freq": 2.4, "waypoints": [[0.6, 0.9], [-0.4, -0.8], [0.5, -0.5]]}],
+		"rationale": "以三航点构造紧凑双环绕飞"
+	})), "motion")
+	ctx.check(bool(ext_m_ok.ok) and ext_m_ok.steps.size() == 1 and ext_m_ok.steps[0].style == "custom" and ext_m_ok.steps[0].waypoints.size() == 3, "v0.98 外接局部 AI 自绘轨迹微DSL 解析并通过安全校验")
+	var ext_m_bad: Dictionary = ctx.V59Api.parse_stage_audit_response(0, 200, _v59_response(ctx, JSON.stringify({
+		"approved": true,
+		"steps": [{"op": "motion", "style": "custom", "amp": 36, "freq": 2.4, "waypoints": [[9.9, 0.0], [0.0, 0.0]]}],
+		"rationale": "越界航点"
+	})), "motion")
+	ctx.check(not bool(ext_m_bad.ok), "v0.98 外接局部 AI 越界航点被本地白名单拦截")
+	if FileAccess.file_exists(mpath):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(mpath))
+	modal.module_library = []
 	modal._use_prompt("星形")
 	ctx.check(not modal.remove_step(0) and modal.working_spec.steps.size() == 1 and "至少保留" in modal.status_lbl.text, "仅剩单个动作时禁止清空并给出提示")
 	modal.close_modal(true)

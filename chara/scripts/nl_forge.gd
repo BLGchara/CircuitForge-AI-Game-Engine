@@ -472,7 +472,7 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 				title = Pattern.RULES.status.kind[step.kind]
 				effects.append("命中后%s，强度%d%%，持续%s秒" % [title, roundi(step.strength * 100), step.seconds] if step.kind != "leech" else "命中汲取，每次最多回复2点，间隔至少0.8秒")
 			"motion":
-				title = Pattern.RULES.motion.style[step.style]
+				title = str(step.get("label", Pattern.RULES.motion.style[step.style])) if step.style == "custom" else Pattern.RULES.motion.style[step.style]
 				effects.append("%s，振幅%s，频率%s，激光轻微摆动" % [title, step.amp, step.freq])
 			"utility":
 				title = Pattern.RULES.utility.kind[step.kind]
@@ -696,6 +696,24 @@ static func validate_snippet_step(step: Variant) -> String:
 	var probe_steps: Array = [{"op": "trail", "tone": "dual"}, step] if String(step.op) == "fusion" else [step]
 	return Pattern.validate({"name": "片段芯", "watts": 4, "steps": probe_steps})
 
+static func validate_snippet_steps(steps: Variant) -> String:
+	if not (steps is Array) or steps.is_empty():
+		return "模块模组至少需要 1 个动作。"
+	var probe: Array = []
+	var has_fusion := false
+	var has_trail := false
+	for st in steps:
+		if not (st is Dictionary) or not (st.get("op") is String) or not Pattern.RULES.has(st.op):
+			return "模组包含未在白名单内的动作。"
+		if String(st.op) == "fusion":
+			has_fusion = true
+		elif String(st.op) == "trail":
+			has_trail = true
+		probe.append(st)
+	if has_fusion and not has_trail:
+		probe.push_front({"op": "trail", "tone": "dual"})
+	return Pattern.validate({"name": "模组芯", "watts": 4, "steps": probe})
+
 static func _snippet_id(category: String, title: String) -> String:
 	return "%s:%s" % [category, title]
 
@@ -712,13 +730,23 @@ static func load_module_library(path := MODULE_LIBRARY_PATH) -> Array:
 			break
 		if not (item is Dictionary):
 			continue
-		var step: Variant = item.get("step")
-		if validate_snippet_step(step) != "":
+		var raw_steps: Array = []
+		if item.get("steps") is Array and not (item.steps as Array).is_empty():
+			raw_steps = (item.steps as Array).duplicate(true)
+		elif item.get("step") is Dictionary:
+			raw_steps = [(item.step as Dictionary).duplicate(true)]
+		else:
 			continue
-		var clean_step: Dictionary = (step as Dictionary).duplicate(true)
-		var op := String(clean_step.op)
-		var cat := "visual" if op == "visual" else "gameplay"
-		var title := clean_snippet_name(str(item.get("name", "")), Pattern.TITLES.get(op, "自存模块"))
+		if validate_snippet_steps(raw_steps) != "":
+			continue
+		var first_step: Dictionary = raw_steps[0]
+		var first_op := String(first_step.op)
+		var is_combo := raw_steps.size() > 1
+		var cat := "combo" if is_combo else ("visual" if first_op == "visual" else "gameplay")
+		var st_id := str(item.get("stage", step_stage_id(first_step, false)))
+		if st_id not in ["muzzle", "flight", "hit", "end"]:
+			st_id = step_stage_id(first_step, false)
+		var title := clean_snippet_name(str(item.get("name", "")), Pattern.TITLES.get(first_op, "自存模块"))
 		var sid := _snippet_id(cat, title)
 		if seen.has(sid):
 			continue
@@ -727,30 +755,14 @@ static func load_module_library(path := MODULE_LIBRARY_PATH) -> Array:
 			"id": sid,
 			"name": title,
 			"category": cat,
-			"stage": step_stage_id(clean_step, false),
-			"op": op,
-			"step": clean_step
+			"stage": st_id,
+			"op": first_op,
+			"step": first_step,
+			"steps": raw_steps
 		})
 	return out
 
-static func save_module_snippet(title: String, step: Dictionary, path := MODULE_LIBRARY_PATH) -> Dictionary:
-	var err := validate_snippet_step(step)
-	if err != "":
-		return {"ok": false, "error": err, "library": load_module_library(path)}
-	var clean_step := step.duplicate(true)
-	var op := String(clean_step.op)
-	var cat := "visual" if op == "visual" else "gameplay"
-	var clean_title := clean_snippet_name(title, Pattern.TITLES.get(op, "自存模块"))
-	if cat == "visual" and clean_step.get("shape") == "custom" and clean_step.get("label", "") == "":
-		clean_step["label"] = clean_title
-	var entry := {
-		"id": _snippet_id(cat, clean_title),
-		"name": clean_title,
-		"category": cat,
-		"stage": step_stage_id(clean_step, false),
-		"op": op,
-		"step": clean_step
-	}
+static func _write_snippet_entry(entry: Dictionary, path: String) -> Dictionary:
 	var lib := load_module_library(path)
 	var replaced := false
 	for i in lib.size():
@@ -765,6 +777,92 @@ static func save_module_snippet(title: String, step: Dictionary, path := MODULE_
 	if not _write_library(lib, path):
 		return {"ok": false, "error": "本地模块库写入失败。", "library": load_module_library(path)}
 	return {"ok": true, "error": "", "entry": entry, "replaced": replaced, "library": lib}
+
+static func save_module_snippet(title: String, step: Dictionary, path := MODULE_LIBRARY_PATH) -> Dictionary:
+	var err := validate_snippet_step(step)
+	if err != "":
+		return {"ok": false, "error": err, "library": load_module_library(path)}
+	var clean_step := step.duplicate(true)
+	var op := String(clean_step.op)
+	var cat := "visual" if op == "visual" else "gameplay"
+	var clean_title := clean_snippet_name(title, Pattern.TITLES.get(op, "自存模块"))
+	if cat == "visual" and clean_step.get("shape") == "custom" and clean_step.get("label", "") == "":
+		clean_step["label"] = clean_title
+	if op == "motion" and clean_step.get("style") == "custom" and clean_step.get("label", "") == "":
+		clean_step["label"] = clean_title
+	var entry := {
+		"id": _snippet_id(cat, clean_title),
+		"name": clean_title,
+		"category": cat,
+		"stage": step_stage_id(clean_step, false),
+		"op": op,
+		"step": clean_step,
+		"steps": [clean_step]
+	}
+	return _write_snippet_entry(entry, path)
+
+static func save_stage_combo(title: String, stage_id: String, steps: Array, path := MODULE_LIBRARY_PATH) -> Dictionary:
+	if steps.is_empty():
+		return {"ok": false, "error": "当前阶段暂无可收藏的模块。", "library": load_module_library(path)}
+	if steps.size() == 1:
+		return save_module_snippet(title, steps[0], path)
+	var err := validate_snippet_steps(steps)
+	if err != "":
+		return {"ok": false, "error": err, "library": load_module_library(path)}
+	var clean_steps: Array = steps.duplicate(true)
+	var st_id := stage_id if stage_id in ["muzzle", "flight", "hit", "end"] else step_stage_id(clean_steps[0], false)
+	var clean_title := clean_snippet_name(title, "阶段模组")
+	var entry := {
+		"id": _snippet_id("combo", clean_title),
+		"name": clean_title,
+		"category": "combo",
+		"stage": st_id,
+		"op": String(clean_steps[0].op),
+		"step": clean_steps[0],
+		"steps": clean_steps
+	}
+	return _write_snippet_entry(entry, path)
+
+static func parse_stage_prompt(stage_id: String, prompt_text: String) -> Dictionary:
+	var raw := prompt_text.strip_edges()
+	if raw.is_empty():
+		return {"ok": false, "needs_external": false, "error": "请先输入你想定制的效果描述。", "steps": []}
+	var parsed := parse(raw)
+	if not parsed.has("spec") or not (parsed.spec is Dictionary):
+		return {"ok": false, "needs_external": true, "error": "本地规则暂未完整识别，可点「外接 AI 定制」生成安全矢量/轨迹方案。", "steps": []}
+	var raw_steps: Array = parsed.spec.steps.duplicate(true)
+	var out: Array = []
+	for st in raw_steps:
+		if not (st is Dictionary):
+			continue
+		var op := String(st.op)
+		if stage_id == "visual":
+			if op == "visual":
+				out.append(st)
+				break
+			continue
+		if stage_id == "motion":
+			if op == "motion":
+				out.append(st)
+				break
+			continue
+		if op == "zone":
+			if stage_id == "flight" and String(st.trigger) != "trail":
+				st.trigger = "trail"
+				st.radius = mini(int(st.radius), 44)
+			elif stage_id == "hit" and String(st.trigger) != "hit":
+				st.trigger = "hit"
+			elif stage_id == "end" and String(st.trigger) != "end":
+				st.trigger = "end"
+		var s_stage := step_stage_id(st, stage_id == "end" and op == "visual")
+		if s_stage == stage_id or (stage_id == "end" and op == "visual"):
+			out.append(st)
+	if out.is_empty():
+		return {"ok": false, "needs_external": true, "error": "描述内容与当前阶段不匹配，或需点「外接 AI 定制」生成新创意。", "steps": []}
+	var verr := validate_snippet_steps(out)
+	if verr != "":
+		return {"ok": false, "needs_external": false, "error": verr, "steps": []}
+	return {"ok": true, "needs_external": false, "steps": out, "note": "已由本地规则解析 %d 个模块" % out.size(), "source": "local"}
 
 static func delete_module_snippet(snippet_id: String, path := MODULE_LIBRARY_PATH) -> Array:
 	var lib := load_module_library(path)
@@ -798,7 +896,15 @@ const UNSUPPORTED := "永久|吸引|穿墙|附着|追踪玩家|召唤|传导|冰
 const ORBIT_RX := "环绕|星环|圆环|公转|小星星|燃烧|灼烧|火焰区"
 const ZONE_RX := "(?:(?:沿途|沿路|飞行时|飞行中|路径上?|轨迹上?|在?命中点?|终点|末端)?(?:时|后)?(?:留下|铺设|形成|释放|生成|产生)?(?:寒冰|冰霜|冰道|结冰|火焰(?!区)|炽炎|毒雾|毒气|剧毒(?=场域|路径|轨迹|区域|池)|引力黑洞|黑洞|引力场|虚空引力|牵引(?=路径|轨迹|场域|区域|带)|雷池|雷电(?!弹)|闪电(?=路径|轨迹|场域|区域|池))(?:路径|轨迹|减速带?|带|场域|区域|池|圈)?|(?:沿途|沿路|飞行时|飞行中|路径上?|轨迹上?|在?命中点?|终点|末端)(?:时|后)?(?:留下|铺设|形成|释放|生成|产生)(?:元素)?(?:场域|区域|地带|领域|池|圈)|(?:留下|铺设|形成|释放|生成|产生)(?:元素)?(?:场域|区域|地带|领域))"
 const STATUS_RX := "(?:命中后?)?(?:附加|施加|使)?(?:寒缓|点燃|灼伤|中毒|剧毒|破甲(?:易伤)?|(?<!减速)易伤|混乱|微量汲取|汲取|吸血)|(?:命中后?|附加|施加)燃烧"
-const MOTION_RX := "回旋飞镖|回旋折返|回旋弹?|蛇形波浪|蛇形弹?|波浪弹?|螺旋展开|螺旋弹?"
+const CUSTOM_MOTIONS := {
+	"figure8": {"label": "8字绕飞", "aliases": ["8字", "八字", "∞"], "amp": 30, "freq": 2.2, "waypoints": [[0.4, 1.0], [0.0, 0.0], [-0.4, -1.0], [0.0, 0.0]]},
+	"zigzag": {"label": "Z字折刺", "aliases": ["Z字", "z字", "折线", "闪电轨", "折刺"], "amp": 34, "freq": 2.8, "waypoints": [[0.2, 1.1], [-0.2, -1.1], [0.2, 1.1], [-0.1, -0.6]]},
+	"flank_arc": {"label": "弧线绕后", "aliases": ["绕后", "大弧线", "侧翼弧", "弧线轨"], "amp": 42, "freq": 1.6, "waypoints": [[0.3, 1.25], [0.7, 0.8], [0.2, -0.2]]},
+	"heart_loop": {"label": "心形回环", "aliases": ["心形轨", "爱心轨", "心形回环"], "amp": 32, "freq": 2.0, "waypoints": [[0.5, 1.1], [-0.3, 0.6], [-0.3, -0.6], [0.5, -1.1]]},
+	"stall_burst": {"label": "急停突刺", "aliases": ["急停", "蓄力突刺", "滞空突刺", "突刺轨"], "amp": 38, "freq": 2.0, "waypoints": [[-0.85, 0.15], [-0.95, -0.15], [1.2, 0.0]]},
+	"petal_orbit": {"label": "花瓣回旋", "aliases": ["花瓣轨", "花瓣回旋", "四叶轨"], "amp": 30, "freq": 2.4, "waypoints": [[0.8, 0.8], [-0.6, 1.0], [-0.8, -0.8], [0.6, -1.0]]}
+}
+const MOTION_RX := "回旋飞镖|回旋折返|回旋弹?|蛇形波浪|蛇形弹?|波浪弹?|螺旋展开|螺旋弹?|8字绕飞(?:轨迹)?|8字轨迹?|八字绕飞(?:轨迹)?|八字轨迹?|Z字折刺(?:轨迹)?|Z字轨迹?|z字折刺(?:轨迹)?|z字轨迹?|折线轨迹?|弧线绕后(?:轨迹)?|大弧线|绕后轨迹?|心形回环(?:轨迹)?|心形轨迹?|爱心轨迹?|急停突刺(?:轨迹)?|滞空突刺(?:轨迹)?|花瓣回旋(?:轨迹)?|花瓣轨迹?"
 const UTILITY_RX := "(?:召唤|生成|部署)?(?:迷你)?浮游炮|(?:转化|转换|反制)(?:敌方弹幕|敌弹)"
 const TIME_RX := "(?:持续(?:时间)?(?:为)?)?\\s*(\\d+(?:\\.\\d+)?)\\s*秒"
 const POWER_RX := "(?:减速|降低移速|移动速度降低|移速降低|强度|威力|功率)(?:敌机|敌人|目标)?\\s*(?:为|至)?\\s*(\\d+(?:\\.\\d+)?)\\s*[%％]"
@@ -854,6 +960,11 @@ static func _event_step(token: String, group: String) -> Dictionary:
 			elif _regex_first("汲取|吸血", token): kind = "leech"
 			return {"op":group,"kind":kind,"strength":0.30,"seconds":2.0, "_sec_set": false}
 		"motion":
+			for mk in CUSTOM_MOTIONS:
+				var proto: Dictionary = CUSTOM_MOTIONS[mk]
+				for al in proto.aliases:
+					if str(al) in token:
+						return {"op": "motion", "style": "custom", "label": proto.label, "amp": proto.amp, "freq": proto.freq, "waypoints": proto.waypoints.duplicate(true)}
 			var style := "boomerang" if "回旋" in token else ("spiral" if "螺旋" in token else "wave")
 			return {"op":group,"style":style,"amp":24,"freq":2.0}
 	return {"op":group,"kind":"turret" if "炮" in token else "convert_shots","seconds":3.0,"power":0.35}
@@ -1269,7 +1380,7 @@ static func _unknown_rest(words: String) -> PackedStringArray:
 
 # 玩家可见的说明不回显模型标识符。逐词翻译，避免 op 破坏其他单词或组合字段。
 const FIELD_NAMES := {
-	"fallback_spec":"近似配方", "custom":"矢量定制", "label":"标签", "primitives":"图元", "mirror_y":"镜像",
+	"fallback_spec":"近似配方", "custom":"矢量定制", "label":"标签", "primitives":"图元", "mirror_y":"镜像", "waypoints":"航点",
 	"ice":"寒冰", "fire":"炽炎", "poison":"剧毒", "void":"虚空引力", "volt":"雷电", "hit":"命中", "end":"终点",
 	"dot":"持续灼毒", "pull":"牵引聚怪", "shock":"周期感电", "chill":"寒缓", "burn":"燃烧", "vuln":"破甲易伤",
 	"confuse":"混乱", "leech":"微量汲取", "boomerang":"回旋折返", "wave":"蛇形波浪", "spiral":"螺旋展开",

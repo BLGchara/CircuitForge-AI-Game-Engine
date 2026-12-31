@@ -121,6 +121,25 @@ def _check_visual(step: dict) -> None:
                 raise SandboxError(f"图元参数 {field} 缺失或越界。")
 
 
+def _check_motion(step: dict) -> None:
+    style = step.get("style")
+    if style not in ("boomerang", "wave", "spiral", "custom"):
+        raise SandboxError(f"轨迹类型不受支持：{style!r}。")
+    label = step.get("label", "")
+    if not isinstance(label, str) or len(label) > 8 or re.search(r"[\x00-\x1f\x7f-\x9f]", label):
+        raise SandboxError("轨迹标签最多 8 字，不能含控制字符。")
+    if style != "custom" and "waypoints" not in step:
+        return
+    if style != "custom":
+        raise SandboxError("仅自绘轨迹允许附带航点列表。")
+    wps = step.get("waypoints")
+    if not isinstance(wps, list) or not 2 <= len(wps) <= 8:
+        raise SandboxError("自绘轨迹需要 2 至 8 个相对航点。")
+    for pt in wps:
+        if not isinstance(pt, list) or len(pt) != 2 or not all(_number(c, -1.5, 1.5) for c in pt):
+            raise SandboxError("轨迹航点须为一对 -1.5 至 1.5 的相对坐标。")
+
+
 def precheck_spec(spec: Any) -> None:
     """Fast Python-side static guard before invoking Godot's authoritative Pattern.validate()."""
     if not isinstance(spec, dict):
@@ -158,6 +177,8 @@ def precheck_spec(spec: Any) -> None:
             _check_visual(step)
             visual_steps += 1
         else:
+            if op == "motion":
+                _check_motion(step)
             gameplay_steps += 1
         if op in _SUBTYPES:
             subtype = step.get(_SUBTYPES[op])

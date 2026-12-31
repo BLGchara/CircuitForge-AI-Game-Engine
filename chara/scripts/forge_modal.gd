@@ -74,20 +74,30 @@ const FLIGHT_OPS := ["wait", "speed", "turn", "heavy", "seek", "split"]
 const REPEATABLE_QUICK := ["先飞一段", "分裂", "重弹", "偏折", "索敌"]
 const OP_TO_QUICK := {"wait":"先飞一段", "split":"分裂", "heavy":"重弹", "turn":"偏折", "seek":"索敌"}
 const STAGE_META := [
-	["muzzle", "出膛", Color("54D0FF"), "主弹外观、伤害倍率、耗弹、星形与光幕融合"],
-	["flight", "飞行", Color("FFE600"), "按序飞行节点（可调前后）与沿途路径、轨迹、弹射、穿透"],
+	["muzzle", "出膛", Color("54D0FF"), "主弹外观、伤害倍率、耗弹与红蓝光幕融合"],
+	["flight", "飞行", Color("FFE600"), "按序飞行节点、轨迹、沿途路径、弹射与穿透"],
 	["hit", "命中", Color("FF9248"), "命中点场域、范围爆炸与异常状态"],
 	["end", "终点", Color("45E6B8"), "终点场域、环爆、星焰、浮游炮与分裂后子弹造型"]
 ]
 const STAGE_QUICK := {
-	"muzzle": ["星形"],
+	"muzzle": ["伤害增幅", "红蓝光幕", "红蓝融合"],
 	"flight": ["先飞一段", "分裂", "偏折", "重弹", "索敌", "寒冰路径", "牵引路径", "蛇形轨迹", "弹射", "穿透"],
 	"hit": ["燃烧状态", "破甲易伤", "爆炸"],
 	"end": ["雷电终点", "环爆", "浮游炮"]
 }
 const EXTRA_STAGE_BLOCKS := {
-	"星形": {"op": "star"},
+	"伤害增幅": {"op": "damage", "mult": 1.35},
+	"红蓝光幕": {"op": "trail", "tone": "dual"},
+	"红蓝融合": {"op": "fusion", "contact": "cross", "scope": "pair", "gain": 1.6, "range_scale": 3.2},
 	"爆炸": {"op": "blast"}
+}
+const STAGE_AI_HINTS := {
+	"muzzle": {"title": "出膛阶段", "desc": "只定制出膛造型、伤害/耗弹或光幕融合，不改动飞行/命中/终点。", "examples": ["暖金拳头主弹", "伤害1.4倍，红蓝光幕", "冰蓝飞刀，巨大"]},
+	"flight": {"title": "飞行阶段", "desc": "只定制飞行轨迹（含自绘航点）、沿途路径、分裂、弹射或穿透。", "examples": ["8字绕飞轨迹", "先飞一段，分裂3发，寒冰路径", "Z字折刺轨迹，弹射2次，穿透2次"]},
+	"hit": {"title": "命中阶段", "desc": "只定制命中点爆炸、命中场域或燃烧/破甲/中毒/混乱等状态。", "examples": ["命中爆炸，破甲易伤", "命中燃烧，中毒，持续3秒", "命中寒冰场域，半径55"]},
+	"end": {"title": "终点阶段", "desc": "只定制终点场域、环爆、浮游炮或分裂后子弹造型。", "examples": ["终点雷池，环爆4颗", "部署浮游炮，持续3秒", "终点引力黑洞，环爆5颗"]},
+	"visual": {"title": "矢量外形定制", "desc": "描述想要的弹体外形、配色与尾迹；本地未收录的创意可交外接 AI 矢量绘制。", "examples": ["暖金铁拳，星火尾迹", "月牙剑气，带光晕环，剑光带", "樱粉蝴蝶，花瓣尾迹"]},
+	"motion": {"title": "自绘飞行轨迹", "desc": "描述想要的运动轨迹与幅度；本地支持 6 种原型，新奇路线可交外接 AI 生成航点。", "examples": ["8字绕飞，振幅34", "心形回环，频率2.0", "急停突刺，振幅40"]}
 }
 const STEP_NOTES := {
 	"wait": "主弹先向前飞行约 0.14 秒，再执行后续飞行节点；点上方「◀ 提前 / ▶ 延后」调排程，或点「+ 再加」延长距离。",
@@ -180,6 +190,12 @@ var module_library_path := NlForge.MODULE_LIBRARY_PATH
 var module_library: Array = []
 var snippet_name_input: LineEdit
 var pending_snippet_step_idx := -1
+var pending_stage_save_id := ""
+var stage_ai_scope := ""
+var stage_ai_target_idx := -1
+var stage_ai_input: LineEdit
+var stage_ai_status: Label
+var stage_ai_ext_btn: Button
 var tune_panel := Panel.new()
 var step_bar := ScrollContainer.new()
 var step_chips := HBoxContainer.new()
@@ -868,7 +884,9 @@ func _step_brief(step: Dictionary, si: int) -> String:
 		"orbit": return "%d颗 · 半径%d · %.1fs" % [int(step.count), roundi(float(step.radius)), float(step.seconds)]
 		"zone": return "%s · %s · 半径%d" % [Pattern.RULES.zone.trigger[step.trigger], Pattern.RULES.zone.effect[step.effect], roundi(float(step.radius))]
 		"status": return "%.1fs · %d%%" % [float(step.seconds), roundi(float(step.strength) * 100.0)]
-		"motion": return "%s · 振幅%d" % [Pattern.RULES.motion.style[step.style], roundi(float(step.amp))]
+		"motion":
+			var mlbl := str(step.get("label", "自绘轨迹")) if String(step.style) == "custom" else str(Pattern.RULES.motion.style.get(step.style, "轨迹"))
+			return "%s · 振幅%d" % [mlbl, roundi(float(step.amp))]
 		"utility": return "%.1fs · %d%%" % [float(step.seconds), roundi(float(step.power) * 100.0)]
 		"turn": return "偏折 %d°" % roundi(float(step.degrees))
 		"bounce": return "%d 次弹射" % int(step.count)
@@ -1131,11 +1149,13 @@ func _flow_summary(steps: Array, verbose := false) -> String:
 		var s: Dictionary = steps[si]
 		match String(s.op):
 			"star": muzzle.append("星形")
-			"motion": muzzle.append(Pattern.RULES.motion.style[s.style].left(2))
-			"bounce": muzzle.append("弹射%d" % int(s.count))
-			"pierce": muzzle.append("穿透%d" % int(s.count))
 			"trail": muzzle.append("光幕")
 			"fusion": muzzle.append("融合")
+			"motion":
+				var mlbl: String = str(s.get("label", "自绘")) if String(s.style) == "custom" else str(Pattern.RULES.motion.style[s.style]).left(2)
+				flight.append(mlbl)
+			"bounce": flight.append("弹射%d" % int(s.count))
+			"pierce": flight.append("穿透%d" % int(s.count))
 			"wait": flight.append("先飞")
 			"split":
 				var tag := "分裂%d" % int(s.count)
@@ -1150,7 +1170,9 @@ func _flow_summary(steps: Array, verbose := false) -> String:
 					flight.append("弹速×%.1f" % float(s.factor))
 			"zone":
 				var zname := _effect_name(s)
-				if String(s.trigger) == "end":
+				if String(s.trigger) == "trail":
+					flight.append(zname)
+				elif String(s.trigger) == "end":
 					finish.append(zname)
 				else:
 					hit.append(zname)
@@ -1194,7 +1216,10 @@ func _effect_name(step: Dictionary) -> String:
 		"zone":
 			var element: String = "牵引" if step.effect == "pull" else Pattern.RULES.zone.element[step.element]
 			return element + {"trail":"路径", "hit":"命中", "end":"终点"}[step.trigger]
-		"motion": return Pattern.RULES.motion.style[step.style]
+		"motion":
+			if String(step.style) == "custom" and str(step.get("label", "")) != "":
+				return str(step.label)
+			return Pattern.RULES.motion.style[step.style]
 		"utility", "status": return Pattern.RULES[step.op].kind[step.kind]
 		"visual": return "分裂子弹"
 	return Pattern.TITLES[step.op]
@@ -1262,6 +1287,10 @@ func _build_module_inspector(si: int, content_w: float) -> void:
 	var sv_btn := _button(tune_content, "存库", Rect2(rx - 54.0, 2, 54.0, 28), Display.CYAN, prompt_save_snippet.bind(si))
 	sv_btn.tooltip_text = "将「%s」单独保存到模块库（%d/%d）以便后续复用" % [dname, module_library.size(), NlForge.MAX_MODULE_SNIPPETS]
 	rx -= 54.0 + gap
+	if String(step.op) == "visual":
+		var ai_v := _button(tune_content, "AI 定制", Rect2(rx - 72.0, 2, 72.0, 28), Display.EF_YELLOW, open_stage_ai_dialog.bind("visual", si))
+		ai_v.tooltip_text = "用自然语言或外接 AI 重新定制此弹体外形"
+		rx -= 72.0 + gap
 	if String(step.op) in ["split", "nova", "utility"]:
 		var cv_btn := _button(tune_content, "子造型", Rect2(rx - 64.0, 2, 64.0, 28), Display.MINT, focus_child_visual)
 		cv_btn.tooltip_text = "编辑分裂/环爆/浮游炮衍生的第二阶段造型"
@@ -1300,6 +1329,14 @@ func _build_module_inspector(si: int, content_w: float) -> void:
 			var vy := cur_y + float(vi / 2) * 32.0
 			_button(tune_content, "%s：%s ▸" % [VISUAL_ATTRS[attr], option], Rect2(vx, vy, col_w, 26), scol, open_visual_picker.bind(attr, lidx))
 		cur_y += 66.0
+	elif String(step.op) == "motion":
+		has_controls = true
+		var mlbl := str(step.get("label", "自绘轨迹")) if String(step.style) == "custom" else str(Pattern.RULES.motion.style.get(step.style, "轨迹"))
+		var wcnt := (step.get("waypoints", []) as Array).size() if String(step.style) == "custom" else 0
+		var m_cap := "轨迹：%s（%d航点） ▸" % [mlbl, wcnt] if wcnt > 0 else "轨迹：%s（打开目录 / 自绘原型） ▸" % mlbl
+		_button(tune_content, m_cap, Rect2(6, cur_y, content_w - 156.0, 28), scol, open_motion_picker.bind(si))
+		_button(tune_content, "AI 定制轨迹", Rect2(content_w - 144.0, cur_y, 138.0, 28), Display.EF_YELLOW, open_stage_ai_dialog.bind("motion", si))
+		cur_y += 34.0
 	else:
 		var rules: Dictionary = Pattern.RULES[step.op]
 		for key in rules:
@@ -1363,9 +1400,23 @@ func _build_module_inspector(si: int, content_w: float) -> void:
 func _build_stage_panel(stage_id: String, content_w: float) -> void:
 	var st_info := _stage_info(stage_id)
 	var scol: Color = st_info[2]
-	var hdr := _label(tune_content, "◆ %s  ·  %s" % [st_info[1], st_info[3]], Rect2(6, 2, content_w - 92.0, 28), scol, 13)
+	var steps: Array = working_spec.steps
+	var ids: Array[int] = []
+	for si in steps.size():
+		if _step_stage(steps[si], si) == stage_id:
+			ids.append(si)
+	var rx := content_w - 6.0
+	_button(tune_content, "← 总览", Rect2(rx - 68.0, 2, 68.0, 28), Display.DIM, select_overview)
+	rx -= 73.0
+	var save_stage_btn := _button(tune_content, "存本阶段", Rect2(rx - 78.0, 2, 78.0, 28), Display.CYAN, prompt_save_stage_combo.bind(stage_id))
+	save_stage_btn.disabled = ids.is_empty()
+	save_stage_btn.tooltip_text = "将本阶段全部 %d 个模块打包存为 1 条自制模组（模块库 %d/%d）" % [ids.size(), module_library.size(), NlForge.MAX_MODULE_SNIPPETS] if not ids.is_empty() else "本阶段暂无可打包保存的模块"
+	rx -= 83.0
+	var ai_stage_btn := _button(tune_content, "AI 定制", Rect2(rx - 76.0, 2, 76.0, 28), Display.EF_YELLOW, open_stage_ai_dialog.bind(stage_id, -1))
+	ai_stage_btn.tooltip_text = "只针对「%s」阶段用本地规则或外接 AI 定制效果，不覆盖其他阶段" % st_info[1]
+	rx -= 82.0
+	var hdr := _label(tune_content, "◆ %s  ·  %s" % [st_info[1], st_info[3]], Rect2(6, 2, maxf(120.0, rx - 6.0), 28), scol, 13)
 	hdr.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_button(tune_content, "← 总览", Rect2(content_w - 78.0, 2, 72.0, 28), Display.DIM, select_overview)
 	var add_lbl := _label(tune_content, "本阶段可加", Rect2(6, 36, 78, 26), Display.DIM, 13)
 	add_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var q_list: Array = STAGE_QUICK.get(stage_id, []).duplicate()
@@ -1405,14 +1456,19 @@ func _build_stage_panel(stage_id: String, content_w: float) -> void:
 					qb.add_theme_color_override("font_color", Display.MINT)
 					qb.add_theme_stylebox_override("normal", _box(Color("162622"), Display.MINT, 2, Display.MINT))
 	var cur_y := 38.0 + float(rows) * 32.0
-	# 展示玩家收藏到「模块库」且归属本阶段的自制模块，支持像内置预设一样一键装入
+	# 四阶段常驻「我的收藏」栏：同时收录单步模块、自制外观与多步阶段组合模组
 	var saved_for_stage: Array = []
 	for sn in module_library:
-		if (stage_id == "end" and sn.category == "visual") or (sn.category == "visual" and stage_id == "muzzle") or (sn.category == "gameplay" and sn.stage == stage_id):
+		var cat: String = str(sn.get("category", "gameplay"))
+		if (cat == "visual" and stage_id in ["muzzle", "end"]) or (cat in ["gameplay", "combo"] and str(sn.get("stage", "")) == stage_id):
 			saved_for_stage.append(sn)
-	if not saved_for_stage.is_empty():
-		var fav_lbl := _label(tune_content, "我的收藏", Rect2(6, cur_y, 78, 26), Display.CYAN, 13)
-		fav_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var fav_lbl := _label(tune_content, "我的收藏", Rect2(6, cur_y, 78, 26), Display.CYAN, 13)
+	fav_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if saved_for_stage.is_empty():
+		var hint_lbl := _label(tune_content, "暂无本阶段收藏 · 配好后点「存本阶段」或单步「存库」即可复用", Rect2(88, cur_y, avail - 96.0, 26), Display.DIM, 13)
+		hint_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_button(tune_content, "模块库 ▸", Rect2(content_w - 94.0, cur_y, 88.0, 26), Display.DIM, open_module_library_picker)
+	else:
 		var show_n := mini(4, saved_for_stage.size())
 		var extra_more := saved_for_stage.size() > 4
 		var cols := show_n + (1 if extra_more else 0)
@@ -1420,18 +1476,15 @@ func _build_stage_panel(stage_id: String, content_w: float) -> void:
 		for fi in show_n:
 			var sn: Dictionary = saved_for_stage[fi]
 			var v_layer := 1 if (stage_id == "end" and sn.category == "visual") else (0 if sn.category == "visual" else -1)
-			var fb := _button(tune_content, "+ ✦" + sn.name, Rect2(88.0 + float(fi) * (fw + q_gap), cur_y, fw, 26), Display.CYAN, apply_module_snippet.bind(sn, v_layer))
-			fb.tooltip_text = "插入自存模块「%s」" % sn.name
+			var scnt: int = (sn.get("steps", []) as Array).size()
+			var cap_txt: String = ("+ ✦%s(%d步)" % [sn.name, scnt]) if scnt > 1 else ("+ ✦" + str(sn.name))
+			var fb := _button(tune_content, cap_txt, Rect2(88.0 + float(fi) * (fw + q_gap), cur_y, fw, 26), Display.EF_YELLOW if scnt > 1 else Display.CYAN, apply_module_snippet.bind(sn, v_layer))
+			fb.tooltip_text = "插入自存模组「%s」（含 %d 个步骤）" % [sn.name, maxi(1, scnt)]
 		if extra_more:
 			_button(tune_content, "全部(%d) ▸" % saved_for_stage.size(), Rect2(88.0 + float(show_n) * (fw + q_gap), cur_y, fw, 26), Display.DIM, open_module_library_picker)
-		cur_y += 32.0
-	var steps: Array = working_spec.steps
-	var ids: Array[int] = []
-	for si in steps.size():
-		if _step_stage(steps[si], si) == stage_id:
-			ids.append(si)
+	cur_y += 32.0
 	if ids.is_empty():
-		var empty_lbl := _label(tune_content, "当前阶段暂无模块，点击上方按钮即可直接加入并进入微调。", Rect2(10, cur_y + 4, content_w - 20.0, 28), Display.DIM, 13)
+		var empty_lbl := _label(tune_content, "当前阶段暂无模块，点击上方按钮或「AI 定制」即可直接加入并微调。", Rect2(10, cur_y + 4, content_w - 20.0, 28), Display.DIM, 13)
 		empty_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		cur_y += 38.0
 	else:
@@ -1533,7 +1586,13 @@ func quick_add(title: String, auto_focus := true) -> bool:
 				cur_branches *= maxi(1, int(s.get("count", 1)))
 		if cur_branches * int(step.count) > 12 and cur_branches * 2 <= 12:
 			step["count"] = 2
-	if not _append_step(step):
+	if title == "红蓝融合" and _step_index("trail") < 0:
+		var cand := working_spec.duplicate(true)
+		cand.steps.append({"op": "trail", "tone": "dual"})
+		cand.steps.append(step)
+		if not _commit_edit(cand, true):
+			return false
+	elif not _append_step(step):
 		return false
 	if auto_focus and not working_spec.get("steps", []).is_empty():
 		select_step(working_spec.steps.size() - 1, false)
@@ -1562,6 +1621,13 @@ func tune_param(step_idx: int, key: String, value: Variant, rebuild := true) -> 
 		step.shape = "custom"
 		step.label = prototype.label
 		step.primitives = prototype.primitives.duplicate(true)
+	elif step.op == "motion" and key == "style" and NlForge.CUSTOM_MOTIONS.has(value):
+		var mproto: Dictionary = NlForge.CUSTOM_MOTIONS[value]
+		step.style = "custom"
+		step.label = mproto.label
+		step.waypoints = mproto.waypoints.duplicate(true)
+		step.amp = int(mproto.get("amp", step.get("amp", 28)))
+		step.freq = float(mproto.get("freq", step.get("freq", 2.0)))
 	elif rule is Dictionary:
 		if not rule.has(str(value)):
 			return false
@@ -1569,6 +1635,9 @@ func tune_param(step_idx: int, key: String, value: Variant, rebuild := true) -> 
 		if key == "shape" and value != "custom":
 			step.erase("label")
 			step.erase("primitives")
+		if step.op == "motion" and key == "style" and str(value) != "custom":
+			step.erase("label")
+			step.erase("waypoints")
 	else:
 		var bounded := clampf(float(value), float(rule[0]), float(rule[1]))
 		step[key] = roundi(bounded) if key in ["count", "cost"] else snappedf(bounded, 0.01)
@@ -2502,6 +2571,12 @@ func _dispose_subdialog() -> void:
 	pending_power_prompt = false
 	pending_exit_prompt = false
 	pending_snippet_step_idx = -1
+	pending_stage_save_id = ""
+	stage_ai_scope = ""
+	stage_ai_target_idx = -1
+	stage_ai_input = null
+	stage_ai_status = null
+	stage_ai_ext_btn = null
 	_pending_spec = {}
 	if is_instance_valid(subdialog):
 		subdialog.hide()
@@ -2698,6 +2773,7 @@ func prompt_save_snippet(si: int) -> void:
 	snippet_name_input = LineEdit.new()
 	_field(subdialog, snippet_name_input, "最多 8 字", Rect2(120, 118, 452, 40), 8)
 	snippet_name_input.text = def_name
+	snippet_name_input.text_submitted.connect(func(_t): _confirm_save_snippet())
 	snippet_name_input.grab_focus()
 	snippet_name_input.select_all()
 	_accent(_button(subdialog, "确认存入模块库", Rect2(28, 184, 260, 42), Display.GOLD, _confirm_save_snippet))
@@ -2710,6 +2786,73 @@ func _confirm_save_snippet() -> void:
 	var idx := pending_snippet_step_idx
 	_close_subdialog()
 	save_step_to_module_library(idx, title)
+
+func prompt_save_stage_combo(stage_id: String) -> void:
+	if not _can_tune():
+		return
+	var stage_steps: Array = []
+	for si in working_spec.steps.size():
+		if _step_stage(working_spec.steps[si], si) == stage_id:
+			stage_steps.append(working_spec.steps[si])
+	if stage_steps.is_empty():
+		return
+	if stage_steps.size() == 1:
+		for si in working_spec.steps.size():
+			if _step_stage(working_spec.steps[si], si) == stage_id:
+				prompt_save_snippet(si)
+				return
+	pending_stage_save_id = stage_id
+	var st_info := _stage_info(stage_id)
+	var def_name := NlForge.clean_snippet_name(String(st_info[1]) + "组合", "阶段模组")
+	_begin_dialog(Rect2(340, 214, 600, 272))
+	_label(subdialog, "打包本阶段存入模块库   (%d / %d)" % [module_library.size(), NlForge.MAX_MODULE_SNIPPETS], Rect2(28, 18, 544, 30), Display.EF_YELLOW, 16)
+	var chain_parts := PackedStringArray()
+	for st in stage_steps:
+		chain_parts.append(_effect_name(st))
+	_label(subdialog, "「%s」共 %d 步：%s" % [st_info[1], stage_steps.size(), " → ".join(chain_parts)], Rect2(28, 72, 544, 42), Display.READ_BODY, 13)
+	_label(subdialog, "模组名称", Rect2(28, 128, 88, 36), Display.DIM, 14).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	snippet_name_input = LineEdit.new()
+	_field(subdialog, snippet_name_input, "最多 8 字", Rect2(120, 126, 452, 40), 8)
+	snippet_name_input.text = def_name
+	snippet_name_input.text_submitted.connect(func(_t): _confirm_save_stage_combo())
+	snippet_name_input.grab_focus()
+	snippet_name_input.select_all()
+	_accent(_button(subdialog, "确认打包存入模块库", Rect2(28, 198, 260, 42), Display.GOLD, _confirm_save_stage_combo))
+	_button(subdialog, "取消   Esc", Rect2(312, 198, 260, 42), Display.DIM, _close_subdialog).add_theme_font_size_override("font_size", 14)
+
+func _confirm_save_stage_combo() -> void:
+	if pending_stage_save_id.is_empty() or not is_instance_valid(snippet_name_input):
+		return
+	var title := snippet_name_input.text.strip_edges()
+	var st_id := pending_stage_save_id
+	_close_subdialog()
+	save_stage_to_module_library(st_id, title)
+
+func save_stage_to_module_library(stage_id: String, custom_title := "") -> bool:
+	if working_spec.is_empty():
+		return false
+	var stage_steps: Array = []
+	for si in working_spec.steps.size():
+		if _step_stage(working_spec.steps[si], si) == stage_id:
+			stage_steps.append(working_spec.steps[si].duplicate(true))
+	if stage_steps.is_empty():
+		return false
+	var st_info := _stage_info(stage_id)
+	var title := custom_title.strip_edges()
+	if title.is_empty():
+		title = String(st_info[1]) + "组合"
+	var res: Dictionary = NlForge.save_stage_combo(title, stage_id, stage_steps, module_library_path)
+	if not bool(res.get("ok", false)):
+		status_lbl.text = String(res.get("error", "模块库保存失败"))
+		status_lbl.add_theme_color_override("font_color", Display.RED)
+		return false
+	module_library = res.library
+	status_lbl.text = "已打包「%s」（%d 步）存入模块库（%d/%d），后续可在「%s」阶段一键复用。" % [res.entry.name, stage_steps.size(), module_library.size(), NlForge.MAX_MODULE_SNIPPETS, st_info[1]]
+	status_lbl.add_theme_color_override("font_color", Display.MINT)
+	_refresh_pinned_controls()
+	if selected_stage != "":
+		_rebuild_tune_controls()
+	return true
 
 func save_step_to_module_library(si: int, custom_title := "") -> bool:
 	if working_spec.is_empty() or si < 0 or si >= working_spec.steps.size():
@@ -2738,32 +2881,113 @@ func delete_module_snippet_by_id(snippet_id: String) -> void:
 		_close_subdialog()
 		open_module_library_picker()
 
+func apply_stage_steps(scope: String, new_steps: Array, target_idx := -1) -> bool:
+	if not _can_tune() or new_steps.is_empty():
+		return false
+	var candidate := working_spec.duplicate(true)
+	var focus_idx := -1
+	for raw_st in new_steps:
+		if not (raw_st is Dictionary):
+			continue
+		var st: Dictionary = raw_st.duplicate(true)
+		var op := String(st.get("op", ""))
+		if op == "visual":
+			var layer_i := 1 if (scope == "end" or (scope == "visual" and editing_layer == 1 and target_idx < 0)) else 0
+			var vi := -1
+			if target_idx >= 0 and target_idx < candidate.steps.size() and String(candidate.steps[target_idx].op) == "visual":
+				vi = target_idx
+				layer_i = 0 if vi == _step_index("visual") else 1
+			else:
+				var vis_count := 0
+				for ci in candidate.steps.size():
+					if String(candidate.steps[ci].op) == "visual":
+						if vis_count == layer_i:
+							vi = ci
+							break
+						vis_count += 1
+			if vi >= 0:
+				candidate.steps[vi] = st
+				focus_idx = vi
+			else:
+				if layer_i == 1 and not candidate.steps.any(func(x): return String(x.op) == "visual"):
+					candidate.steps.append(_new_visual())
+				candidate.steps.append(st)
+				focus_idx = candidate.steps.size() - 1
+			editing_layer = layer_i
+			continue
+		if op == "motion":
+			var mi := target_idx if (target_idx >= 0 and target_idx < candidate.steps.size() and String(candidate.steps[target_idx].op) == "motion") else -1
+			if mi < 0:
+				for ci in candidate.steps.size():
+					if String(candidate.steps[ci].op) == "motion":
+						mi = ci
+						break
+			if mi >= 0:
+				candidate.steps[mi] = st
+				focus_idx = mi
+			else:
+				candidate.steps.append(st)
+				focus_idx = candidate.steps.size() - 1
+			continue
+		if op == "fusion" and not candidate.steps.any(func(x): return String(x.op) == "trail"):
+			candidate.steps.append({"op": "trail", "tone": "dual"})
+		if op in ["damage", "ammo", "trail", "fusion", "blast", "orbit", "bounce", "pierce", "nova"]:
+			var rep_i := -1
+			for ci in candidate.steps.size():
+				if String(candidate.steps[ci].op) == op:
+					rep_i = ci
+					break
+			if rep_i >= 0:
+				candidate.steps[rep_i] = st
+				focus_idx = rep_i
+				continue
+		if op == "split":
+			var cur_branches := 1
+			for s in candidate.steps:
+				if String(s.op) in ["split", "nova", "orbit"]:
+					cur_branches *= maxi(1, int(s.get("count", 1)))
+			if cur_branches * int(st.get("count", 3)) > 12 and cur_branches * 2 <= 12:
+				st["count"] = 2
+		candidate.steps.append(st)
+		focus_idx = candidate.steps.size() - 1
+	if not _commit_edit(candidate, true):
+		return false
+	if new_steps.size() > 1 and scope in ["muzzle", "flight", "hit", "end"]:
+		selected_step_idx = -1
+		selected_stage = scope
+		_rebuild_tune_controls()
+	elif focus_idx >= 0 and focus_idx < working_spec.steps.size():
+		select_step(focus_idx, false)
+	return true
+
 func apply_module_snippet(entry: Dictionary, target_visual_layer := -1) -> bool:
 	if not _can_tune():
 		return false
-	var step: Dictionary = (entry.get("step", {}) as Dictionary).duplicate(true)
-	if step.is_empty():
+	var step_list: Array = []
+	if entry.get("steps") is Array and not (entry.steps as Array).is_empty():
+		step_list = (entry.steps as Array).duplicate(true)
+	elif entry.get("step") is Dictionary and not (entry.step as Dictionary).is_empty():
+		step_list = [(entry.step as Dictionary).duplicate(true)]
+	if step_list.is_empty():
 		return false
-	if String(step.op) == "visual":
+	if step_list.size() == 1 and String(step_list[0].op) == "visual":
 		var layer_i := editing_layer if target_visual_layer < 0 else target_visual_layer
 		var vi := _step_index("visual", layer_i)
 		var candidate := working_spec.duplicate(true)
 		if vi >= 0:
-			candidate.steps[vi] = step
+			candidate.steps[vi] = step_list[0]
 		else:
 			if layer_i == 1 and _step_index("visual") < 0:
 				candidate.steps.append(_new_visual())
-			candidate.steps.append(step)
+			candidate.steps.append(step_list[0])
 			vi = candidate.steps.size() - 1
 		if not _commit_edit(candidate, true):
 			return false
 		editing_layer = layer_i
 		select_step(vi, false)
 		return true
-	if not _append_step(step):
-		return false
-	select_step(working_spec.steps.size() - 1, false)
-	return true
+	var scope := String(entry.get("stage", NlForge.step_stage_id(step_list[0], false)))
+	return apply_stage_steps(scope, step_list, -1)
 
 func open_visual_picker(attr: String, layer_index := -1) -> void:
 	if not _can_tune() or not VISUAL_ATTRS.has(attr):
@@ -2775,6 +2999,11 @@ func open_visual_picker(attr: String, layer_index := -1) -> void:
 	var cur_step: Dictionary = working_spec.steps[vi]
 	var stage_tag := "主弹造型" if lidx == 0 else "分裂后子弹造型"
 	_open_subdialog("选择%s   /   %s" % [VISUAL_ATTRS[attr], stage_tag], "关闭   Esc")
+	if attr == "shape":
+		_accent(_button(subdialog, "AI 定制外形", Rect2(648, 12, 148, 38), Display.EF_YELLOW, func():
+			_close_subdialog()
+			open_stage_ai_dialog("visual", vi)
+		))
 	var scroll := ScrollContainer.new()
 	_place(scroll, Rect2(26, 74, 948, 544))
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -2849,6 +3078,170 @@ func _pick_visual_snippet(entry: Dictionary, lidx: int) -> void:
 	_close_subdialog()
 	apply_module_snippet(entry, lidx)
 
+func open_motion_picker(si: int) -> void:
+	if not _can_tune() or si < 0 or si >= working_spec.steps.size() or String(working_spec.steps[si].op) != "motion":
+		return
+	var cur_step: Dictionary = working_spec.steps[si]
+	var cur_style := String(cur_step.get("style", "wave"))
+	var cur_label := String(cur_step.get("label", ""))
+	_open_subdialog("选择飞行轨迹   /   基础样式与自绘航点微DSL", "关闭   Esc")
+	_accent(_button(subdialog, "AI 定制轨迹", Rect2(648, 12, 148, 38), Display.EF_YELLOW, func():
+		_close_subdialog()
+		open_stage_ai_dialog("motion", si)
+	))
+	var scroll := ScrollContainer.new()
+	_place(scroll, Rect2(26, 74, 948, 544))
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	subdialog.add_child(scroll)
+	var body := Control.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(body)
+	var cur_y := 6.0
+	var cols := 3
+	var bw := 300.0
+	var bh := 42.0
+	var gap := 12.0
+	# 分区 1：内置周期轨迹
+	_label(body, "◆ 基础轨迹样式", Rect2(4, cur_y, 920, 26), Display.CYAN, 14)
+	cur_y += 30.0
+	var builtins: Array = Pattern.RULES.motion.style.keys().filter(func(k): return k != "custom")
+	for i in builtins.size():
+		var k: String = str(builtins[i])
+		var name_cn: String = str(Pattern.RULES.motion.style[k])
+		var b := _button(body, name_cn, Rect2(4.0 + float(i % cols) * (bw + gap), cur_y + float(i / cols) * (bh + 10.0), bw, bh), Display.CYAN, _pick_motion_option.bind(si, k))
+		if cur_style == k:
+			_accent(b)
+	cur_y += float(ceili(float(builtins.size()) / float(cols))) * (bh + 10.0) + 14.0
+	# 分区 2：安全自绘航点轨迹原型（6 种）
+	_label(body, "◆ 自绘轨迹微DSL原型（6 种 · 相对航点闭合循环）", Rect2(4, cur_y, 920, 26), Display.EF_YELLOW, 14)
+	cur_y += 30.0
+	var customs: Array = NlForge.CUSTOM_MOTIONS.keys()
+	for i in customs.size():
+		var cid: String = str(customs[i])
+		var proto: Dictionary = NlForge.CUSTOM_MOTIONS[cid]
+		var clbl: String = str(proto.label)
+		var pts: int = (proto.waypoints as Array).size()
+		var b := _button(body, "%s   ·   %d航点" % [clbl, pts], Rect2(4.0 + float(i % cols) * (bw + gap), cur_y + float(i / cols) * (bh + 10.0), bw, bh), Display.EF_YELLOW, _pick_motion_option.bind(si, cid))
+		if cur_style == "custom" and cur_label == clbl:
+			_accent(b)
+	cur_y += float(ceili(float(customs.size()) / float(cols))) * (bh + 10.0) + 14.0
+	# 分区 3：我的模块库 · 轨迹收藏
+	var saved_m: Array = module_library.filter(func(sn): return sn.category == "gameplay" and sn.op == "motion")
+	_label(body, "◆ 我的模块库 · 轨迹收藏（%d）" % saved_m.size(), Rect2(4, cur_y, 920, 26), Display.MINT, 14)
+	cur_y += 30.0
+	if saved_m.is_empty():
+		_label(body, "暂无轨迹收藏。调好轨迹或用「AI 定制轨迹」生成后点「存库」，即可在此一键复用。", Rect2(8, cur_y, 910, 28), Display.DIM, 13)
+		cur_y += 36.0
+	else:
+		for i in saved_m.size():
+			var sn: Dictionary = saved_m[i]
+			var b := _button(body, "✦ " + sn.name, Rect2(4.0 + float(i % cols) * (bw + gap), cur_y + float(i / cols) * (bh + 10.0), bw, bh), Display.MINT, _pick_motion_snippet.bind(sn, si))
+			b.tooltip_text = "应用收藏轨迹「%s」（含振幅/频率与自定义航点）" % sn.name
+		cur_y += float(ceili(float(saved_m.size()) / float(cols))) * (bh + 10.0) + 10.0
+	body.custom_minimum_size = Vector2(930, maxf(240.0, cur_y + 10.0))
+
+func _pick_motion_option(si: int, style_or_id: String) -> void:
+	_close_subdialog()
+	tune_param(si, "style", style_or_id, true)
+
+func _pick_motion_snippet(entry: Dictionary, si: int) -> void:
+	_close_subdialog()
+	var st: Dictionary = (entry.get("step", {}) as Dictionary).duplicate(true)
+	if not st.is_empty():
+		apply_stage_steps("motion", [st], si)
+
+func open_stage_ai_dialog(scope: String, target_idx := -1) -> void:
+	if not _can_tune() or not STAGE_AI_HINTS.has(scope):
+		return
+	var meta: Dictionary = STAGE_AI_HINTS[scope]
+	stage_ai_scope = scope
+	stage_ai_target_idx = target_idx
+	_begin_dialog(Rect2(200, 146, 880, 428))
+	_label(subdialog, "AI 局部定制   /   %s" % meta.title, Rect2(28, 16, 650, 34), Display.EF_YELLOW, 16)
+	_button(subdialog, "关闭   Esc", Rect2(716, 12, 136, 36), Display.DIM, _close_subdialog)
+	_label(subdialog, String(meta.desc), Rect2(28, 72, 824, 28), Display.READ_BODY, 14)
+	stage_ai_input = LineEdit.new()
+	_field(subdialog, stage_ai_input, "输入你希望本阶段实现的效果（本地秒级解析，创意微DSL可交外接AI）", Rect2(28, 112, 824, 46), 160)
+	stage_ai_input.text_submitted.connect(func(_t): _run_stage_ai_local())
+	_label(subdialog, "快捷示例（点击填入）", Rect2(28, 174, 200, 24), Display.DIM, 13)
+	var examples: Array = meta.examples
+	var ew := floorf((824.0 - 20.0) / 3.0)
+	for i in examples.size():
+		var ex_txt := String(examples[i])
+		_button(subdialog, ex_txt, Rect2(28.0 + float(i) * (ew + 10.0), 204, ew, 36), Display.CYAN, func():
+			if is_instance_valid(stage_ai_input):
+				stage_ai_input.text = ex_txt
+		)
+	_accent(_button(subdialog, "本地立即生成", Rect2(28, 266, 262, 44), Display.GOLD, _run_stage_ai_local))
+	stage_ai_ext_btn = _button(subdialog, "外接 AI 定制", Rect2(306, 266, 262, 44), Display.CYAN, _run_stage_ai_external)
+	stage_ai_ext_btn.add_theme_font_size_override("font_size", 14)
+	_button(subdialog, "配置外接 API", Rect2(584, 266, 268, 44), Display.DIM, func():
+		_close_subdialog()
+		show_api_config()
+	).add_theme_font_size_override("font_size", 14)
+	stage_ai_status = _label(subdialog, "生成后仅更新当前「%s」，不会覆盖其他阶段；满意后可一键「存本阶段 / 存库」。" % meta.title, Rect2(28, 326, 824, 78), Display.DIM, 13)
+	stage_ai_status.add_theme_constant_override("line_spacing", 4)
+	stage_ai_input.grab_focus()
+
+func _run_stage_ai_local() -> void:
+	if not is_instance_valid(stage_ai_input) or stage_ai_scope.is_empty():
+		return
+	var prompt_txt := stage_ai_input.text.strip_edges()
+	var res := NlForge.parse_stage_prompt(stage_ai_scope, prompt_txt)
+	if not bool(res.get("ok", false)):
+		if is_instance_valid(stage_ai_status):
+			stage_ai_status.text = String(res.get("error", "本地未能解析"))
+			stage_ai_status.add_theme_color_override("font_color", Display.GOLD if bool(res.get("needs_external", false)) else Display.RED)
+		return
+	var sc := stage_ai_scope
+	var ti := stage_ai_target_idx
+	_close_subdialog()
+	if apply_stage_steps(sc, res.steps, ti):
+		status_lbl.text = "已局部定制「%s」：%s" % [STAGE_AI_HINTS[sc].title, String(res.get("note", ""))]
+		status_lbl.add_theme_color_override("font_color", Display.MINT)
+
+func _run_stage_ai_external() -> void:
+	if not is_instance_valid(stage_ai_input) or stage_ai_scope.is_empty() or busy:
+		return
+	var prompt_txt := stage_ai_input.text.strip_edges()
+	if prompt_txt.is_empty():
+		if is_instance_valid(stage_ai_status):
+			stage_ai_status.text = "请先输入你想定制的创意描述。"
+			stage_ai_status.add_theme_color_override("font_color", Display.RED)
+		return
+	if ApiAuditor.build_test_request(cfg).error != "":
+		if is_instance_valid(stage_ai_status):
+			stage_ai_status.text = "尚未配置外接 AI 接口，请先点右侧「配置外接 API」。"
+			stage_ai_status.add_theme_color_override("font_color", Display.GOLD)
+		return
+	var sc := stage_ai_scope
+	var ti := stage_ai_target_idx
+	busy = true
+	if is_instance_valid(stage_ai_ext_btn):
+		stage_ai_ext_btn.disabled = true
+		stage_ai_ext_btn.text = "外接 AI 生成中…"
+	if is_instance_valid(stage_ai_status):
+		stage_ai_status.text = "正在请求外接 AI 生成「%s」安全微DSL方案…" % STAGE_AI_HINTS[sc].title
+		stage_ai_status.add_theme_color_override("font_color", Display.CYAN)
+	ApiAuditor.run_stage_audit(subdialog, sc, prompt_txt, cfg, func(result):
+		busy = false
+		if not is_open:
+			return
+		if is_instance_valid(stage_ai_ext_btn):
+			stage_ai_ext_btn.disabled = false
+			stage_ai_ext_btn.text = "外接 AI 定制"
+		if not bool(result.get("ok", false)):
+			if is_instance_valid(stage_ai_status):
+				stage_ai_status.text = "外接 AI 定制失败：" + String(result.get("error", "请稍后重试"))
+				stage_ai_status.add_theme_color_override("font_color", Display.RED)
+			return
+		_close_subdialog()
+		if apply_stage_steps(sc, result.steps, ti):
+			var note_txt := String(result.get("note", ""))
+			status_lbl.text = "外接 AI 已局部定制「%s」%s" % [STAGE_AI_HINTS[sc].title, ("：" + note_txt) if not note_txt.is_empty() else ""]
+			status_lbl.add_theme_color_override("font_color", Display.MINT)
+	)
+
 func open_template_picker() -> void:
 	if not _can_create():
 		return
@@ -2878,7 +3271,7 @@ func open_module_library_picker() -> void:
 	if not _can_create():
 		return
 	module_library = NlForge.load_module_library(module_library_path)
-	_open_subdialog("我的模块库   (%d / %d)   ·   单段效果与造型收藏" % [module_library.size(), NlForge.MAX_MODULE_SNIPPETS], "返回打造   Esc")
+	_open_subdialog("我的模块库   (%d / %d)   ·   单步、造型与阶段组合模组" % [module_library.size(), NlForge.MAX_MODULE_SNIPPETS], "返回打造   Esc")
 	var scroll := ScrollContainer.new()
 	_place(scroll, Rect2(26, 74, 948, 544))
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -2888,27 +3281,35 @@ func open_module_library_picker() -> void:
 	scroll.add_child(body)
 	var cur_y := 8.0
 	if module_library.is_empty():
-		_label(body, "模块库尚空（上限 30 枚）。\n选中流程条中的任意模块或造型后，点击「存库 / 存入模块库」即可单独收藏，下次打造时像预设一样直接调用。", Rect2(12, 24, 900, 72), Display.READ_BODY, 14)
+		_label(body, "模块库尚空（上限 30 枚）。\n选中流程条中的任意模块点击「存库」，或在四阶段面板点击「存本阶段」，即可收藏单步或整段组合并随时复用。", Rect2(12, 24, 900, 72), Display.READ_BODY, 14)
 		body.custom_minimum_size = Vector2(930, 140)
 		return
 	var groups := [
 		["visual", "外观与矢量造型（同时自动出现在「外形」选择目录）", Display.MINT],
-		["muzzle", "出膛阶段模块", Display.CYAN],
-		["flight", "飞行阶段模块（含轨迹、沿途路径、分裂与时序）", Display.EF_YELLOW],
-		["hit", "命中阶段模块（爆炸、命中场域与异常状态）", Color("FF9248")],
-		["end", "终点阶段模块（环爆、浮游炮与终点场域）", Display.MINT]
+		["muzzle", "出膛阶段模组", Display.CYAN],
+		["flight", "飞行阶段模组（含轨迹、沿途路径、分裂与阶段组合）", Display.EF_YELLOW],
+		["hit", "命中阶段模组（爆炸、命中场域与异常状态）", Color("FF9248")],
+		["end", "终点阶段模组（环爆、浮游炮与终点场域）", Display.MINT]
 	]
 	for g in groups:
 		var gid: String = g[0]
 		var gcol: Color = g[2]
 		var list: Array = module_library.filter(func(sn):
-			return sn.category == "visual" if gid == "visual" else (sn.category == "gameplay" and sn.stage == gid))
+			return sn.category == "visual" if gid == "visual" else (sn.category in ["gameplay", "combo"] and sn.stage == gid))
 		if list.is_empty():
 			continue
 		_label(body, "◆ %s（%d）" % [g[1], list.size()], Rect2(4, cur_y, 920, 26), gcol, 14)
 		cur_y += 30.0
 		for sn in list:
-			var brief := _step_brief(sn.step, 0)
+			var ssteps: Array = sn.get("steps", [sn.step])
+			var brief := ""
+			if ssteps.size() > 1:
+				var parts := PackedStringArray()
+				for st in ssteps:
+					parts.append(_effect_name(st))
+				brief = "%d步组合：" % ssteps.size() + " → ".join(parts)
+			else:
+				brief = _step_brief(sn.step, 0)
 			var row_btn := _button(body, "✦ %s   ·   %s" % [sn.name, brief], Rect2(4, cur_y, 706, 36), gcol, _pick_module_snippet.bind(sn))
 			row_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			_button(body, "加入当前配方", Rect2(718, cur_y, 128, 36), Display.MINT, _pick_module_snippet.bind(sn))

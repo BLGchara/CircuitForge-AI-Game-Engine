@@ -1091,5 +1091,36 @@ static func _test_v095_perf_and_modularization(ctx: SceneTree) -> void:
 	a.skill_energy = 2.0
 	ctx.check(a.trigger_skill() and a.shop_dummy_jolt.length() > 8.0, "v0.97 黑市试枪沙袋同步产生弹性震退回弹")
 
+	# 16) v0.98 自绘轨迹微DSL（Pattern 白名单校验 + Circuit 平滑闭合采样物理运动 + 6 种原型全通过）
+	for mk in NlForge.CUSTOM_MOTIONS:
+		var mp: Dictionary = NlForge.CUSTOM_MOTIONS[mk]
+		var mspec := {"name": "轨迹芯", "watts": 6, "steps": [{"op": "motion", "style": "custom", "label": mp.label, "amp": mp.amp, "freq": mp.freq, "waypoints": mp.waypoints.duplicate(true)}]}
+		ctx.check(PatternScript.validate(mspec) == "", "v0.98 自绘轨迹原型校验通过：" + mk)
+	ctx.check(PatternScript.validate({"name": "缺航点", "watts": 6, "steps": [{"op": "motion", "style": "custom", "amp": 28, "freq": 2.0}]}) != "", "v0.98 自绘轨迹缺少 waypoints 被拦截")
+	ctx.check(PatternScript.validate({"name": "越界航点", "watts": 6, "steps": [{"op": "motion", "style": "custom", "amp": 28, "freq": 2.0, "waypoints": [[2.2, 0.0], [0.0, 0.5]]}]}) != "", "v0.98 自绘轨迹越界 [-1.5,1.5] 被拦截")
+	ctx.check(PatternScript.validate({"name": "非法附带", "watts": 6, "steps": [{"op": "motion", "style": "wave", "amp": 28, "freq": 2.0, "waypoints": [[0.5, 0.5], [0.0, 0.0]]}]}) != "", "v0.98 非自绘轨迹禁止附带 waypoints")
+	var fig8_wp: Array = NlForge.CUSTOM_MOTIONS["figure8"].waypoints
+	var p0: Vector2 = Circuit._sample_custom_motion(fig8_wp, 0.0)
+	var p_wrap: Vector2 = Circuit._sample_custom_motion(fig8_wp, 1.0)
+	var p_mid: Vector2 = Circuit._sample_custom_motion(fig8_wp, 0.20)
+	ctx.check(p0.length() < 0.001 and p_wrap.length() < 0.001 and p_mid.length() > 0.3, "v0.98 自绘轨迹从零平滑启停闭合且中段产生真实偏移")
+	var custom_spec := {"name": "八字芯", "watts": 6, "steps": [{"op": "motion", "style": "custom", "label": "8字绕飞", "amp": 32, "freq": 2.2, "waypoints": fig8_wp.duplicate(true)}]}
+	training.board = Circuit.new(0)
+	training.board.unlimited = true
+	training.board.clear_layer(false)
+	training.board.clear_layer(true)
+	ctx.check(training.board.install(1, custom_spec) == "", "v0.98 实弹电路板装入 8字绕飞自绘轨迹芯片")
+	var cm_plan: Dictionary = training.board.compile_plan()
+	training.shots.clear()
+	training.targets = [Vector2(900, 900)]
+	training.launch(Vector2(200, 300), Vector2.RIGHT * 240.0, cm_plan, cm_plan.damage)
+	var lat_max := 0.0
+	for _fi in 30:
+		training.advance_shots(1.0 / 60.0)
+		if not training.shots.is_empty():
+			ctx.check(is_finite(training.shots[0].p.x) and is_finite(training.shots[0].p.y), "v0.98 自绘轨迹逐帧推进无 NaN")
+			lat_max = maxf(lat_max, absf(training.shots[0].p.y - 300.0))
+	ctx.check(not training.shots.is_empty() and training.shots[0].p.x > 280.0 and lat_max > 12.0, "v0.98 8字绕飞在前进过程中平滑产生横向起伏位移")
+
 	training.free()
 	a.free()

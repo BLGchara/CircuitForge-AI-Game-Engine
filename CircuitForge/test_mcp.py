@@ -497,6 +497,56 @@ class McpServerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             prompt_parser.local("召唤闪电穿墙黑洞")
 
+    def test_v098_custom_motion_sandbox_parity(self):
+        # Valid custom trajectory micro-DSL passes Python sandbox precheck
+        good = {
+            "name": "绕飞芯",
+            "watts": 6,
+            "steps": [
+                {
+                    "op": "motion",
+                    "style": "custom",
+                    "label": "8字绕飞",
+                    "amp": 30,
+                    "freq": 2.2,
+                    "waypoints": [[0.4, 1.0], [0.0, 0.0], [-0.4, -1.0], [0.0, 0.0]],
+                }
+            ],
+        }
+        sandbox.precheck_spec(good)
+
+        # Missing waypoints on custom motion rejected
+        with self.assertRaises(sandbox.SandboxError):
+            sandbox.precheck_spec(
+                {"name": "缺航点", "watts": 6, "steps": [{"op": "motion", "style": "custom", "amp": 30, "freq": 2.0}]}
+            )
+
+        # Out-of-bounds waypoint coordinate rejected
+        with self.assertRaises(sandbox.SandboxError):
+            sandbox.precheck_spec(
+                {
+                    "name": "越界",
+                    "watts": 6,
+                    "steps": [{"op": "motion", "style": "custom", "amp": 30, "freq": 2.0, "waypoints": [[2.5, 0.0], [0.0, 0.0]]}],
+                }
+            )
+
+        # Waypoints attached to non-custom style rejected
+        with self.assertRaises(sandbox.SandboxError):
+            sandbox.precheck_spec(
+                {
+                    "name": "非法附带",
+                    "watts": 6,
+                    "steps": [{"op": "motion", "style": "wave", "amp": 24, "freq": 2.0, "waypoints": [[0.4, 0.4], [0.0, 0.0]]}],
+                }
+            )
+
+        # Unknown motion style rejected
+        with self.assertRaises(sandbox.SandboxError):
+            sandbox.precheck_spec(
+                {"name": "未知轨", "watts": 6, "steps": [{"op": "motion", "style": "teleport", "amp": 24, "freq": 2.0}]}
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

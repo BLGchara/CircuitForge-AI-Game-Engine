@@ -1629,9 +1629,30 @@ static func advance_shot(b: Dictionary, step: float) -> void:
 			"spiral":
 				var orbit := Vector2.from_angle(next * phase) * next - Vector2.from_angle(t * phase) * t
 				offset += orbit.rotated(heading.angle()) * amp / duration
+			"custom":
+				var wps: Array = motion.get("waypoints", [])
+				if wps.size() >= 2:
+					var cycles := maxf(0.5, float(motion.freq) * 0.5)
+					var p0 := _sample_custom_motion(wps, (t / duration) * cycles)
+					var p1 := _sample_custom_motion(wps, (next / duration) * cycles)
+					offset += ((p1 - p0) * amp).rotated(heading.angle())
 	if not returning:
 		b.p += b.v * step
 	b.p += offset
+
+static func _sample_custom_motion(waypoints: Array, phase: float) -> Vector2:
+	var n := waypoints.size()
+	if n < 2:
+		return Vector2.ZERO
+	var u := fposmod(phase, 1.0)
+	var segs := n + 1
+	var s := clampf(u, 0.0, 1.0) * float(segs)
+	var idx := mini(int(floor(s)), segs - 1)
+	var frac := s - float(idx)
+	var sm := 0.5 - 0.5 * cos(frac * PI)
+	var a := Vector2.ZERO if idx == 0 else Vector2(float(waypoints[idx - 1][0]), float(waypoints[idx - 1][1]))
+	var b := Vector2.ZERO if idx + 1 >= segs else Vector2(float(waypoints[idx][0]), float(waypoints[idx][1]))
+	return a.lerp(b, sm)
 
 static func beam_dps(plan: Dictionary, ratio: float) -> float:
 	var charged: bool = ratio >= 0.98 and int(plan.get("stack_counts", {}).get("延时", 0)) >= 3
