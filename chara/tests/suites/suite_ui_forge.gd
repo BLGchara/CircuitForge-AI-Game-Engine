@@ -708,7 +708,7 @@ static func _test_v59_warehouse_permissions_and_drafts(ctx: SceneTree, a: Node2D
 	ctx.check(shop.review.ok and shop.review.watts > a.board.limit() - a.board.power() and "当前可用" in shop.supply_lbl.text
 		and shop.watts_lbl.get_theme_color("font_color") == shop.Display.GOLD, "黑市合规但当前供电不足时标金")
 	shop._use_prompt("分裂3发并且永久冰冻敌人")
-	ctx.check(not shop.apply_to_host() and shop.install_btn.text == "🌐 申请外接审核", "未知意图禁止购买")
+	ctx.check(not shop.apply_to_host() and shop.install_btn.text == "申请外接审核", "未知意图禁止购买")
 	shop.close_modal(true)
 	modal.open_modal("lab")
 	modal.show_library()
@@ -837,7 +837,17 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 		and modal.status_lbl.max_lines_visible >= 2 and modal.status_lbl.size.y >= 42, "工坊上下文字区升级为两行换行，长配方与长报错均不截断")
 	var labels: Array = modal.tune_panel.find_children("*", "Label", true, false).map(func(l): return l.text)
 	var buttons := _v59_buttons(ctx, modal.forge_page)
-	ctx.check(modal.tune_panel.find_children("*", "HSlider", true, false).size() == 5 and "💥 伤害倍率" in labels and "📐 子弹尺寸" in labels, "纯外观也有五项手感滑条")
+	ctx.check(modal.tune_panel.find_children("*", "HSlider", true, false).size() == 5 and "伤害倍率" in labels and "子弹尺寸" in labels, "纯外观也有五项手感滑条")
+	# v0.97 无彩色 Emoji 审计：检查工坊界面所有 Label / Button 文本均不含杂乱彩色 Emoji
+	var emoji_clean := true
+	for ctrl in modal.find_children("*", "Control", true, false):
+		if ctrl is Label or ctrl is Button:
+			var tx: String = str(ctrl.get("text"))
+			for bad_e in ["🏛","📦","✨","🎲","📋","📖","⚡","🎨","💾","💥","🌀","🔋","📐","🌐","🛡","⏳","🔒","🪙","🤖","⚠","❌","💡","⚙"]:
+				if bad_e in tx:
+					emoji_clean = false
+	ctx.check(emoji_clean, "v0.97 试制工坊全界面清除彩色 Emoji，保持纯工业极简风格")
+	ctx.check("战役 " in modal.craft_ref_lbl.text and "✦核心" in modal.craft_ref_lbl.text and "万能核心 ≤ 6" in modal.BOUNDARY_GUIDE, "v0.97 靶场同步显示战役合成售价参考与万能核心 6 枚上限提示")
 	ctx.check("0W" not in str(buttons.keys()) + modal.watts_lbl.text + modal.BOUNDARY_GUIDE and "/ 64 W" in modal.watts_lbl.text
 		and "无限电力" in modal.supply_lbl.text and modal.watts_lbl.get_theme_color("font_color") == modal.Display.MINT, "靶场实时功耗条与外观按钮无免费标记")
 	# Endfield 大字号与一体化停靠布局检查（全工坊控件字号 ≥ 13px，无重叠）
@@ -882,21 +892,31 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 		and modal.quick_buttons["寒冰路径"].text == "✓ 寒冰路径 ×", "快捷玩法自动聚焦模块化微调卡并生成专属滑条与开关态")
 	# 模块化微调：在单模块卡里直接切换触发阶段（沿途路径 -> 终点）和元素（寒冰 -> 雷电），芯片自动跨阶段迁移
 	var mod_btns := _v59_buttons(ctx, modal.tune_content)
-	ctx.check(mod_btns.has("终点") and mod_btns.has("雷电") and mod_btns.has("✕ 移除"), "单模块微调卡提供触发时机/元素切换与独立移除按钮")
+	ctx.check(mod_btns.has("终点") and mod_btns.has("雷电") and mod_btns.has("× 移除") and mod_btns.has("存库"), "单模块微调卡提供触发时机/元素切换、存模块库与独立移除按钮")
+	ctx.check(modal._step_stage(modal.working_spec.steps[modal.selected_step_idx], modal.selected_step_idx) == "flight", "v0.97 寒冰路径（沿途路径）正确归入飞行阶段")
 	mod_btns["终点"].pressed.emit()
 	ctx.check(modal.review.ok and modal.working_spec.steps[modal.selected_step_idx].trigger == "end"
+		and modal._step_stage(modal.working_spec.steps[modal.selected_step_idx], modal.selected_step_idx) == "end"
 		and "寒冰终点" in modal.preview_lbl.text, "在单模块卡切换触发时机后芯片实时迁移至终点阶段并刷新流程摘要")
 	_v59_buttons(ctx, modal.tune_content)["沿途路径"].pressed.emit()
 	ctx.check(modal.review.ok and modal.working_spec.steps[modal.selected_step_idx].trigger == "trail", "单模块卡切回沿途路径")
-	# 一键删除模块测试：快捷按钮二次点击移除 + 单模块卡 ✕ 移除 + 仅剩 1 步防清空
+	# 一键删除模块测试：快捷按钮二次点击移除 + 流程条 × 二次确认移除 + 单模块卡 × 移除 + 仅剩 1 步防清空
 	modal.quick_buttons["寒冰路径"].pressed.emit()
 	ctx.check(modal.review.ok and modal.working_spec.steps.all(func(s): return s.op != "zone")
 		and modal.quick_buttons["寒冰路径"].text == "+ 寒冰路径", "快捷积木按钮再次点击直接卸下对应模块")
 	modal.quick_buttons["寒冰路径"].pressed.emit()
 	var chip_btns := _v59_buttons(ctx, modal.step_chips)
-	ctx.check(chip_btns.has("寒冰路径") and chip_btns.has("总览") and chip_btns.has("飞行·按序"), "四阶段流程条为阶段与每个模块生成可选中标签")
-	_v59_buttons(ctx, modal.tune_content)["✕ 移除"].pressed.emit()
-	ctx.check(modal.review.ok and modal.working_spec.steps.all(func(s): return s.op != "zone"), "单模块微调卡点击 ✕ 移除精准删掉当前模块")
+	ctx.check(chip_btns.has("寒冰路径") and chip_btns.has("总览") and chip_btns.has("飞行"), "四阶段流程条为阶段与每个模块生成可选中标签")
+	# 流程条就地快速移除（需二次确认防误删）
+	var ice_step_i: int = modal._step_index("zone")
+	modal._request_chip_remove(ice_step_i)
+	ctx.check(modal.pending_chip_remove_idx == ice_step_i and modal.working_spec.steps.any(func(s): return s.op == "zone")
+		and _v59_buttons(ctx, modal.step_chips).has("确认×"), "v0.97 流程条首次点 × 进入红色「确认×」状态不直接误删")
+	modal._request_chip_remove(ice_step_i)
+	ctx.check(modal.review.ok and modal.working_spec.steps.all(func(s): return s.op != "zone") and modal.pending_chip_remove_idx == -1, "v0.97 流程条再次点「确认×」完成移除")
+	modal.quick_buttons["寒冰路径"].pressed.emit()
+	_v59_buttons(ctx, modal.tune_content)["× 移除"].pressed.emit()
+	ctx.check(modal.review.ok and modal.working_spec.steps.all(func(s): return s.op != "zone"), "单模块微调卡点击 × 移除精准删掉当前模块")
 	modal.quick_buttons["寒冰路径"].pressed.emit()
 	modal.select_overview()
 	var steps: Array = modal.working_spec.steps.duplicate(true)
@@ -905,10 +925,13 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 	ctx.check(modal.review.ok and modal.parsed_spec.name == "寒铁" and modal.parsed_spec.steps == steps, "改名后保留手调数值与新增路径")
 	var prior: String = modal.review.spec_hash
 	ctx.check(not modal.quick_add("寒冰路径") and modal.review.spec_hash == prior and modal.working_spec == modal.review.spec, "重复场域拒绝后保持有效配方")
-	buttons["＋ 启用分裂子造型"].pressed.emit()
+	buttons["+ 启用分裂子造型"].pressed.emit()
 	ctx.check(preview.visuals.size() == 2 and preview.visuals[1].shape == "ring" and modal.tune_content.find_children("*", "HSlider", true, false).size() == 10, "第二阶段造型加入环与独立尺寸自转")
+	# v0.97 目录式选择：点外形按钮弹出包含内置几何/矢量原型/我的收藏的目录，点击「蝶翼」直接命中
 	modal.visual_buttons.shape.pressed.emit()
-	ctx.check(preview.visuals[1].shape == "butterfly" and preview.visuals[0].label == "铁拳", "分裂子造型单独切换外形不影响主弹")
+	ctx.check(is_instance_valid(modal.subdialog) and _v59_buttons(ctx, modal.subdialog).has("蝶翼") and _v59_buttons(ctx, modal.subdialog).has("铁拳"), "v0.97 点击外形弹出完整目录而非盲目随机轮换")
+	_v59_buttons(ctx, modal.subdialog)["蝶翼"].pressed.emit()
+	ctx.check(not is_instance_valid(modal.subdialog) and preview.visuals[1].shape == "butterfly" and preview.visuals[0].label == "铁拳", "分裂子造型目录直选蝶翼不影响主弹")
 	modal.second_visual_btn.pressed.emit()
 	ctx.check(preview.visuals.size() == 1 and modal.cycle_visual_attr("shape") and preview.visuals[0].label == "猫爪", "移除子造型后主弹从铁拳切换猫爪")
 	var seen := {}
@@ -927,11 +950,15 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 		and modal.review.spec_hash == prior and modal.review.spec == modal.working_spec, "满 12 步拒绝新动作与分支超限，保留已审核版本")
 	var prompts := {}
 	for i in 4:
-		buttons["🎲 ECHO 创意随机"].pressed.emit()
+		buttons["ECHO 创意随机"].pressed.emit()
 		prompts[modal.input.text] = true
 		ctx.check(ctx.V57Forge.parse(modal.input.text).ok and modal.review.ok and modal.review.frames == 36
 			and not preview.visuals.is_empty() and modal.parsed_spec == modal.working_spec, "ECHO 创意生成联动预览与实射 %d" % i)
 	ctx.check(prompts.size() == 4, "连续创意生成提供不同组合")
+	# 模板目录直选测试
+	buttons["模板目录 ▸"].pressed.emit()
+	ctx.check(is_instance_valid(modal.subdialog) and _v59_buttons(ctx, modal.subdialog).size() >= ctx.V57Forge.EXAMPLES.size(), "v0.97 模板目录展示全部内置配方模板")
+	modal._close_subdialog()
 	# 停靠态超电试用确认：取消保留限电，确认切换无限电力并装入，随后拖动滑条实时同步且靶区可直接开火
 	training.board.unlimited = false
 	training.board.clear_layer(false)
@@ -966,7 +993,7 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 	modal.name_input.text = "存退芯"
 	modal._use_prompt("重弹，寒冰路径")
 	modal.close_modal()
-	_v59_buttons(ctx, modal.subdialog)["💾 保存并退出"].pressed.emit()
+	_v59_buttons(ctx, modal.subdialog)["保存并退出"].pressed.emit()
 	ctx.check(not modal.is_open and ctx.V57Forge.load_library(modal.library_path).any(func(it): return it.name == "存退芯"), "点击保存并退出落盘仓库并关闭工坊")
 	modal.open_modal("lab")
 	ctx.check(not modal.has_unsaved_changes(), "无新改动重新打开不误报未保存")
@@ -996,6 +1023,41 @@ static func _test_forge_controls(ctx: SceneTree, training: Node2D) -> void:
 	ctx.check(modal._step_index("split", 0) < modal._step_index("wait") and modal.selected_step_idx == modal._step_index("split", 0), "v0.96 点 ◀ 提前实时调换飞行时序且焦点跟随移动")
 	modal.select_stage("end")
 	ctx.check(modal.selected_stage == "end" and _v59_buttons(ctx, modal.tune_content).has("+ 浮游炮"), "v0.96 点击阶段标签切换至该阶段专属添加与管理面板")
+	# v0.97 独立「模块库」（上限 30）：保存自制外观与单段轨迹/场域，跨配方直接像预设一样复用，校验 30 上限与白名单
+	var mpath: String = "user://smoke_v97_modlib_%d.json" % OS.get_process_id()
+	if FileAccess.file_exists(mpath):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(mpath))
+	modal.module_library_path = mpath
+	modal.module_library = []
+	modal._use_prompt("暖金拳头，蛇形，寒冰路径")
+	var vis_i: int = modal._step_index("visual")
+	var mot_i: int = modal._step_index("motion")
+	var ice_i2: int = modal._step_index("zone")
+	ctx.check(modal._step_stage(modal.working_spec.steps[mot_i], mot_i) == "flight"
+		and modal._step_stage(modal.working_spec.steps[ice_i2], ice_i2) == "flight", "v0.97 轨迹与沿途场域均归属飞行阶段")
+	ctx.check(modal.save_step_to_module_library(vis_i, "专属铁拳") and modal.save_step_to_module_library(mot_i, "自调蛇形")
+		and modal.save_step_to_module_library(ice_i2, "自调冰路") and modal.module_library.size() == 3, "v0.97 单独保存自制外观与玩法效果到模块库")
+	# 切到全新配方，从「外形目录」直选收藏外观、从「飞行阶段面板」一键插入收藏玩法
+	modal._use_prompt("星形")
+	modal.core_sliders.spin.slider.value = 1.0
+	modal.open_visual_picker("shape", 0)
+	ctx.check(is_instance_valid(modal.subdialog) and _v59_buttons(ctx, modal.subdialog).has("✦ 专属铁拳"), "v0.97 收藏的自制外观自动出现在外形目录我的模块库分区")
+	_v59_buttons(ctx, modal.subdialog)["✦ 专属铁拳"].pressed.emit()
+	ctx.check(not is_instance_valid(modal.subdialog) and modal.working_spec.steps[modal._step_index("visual")].get("label", "") == "铁拳", "v0.97 外形目录一键应用收藏矢量外观")
+	modal.select_stage("flight")
+	var fl_stage_btns := _v59_buttons(ctx, modal.tune_content)
+	ctx.check(fl_stage_btns.has("+ ✦自调蛇形") and fl_stage_btns.has("+ ✦自调冰路"), "v0.97 收藏的飞行模块自动归位到飞行阶段「我的收藏」栏")
+	fl_stage_btns["+ ✦自调蛇形"].pressed.emit()
+	ctx.check(modal.review.ok and modal.working_spec.steps.any(func(s): return s.op == "motion" and s.style == "wave"), "v0.97 阶段面板一键插入收藏模块并实时通过审核")
+	# 30 上限与非法片段白名单拦截
+	ctx.check(not ctx.V57Forge.save_module_snippet("非法", {"op": "eval_hack"}, mpath).ok, "v0.97 模块库拦截未注册非法动作")
+	for k in 27:
+		var ok_s: bool = ctx.V57Forge.save_module_snippet("藏品%d" % k, {"op": "turn", "degrees": 10 + k}, mpath).ok
+		ctx.check(ok_s, "v0.97 模块库写入第 %d 枚" % (k + 4))
+	var over_30: Dictionary = ctx.V57Forge.save_module_snippet("第31枚", {"op": "wait"}, mpath)
+	ctx.check(not bool(over_30.ok) and "30" in String(over_30.error) and ctx.V57Forge.load_module_library(mpath).size() == 30, "v0.97 模块库严格强制 30 枚上限")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(mpath))
+	modal.module_library = []
 	modal._use_prompt("星形")
 	ctx.check(not modal.remove_step(0) and modal.working_spec.steps.size() == 1 and "至少保留" in modal.status_lbl.text, "仅剩单个动作时禁止清空并给出提示")
 	modal.close_modal(true)
@@ -1182,7 +1244,7 @@ static func _test_v60_forge(ctx: SceneTree, modal: CanvasLayer) -> void:
 	ctx.check(not reply.ok and reply.audit_status == "needs_external" and reply.suggestions.size() == 1 and reply.suggestions[0].audit.frames == 36
 		and reply.suggestions[0].audit.spec.watts == ctx.V57Forge.evaluate_balance(proposal, 3).watts and not ctx.V57Forge._regex_first("[A-Za-z_]",reply.reason), "外接建议独立终审与去代号")
 	modal._show_audit_result(reply)
-	ctx.check(modal.save_btn.visible and modal.save_btn.text == "💡 保存创意提案草稿" and modal.alternative_btn.visible and not modal.apply_to_host(), "待确认建议无法直接使用且原案可保存")
+	ctx.check(modal.save_btn.visible and modal.save_btn.text == "保存创意提案草稿" and modal.alternative_btn.visible and not modal.apply_to_host(), "待确认建议无法直接使用且原案可保存")
 	ctx.check(modal.save_current_to_library() and modal.saved_library[0].prompt == "让首领变成青蛙跳出窗口", "保留原始描述草稿")
 	var approved_spec: Dictionary = reply.suggestions[0].audit.spec.duplicate(true)
 	modal.alternative_btn.pressed.emit()

@@ -64,29 +64,33 @@ class PromptBox extends TextEdit:
 			set_caret_column(col)
 
 const CORE_PARAMS := [
-	["damage", "mult", "💥 伤害倍率", 1.0],
-	["speed", "factor", "⚡ 弹速与射程", 1.0],
-	["ammo", "cost", "🔋 单发耗弹", 1.0],
-	["visual", "scale", "📐 子弹尺寸", 1.0],
-	["visual", "spin", "🌀 自转速度", 0.0]
+	["damage", "mult", "伤害倍率", 1.0],
+	["speed", "factor", "弹速与射程", 1.0],
+	["ammo", "cost", "单发耗弹", 1.0],
+	["visual", "scale", "子弹尺寸", 1.0],
+	["visual", "spin", "自转速度", 0.0]
 ]
 const FLIGHT_OPS := ["wait", "speed", "turn", "heavy", "seek", "split"]
 const REPEATABLE_QUICK := ["先飞一段", "分裂", "重弹", "偏折", "索敌"]
 const OP_TO_QUICK := {"wait":"先飞一段", "split":"分裂", "heavy":"重弹", "turn":"偏折", "seek":"索敌"}
 const STAGE_META := [
-	["muzzle", "出膛", Color("54D0FF"), "弹体外形、伤害、弹射/穿透与基础轨迹"],
-	["flight", "飞行·按序", Color("FFE600"), "从左到右按序执行，支持多段叠加与调整顺序"],
-	["hit", "命中", Color("FF9248"), "沿途路径场域、命中爆炸与异常状态"],
-	["end", "终点", Color("45E6B8"), "弹道终点爆发、浮游炮与衍生子弹造型"]
+	["muzzle", "出膛", Color("54D0FF"), "主弹外观、伤害倍率、耗弹、星形与光幕融合"],
+	["flight", "飞行", Color("FFE600"), "按序飞行节点（可调前后）与沿途路径、轨迹、弹射、穿透"],
+	["hit", "命中", Color("FF9248"), "命中点场域、范围爆炸与异常状态"],
+	["end", "终点", Color("45E6B8"), "终点场域、环爆、星焰、浮游炮与分裂后子弹造型"]
 ]
 const STAGE_QUICK := {
-	"muzzle": ["弹射", "穿透", "蛇形轨迹"],
-	"flight": ["先飞一段", "分裂", "偏折", "重弹", "索敌"],
-	"hit": ["寒冰路径", "牵引路径", "燃烧状态", "破甲易伤"],
+	"muzzle": ["星形"],
+	"flight": ["先飞一段", "分裂", "偏折", "重弹", "索敌", "寒冰路径", "牵引路径", "蛇形轨迹", "弹射", "穿透"],
+	"hit": ["燃烧状态", "破甲易伤", "爆炸"],
 	"end": ["雷电终点", "环爆", "浮游炮"]
 }
+const EXTRA_STAGE_BLOCKS := {
+	"星形": {"op": "star"},
+	"爆炸": {"op": "blast"}
+}
 const STEP_NOTES := {
-	"wait": "主弹先向前飞行约 0.14 秒，再执行后续飞行节点；点上方「◀ 提前 / ▶ 延后」调排程，或点「＋ 再加」延长距离。",
+	"wait": "主弹先向前飞行约 0.14 秒，再执行后续飞行节点；点上方「◀ 提前 / ▶ 延后」调排程，或点「+ 再加」延长距离。",
 	"heavy": "强化此后弹丸为重弹，可与分裂/延时组合调节重弹生效时机。",
 	"seek": "赋予此后弹丸自动索敌拐弯能力，放在分裂之后可让子母弹各自追踪目标。",
 	"star": "以星芒几何轮廓发射并提升弹幕视觉辨识度。",
@@ -147,12 +151,15 @@ var _template_index := 0
 var _second_tab := false
 var back_btn: Button
 var supply_lbl: Label
+var craft_ref_lbl: Label
 var tab_left: Button
 var tab_right: Button
 var main_stage_btn: Button
 var shape_controls := Control.new()
 var block_controls := Control.new()
 var report_btn: Button
+var module_lib_btn: Button
+var save_visual_snippet_btn: Button
 var report_text := ""
 var core_content := Control.new()
 var _entry_tween: Tween
@@ -167,6 +174,12 @@ var second_visual_btn: Button
 var editing_layer := 0
 var selected_step_idx := -1
 var selected_stage := ""
+var pending_chip_remove_idx := -1
+var pending_chip_remove_t := 0.0
+var module_library_path := NlForge.MODULE_LIBRARY_PATH
+var module_library: Array = []
+var snippet_name_input: LineEdit
+var pending_snippet_step_idx := -1
 var tune_panel := Panel.new()
 var step_bar := ScrollContainer.new()
 var step_chips := HBoxContainer.new()
@@ -207,6 +220,15 @@ func _init(owner_node: Node) -> void:
 	if DisplayServer.get_name() == "headless":
 		library_path = "user://smoke_v59_default_%d.json" % OS.get_process_id()
 		api_path = "user://smoke_v59_config_%d.json" % OS.get_process_id()
+		module_library_path = "user://smoke_v97_modules_%d.json" % OS.get_process_id()
+
+func _process(dt: float) -> void:
+	if pending_chip_remove_idx >= 0:
+		pending_chip_remove_t -= dt
+		if pending_chip_remove_t <= 0.0:
+			pending_chip_remove_idx = -1
+			if is_open and _can_tune():
+				_refresh_step_chips()
 
 func _box(bg: Color, border: Color, rad := 2, left_accent := Color.TRANSPARENT) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
@@ -310,30 +332,38 @@ func _ready() -> void:
 	_prompt_field(forge_page, input, "一句话描述创意", Rect2(122, 0, 314, 54), 300)
 	input.text_changed.connect(_on_prompt_changed)
 	name_input.text_changed.connect(_on_name_changed)
-	_accent(_button(forge_page, "🎲 ECHO 创意随机", Rect2(0, 62, 174, 34), Display.GOLD, _inspire))
-	_button(forge_page, "📋 换一个模板", Rect2(182, 62, 146, 34), Display.DIM, _next_template)
-	_button(forge_page, "📖 术语", Rect2(336, 62, 100, 34), Display.DIM, show_glossary)
-	watts_lbl = _label(forge_page, "", Rect2(0, 102, 436, 32), Display.MINT, 14)
+	_accent(_button(forge_page, "ECHO 创意随机", Rect2(0, 62, 166, 32), Display.GOLD, _inspire))
+	_button(forge_page, "模板目录 ▸", Rect2(174, 62, 146, 32), Display.DIM, open_template_picker)
+	_button(forge_page, "术语手册", Rect2(328, 62, 108, 32), Display.DIM, show_glossary)
+	watts_lbl = _label(forge_page, "", Rect2(0, 96, 436, 26), Display.MINT, 14)
 	watts_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	watts_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	var bold := FontVariation.new()
 	bold.base_font = host.font
 	bold.variation_embolden = 0.45
 	watts_lbl.add_theme_font_override("font", bold)
-	supply_lbl = _label(forge_page, "", Rect2(4, 138, 326, 28), Display.READ_BODY, 13)
+	supply_lbl = _label(forge_page, "", Rect2(4, 124, 326, 23), Display.READ_BODY, 13)
 	supply_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	tune_rebalance_btn = _button(forge_page, "AI 调平", Rect2(336, 138, 100, 28), Display.GOLD, _trigger_rebalance)
+	supply_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	supply_lbl.clip_text = true
+	craft_ref_lbl = _label(forge_page, "", Rect2(4, 148, 326, 23), Display.DIM, 13)
+	craft_ref_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	craft_ref_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	craft_ref_lbl.clip_text = true
+	craft_ref_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	tune_rebalance_btn = _button(forge_page, "AI 调平", Rect2(336, 126, 100, 32), Display.GOLD, _trigger_rebalance)
 	bullet_preview.font = host.font
 	forge_page.add_child(bullet_preview)
 	preview_lbl = _label(forge_page, "", Rect2(), Display.READ_BODY, 13)
 	preview_lbl.max_lines_visible = 3
 	preview_lbl.clip_text = true
 	preview_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	report_btn = _button(forge_page, "查看完整实射数据", Rect2(), Display.DIM, show_report)
+	report_btn = _button(forge_page, "实射数据", Rect2(), Display.DIM, show_report)
+	module_lib_btn = _button(forge_page, "模块库 0/30", Rect2(), Display.CYAN, open_module_library_picker)
 	tab_left = _button(forge_page, "", Rect2(), Display.DIM, _select_tab.bind(false))
 	tab_right = _button(forge_page, "", Rect2(), Display.DIM, _select_tab.bind(true))
 	_build_tune_panel()
-	alternative_btn = _button(forge_page, "✨ 采纳近似平替", Rect2(), Display.MINT, _adopt_alternative)
+	alternative_btn = _button(forge_page, "采纳近似平替", Rect2(), Display.MINT, _adopt_alternative)
 	alternative_btn.hide()
 	auto_save.text = "购买时同步保存至局外仓库"
 	auto_save.position = Vector2(516, 106)
@@ -341,7 +371,7 @@ func _ready() -> void:
 	auto_save.add_theme_font_override("font", host.font)
 	auto_save.add_theme_font_size_override("font_size", 13)
 	forge_page.add_child(auto_save)
-	save_btn = _button(card, "💾 保存到仓库", Rect2(), Display.DIM, save_current_to_library)
+	save_btn = _button(card, "保存到仓库", Rect2(), Display.DIM, save_current_to_library)
 	save_btn.add_theme_font_size_override("font_size", 14)
 	install_btn = _accent(_button(card, "", Rect2(), Display.MINT, _primary))
 	_layout(false)
@@ -355,8 +385,8 @@ func _layout(docked: bool) -> void:
 	_place(card, DOCK_CARD if docked else MODAL_CARD)
 	_dim_background(not docked)
 	back_btn.text = "← 返回电路板" if docked else "关闭  Esc"
-	default_tab.text = "🏛 默认" if docked else "🏛 默认试制库（4）"
-	forge_tab.text = "✨ 打造" if docked else "✨ 现场打造试制"
+	default_tab.text = "默认" if docked else "默认试制库（4）"
+	forge_tab.text = "打造" if docked else "现场打造试制"
 	var row := [[12, 116], [134, 78], [218, 78], [302, 78], [386, 62]] if docked else [[862, 114], [24, 164], [196, 204], [408, 156], [572, 144]]
 	var nav := [back_btn, default_tab, library_tab, forge_tab, api_button]
 	for i in row.size():
@@ -370,14 +400,15 @@ func _layout(docked: bool) -> void:
 	_place(status_lbl, Rect2(12, 586, 436, 46) if docked else Rect2(24, 572, 440, 54))
 	_place(save_btn, Rect2(12, 640, 212, 44) if docked else Rect2(478, 576, 226, 44))
 	_place(install_btn, Rect2(236, 640, 212, 44) if docked else Rect2(716, 576, 260, 44))
-	var origin := Vector2(0, 172) if docked else Vector2(516, 0)
+	var origin := Vector2(0, 174) if docked else Vector2(516, 0)
 	bullet_preview.position = origin
 	_place(preview_lbl, Rect2(origin + Vector2(188, 0), Vector2(248, 62)))
-	_place(report_btn, Rect2(origin + Vector2(188, 66), Vector2(248, 30)))
-	tab_left.text = "🎨 造型定制" if docked else "调数值"
-	tab_right.text = "＋ 添玩法积木" if docked else "造型与加积木"
-	_place(tab_left, Rect2(0, 274, 212, 34) if docked else Rect2(0, 174, 470, 34))
-	_place(tab_right, Rect2(224, 274, 212, 34) if docked else Rect2(482, 174, 470, 34))
+	_place(report_btn, Rect2(origin + Vector2(188, 66), Vector2(120, 30)))
+	_place(module_lib_btn, Rect2(origin + Vector2(314, 66), Vector2(122, 30)))
+	tab_left.text = "造型定制" if docked else "调数值"
+	tab_right.text = "+ 添玩法积木" if docked else "造型与加积木"
+	_place(tab_left, Rect2(0, 276, 212, 34) if docked else Rect2(0, 174, 470, 34))
+	_place(tab_right, Rect2(224, 276, 212, 34) if docked else Rect2(482, 174, 470, 34))
 	shape_controls.position = Vector2(0, 318) if docked else Vector2(14, 224)
 	block_controls.position = Vector2(0, 318) if docked else Vector2(502, 224)
 	_place(tune_panel, SLIDER_DOCK if docked else Rect2(164, 322, 952, 274))
@@ -474,8 +505,9 @@ func _build_tune_panel() -> void:
 	for i in VISUAL_ATTRS.size():
 		var attr: String = VISUAL_ATTRS.keys()[i]
 		var rect := Rect2(224 * (i % 2), 46 + 44 * (i / 2), 212, 36)
-		visual_buttons[attr] = _button(shape_controls, "", rect, Display.DIM, _cycle_current_layer.bind(attr))
+		visual_buttons[attr] = _button(shape_controls, "", rect, Display.DIM, open_visual_picker.bind(attr, -1))
 	tune_visual_btn = _button(shape_controls, "", Rect2(0, 134, 212, 32), Display.DIM, toggle_visual_step)
+	save_visual_snippet_btn = _button(shape_controls, "存入模块库", Rect2(224, 134, 212, 32), Display.CYAN, _prompt_save_current_visual)
 	for i in QUICK_BLOCKS.size():
 		var title: String = QUICK_BLOCKS.keys()[i]
 		quick_buttons[title] = _button(block_controls, "+ " + title, Rect2(149 * (i % 3), 35 * (i / 3), 138, 30), Display.DIM, _toggle_quick_block.bind(title))
@@ -607,15 +639,19 @@ func _refresh_pinned_controls() -> void:
 		item.slider.set_value_no_signal(val)
 		item.label.text = _format_param_value(key, val)
 		item.slider.editable = idx >= 0 or param[0] == "visual" or gameplay < Pattern.MAX_GAMEPLAY_STEPS
-	tune_visual_btn.text = "＋ 启用主弹外观" if first < 0 else "✕ 移除主弹外观"
+	tune_visual_btn.text = "+ 启用主弹外观" if first < 0 else "× 移除主弹外观"
 	tune_visual_btn.disabled = first >= 0 and (gameplay == 0 or second >= 0)
-	second_visual_btn.text = "✕ 关闭子造型" if second >= 0 else "＋ 启用分裂子造型"
+	second_visual_btn.text = "× 关闭子造型" if second >= 0 else "+ 启用分裂子造型"
 	if second < 0:
 		editing_layer = 0
 	_mark_tab(main_stage_btn, editing_layer == 0)
 	_mark_tab(layer_btn, editing_layer == 1)
 	layer_btn.disabled = second < 0 or editing_layer == 1
 	var selected := second if editing_layer == 1 else first
+	if is_instance_valid(save_visual_snippet_btn):
+		save_visual_snippet_btn.disabled = selected < 0
+	if is_instance_valid(module_lib_btn):
+		module_lib_btn.text = "模块库 %d/%d" % [module_library.size(), NlForge.MAX_MODULE_SNIPPETS]
 	var vis: Dictionary = working_spec.steps[selected] if selected >= 0 else {}
 	for attr in VISUAL_ATTRS:
 		var option := str(Pattern.RULES.visual[attr].get(vis.get(attr, ""), "—"))
@@ -624,14 +660,14 @@ func _refresh_pinned_controls() -> void:
 		var btn: Button = visual_buttons[attr]
 		btn.text = "%s：%s ▸" % [VISUAL_ATTRS[attr], option]
 		btn.clip_text = true
-		btn.tooltip_text = btn.text
+		btn.tooltip_text = "点击打开「%s」选择目录" % VISUAL_ATTRS[attr]
 		btn.disabled = first < 0
 	_refresh_step_chips()
 
 func _matching_quick_step(title: String) -> int:
-	if not QUICK_BLOCKS.has(title):
+	var tmpl := _quick_template(title)
+	if tmpl.is_empty():
 		return -1
-	var tmpl: Dictionary = QUICK_BLOCKS[title]
 	var steps: Array = working_spec.get("steps", [])
 	for i in steps.size():
 		var s: Dictionary = steps[i]
@@ -652,9 +688,9 @@ func _matching_quick_step(title: String) -> int:
 	return -1
 
 func _matching_quick_count(title: String) -> int:
-	if not QUICK_BLOCKS.has(title):
+	var tmpl := _quick_template(title)
+	if tmpl.is_empty():
 		return 0
-	var tmpl: Dictionary = QUICK_BLOCKS[title]
 	var steps: Array = working_spec.get("steps", [])
 	var cnt := 0
 	for s in steps:
@@ -675,18 +711,7 @@ func _matching_quick_count(title: String) -> int:
 	return cnt
 
 func _step_stage(step: Dictionary, si: int) -> String:
-	var op := String(step.op)
-	if op == "visual":
-		return "muzzle" if si == _step_index("visual") else "end"
-	if op in FLIGHT_OPS:
-		return "flight"
-	if op == "zone":
-		return "end" if String(step.get("trigger", "")) == "end" else "hit"
-	if op in ["blast", "status"]:
-		return "hit"
-	if op in ["nova", "orbit", "utility"]:
-		return "end"
-	return "muzzle"
+	return NlForge.step_stage_id(step, String(step.op) == "visual" and si != _step_index("visual"))
 
 func _step_display_name(step: Dictionary, si: int) -> String:
 	var op := String(step.op)
@@ -721,6 +746,7 @@ func _quick_stage_color(title: String) -> Color:
 	return Display.DIM
 
 func select_overview() -> void:
+	pending_chip_remove_idx = -1
 	selected_step_idx = -1
 	selected_stage = ""
 	tune_scroll.scroll_vertical = 0
@@ -729,6 +755,7 @@ func select_overview() -> void:
 func select_stage(stage_id: String) -> void:
 	if not _can_tune():
 		return
+	pending_chip_remove_idx = -1
 	if selected_step_idx < 0 and selected_stage == stage_id:
 		select_overview()
 		return
@@ -740,6 +767,7 @@ func select_stage(stage_id: String) -> void:
 func select_step(si: int, toggle_off := true) -> void:
 	if not _can_tune():
 		return
+	pending_chip_remove_idx = -1
 	if si < 0 or si >= working_spec.steps.size():
 		select_overview()
 		return
@@ -752,6 +780,57 @@ func select_step(si: int, toggle_off := true) -> void:
 		editing_layer = 0 if si == _step_index("visual") else 1
 	tune_scroll.scroll_vertical = 0
 	_rebuild_tune_controls()
+
+func _request_chip_remove(si: int) -> void:
+	if not _can_tune() or si < 0 or si >= working_spec.steps.size():
+		return
+	if working_spec.steps.size() <= 1:
+		status_lbl.text = "至少保留 1 个模块，可先新增其他积木再移除当前项。"
+		status_lbl.add_theme_color_override("font_color", Display.GOLD)
+		return
+	if pending_chip_remove_idx == si:
+		pending_chip_remove_idx = -1
+		remove_step(si)
+		return
+	pending_chip_remove_idx = si
+	pending_chip_remove_t = 3.0
+	status_lbl.text = "再次点击「确认×」即可移除「%s」。" % _step_display_name(working_spec.steps[si], si)
+	status_lbl.add_theme_color_override("font_color", Display.GOLD)
+	_refresh_step_chips()
+
+func _make_chip_del_btn(step: Dictionary, si: int) -> Button:
+	var armed := pending_chip_remove_idx == si
+	var b := Button.new()
+	b.text = "确认×" if armed else "×"
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(46 if armed else 24, 26)
+	b.add_theme_font_override("font", host.font)
+	b.add_theme_font_size_override("font_size", 13)
+	if armed:
+		b.add_theme_color_override("font_color", Color.WHITE)
+		b.add_theme_color_override("font_hover_color", Color.WHITE)
+		var ab := _box(Display.RED, Display.RED, 2)
+		ab.content_margin_left = 5
+		ab.content_margin_right = 5
+		b.add_theme_stylebox_override("normal", ab)
+		b.add_theme_stylebox_override("hover", _box(Color("D94A54"), Color("D94A54"), 2))
+		b.add_theme_stylebox_override("pressed", _box(Color("B83B44"), Color("B83B44"), 2))
+		b.tooltip_text = "再次点击确认移除「%s」" % _step_display_name(step, si)
+	else:
+		b.add_theme_color_override("font_color", Display.DIM)
+		b.add_theme_color_override("font_hover_color", Color.WHITE)
+		var nb := _box(Display.SURFACE_SUB, Color(1.0, 1.0, 1.0, 0.14), 2)
+		nb.content_margin_left = 5
+		nb.content_margin_right = 5
+		var hb := _box(Display.RED, Display.RED, 2)
+		hb.content_margin_left = 5
+		hb.content_margin_right = 5
+		b.add_theme_stylebox_override("normal", nb)
+		b.add_theme_stylebox_override("hover", hb)
+		b.add_theme_stylebox_override("pressed", _box(Color("B83B44"), Color("B83B44"), 2))
+		b.tooltip_text = "移除「%s」（需二次确认）" % _step_display_name(step, si)
+	b.pressed.connect(_request_chip_remove.bind(si))
+	return b
 
 func duplicate_step(si: int) -> bool:
 	if not _can_tune() or si < 0 or si >= working_spec.steps.size():
@@ -890,6 +969,7 @@ func _refresh_step_chips() -> void:
 	step_chips.add_child(_stage_pill_btn("总览", Display.EF_YELLOW, is_overview, true, select_overview, "显示全部核心参数与已装模块总览"))
 	step_chips.add_child(_arrow_lbl("｜", Display.DIM))
 	var focus_node: Control = null
+	var can_rm_any := steps.size() > 1
 	for sti in STAGE_META.size():
 		var st: Array = STAGE_META[sti]
 		var id: String = st[0]
@@ -902,15 +982,47 @@ func _refresh_step_chips() -> void:
 		step_chips.add_child(st_btn)
 		if st_active:
 			focus_node = st_btn
-		for pos in ids.size():
-			var si: int = ids[pos]
+		var ordered_ids: Array = ids
+		var companion_ids: Array = []
+		if id == "flight":
+			ordered_ids = []
+			for si in ids:
+				if String(steps[si].op) in FLIGHT_OPS:
+					ordered_ids.append(si)
+				else:
+					companion_ids.append(si)
+		for pos in ordered_ids.size():
+			var si: int = ordered_ids[pos]
 			var step: Dictionary = steps[si]
 			if id == "flight" and pos > 0:
 				step_chips.add_child(_arrow_lbl("→", Display.EF_YELLOW))
 			var chip := _make_step_chip(step, si, si == selected_step_idx, scol)
-			step_chips.add_child(chip)
-			if si == selected_step_idx or st_active:
+			if can_rm_any:
+				var grp := HBoxContainer.new()
+				grp.add_theme_constant_override("separation", 1)
+				grp.add_child(chip)
+				grp.add_child(_make_chip_del_btn(step, si))
+				step_chips.add_child(grp)
+			else:
+				step_chips.add_child(chip)
+			if si == selected_step_idx or st_active or si == pending_chip_remove_idx:
 				focus_node = chip
+		if not companion_ids.is_empty():
+			if not ordered_ids.is_empty():
+				step_chips.add_child(_arrow_lbl("·", Display.DIM))
+			for si in companion_ids:
+				var step: Dictionary = steps[si]
+				var chip := _make_step_chip(step, si, si == selected_step_idx, scol)
+				if can_rm_any:
+					var grp := HBoxContainer.new()
+					grp.add_theme_constant_override("separation", 1)
+					grp.add_child(chip)
+					grp.add_child(_make_chip_del_btn(step, si))
+					step_chips.add_child(grp)
+				else:
+					step_chips.add_child(chip)
+				if si == selected_step_idx or st_active or si == pending_chip_remove_idx:
+					focus_node = chip
 	if focus_node != null:
 		call_deferred("_ensure_chip_visible", focus_node)
 	for title in quick_buttons:
@@ -1139,36 +1251,39 @@ func _build_module_inspector(si: int, content_w: float) -> void:
 	var scol: Color = st_info[2]
 	var dname := _step_display_name(step, si)
 	var rx := content_w - 6.0
-	var gap := 6.0
-	var back_ov := _button(tune_content, "← 总览", Rect2(rx - 72.0, 2, 72.0, 28), Display.DIM, select_overview)
+	var gap := 5.0
+	var back_ov := _button(tune_content, "← 总览", Rect2(rx - 68.0, 2, 68.0, 28), Display.DIM, select_overview)
 	back_ov.tooltip_text = "返回核心与全部参数总览"
-	rx -= 72.0 + gap
-	var rm_btn := _button(tune_content, "✕ 移除", Rect2(rx - 68.0, 2, 68.0, 28), Display.RED, remove_step.bind(si))
+	rx -= 68.0 + gap
+	var rm_btn := _button(tune_content, "× 移除", Rect2(rx - 60.0, 2, 60.0, 28), Display.RED, remove_step.bind(si))
 	rm_btn.disabled = steps.size() <= 1
 	rm_btn.tooltip_text = "移除「%s」" % dname if steps.size() > 1 else "至少保留 1 个模块"
-	rx -= 68.0 + gap
+	rx -= 60.0 + gap
+	var sv_btn := _button(tune_content, "存库", Rect2(rx - 54.0, 2, 54.0, 28), Display.CYAN, prompt_save_snippet.bind(si))
+	sv_btn.tooltip_text = "将「%s」单独保存到模块库（%d/%d）以便后续复用" % [dname, module_library.size(), NlForge.MAX_MODULE_SNIPPETS]
+	rx -= 54.0 + gap
 	if String(step.op) in ["split", "nova", "utility"]:
-		var cv_btn := _button(tune_content, "🎨 子造型", Rect2(rx - 88.0, 2, 88.0, 28), Display.MINT, focus_child_visual)
+		var cv_btn := _button(tune_content, "子造型", Rect2(rx - 64.0, 2, 64.0, 28), Display.MINT, focus_child_visual)
 		cv_btn.tooltip_text = "编辑分裂/环爆/浮游炮衍生的第二阶段造型"
-		rx -= 88.0 + gap
+		rx -= 64.0 + gap
 	if OP_TO_QUICK.has(String(step.op)):
-		var dup_btn := _button(tune_content, "＋ 再加", Rect2(rx - 74.0, 2, 74.0, 28), Display.EF_YELLOW, duplicate_step.bind(si))
+		var dup_btn := _button(tune_content, "+ 再加", Rect2(rx - 60.0, 2, 60.0, 28), Display.EF_YELLOW, duplicate_step.bind(si))
 		dup_btn.tooltip_text = "再追加一段「%s」" % OP_TO_QUICK[String(step.op)]
-		rx -= 74.0 + gap
-	if st_id == "flight":
+		rx -= 60.0 + gap
+	if st_id == "flight" and String(step.op) in FLIGHT_OPS:
 		var flight_ids: Array[int] = []
 		for fi in steps.size():
 			if String(steps[fi].op) in FLIGHT_OPS:
 				flight_ids.append(fi)
 		if flight_ids.size() >= 2:
 			var fpos := flight_ids.find(si)
-			var next_btn := _button(tune_content, "▶ 延后", Rect2(rx - 68.0, 2, 68.0, 28), Display.EF_YELLOW, move_step.bind(si, 1))
+			var next_btn := _button(tune_content, "▶ 延后", Rect2(rx - 64.0, 2, 64.0, 28), Display.EF_YELLOW, move_step.bind(si, 1))
 			next_btn.disabled = fpos >= flight_ids.size() - 1
-			rx -= 68.0 + gap
-			var prev_btn := _button(tune_content, "◀ 提前", Rect2(rx - 68.0, 2, 68.0, 28), Display.EF_YELLOW, move_step.bind(si, -1))
+			rx -= 64.0 + gap
+			var prev_btn := _button(tune_content, "◀ 提前", Rect2(rx - 64.0, 2, 64.0, 28), Display.EF_YELLOW, move_step.bind(si, -1))
 			prev_btn.disabled = fpos <= 0
-			rx -= 68.0 + gap
-	var hdr := _label(tune_content, "◆ %s  ·  %s" % [st_info[1], dname], Rect2(6, 2, maxf(130.0, rx - 12.0), 28), scol, 14)
+			rx -= 64.0 + gap
+	var hdr := _label(tune_content, "◆ %s  ·  %s" % [st_info[1], dname], Rect2(6, 2, maxf(120.0, rx - 10.0), 28), scol, 14)
 	hdr.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var cur_y := 34.0
 	var has_controls := false
@@ -1183,7 +1298,7 @@ func _build_module_inspector(si: int, content_w: float) -> void:
 				option = str(step.get("label", option))
 			var vx := 6.0 + float(vi % 2) * (col_w + 10.0)
 			var vy := cur_y + float(vi / 2) * 32.0
-			_button(tune_content, "%s：%s ▸" % [VISUAL_ATTRS[attr], option], Rect2(vx, vy, col_w, 26), scol, cycle_visual_attr.bind(attr, lidx))
+			_button(tune_content, "%s：%s ▸" % [VISUAL_ATTRS[attr], option], Rect2(vx, vy, col_w, 26), scol, open_visual_picker.bind(attr, lidx))
 		cur_y += 66.0
 	else:
 		var rules: Dictionary = Pattern.RULES[step.op]
@@ -1250,8 +1365,8 @@ func _build_stage_panel(stage_id: String, content_w: float) -> void:
 	var scol: Color = st_info[2]
 	var hdr := _label(tune_content, "◆ %s  ·  %s" % [st_info[1], st_info[3]], Rect2(6, 2, content_w - 92.0, 28), scol, 13)
 	hdr.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_button(tune_content, "← 总览", Rect2(content_w - 78.0, 4, 72.0, 30), Display.DIM, select_overview)
-	var add_lbl := _label(tune_content, "本阶段可加", Rect2(6, 40, 78, 28), Display.DIM, 13)
+	_button(tune_content, "← 总览", Rect2(content_w - 78.0, 2, 72.0, 28), Display.DIM, select_overview)
+	var add_lbl := _label(tune_content, "本阶段可加", Rect2(6, 36, 78, 26), Display.DIM, 13)
 	add_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var q_list: Array = STAGE_QUICK.get(stage_id, []).duplicate()
 	var extra_visual := ""
@@ -1259,43 +1374,77 @@ func _build_stage_panel(stage_id: String, content_w: float) -> void:
 		extra_visual = "主弹造型"
 	elif stage_id == "end" and _step_index("visual", 1) < 0:
 		extra_visual = "子弹造型"
-	var total_btns := q_list.size() + (1 if extra_visual != "" else 0)
+	var entries: Array = []
+	for qtitle in q_list:
+		entries.append({"kind": "quick", "title": qtitle})
+	if extra_visual != "":
+		entries.append({"kind": "visual", "title": extra_visual})
+	var per_row := 5
 	var avail := content_w - 94.0
 	var q_gap := 6.0
-	var q_w := floorf((avail - q_gap * float(maxi(0, total_btns - 1))) / float(maxi(1, total_btns)))
-	var qi := 0
-	for qtitle in q_list:
-		var is_rep: bool = qtitle in REPEATABLE_QUICK
-		var active: bool = (not is_rep) and (_matching_quick_step(qtitle) >= 0)
-		var cap: String = ("✓ " + qtitle) if active else ("+ " + qtitle)
-		var qb := _button(tune_content, cap, Rect2(88.0 + float(qi) * (q_w + q_gap), 40, q_w, 28), scol, _stage_add_or_focus.bind(qtitle))
-		if active:
-			qb.add_theme_color_override("font_color", Display.MINT)
-			qb.add_theme_stylebox_override("normal", _box(Color("162622"), Display.MINT, 2, Display.MINT))
-		qi += 1
-	if extra_visual != "":
-		var cb: Callable = _add_primary_visual_and_focus if extra_visual == "主弹造型" else focus_child_visual
-		_button(tune_content, "+ " + extra_visual, Rect2(88.0 + float(qi) * (q_w + q_gap), 40, q_w, 28), scol, cb)
-	var cur_y := 78.0
+	var rows := maxi(1, ceili(float(entries.size()) / float(per_row)))
+	for ri in rows:
+		var start_i := ri * per_row
+		var end_i := mini(entries.size(), start_i + per_row)
+		var row_cnt := end_i - start_i
+		var q_w := floorf((avail - q_gap * float(maxi(0, row_cnt - 1))) / float(maxi(1, row_cnt)))
+		var ry := 36.0 + float(ri) * 32.0
+		for ci in row_cnt:
+			var item: Dictionary = entries[start_i + ci]
+			var bx := 88.0 + float(ci) * (q_w + q_gap)
+			if item.kind == "visual":
+				var cb: Callable = _add_primary_visual_and_focus if item.title == "主弹造型" else focus_child_visual
+				_button(tune_content, "+ " + item.title, Rect2(bx, ry, q_w, 26), scol, cb)
+			else:
+				var qtitle: String = item.title
+				var is_rep: bool = qtitle in REPEATABLE_QUICK
+				var active: bool = (not is_rep) and (_matching_quick_step(qtitle) >= 0)
+				var cap: String = ("✓ " + qtitle) if active else ("+ " + qtitle)
+				var qb := _button(tune_content, cap, Rect2(bx, ry, q_w, 26), scol, _stage_add_or_focus.bind(qtitle))
+				if active:
+					qb.add_theme_color_override("font_color", Display.MINT)
+					qb.add_theme_stylebox_override("normal", _box(Color("162622"), Display.MINT, 2, Display.MINT))
+	var cur_y := 38.0 + float(rows) * 32.0
+	# 展示玩家收藏到「模块库」且归属本阶段的自制模块，支持像内置预设一样一键装入
+	var saved_for_stage: Array = []
+	for sn in module_library:
+		if (stage_id == "end" and sn.category == "visual") or (sn.category == "visual" and stage_id == "muzzle") or (sn.category == "gameplay" and sn.stage == stage_id):
+			saved_for_stage.append(sn)
+	if not saved_for_stage.is_empty():
+		var fav_lbl := _label(tune_content, "我的收藏", Rect2(6, cur_y, 78, 26), Display.CYAN, 13)
+		fav_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		var show_n := mini(4, saved_for_stage.size())
+		var extra_more := saved_for_stage.size() > 4
+		var cols := show_n + (1 if extra_more else 0)
+		var fw := floorf((avail - q_gap * float(maxi(0, cols - 1))) / float(maxi(1, cols)))
+		for fi in show_n:
+			var sn: Dictionary = saved_for_stage[fi]
+			var v_layer := 1 if (stage_id == "end" and sn.category == "visual") else (0 if sn.category == "visual" else -1)
+			var fb := _button(tune_content, "+ ✦" + sn.name, Rect2(88.0 + float(fi) * (fw + q_gap), cur_y, fw, 26), Display.CYAN, apply_module_snippet.bind(sn, v_layer))
+			fb.tooltip_text = "插入自存模块「%s」" % sn.name
+		if extra_more:
+			_button(tune_content, "全部(%d) ▸" % saved_for_stage.size(), Rect2(88.0 + float(show_n) * (fw + q_gap), cur_y, fw, 26), Display.DIM, open_module_library_picker)
+		cur_y += 32.0
 	var steps: Array = working_spec.steps
 	var ids: Array[int] = []
 	for si in steps.size():
 		if _step_stage(steps[si], si) == stage_id:
 			ids.append(si)
 	if ids.is_empty():
-		var empty_lbl := _label(tune_content, "当前阶段暂无模块，点击上方按钮即可直接加入并进入微调。", Rect2(10, cur_y + 8, content_w - 20.0, 32), Display.DIM, 13)
+		var empty_lbl := _label(tune_content, "当前阶段暂无模块，点击上方按钮即可直接加入并进入微调。", Rect2(10, cur_y + 4, content_w - 20.0, 28), Display.DIM, 13)
 		empty_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		cur_y += 48.0
+		cur_y += 38.0
 	else:
 		var can_rm := steps.size() > 1
 		for si in ids:
 			var step: Dictionary = steps[si]
 			var row_txt := "%s   ·   %s" % [_step_display_name(step, si), _step_brief(step, si)]
-			_button(tune_content, row_txt, Rect2(6, cur_y, content_w - 166.0, 30), scol, select_step.bind(si, false))
-			_button(tune_content, "微调 ▸", Rect2(content_w - 154.0, cur_y, 76.0, 30), scol, select_step.bind(si, false))
-			var rmb := _button(tune_content, "✕ 移除", Rect2(content_w - 72.0, cur_y, 66.0, 30), Display.RED, remove_step.bind(si))
+			_button(tune_content, row_txt, Rect2(6, cur_y, content_w - 218.0, 28), scol, select_step.bind(si, false))
+			_button(tune_content, "微调 ▸", Rect2(content_w - 206.0, cur_y, 68.0, 28), scol, select_step.bind(si, false))
+			_button(tune_content, "存库", Rect2(content_w - 132.0, cur_y, 56.0, 28), Display.CYAN, prompt_save_snippet.bind(si))
+			var rmb := _button(tune_content, "× 移除", Rect2(content_w - 70.0, cur_y, 64.0, 28), Display.RED, remove_step.bind(si))
 			rmb.disabled = not can_rm
-			cur_y += 36.0
+			cur_y += 34.0
 	var total_h := maxf(120.0, cur_y + 6.0)
 	tune_content.custom_minimum_size = Vector2(content_w, total_h)
 	tune_content.size = Vector2(content_w, total_h)
@@ -1366,10 +1515,17 @@ func _commit_edit(candidate: Dictionary, rebuild: bool) -> bool:
 	_sync_trial()
 	return true
 
+func _quick_template(title: String) -> Dictionary:
+	if QUICK_BLOCKS.has(title):
+		return QUICK_BLOCKS[title]
+	return EXTRA_STAGE_BLOCKS.get(title, {})
+
 func quick_add(title: String, auto_focus := true) -> bool:
-	if not _can_tune() or not QUICK_BLOCKS.has(title):
+	var tmpl := _quick_template(title)
+	if not _can_tune() or tmpl.is_empty():
 		return false
-	var step: Dictionary = QUICK_BLOCKS[title].duplicate(true)
+	pending_chip_remove_idx = -1
+	var step: Dictionary = tmpl.duplicate(true)
 	if title == "分裂":
 		var cur_branches := 1
 		for s in working_spec.get("steps", []):
@@ -1564,6 +1720,8 @@ func open_modal(context := "lab") -> void:
 	warehouse_room = "player"
 	selected_step_idx = -1
 	selected_stage = ""
+	pending_chip_remove_idx = -1
+	module_library = NlForge.load_module_library(module_library_path)
 	parsed_spec = {}
 	working_spec = {}
 	review = {}
@@ -1620,7 +1778,7 @@ func show_forge() -> void:
 	auto_save.visible = mode == "shop"
 	save_btn.visible = not _teaching()
 	install_btn.visible = mode != "library"
-	page_title.text = "🪙 %dG · ✦%d/6" % [host.credits, host.wildcard_cores] if mode == "shop" else "自由靶场 · 免费试射"
+	page_title.text = "%dG · ✦%d/6" % [host.credits, host.wildcard_cores] if mode == "shop" else "自由靶场 · 免费试射"
 	if review.is_empty() or submitted != _signature():
 		refresh_parse(false)
 	else:
@@ -1657,7 +1815,7 @@ func _show_warehouse(room: String, reload_saved: bool) -> void:
 	_place(status_lbl, Rect2(12, 646, 436, 34) if docked_lab else Rect2(24, 574, 620, 52))
 	status_lbl.text = "只读仓库 · 前往「自由训练靶场」可打造、修改、删除或配置外接 API 审核。" if mode == "library" else "仓库跨局保存 · 仅过审配方可试射或购买。"
 	if room == "default":
-		status_lbl.text = "🔒 默认试制 · 不可删　不会占用自制仓库的 20 个位置。"
+		status_lbl.text = "默认试制 · 不可删　不占用自制仓库的 20 个位置。"
 	status_lbl.add_theme_color_override("font_color", Display.DIM)
 
 func _input(event: InputEvent) -> void:
@@ -1789,7 +1947,7 @@ func _sorted_library_view() -> Array:
 func refresh_library_ui(reload_saved := true) -> void:
 	if reload_saved:
 		saved_library = NlForge.load_library(library_path)
-		library_tab.text = "📦 仓库" if docked_lab else "📦 自制仓库（%d/%d）" % [saved_library.size(), NlForge.MAX_SAVED]
+		library_tab.text = "仓库" if docked_lab else "自制仓库（%d/%d）" % [saved_library.size(), NlForge.MAX_SAVED]
 		if host.has_method("refresh_blueprints"):
 			host.refresh_blueprints(saved_library)
 	if not lib_row.visible:
@@ -1811,10 +1969,10 @@ func refresh_library_ui(reload_saved := true) -> void:
 
 func _badge(item: Dictionary) -> String:
 	if item.get("is_default", false):
-		return "🔒 默认试制 · 不可删"
+		return "默认试制 · 不可删"
 	if item.audit_status == "unaudited":
-		return "⏳ 未审核草稿"
-	return "🌐 外接审核" if item.audit_source == "api" else "🛡 本地审核"
+		return "未审核草稿"
+	return "外接审核" if item.audit_source == "api" else "本地审核"
 
 func _draw_library_item(item: Dictionary, index: int) -> void:
 	var usable := NlForge.is_entry_usable(item)
@@ -1869,7 +2027,7 @@ func _draw_library_item(item: Dictionary, index: int) -> void:
 				blocked = true
 			elif bool(cs.ok):
 				var sub_n := int(cs.get("wildcards_for_mods", 0))
-				caption = ("⚙ 合成 · ✦抵%d芯 · %dG" % [sub_n, d.price]) if sub_n > 0 else ("⚙ 合成 %dG" % d.price)
+				caption = ("合成 · ✦抵%d芯 · %dG" % [sub_n, d.price]) if sub_n > 0 else ("合成 %dG" % d.price)
 				blocked = false
 			else:
 				caption = "缺：" + String(cs.reason)
@@ -1916,7 +2074,7 @@ func _delete_item(key: String) -> void:
 
 func _report(item: Dictionary) -> String:
 	if item.audit_status == "unaudited":
-		return "\n⏳ 未审核草稿　「%s」　未审核 · 仅文本\n\n未识别词　%s\n\n原始描述　%s" % [item.name, NlForge.sanitize_player_text("、".join(item.unknown_terms)), NlForge.sanitize_player_text(item.prompt)]
+		return "\n未审核草稿　「%s」　未审核 · 仅文本\n\n未识别词　%s\n\n原始描述　%s" % [item.name, NlForge.sanitize_player_text("、".join(item.unknown_terms)), NlForge.sanitize_player_text(item.prompt)]
 	var d := NlForge.describe_spec(item.spec, _wave())
 	var r: Dictionary = item.audit_report
 	var lines := PackedStringArray()
@@ -1924,7 +2082,7 @@ func _report(item: Dictionary) -> String:
 	lines.append("执行流程　" + _flow_summary(item.spec.steps, true))
 	lines.append("动作链　" + d.chain_text)
 	lines.append("效果　" + d.effect_text)
-	lines.append("合成材料　" + String(d.get("recipe_text", "🪙 %dG" % d.price)))
+	lines.append("合成材料　" + String(d.get("recipe_text", "%dG" % d.price)))
 	var pa_sum := String(d.get("purchase_audit", {}).get("summary", ""))
 	if pa_sum != "":
 		lines.append(pa_sum)
@@ -1959,6 +2117,7 @@ func refresh_parse(edited := true) -> void:
 	editing_layer = 0
 	selected_step_idx = -1
 	selected_stage = ""
+	pending_chip_remove_idx = -1
 	tune_scroll.scroll_vertical = 0
 	submitted = _signature()
 	var existing := _matching_entry()
@@ -1999,7 +2158,7 @@ func _adopt_alternative() -> void:
 	selected_stage = ""
 	_render_review(true)
 
-const BOUNDARY_GUIDE := "玩法 1–12 步 + 外观 0–2 个阶段 · 同级效果 ≤ 3 · 总分支 ≤ 12 · 峰值 ≤ 48 颗 · 单模块 ≤ 64W · 尺寸与威力自动联动定瓦"
+const BOUNDARY_GUIDE := "玩法 1–12 步 + 外观 0–2 阶段 · 同级效果 ≤ 3 · 总分支 ≤ 12 · 峰值 ≤ 48 颗 · 单模块 ≤ 64W · 万能核心 ≤ 6 枚（每 2 项特殊效果折 1 枚）"
 
 func _installed() -> bool:
 	return docked_lab and not parsed_spec.is_empty() and host.board.grid.has(host.Circuit.CUSTOM) and host.board.design == parsed_spec
@@ -2029,13 +2188,38 @@ func _refresh_preview() -> void:
 		supply_lbl.text = "当前电力 %d W · 总计 %d W" % [limit, projected]
 	var amount := "%d W" % watts if watts > 0 else "待核定"
 	var ratios := "单体 ×%.2f    群伤 ×%.2f" % [review.single_ratio, review.aoe_ratio] if review.has("single_ratio") else "单体 —    群伤 —"
-	watts_lbl.text = "⚡ %s / 64 W   ｜   %s" % [amount, ratios]
+	watts_lbl.text = "功耗 %s / 64 W   ｜   %s" % [amount, ratios]
 	watts_lbl.add_theme_color_override("font_color", color)
 	watts_lbl.add_theme_stylebox_override("normal", _box(Color(color, 0.08), color, 2, color))
 	watts_lbl.tooltip_text = BOUNDARY_GUIDE
 	tune_rebalance_btn.visible = review.audit_status == "overpowered"
 	tune_rebalance_btn.disabled = not review.get("tuned_audit", {}).get("ok", false)
-	report_btn.text = "查看完整实射数据" if review.has("audit_report") else "查看审核详情"
+	if is_instance_valid(craft_ref_lbl):
+		craft_ref_lbl.size.x = 326.0 if tune_rebalance_btn.visible else 432.0
+		if not working_spec.is_empty():
+			var rec: Dictionary = review.get("recipe", NlForge.crafting_recipe(working_spec, _wave()))
+			var wc: int = int(rec.get("wildcards", 0))
+			var pr: int = int(rec.get("price", 0))
+			var mod_parts := PackedStringArray()
+			for mod_k in host.Circuit.FLIGHT_PARTS:
+				var mcnt := int(rec.get("modules", {}).get(mod_k, 0))
+				if mcnt > 0:
+					mod_parts.append("%s×%d" % [mod_k, mcnt])
+			var req_txt := (" · " + "+".join(mod_parts)) if not mod_parts.is_empty() else ""
+			if wc > NlForge.WILDCARD_CORE_CAP:
+				craft_ref_lbl.text = "✦万能核心 %d/%d 超上限（≤6 枚）· 请精简特殊模块" % [wc, NlForge.WILDCARD_CORE_CAP]
+				craft_ref_lbl.add_theme_color_override("font_color", Display.RED)
+			elif wc >= 5:
+				craft_ref_lbl.text = "战役 %dG · ✦核心 %d/%d（接近上限）%s" % [pr, wc, NlForge.WILDCARD_CORE_CAP, req_txt]
+				craft_ref_lbl.add_theme_color_override("font_color", Display.GOLD)
+			else:
+				craft_ref_lbl.text = "战役 %dG · ✦核心 %d/%d%s" % [pr, wc, NlForge.WILDCARD_CORE_CAP, req_txt]
+				craft_ref_lbl.add_theme_color_override("font_color", Display.DIM)
+			craft_ref_lbl.tooltip_text = "战役黑市合成条件（万能核心上限 6 枚）：" + String(rec.get("summary", ""))
+		else:
+			craft_ref_lbl.text = "万能核心上限 6 枚 · 特殊效果越多所需核心越多"
+			craft_ref_lbl.add_theme_color_override("font_color", Display.DIM)
+	report_btn.text = "实射数据" if review.has("audit_report") else "审核详情"
 	if working_spec.is_empty():
 		if alternative_btn.visible:
 			preview_lbl.text = "%s\n平替：%s" % [review.get("error", "请输入配方"), review.suggestions[0].reason]
@@ -2064,26 +2248,26 @@ func _render_review(rebuild_sliders := true) -> void:
 	var existing := _matching_entry()
 	if review.audit_status == "needs_external":
 		working_spec = {}
-		report_text = "\n💡 创意提案（需补全或外接审核）\n\n❌ 未通过原因　" + review.error + "\n📐 边界条件　" + BOUNDARY_GUIDE + "\n\n可保留原始描述为草稿（不可试射/合成），或提交外接审核（会发送名称与描述）。"
+		report_text = "\n创意提案（需补全或外接审核）\n\n未通过原因　" + review.error + "\n边界条件　" + BOUNDARY_GUIDE + "\n\n可保留原始描述为草稿（不可试射/合成），或提交外接审核（会发送名称与描述）。"
 		if not review.get("suggestions", []).is_empty():
 			var option: Dictionary = review.suggestions[0]
-			report_text += "\n\n✨ %s　%s\n替代配方　%s" % [option.label, option.reason, option.prompt]
+			report_text += "\n\n◆ %s　%s\n替代配方　%s" % [option.label, option.reason, option.prompt]
 			alternative_btn.visible = true
 			alternative_btn.disabled = busy
 		status_lbl.text = "已保存同名草稿，可修改或申请审核。" if not existing.is_empty() else "本地规则无法完整表达，请修改描述或申请审核。"
 		save_btn.visible = not _teaching()
 		save_btn.disabled = not existing.is_empty() or busy
-		save_btn.text = "💡 保存创意提案草稿"
+		save_btn.text = "保存创意提案草稿"
 		install_btn.visible = not _teaching()
 		install_btn.disabled = busy
-		install_btn.text = "审核中…" if busy else "🌐 申请外接审核"
+		install_btn.text = "审核中…" if busy else "申请外接审核"
 	elif review.audit_status == "overpowered":
 		if working_spec.is_empty() and review.has("spec"):
 			working_spec = review.spec.duplicate(true)
-		report_text = "⚠ 超出平衡边界　" + review.error + "\n📐 " + BOUNDARY_GUIDE + _report(review) + "\n" + review.changes_text
+		report_text = "超出平衡边界　" + review.error + "\n边界条件　" + BOUNDARY_GUIDE + _report(review) + "\n" + review.changes_text
 		install_btn.visible = review.tuned_audit.ok
 		install_btn.disabled = false
-		install_btn.text = "🤖 采纳 AI 自动调平"
+		install_btn.text = "采纳 AI 自动调平"
 		if review.tuned_audit.ok:
 			var tuned: Dictionary = review.tuned_audit
 			report_text += "\n调平后　单体 ×%.2f　群伤 ×%.2f　%d W　%d G" % [tuned.single_ratio, tuned.aoe_ratio, tuned.watts, tuned.price]
@@ -2095,7 +2279,7 @@ func _render_review(rebuild_sliders := true) -> void:
 		review.prompt_hash = NlForge.prompt_hash(review.spec.name, review.prompt)
 		if working_spec.is_empty():
 			working_spec = review.spec.duplicate(true)
-		if review.audit_source == "api" or not review.ai_note.is_empty():
+		if review.audit_source == "api" or (not review.ai_note.is_empty() and "参数已手调" not in String(review.ai_note)):
 			if session_reviews.size() >= 12 and not session_reviews.has(submitted):
 				session_reviews.erase(session_reviews.keys()[0])
 			session_reviews[submitted] = review.duplicate(true)
@@ -2106,10 +2290,10 @@ func _render_review(rebuild_sliders := true) -> void:
 		status_lbl.text = "配方已保存，可直接试用。" if saved else "已过审 · 装入后拖动滑条可实时试射。"
 		save_btn.visible = not _teaching()
 		save_btn.disabled = saved
-		save_btn.text = "已保存" if saved else "💾 保存到仓库"
+		save_btn.text = "已保存" if saved else "保存到仓库"
 		install_btn.visible = true
 		install_btn.disabled = false
-		install_btn.text = "⚡ 装入试用"
+		install_btn.text = "装入试用"
 		if mode == "shop":
 			var conflict := saved_library.size() >= NlForge.MAX_SAVED or saved_library.any(func(item): return item.name == parsed_spec.name)
 			auto_save.visible = not saved and not conflict
@@ -2125,7 +2309,7 @@ func _render_review(rebuild_sliders := true) -> void:
 			elif bool(cs.ok):
 				install_btn.disabled = false
 				var sub_w := int(cs.get("wildcards_for_mods", 0))
-				install_btn.text = ("⚙ 合成 · ✦抵%d芯 · %dG" % [sub_w, review.price]) if sub_w > 0 else ("⚙ 合成 %d G" % review.price)
+				install_btn.text = ("合成 · ✦抵%d芯 · %dG" % [sub_w, review.price]) if sub_w > 0 else ("合成 %d G" % review.price)
 				if sub_w > 0:
 					status_lbl.text = "✦ 将自动使用 %d 枚万能核心抵扣缺失模块！" % sub_w
 			else:
@@ -2135,8 +2319,8 @@ func _render_review(rebuild_sliders := true) -> void:
 	else:
 		if not review.has("spec") and working_spec.is_empty():
 			working_spec = {}
-		report_text = "\n❌ 未通过审核\n\n原因　" + review.error + "\n📐 边界条件　" + BOUNDARY_GUIDE
-		status_lbl.text = "请调整参数或描述，保持在边界条件以内。"
+		report_text = "\n未通过审核\n\n原因　" + review.error + "\n边界条件　" + BOUNDARY_GUIDE
+		status_lbl.text = review.error if ("万能核心" in String(review.error)) else "请调整参数或描述，保持在边界条件以内。"
 	_refresh_preview()
 	install_btn.tooltip_text = install_btn.text
 	_live_trial = _live_trial or _installed()
@@ -2227,9 +2411,9 @@ func _request_trial(spec: Dictionary) -> bool:
 	if not host.board.unlimited and total > host.board.limit():
 		_pending_spec = spec.duplicate(true)
 		pending_power_prompt = true
-		_confirm_card("⚡ 电力超出限额", "「%s」核定功耗 %d W，装入后总功耗 %d W（超出当前上限 %d W）。\n是否切换为【无限电力模式】立即试用？" % [
+		_confirm_card("电力超出限额", "「%s」核定功耗 %d W，装入后总功耗 %d W（超出当前上限 %d W）。\n是否切换为【无限电力模式】立即试用？" % [
 			spec.name, spec.watts, total, host.board.limit()])
-		_accent(_button(subdialog, "⚡ 切至无限电力并试用", Rect2(28, 158, 268, 42), Display.GOLD, confirm_unlimited_trial))
+		_accent(_button(subdialog, "切至无限电力并试用", Rect2(28, 158, 268, 42), Display.GOLD, confirm_unlimited_trial))
 		_button(subdialog, "取消 · 继续微调功耗", Rect2(308, 158, 264, 42), Display.DIM, cancel_unlimited_trial).add_theme_font_size_override("font_size", 14)
 		return false
 	return _install_trial(spec, false)
@@ -2265,8 +2449,8 @@ func _install_trial(spec: Dictionary, unlimited: bool) -> bool:
 func _prompt_exit() -> void:
 	pending_exit_prompt = true
 	var title := String(working_spec.get("name", NlForge.resolve_name(name_input.text, input.text, "未审稿")))
-	_confirm_card("💾 尚未保存试制配方", "当前试制配方「%s」尚未保存到自制仓库，退出前是否先保存？" % title)
-	var save := _accent(_button(subdialog, "💾 保存并退出", Rect2(28, 158, 174, 42), Display.GOLD, _save_and_exit))
+	_confirm_card("尚未保存试制配方", "当前试制配方「%s」尚未保存到自制仓库，退出前是否先保存？" % title)
+	var save := _accent(_button(subdialog, "保存并退出", Rect2(28, 158, 174, 42), Display.GOLD, _save_and_exit))
 	save.disabled = busy or review.audit_status not in ["approved", "needs_external"]
 	_button(subdialog, "不保存直接退出", Rect2(212, 158, 176, 42), Display.DIM, close_modal.bind(true)).add_theme_font_size_override("font_size", 14)
 	_button(subdialog, "继续编辑", Rect2(398, 158, 174, 42), Display.DIM, _close_subdialog).add_theme_font_size_override("font_size", 14)
@@ -2317,6 +2501,7 @@ func _close_subdialog() -> void:
 func _dispose_subdialog() -> void:
 	pending_power_prompt = false
 	pending_exit_prompt = false
+	pending_snippet_step_idx = -1
 	_pending_spec = {}
 	if is_instance_valid(subdialog):
 		subdialog.hide()
@@ -2326,7 +2511,7 @@ func _dispose_subdialog() -> void:
 func show_details(item: Dictionary) -> void:
 	if not is_open or not lib_row.visible or is_instance_valid(subdialog) or item not in _warehouse_items():
 		return
-	_open_subdialog("📦  试制详情    /    只读", "返回仓库")
+	_open_subdialog("试制详情    /    只读", "返回仓库")
 	var preview := BulletPreviewBox.new()
 	preview.font = host.font
 	preview.position = Vector2(28, 84)
@@ -2338,7 +2523,7 @@ func show_details(item: Dictionary) -> void:
 func show_glossary() -> void:
 	if not _can_create():
 		return
-	_open_subdialog("📖  术语与格式手册", "返回打造   Esc")
+	_open_subdialog("术语与格式手册", "返回打造   Esc")
 	var intro := Panel.new()
 	intro.position = Vector2(26, 76)
 	intro.size = Vector2(948, 92)
@@ -2395,7 +2580,7 @@ func _refresh_api_status() -> void:
 func show_api_config() -> void:
 	if not is_open or mode == "library" or _teaching() or busy or is_instance_valid(subdialog):
 		return
-	_open_subdialog("🌐  外接 AI 审核配置", "取消   Esc")
+	_open_subdialog("外接 AI 审核配置", "取消   Esc")
 	for i in ApiAuditor.PRESETS.size():
 		_button(subdialog, ApiAuditor.PRESETS[i].name, Rect2(30 + i * 190, 88, 178, 40), Display.CYAN, _preset.bind(i))
 	url_input = LineEdit.new()
@@ -2414,7 +2599,7 @@ func show_api_config() -> void:
 	model_input.text = str(cfg.get("model", ""))
 	key_input.text = str(cfg.get("api_key", ""))
 	test_state = str(cfg.get("status", ""))
-	test_btn = _button(subdialog, "⚡ 测试连接", Rect2(36, 382, 184, 46), Display.GOLD, _test_connection)
+	test_btn = _button(subdialog, "测试连接", Rect2(36, 382, 184, 46), Display.GOLD, _test_connection)
 	connection_lbl = _label(subdialog, api_status.text, Rect2(246, 394, 712, 56), Display.TEXT)
 	_label(subdialog, "默认离线。仅在点击测试或申请审核时请求接口，可能产生费用。\n申请审核会发送名称与描述。密钥以明文保存在本机，请确认地址可信。", Rect2(38, 476, 918, 68), Display.DIM)
 	_button(subdialog, "保存并关闭", Rect2(734, 554, 228, 52), Display.MINT, _save_config)
@@ -2480,7 +2665,261 @@ func _show_audit_result(result: Dictionary) -> void:
 	var feedback := NlForge.sanitize_player_text(str(result.error))
 	status_lbl.text = "可以采纳平替或保留原提案。" if alternative_btn.visible else "可以保存提案，继续修改或重新申请审核。"
 	if result.get("suggestions", []).is_empty():
-		report_text += "\n\n❌ 外接审核反馈　" + feedback + "\n📐 边界参考　" + BOUNDARY_GUIDE
+		report_text += "\n\n外接审核反馈　" + feedback + "\n边界参考　" + BOUNDARY_GUIDE
+
+# ==============================================================================
+# v0.97 选择目录浮层（外形 / 配色 / 叠饰 / 尾迹 / 内置模板）与独立模块库（上限 30）
+# ==============================================================================
+func _default_snippet_name(step: Dictionary, si: int) -> String:
+	if String(step.op) == "visual":
+		var pal := str(Pattern.RULES.visual.palette.get(step.get("palette", ""), ""))
+		var sh := str(step.get("label", Pattern.RULES.visual.shape.get(step.get("shape", ""), "外观")))
+		return NlForge.clean_snippet_name(pal + sh, "自制外观")
+	return NlForge.clean_snippet_name(_step_display_name(step, si), "自存模块")
+
+func _prompt_save_current_visual() -> void:
+	var second := _step_index("visual", 1)
+	var first := _step_index("visual")
+	var vi := second if (editing_layer == 1 and second >= 0) else first
+	if vi >= 0:
+		prompt_save_snippet(vi)
+
+func prompt_save_snippet(si: int) -> void:
+	if not _can_tune() or si < 0 or si >= working_spec.steps.size():
+		return
+	pending_snippet_step_idx = si
+	var step: Dictionary = working_spec.steps[si]
+	var def_name := _default_snippet_name(step, si)
+	_begin_dialog(Rect2(340, 224, 600, 256))
+	_label(subdialog, "存入我的模块库   (%d / %d)" % [module_library.size(), NlForge.MAX_MODULE_SNIPPETS], Rect2(28, 18, 544, 30), Display.EF_YELLOW, 16)
+	var role := "外观造型（下次可在「外形」目录直接选用）" if String(step.op) == "visual" else "单段模块（下次可在对应阶段面板直接插入）"
+	_label(subdialog, "即将收藏「%s」 · %s" % [_step_display_name(step, si), role], Rect2(28, 72, 544, 34), Display.READ_BODY, 13)
+	_label(subdialog, "模块名称", Rect2(28, 120, 88, 36), Display.DIM, 14).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	snippet_name_input = LineEdit.new()
+	_field(subdialog, snippet_name_input, "最多 8 字", Rect2(120, 118, 452, 40), 8)
+	snippet_name_input.text = def_name
+	snippet_name_input.grab_focus()
+	snippet_name_input.select_all()
+	_accent(_button(subdialog, "确认存入模块库", Rect2(28, 184, 260, 42), Display.GOLD, _confirm_save_snippet))
+	_button(subdialog, "取消   Esc", Rect2(312, 184, 260, 42), Display.DIM, _close_subdialog).add_theme_font_size_override("font_size", 14)
+
+func _confirm_save_snippet() -> void:
+	if pending_snippet_step_idx < 0 or not is_instance_valid(snippet_name_input):
+		return
+	var title := snippet_name_input.text.strip_edges()
+	var idx := pending_snippet_step_idx
+	_close_subdialog()
+	save_step_to_module_library(idx, title)
+
+func save_step_to_module_library(si: int, custom_title := "") -> bool:
+	if working_spec.is_empty() or si < 0 or si >= working_spec.steps.size():
+		return false
+	var step: Dictionary = working_spec.steps[si]
+	var title := custom_title.strip_edges()
+	if title.is_empty():
+		title = _default_snippet_name(step, si)
+	var res: Dictionary = NlForge.save_module_snippet(title, step, module_library_path)
+	if not bool(res.get("ok", false)):
+		status_lbl.text = String(res.get("error", "模块库保存失败"))
+		status_lbl.add_theme_color_override("font_color", Display.RED)
+		return false
+	module_library = res.library
+	status_lbl.text = "已将「%s」存入模块库（%d/%d），后续可直接作为预设调用。" % [res.entry.name, module_library.size(), NlForge.MAX_MODULE_SNIPPETS]
+	status_lbl.add_theme_color_override("font_color", Display.MINT)
+	_refresh_pinned_controls()
+	if selected_stage != "":
+		_rebuild_tune_controls()
+	return true
+
+func delete_module_snippet_by_id(snippet_id: String) -> void:
+	module_library = NlForge.delete_module_snippet(snippet_id, module_library_path)
+	_refresh_pinned_controls()
+	if is_instance_valid(subdialog):
+		_close_subdialog()
+		open_module_library_picker()
+
+func apply_module_snippet(entry: Dictionary, target_visual_layer := -1) -> bool:
+	if not _can_tune():
+		return false
+	var step: Dictionary = (entry.get("step", {}) as Dictionary).duplicate(true)
+	if step.is_empty():
+		return false
+	if String(step.op) == "visual":
+		var layer_i := editing_layer if target_visual_layer < 0 else target_visual_layer
+		var vi := _step_index("visual", layer_i)
+		var candidate := working_spec.duplicate(true)
+		if vi >= 0:
+			candidate.steps[vi] = step
+		else:
+			if layer_i == 1 and _step_index("visual") < 0:
+				candidate.steps.append(_new_visual())
+			candidate.steps.append(step)
+			vi = candidate.steps.size() - 1
+		if not _commit_edit(candidate, true):
+			return false
+		editing_layer = layer_i
+		select_step(vi, false)
+		return true
+	if not _append_step(step):
+		return false
+	select_step(working_spec.steps.size() - 1, false)
+	return true
+
+func open_visual_picker(attr: String, layer_index := -1) -> void:
+	if not _can_tune() or not VISUAL_ATTRS.has(attr):
+		return
+	var lidx := editing_layer if layer_index < 0 else layer_index
+	var vi := _step_index("visual", lidx)
+	if vi < 0:
+		return
+	var cur_step: Dictionary = working_spec.steps[vi]
+	var stage_tag := "主弹造型" if lidx == 0 else "分裂后子弹造型"
+	_open_subdialog("选择%s   /   %s" % [VISUAL_ATTRS[attr], stage_tag], "关闭   Esc")
+	var scroll := ScrollContainer.new()
+	_place(scroll, Rect2(26, 74, 948, 544))
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	subdialog.add_child(scroll)
+	var body := Control.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(body)
+	var cur_y := 6.0
+	var cols := 4
+	var bw := 222.0
+	var bh := 38.0
+	var gap := 10.0
+	if attr == "shape":
+		var cur_shape: String = str(cur_step.get("shape", ""))
+		var cur_label: String = str(cur_step.get("label", ""))
+		# 分区 1：内置几何（10 种）
+		_label(body, "◆ 内置几何外形", Rect2(4, cur_y, 920, 26), Display.CYAN, 14)
+		cur_y += 30.0
+		var builtins: Array = Pattern.RULES.visual.shape.keys().filter(func(k): return k != "custom")
+		for i in builtins.size():
+			var k: String = str(builtins[i])
+			var name_cn: String = str(Pattern.RULES.visual.shape[k])
+			var b := _button(body, name_cn, Rect2(4.0 + float(i % cols) * (bw + gap), cur_y + float(i / cols) * (bh + 8.0), bw, bh), Display.CYAN, _pick_visual_option.bind(vi, "shape", k))
+			if cur_shape == k:
+				_accent(b)
+		cur_y += float(ceili(float(builtins.size()) / float(cols))) * (bh + 8.0) + 12.0
+		# 分区 2：安全矢量原型（12 种）
+		_label(body, "◆ 矢量定制原型", Rect2(4, cur_y, 920, 26), Display.EF_YELLOW, 14)
+		cur_y += 30.0
+		var customs: Array = NlForge.CUSTOM_SHAPES.keys()
+		for i in customs.size():
+			var cid: String = str(customs[i])
+			var clbl: String = str(NlForge.CUSTOM_SHAPES[cid].label)
+			var b := _button(body, clbl, Rect2(4.0 + float(i % cols) * (bw + gap), cur_y + float(i / cols) * (bh + 8.0), bw, bh), Display.EF_YELLOW, _pick_visual_option.bind(vi, "shape", cid))
+			if cur_shape == "custom" and cur_label == clbl:
+				_accent(b)
+		cur_y += float(ceili(float(customs.size()) / float(cols))) * (bh + 8.0) + 12.0
+		# 分区 3：我的模块库（外观收藏）
+		var saved_vis: Array = module_library.filter(func(sn): return sn.category == "visual")
+		_label(body, "◆ 我的模块库 · 外观收藏（%d）" % saved_vis.size(), Rect2(4, cur_y, 920, 26), Display.MINT, 14)
+		cur_y += 30.0
+		if saved_vis.is_empty():
+			_label(body, "暂无外观收藏。调好任意造型后点「存入模块库」，即可在此像预设一样一键选用。", Rect2(8, cur_y, 910, 28), Display.DIM, 13)
+			cur_y += 36.0
+		else:
+			for i in saved_vis.size():
+				var sn: Dictionary = saved_vis[i]
+				var b := _button(body, "✦ " + sn.name, Rect2(4.0 + float(i % cols) * (bw + gap), cur_y + float(i / cols) * (bh + 8.0), bw, bh), Display.MINT, _pick_visual_snippet.bind(sn, lidx))
+				b.tooltip_text = "应用收藏造型「%s」（含配色/叠饰/尾迹与图元）" % sn.name
+			cur_y += float(ceili(float(saved_vis.size()) / float(cols))) * (bh + 8.0) + 10.0
+	else:
+		var opts: Dictionary = Pattern.RULES.visual[attr]
+		var keys: Array = opts.keys()
+		var cur_val: String = str(cur_step.get(attr, ""))
+		var p_cols := 3 if attr == "palette" else 2
+		var p_bw := 300.0 if p_cols == 3 else 455.0
+		for i in keys.size():
+			var k: String = str(keys[i])
+			var name_cn: String = str(opts[k])
+			var tint: Color = Display.VISUAL_PALETTES[k].main if (attr == "palette" and Display.VISUAL_PALETTES.has(k)) else Display.CYAN
+			var b := _button(body, name_cn, Rect2(4.0 + float(i % p_cols) * (p_bw + 12.0), cur_y + float(i / p_cols) * (44.0 + 10.0), p_bw, 44.0), tint, _pick_visual_option.bind(vi, attr, k))
+			if cur_val == k:
+				_accent(b)
+		cur_y += float(ceili(float(keys.size()) / float(p_cols))) * 54.0 + 12.0
+	body.custom_minimum_size = Vector2(930, maxf(240.0, cur_y + 10.0))
+
+func _pick_visual_option(vi: int, attr: String, value: String) -> void:
+	_close_subdialog()
+	tune_param(vi, attr, value, true)
+
+func _pick_visual_snippet(entry: Dictionary, lidx: int) -> void:
+	_close_subdialog()
+	apply_module_snippet(entry, lidx)
+
+func open_template_picker() -> void:
+	if not _can_create():
+		return
+	_open_subdialog("选择内置配方模板", "关闭   Esc")
+	var scroll := ScrollContainer.new()
+	_place(scroll, Rect2(26, 74, 948, 544))
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	subdialog.add_child(scroll)
+	var body := Control.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(body)
+	var cur_y := 6.0
+	for i in NlForge.EXAMPLES.size():
+		var prompt: String = NlForge.EXAMPLES[i]
+		var b := _button(body, "%02d   %s" % [i + 1, prompt], Rect2(4, cur_y, 922, 42), Display.EF_YELLOW if prompt == input.text.strip_edges() else Display.CYAN, _pick_template.bind(prompt))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		if prompt == input.text.strip_edges():
+			_accent(b)
+		cur_y += 50.0
+	body.custom_minimum_size = Vector2(930, cur_y + 8.0)
+
+func _pick_template(prompt: String) -> void:
+	_close_subdialog()
+	_use_prompt(prompt)
+
+func open_module_library_picker() -> void:
+	if not _can_create():
+		return
+	module_library = NlForge.load_module_library(module_library_path)
+	_open_subdialog("我的模块库   (%d / %d)   ·   单段效果与造型收藏" % [module_library.size(), NlForge.MAX_MODULE_SNIPPETS], "返回打造   Esc")
+	var scroll := ScrollContainer.new()
+	_place(scroll, Rect2(26, 74, 948, 544))
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	subdialog.add_child(scroll)
+	var body := Control.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(body)
+	var cur_y := 8.0
+	if module_library.is_empty():
+		_label(body, "模块库尚空（上限 30 枚）。\n选中流程条中的任意模块或造型后，点击「存库 / 存入模块库」即可单独收藏，下次打造时像预设一样直接调用。", Rect2(12, 24, 900, 72), Display.READ_BODY, 14)
+		body.custom_minimum_size = Vector2(930, 140)
+		return
+	var groups := [
+		["visual", "外观与矢量造型（同时自动出现在「外形」选择目录）", Display.MINT],
+		["muzzle", "出膛阶段模块", Display.CYAN],
+		["flight", "飞行阶段模块（含轨迹、沿途路径、分裂与时序）", Display.EF_YELLOW],
+		["hit", "命中阶段模块（爆炸、命中场域与异常状态）", Color("FF9248")],
+		["end", "终点阶段模块（环爆、浮游炮与终点场域）", Display.MINT]
+	]
+	for g in groups:
+		var gid: String = g[0]
+		var gcol: Color = g[2]
+		var list: Array = module_library.filter(func(sn):
+			return sn.category == "visual" if gid == "visual" else (sn.category == "gameplay" and sn.stage == gid))
+		if list.is_empty():
+			continue
+		_label(body, "◆ %s（%d）" % [g[1], list.size()], Rect2(4, cur_y, 920, 26), gcol, 14)
+		cur_y += 30.0
+		for sn in list:
+			var brief := _step_brief(sn.step, 0)
+			var row_btn := _button(body, "✦ %s   ·   %s" % [sn.name, brief], Rect2(4, cur_y, 706, 36), gcol, _pick_module_snippet.bind(sn))
+			row_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_button(body, "加入当前配方", Rect2(718, cur_y, 128, 36), Display.MINT, _pick_module_snippet.bind(sn))
+			_button(body, "删除", Rect2(854, cur_y, 72, 36), Display.RED, delete_module_snippet_by_id.bind(sn.id))
+			cur_y += 42.0
+		cur_y += 10.0
+	body.custom_minimum_size = Vector2(930, maxf(240.0, cur_y + 10.0))
+
+func _pick_module_snippet(entry: Dictionary) -> void:
+	_close_subdialog()
+	apply_module_snippet(entry, -1)
 
 func _request_audit() -> void:
 	if not _can_create() or _teaching() or review.get("audit_status") != "needs_external" or submitted != _signature():

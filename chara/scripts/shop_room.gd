@@ -450,7 +450,7 @@ static func draw_room(c: CanvasItem, arena, elapsed: float) -> void:
 	var dflash: float = float(arena.shop_dummy_flash)
 	var dcol := Display.TEXT if dflash > 0.0 else Display.GOLD
 	var wobble := sin(dflash * 48.0) * 4.5 if dflash > 0.0 else 0.0
-	var dp := DUMMY_POS + Vector2(wobble, 0.0)
+	var dp := DUMMY_POS + Vector2(wobble, 0.0) + Vector2(arena.shop_dummy_jolt)
 	Display.glow(c, dp, 24.0, Display.GOLD)
 	var oct := PackedVector2Array()
 	for k in 8:

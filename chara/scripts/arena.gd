@@ -114,6 +114,7 @@ var shop_refresh_cost := 8
 var shop_speech := ""
 var shop_buys := 0
 var shop_dummy_flash := 0.0
+var shop_dummy_jolt := Vector2.ZERO
 var shop_dummy_dps := 0.0
 var shop_dummy_total := 0.0
 var shop_dummy_hits: Array = []
@@ -622,6 +623,7 @@ func setup_run(char_index: int, diff_level: int, seed_val := 0) -> void:
 	shop_speech = ""
 	shop_buys = 0
 	shop_dummy_flash = 0.0
+	shop_dummy_jolt = Vector2.ZERO
 	shop_dummy_dps = 0.0
 	shop_dummy_total = 0.0
 	shop_dummy_hits.clear()
@@ -838,6 +840,7 @@ func enter_hub(with_shop := false, spawn_rewards := true) -> void:
 	stats_open = false
 	res_guide_open = false
 	shop_dummy_flash = 0.0
+	shop_dummy_jolt = Vector2.ZERO
 	shop_dummy_dps = 0.0
 	shop_dummy_total = 0.0
 	shop_dummy_hits.clear()
@@ -2275,6 +2278,7 @@ func _physics_process(dt: float) -> void:
 	if phase in ["hub", "shop"]:
 		dash_cd = maxf(0.0, dash_cd - dt)
 		shop_dummy_flash = maxf(0.0, shop_dummy_flash - dt)
+		shop_dummy_jolt = shop_dummy_jolt.lerp(Vector2.ZERO, minf(1.0, dt * 11.0))
 		skill_ready_flash = maxf(0.0, skill_ready_flash - dt)
 		overdrive_t = maxf(0.0, overdrive_t - dt)
 		vortex_rebound_cd = maxf(0.0, vortex_rebound_cd - dt)
@@ -2401,10 +2405,57 @@ func _physics_process(dt: float) -> void:
 			e.slow_t = maxf(0.0, float(e.get("slow_t", 0.0)) - dt)
 			if float(e.slow_t) <= 0.0:
 				e.slow_mult = 1.0
-			if bench_targets_move and e.has("base_p"):
-				e.ai_t = float(e.ai_t) + dt * 1.9 * float(e.slow_mult)
+			var kt: float = float(e.get("knock_t", 0.0))
+			if kt > 0.0:
+				var kmax: float = maxf(0.01, float(e.get("knock_max_t", 0.28)))
+				var step_dt: float = minf(dt, kt)
+				var frac: float = maxf(0.0, (kt - 0.5 * step_dt) / kmax)
+				var kv: Vector2 = e.get("knock_v", Vector2.ZERO)
+				var move_vec: Vector2 = kv * frac * step_dt
+				var prev_kp: Vector2 = Vector2(e.p)
+				var r_d: float = float(e.radius)
+				var next_kp := Vector2(
+					clampf(prev_kp.x + move_vec.x, TEST_BAY.position.x + r_d + 8.0, TEST_BAY.end.x - r_d - 8.0),
+					clampf(prev_kp.y + move_vec.y, TEST_BAY.position.y + 44.0, TEST_BAY.end.y - 24.0)
+				)
+				var actual_delta := next_kp - prev_kp
+				e["knock_off"] = Vector2(e.get("knock_off", Vector2.ZERO)) + actual_delta
+				e.p = next_kp
+				var trail: Array = e.get("knock_trail", [])
+				if trail.is_empty() or Vector2(trail[-1]).distance_squared_to(prev_kp) >= 36.0:
+					trail.append(prev_kp)
+					if trail.size() > 5:
+						trail.pop_front()
+					e["knock_trail"] = trail
+				kt = maxf(0.0, kt - dt)
+				if move_vec.length() > 2.5 and actual_delta.length() < move_vec.length() * 0.35:
+					kt = 0.0
+					_hit_sparks(next_kp, 3)
+				e["knock_t"] = kt
+				if kt <= 0.0:
+					e["knock_v"] = Vector2.ZERO
+					e["knock_trail"] = []
+					e["knock_hold_t"] = 0.80
+			elif float(e.get("knock_hold_t", 0.0)) > 0.0:
+				e["knock_hold_t"] = maxf(0.0, float(e.get("knock_hold_t", 0.0)) - dt)
+			else:
+				var koff: Vector2 = e.get("knock_off", Vector2.ZERO)
+				if koff.length_squared() > 0.25:
+					e["knock_off"] = koff.move_toward(Vector2.ZERO, maxf(95.0, koff.length() * 3.8) * dt)
+				elif koff != Vector2.ZERO:
+					e["knock_off"] = Vector2.ZERO
+			if e.has("base_p"):
 				var bp: Vector2 = e.base_p
-				e.p = Vector2(bp.x, clampf(bp.y + sin(float(e.ai_t)) * 46.0, TEST_BAY.position.y + 48.0, TEST_BAY.end.y - 26.0))
+				var r_d2: float = float(e.radius)
+				var patrol_y: float = bp.y
+				if bench_targets_move:
+					e.ai_t = float(e.ai_t) + dt * 1.9 * float(e.slow_mult)
+					patrol_y = bp.y + sin(float(e.ai_t)) * 46.0
+				var cur_koff: Vector2 = e.get("knock_off", Vector2.ZERO)
+				e.p = Vector2(
+					clampf(bp.x + cur_koff.x, TEST_BAY.position.x + r_d2 + 8.0, TEST_BAY.end.x - r_d2 - 8.0),
+					clampf(patrol_y + cur_koff.y, TEST_BAY.position.y + 44.0, TEST_BAY.end.y - 24.0)
+				)
 			var ev_res: Dictionary = events.advance_target(e, Vector2(e.p), float(e.radius), dt)
 			if float(ev_res.damage) > 0.0:
 				bench_hits.append({"t": elapsed, "d": float(ev_res.damage)})
@@ -4998,7 +5049,18 @@ func apply_enemy_knockback(e: Dictionary, dir: Vector2, dist: float, duration :=
 	var dur := maxf(0.08, duration)
 	var origin: Vector2 = Vector2(e.p)
 	var jolt := dist * 0.12
-	e.p = push_out_of_obstacles(origin + d * jolt, float(e.radius))
+	var after_p: Vector2
+	if phase == "intermission" and String(e.get("kind", "")) == "dummy":
+		var r_d: float = float(e.radius)
+		after_p = Vector2(
+			clampf(origin.x + d.x * jolt, TEST_BAY.position.x + r_d + 8.0, TEST_BAY.end.x - r_d - 8.0),
+			clampf(origin.y + d.y * jolt, TEST_BAY.position.y + 44.0, TEST_BAY.end.y - 24.0)
+		)
+		e["knock_off"] = Vector2(e.get("knock_off", Vector2.ZERO)) + (after_p - origin)
+		e["knock_hold_t"] = 0.80
+	else:
+		after_p = push_out_of_obstacles(origin + d * jolt, float(e.radius))
+	e.p = after_p
 	var rem_dist := maxf(0.0, dist - jolt)
 	e["knock_v"] = d * (rem_dist * 2.0 / dur)
 	e["knock_t"] = dur

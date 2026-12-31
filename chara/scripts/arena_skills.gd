@@ -284,11 +284,15 @@ static func trigger_skill(host: Node2D) -> bool:
 			host.player_armor = minf(host.player_max_armor, host.player_armor + arm_gain)
 			var push_dmg: float = tier.damage * 1.85 * mastery
 			if in_safe and host.pilot.distance_to(ShopRoom.DUMMY_POS) <= pulse_r + ShopRoom.DUMMY_RADIUS:
+				var d_away: Vector2 = host.pilot.direction_to(ShopRoom.DUMMY_POS)
+				if d_away.is_zero_approx():
+					d_away = Vector2.LEFT
+				host.shop_dummy_jolt = d_away * (16.0 if is_overcharged else 12.0)
 				host.record_shop_dummy_hit(push_dmg, ShopRoom.DUMMY_POS, false)
 			for ei in range(host.enemies.size() - 1, -1, -1):
 				var ep: Vector2 = host.enemies[ei].p
 				if float(host.enemies[ei].hp) > 0.0 and host.pilot.distance_to(ep) <= pulse_r + float(host.enemies[ei].radius):
-					if String(host.enemies[ei].kind) not in ["boss", "commander", "dummy", "chrono_anchor"]:
+					if String(host.enemies[ei].kind) not in ["boss", "commander", "chrono_anchor"]:
 						var away = host.pilot.direction_to(ep)
 						if away.is_zero_approx():
 							away = Vector2.RIGHT

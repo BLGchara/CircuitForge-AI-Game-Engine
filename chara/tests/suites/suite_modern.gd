@@ -1054,5 +1054,42 @@ static func _test_v095_perf_and_modularization(ctx: SceneTree) -> void:
 	var lim_has_t2: bool = lim_plan.resonances.any(func(r): return int(r.get("tier", 1)) >= 2)
 	ctx.check(pred_lim.power() == pred_lim.limit() and lim_filled >= 3 and lim_has_t2 and pred_lim_res.score > 300.0, "v0.96 限电智能预测精准用满 18/18W 预算并激活二阶现代羁绊")
 
+	# 15) v0.97 自由靶场靶机与战役改装台靶子同步离子力场盾平滑击退 + 停顿后弹性回位
+	training.select_character(0)
+	training.profile_data["skill_branch"]["vanguard"] = "b"
+	training.targets_moving = false
+	training.target_effects.clear()
+	training.patrol_targets()
+	training.pilot = training.targets[0] - Vector2(70, 0)
+	training.skill_energy = 2.0
+	var lab_t0_start: Vector2 = training.targets[0]
+	ctx.check(training.trigger_skill(), "v0.97 自由靶场零式 B 离子力场盾触发")
+	var lab_st0: Dictionary = training.target_effects.get(0, {})
+	ctx.check(float(lab_st0.get("knock_t", 0.0)) > 0.20 and training.targets[0].distance_to(lab_t0_start) < 22.0, "v0.97 靶场靶机同步获得平滑击退冲量而非瞬移")
+	for _lk in 12:
+		training.advance_target_knockbacks(0.025)
+		training.patrol_targets()
+	var lab_t0_pushed: float = training.targets[0].distance_to(lab_t0_start)
+	ctx.check(lab_t0_pushed > 48.0 and is_equal_approx(float(training.target_effects[0].get("knock_t", 0.0)), 0.0), "v0.97 靶场靶机平滑滑行到位并短暂停留")
+	for _rk in 40:
+		training.advance_target_knockbacks(0.05)
+		training.patrol_targets()
+	ctx.check(training.targets[0].distance_to(lab_t0_start) < 4.0, "v0.97 靶场靶机停顿后平滑缓回原靶位，不挤死墙角")
+
+	# 战役改装台迷你靶场靶子与黑市安全屋沙袋同步击退
+	a.setup_run(0, 1, 9701)
+	a.tech_skill_branch["vanguard"] = "b"
+	a.enter_intermission()
+	a.bench_targets_move = false
+	var bench_d0: Dictionary = a.enemies[0]
+	var bench_start: Vector2 = Vector2(bench_d0.p)
+	a.pilot = bench_start - Vector2(72, 0)
+	a.skill_energy = 2.0
+	ctx.check(a.trigger_skill() and float(bench_d0.get("knock_t", 0.0)) > 0.20, "v0.97 关卡改装台靶子同步接收离子力场盾击退")
+	a.enter_hub(true, false)
+	a.pilot = Vector2(220, 118)
+	a.skill_energy = 2.0
+	ctx.check(a.trigger_skill() and a.shop_dummy_jolt.length() > 8.0, "v0.97 黑市试枪沙袋同步产生弹性震退回弹")
+
 	training.free()
 	a.free()

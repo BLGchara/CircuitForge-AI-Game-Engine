@@ -281,6 +281,10 @@ func trigger_skill() -> bool:
 			var burst_dmg := (26.0 if is_oc else 18.0) * scale
 			for j in targets.size():
 				if hp[j] > 0.0 and pilot.distance_to(targets[j]) <= pulse_r + 24.0:
+					var away := pilot.direction_to(targets[j])
+					if away.is_zero_approx():
+						away = Vector2.RIGHT
+					apply_target_knockback(j, away, 92.0 if is_oc else 68.0, 0.30 if is_oc else 0.28, GOLD if is_oc else Display.CYAN)
 					apply_damage(j, burst_dmg, true)
 			var w_cnt := 14 if is_oc else 8
 			var w_spec := {"damage_src": "skill", "pure_skill": true, "shard": true, "life": 0.42, "distance": 195.0 if is_oc else 150.0}
@@ -1005,18 +1009,81 @@ func _target_position(p: Vector2) -> Vector2:
 	var field := active_field()
 	return p.clamp(field.position + Vector2(24, 30), field.end - Vector2(24, 30))
 
+func apply_target_knockback(j: int, dir: Vector2, dist: float, duration := 0.28, col := Display.CYAN) -> void:
+	if j < 0 or j >= targets.size() or dist <= 0.5:
+		return
+	var st := _target_state(j)
+	var d := dir.normalized() if not dir.is_zero_approx() else Vector2.RIGHT
+	var dur := maxf(0.08, duration)
+	var origin: Vector2 = targets[j]
+	var jolt := dist * 0.12
+	var cur_off: Vector2 = st.get("knock_off", Vector2.ZERO)
+	var target_after := _target_position(origin + d * jolt)
+	st["knock_off"] = cur_off + (target_after - origin)
+	targets[j] = target_after
+	var rem_dist := maxf(0.0, dist - jolt)
+	st["knock_v"] = d * (rem_dist * 2.0 / dur)
+	st["knock_t"] = dur
+	st["knock_max_t"] = dur
+	st["knock_hold_t"] = 0.80
+	st["knock_col"] = col
+	st["knock_trail"] = [origin]
+
+func advance_target_knockbacks(dt: float) -> void:
+	for j in targets.size():
+		if not target_effects.has(j):
+			continue
+		var st: Dictionary = target_effects[j]
+		var kt: float = float(st.get("knock_t", 0.0))
+		if kt > 0.0:
+			var kmax: float = maxf(0.01, float(st.get("knock_max_t", 0.28)))
+			var step_dt: float = minf(dt, kt)
+			var frac: float = maxf(0.0, (kt - 0.5 * step_dt) / kmax)
+			var kv: Vector2 = st.get("knock_v", Vector2.ZERO)
+			var move_vec: Vector2 = kv * frac * step_dt
+			var prev_p: Vector2 = targets[j]
+			var next_p: Vector2 = _target_position(prev_p + move_vec)
+			var delta_p: Vector2 = next_p - prev_p
+			st["knock_off"] = Vector2(st.get("knock_off", Vector2.ZERO)) + delta_p
+			targets[j] = next_p
+			var trail: Array = st.get("knock_trail", [])
+			if trail.is_empty() or Vector2(trail[-1]).distance_squared_to(prev_p) >= 36.0:
+				trail.append(prev_p)
+				if trail.size() > 5:
+					trail.pop_front()
+				st["knock_trail"] = trail
+			kt = maxf(0.0, kt - dt)
+			if move_vec.length() > 2.5 and delta_p.length() < move_vec.length() * 0.35:
+				kt = 0.0
+				if not simulation and sparks.size() < budget.effective_max_sparks():
+					for _si in 3:
+						sparks.append({"p": next_p, "v": Vector2.RIGHT.rotated(randf() * TAU) * randf_range(60.0, 180.0), "life": randf_range(0.12, 0.22)})
+			st["knock_t"] = kt
+			if kt <= 0.0:
+				st["knock_v"] = Vector2.ZERO
+				st["knock_trail"] = []
+		elif float(st.get("knock_hold_t", 0.0)) > 0.0:
+			st["knock_hold_t"] = maxf(0.0, float(st.get("knock_hold_t", 0.0)) - dt)
+		else:
+			var koff: Vector2 = st.get("knock_off", Vector2.ZERO)
+			if koff.length_squared() > 0.25:
+				st["knock_off"] = koff.move_toward(Vector2.ZERO, maxf(95.0, koff.length() * 3.8) * dt)
+			elif koff != Vector2.ZERO:
+				st["knock_off"] = Vector2.ZERO
+
 func patrol_targets() -> void:
 	for j in targets.size():
 		if hp[j]>0:
 			var state: Dictionary = target_effects.get(j, {})
+			var extra_off: Vector2 = Vector2(state.get("offset", Vector2.ZERO)) + Vector2(state.get("knock_off", Vector2.ZERO))
 			if not targets_moving:
-				targets[j] = _target_position(target_bases[j] + state.get("offset", Vector2.ZERO))
+				targets[j] = _target_position(target_bases[j] + extra_off)
 				continue
 			var radius := _patrol_radius(j)
 			var phase_time := elapsed - float(state.get("lag", 0.0))
 			if state.get("ailments", {}).has("confuse"):
 				phase_time += sin(elapsed * 8.0) * 0.7
-			targets[j] = _target_position(target_bases[j] + Vector2(0,sin(phase_time*1.3+j*PI)*radius) + state.get("offset",Vector2.ZERO))
+			targets[j] = _target_position(target_bases[j] + Vector2(0,sin(phase_time*1.3+j*PI)*radius) + extra_off)
 
 func _rolling_dps(history: Array) -> float:
 	var total := 0.0
@@ -1123,6 +1190,7 @@ func _physics_process(dt: float) -> void:
 	if shot_clock >= 0:
 		shot_clock += dt
 	drop_timer = maxf(0,drop_timer-dt)
+	advance_target_knockbacks(dt)
 	patrol_targets()
 	collect_drops(dt)
 	var move := Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),
@@ -2278,6 +2346,35 @@ func draw_target(i: int) -> void:
 		draw_arc(p,14,0,TAU,18,Color(DIM,0.35),1.2,false)
 		draw_string(font,Vector2(p.x-22,p.y+5),"%.1f" % reboot[i],HORIZONTAL_ALIGNMENT_CENTER,44, 13,DIM)
 		return
+	var st_k: Dictionary = target_effects.get(i, {})
+	var kt: float = float(st_k.get("knock_t", 0.0))
+	if kt > 0.0:
+		var kmax: float = maxf(0.01, float(st_k.get("knock_max_t", 0.28)))
+		var kfrac: float = clampf(kt / kmax, 0.0, 1.0)
+		var kcol: Color = st_k.get("knock_col", Display.CYAN)
+		var ktrail: Array = st_k.get("knock_trail", [])
+		if not ktrail.is_empty():
+			var pts := PackedVector2Array()
+			for tp in ktrail:
+				pts.append(Vector2(tp))
+			pts.append(p)
+			if pts.size() >= 2:
+				draw_polyline(pts, Color(kcol, 0.56 * kfrac), maxf(3.0, 24.0 * 0.36 * kfrac), true)
+			for idx in ktrail.size():
+				var tf: float = float(idx + 1) / float(ktrail.size() + 1)
+				var ghost_p: Vector2 = Vector2(ktrail[idx])
+				draw_circle(ghost_p, 24.0 * (0.62 + 0.26 * tf), Color(kcol, 0.24 * tf * kfrac))
+				draw_arc(ghost_p, 24.0 * (0.76 + 0.24 * tf), 0.0, TAU, 18, Color(kcol, 0.50 * tf * kfrac), 1.8, true)
+		var kv: Vector2 = st_k.get("knock_v", Vector2.ZERO)
+		if kv.length_squared() > 1.0:
+			var kdir: Vector2 = kv.normalized()
+			var kperp: Vector2 = kdir.orthogonal()
+			var kang: float = kdir.angle()
+			draw_arc(p, 29.0 + 5.0 * kfrac, kang - 1.15, kang + 1.15, 16, Color(kcol, 0.88 * kfrac), 2.8, true)
+			for si_k in [-1.0, 0.0, 1.0]:
+				var slen: float = (34.0 if si_k == 0.0 else 24.0) * (0.45 + 0.55 * kfrac)
+				var s_head: Vector2 = p - kdir * 16.0 + kperp * (si_k * 13.0)
+				draw_line(s_head, s_head - kdir * slen, Color(kcol, (0.78 if si_k == 0.0 else 0.52) * kfrac), 2.2 if si_k == 0.0 else 1.5, true)
 	Display.target(self,p,24,hp[i],flash[i]>0,elapsed)
 	Display.status_particles(self, p, 24.0, target_effects.get(i, {}).get("ailments", {}), elapsed)
 

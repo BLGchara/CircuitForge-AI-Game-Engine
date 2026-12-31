@@ -10,6 +10,8 @@ const Circuit = preload("res://scripts/circuit.gd")
 
 const LIBRARY_PATH := "user://custom_blueprints.json"
 const MAX_SAVED := 20
+const MODULE_LIBRARY_PATH := "user://custom_module_snippets.json"
+const MAX_MODULE_SNIPPETS := 30
 const WILDCARD_NAME := "万能核心"
 const WILDCARD_CORE_CAP := 6
 const WILDCARD_OVERFLOW_GOLD := 28
@@ -134,7 +136,7 @@ static func crafting_recipe(spec: Dictionary, wave := 3) -> Dictionary:
 	if wildcards > 0:
 		parts_arr.append("✦%s×%d" % [WILDCARD_NAME, wildcards])
 	var parts_text := " + ".join(parts_arr) if not parts_arr.is_empty() else "无前置模块"
-	var summary := ("%s + 🪙%dG" % [parts_text, price]) if not parts_arr.is_empty() else ("🪙%dG" % price)
+	var summary := ("%s + %dG" % [parts_text, price]) if not parts_arr.is_empty() else ("%dG" % price)
 	return {
 		"modules": modules,
 		"wildcards": wildcards,
@@ -655,6 +657,118 @@ static func delete_blueprint(name_key: String, path := LIBRARY_PATH, room := "")
 	if room == "default" or (room != "player" and is_default_name(name_key)):
 		return lib
 	var filtered := lib.filter(func(item): return item.name != name_key)
+	if filtered.size() == lib.size():
+		return lib
+	return filtered if _write_library(filtered, path) else lib
+
+# 全量 20 动作四阶段归属单一真相源（出膛 / 飞行 / 命中 / 终点）
+static func step_stage_id(step: Dictionary, is_second_visual := false) -> String:
+	var op := String(step.get("op", ""))
+	if op == "visual":
+		return "end" if is_second_visual else "muzzle"
+	if op in ["wait", "speed", "turn", "heavy", "seek", "split", "motion", "bounce", "pierce"]:
+		return "flight"
+	if op == "zone":
+		var trig := String(step.get("trigger", "trail"))
+		if trig == "trail":
+			return "flight"
+		return "end" if trig == "end" else "hit"
+	if op in ["blast", "status"]:
+		return "hit"
+	if op in ["nova", "orbit", "utility"]:
+		return "end"
+	return "muzzle"
+
+static func clean_snippet_name(raw: String, fallback := "自存模块") -> String:
+	var out := ""
+	for c in raw.strip_edges():
+		var code := c.unicode_at(0)
+		if code >= 32 and (code < 127 or code > 159):
+			out += c
+			if out.length() >= 8:
+				break
+	out = out.strip_edges()
+	return out if not out.is_empty() else fallback
+
+static func validate_snippet_step(step: Variant) -> String:
+	if not (step is Dictionary) or not (step.get("op") is String) or not Pattern.RULES.has(step.op):
+		return "模块片段动作不在白名单内。"
+	var probe_steps: Array = [{"op": "trail", "tone": "dual"}, step] if String(step.op) == "fusion" else [step]
+	return Pattern.validate({"name": "片段芯", "watts": 4, "steps": probe_steps})
+
+static func _snippet_id(category: String, title: String) -> String:
+	return "%s:%s" % [category, title]
+
+static func load_module_library(path := MODULE_LIBRARY_PATH) -> Array:
+	var out: Array = []
+	if not FileAccess.file_exists(path):
+		return out
+	var parser := JSON.new()
+	if parser.parse(FileAccess.get_file_as_string(path)) != OK or not (parser.data is Array):
+		return out
+	var seen := {}
+	for item in parser.data:
+		if out.size() >= MAX_MODULE_SNIPPETS:
+			break
+		if not (item is Dictionary):
+			continue
+		var step: Variant = item.get("step")
+		if validate_snippet_step(step) != "":
+			continue
+		var clean_step: Dictionary = (step as Dictionary).duplicate(true)
+		var op := String(clean_step.op)
+		var cat := "visual" if op == "visual" else "gameplay"
+		var title := clean_snippet_name(str(item.get("name", "")), Pattern.TITLES.get(op, "自存模块"))
+		var sid := _snippet_id(cat, title)
+		if seen.has(sid):
+			continue
+		seen[sid] = true
+		out.append({
+			"id": sid,
+			"name": title,
+			"category": cat,
+			"stage": step_stage_id(clean_step, false),
+			"op": op,
+			"step": clean_step
+		})
+	return out
+
+static func save_module_snippet(title: String, step: Dictionary, path := MODULE_LIBRARY_PATH) -> Dictionary:
+	var err := validate_snippet_step(step)
+	if err != "":
+		return {"ok": false, "error": err, "library": load_module_library(path)}
+	var clean_step := step.duplicate(true)
+	var op := String(clean_step.op)
+	var cat := "visual" if op == "visual" else "gameplay"
+	var clean_title := clean_snippet_name(title, Pattern.TITLES.get(op, "自存模块"))
+	if cat == "visual" and clean_step.get("shape") == "custom" and clean_step.get("label", "") == "":
+		clean_step["label"] = clean_title
+	var entry := {
+		"id": _snippet_id(cat, clean_title),
+		"name": clean_title,
+		"category": cat,
+		"stage": step_stage_id(clean_step, false),
+		"op": op,
+		"step": clean_step
+	}
+	var lib := load_module_library(path)
+	var replaced := false
+	for i in lib.size():
+		if lib[i].id == entry.id:
+			lib[i] = entry
+			replaced = true
+			break
+	if not replaced:
+		if lib.size() >= MAX_MODULE_SNIPPETS:
+			return {"ok": false, "error": "模块库已满（上限 %d 枚），请先移除旧收藏。" % MAX_MODULE_SNIPPETS, "library": lib}
+		lib.push_front(entry)
+	if not _write_library(lib, path):
+		return {"ok": false, "error": "本地模块库写入失败。", "library": load_module_library(path)}
+	return {"ok": true, "error": "", "entry": entry, "replaced": replaced, "library": lib}
+
+static func delete_module_snippet(snippet_id: String, path := MODULE_LIBRARY_PATH) -> Array:
+	var lib := load_module_library(path)
+	var filtered := lib.filter(func(item): return item.id != snippet_id and item.name != snippet_id)
 	if filtered.size() == lib.size():
 		return lib
 	return filtered if _write_library(filtered, path) else lib
