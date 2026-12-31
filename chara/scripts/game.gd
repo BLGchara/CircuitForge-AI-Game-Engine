@@ -82,6 +82,8 @@ var handbook_cat := 0
 var handbook_topic := 0
 var cheat_open := false
 var cheat_input := ""
+var cheat_edit: LineEdit
+var studio_unlocked := false
 var secret_buffer := ""
 var toast_text := ""
 var toast_timer := 0.0
@@ -103,6 +105,7 @@ func _ready() -> void:
 	add_child(menu_layer)
 	menu_layer.add_child(menu_draw)
 	menu_draw.draw.connect(draw_lab_overlay)
+	_build_cheat_edit()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261223
 	title_sfx = Sfx.new()
@@ -130,6 +133,7 @@ func _ready() -> void:
 
 func _resume_title() -> void:
 	settings_open = false
+	close_cheat_dialog()
 	profile_data = Profile.load_profile(profile_path)
 	Sfx.apply_audio_prefs(profile_data, title_sfx)
 	title_sfx.set_bgm("title")
@@ -138,18 +142,69 @@ func show_toast(msg: String, dur := 3.2) -> void:
 	toast_text = msg
 	toast_timer = dur
 
+func _build_cheat_edit() -> void:
+	cheat_edit = LineEdit.new()
+	cheat_edit.position = Vector2(462, 330)
+	cheat_edit.size = Vector2(356, 46)
+	cheat_edit.max_length = 16
+	cheat_edit.placeholder_text = "输入兑换码"
+	cheat_edit.visible = false
+	cheat_edit.add_theme_font_override("font", font)
+	cheat_edit.add_theme_font_size_override("font_size", 16)
+	cheat_edit.add_theme_color_override("font_color", Display.INK_SLATE)
+	cheat_edit.add_theme_color_override("font_placeholder_color", Display.INK_MUTED)
+	cheat_edit.add_theme_color_override("caret_color", Display.EF_YELLOW)
+	var norm := StyleBoxFlat.new()
+	norm.bg_color = Display.BASE
+	norm.border_color = Display.EF_YELLOW
+	norm.set_border_width_all(1)
+	norm.content_margin_left = 14
+	norm.content_margin_right = 14
+	var foc := norm.duplicate()
+	foc.set_border_width_all(2)
+	cheat_edit.add_theme_stylebox_override("normal", norm)
+	cheat_edit.add_theme_stylebox_override("focus", foc)
+	cheat_edit.text_changed.connect(func(t: String): cheat_input = t)
+	cheat_edit.text_submitted.connect(func(t: String): activate_cheat_code(t))
+	menu_layer.add_child(cheat_edit)
+
+func open_cheat_dialog() -> void:
+	settings_open = false
+	cheat_input = Profile.CHEAT_CODE
+	cheat_open = true
+	if is_instance_valid(cheat_edit):
+		cheat_edit.text = cheat_input
+		cheat_edit.visible = true
+		cheat_edit.grab_focus()
+		cheat_edit.select_all()
+	queue_redraw()
+
+func close_cheat_dialog() -> void:
+	cheat_open = false
+	if is_instance_valid(cheat_edit):
+		cheat_edit.release_focus()
+		cheat_edit.visible = false
+	queue_redraw()
+
 func activate_cheat_code(code: String) -> bool:
-	if code.strip_edges().to_lower() != Profile.CHEAT_CODE:
+	var cleaned := code.strip_edges()
+	if cleaned == "音效":
+		studio_unlocked = true
+		close_cheat_dialog()
+		if is_instance_valid(title_sfx):
+			title_sfx.play("victory")
+		show_toast("♪ 兑换码「音效」已生效！本次进入主界面已显示「声画试听」入口。", 3.8)
+		return true
+	if cleaned.to_lower() != Profile.CHEAT_CODE:
 		if is_instance_valid(title_sfx):
 			title_sfx.play("deny")
-		show_toast("口令无效：请输入作弊码 chara 以解锁全部内容。", 2.4)
+		show_toast("兑换码无效，请核对后重新输入。", 2.4)
 		return false
 	profile_data = Profile.activate_cheat_chara(profile_path)
-	cheat_open = false
-	cheat_input = ""
+	close_cheat_dialog()
 	if is_instance_valid(title_sfx):
 		title_sfx.play("victory")
-	show_toast("★ 作弊码「chara」已生效！全部 28 模块、8 蓝图、智能预测与成就已解锁！", 4.2)
+	show_toast("★ 兑换码「chara」已生效！全部 28 模块、8 蓝图、智能预测与成就已解锁！", 4.2)
 	return true
 
 # 主标题极简按钮几何（0: 开始行动 / 1: 自由靶场 / 2: 游戏设置 / 3: 退出游戏）
@@ -157,7 +212,7 @@ func title_btn(i: int) -> Rect2:
 	match i:
 		0: return Rect2(92, 314, 324, 58)
 		1: return Rect2(92, 388, 156, 46)
-		2: return Rect2(260, 446, 156, 46)
+		2: return Rect2(260, 446, 156, 46) if studio_unlocked else Rect2(92, 446, 324, 46)
 		_: return Rect2(260, 516, 156, 36)
 
 func tech_tree_btn() -> Rect2:
@@ -287,6 +342,7 @@ func lab_btn() -> Rect2:
 	return Rect2(1074, 576, 150, 58)
 
 func clear_active() -> void:
+	close_cheat_dialog()
 	if is_instance_valid(active_mode):
 		active_mode.queue_free()
 		active_mode = null
@@ -367,6 +423,11 @@ func show_setup() -> void:
 	_resume_title()
 
 func _input(event: InputEvent) -> void:
+	if cheat_open and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		close_cheat_dialog()
+		if get_viewport() != null:
+			get_viewport().set_input_as_handled()
+		return
 	if mode_name == "lab" and is_instance_valid(active_mode):
 		if lab_menu:
 			if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
@@ -418,7 +479,7 @@ func _settings_click(pos: Vector2) -> void:
 		settings_open = false
 		title_sfx.play("ui")
 		return
-	if settings_item_rect("studio").has_point(pos):
+	if studio_unlocked and settings_item_rect("studio").has_point(pos):
 		audio_studio.open_studio()
 		title_sfx.play("ui")
 		return
@@ -487,9 +548,7 @@ func _settings_click(pos: Vector2) -> void:
 			"newcomer":
 				toggle_newcomer_mode()
 			"cheat":
-				settings_open = false
-				cheat_input = ""
-				cheat_open = true
+				open_cheat_dialog()
 			"reset":
 				profile_data = Profile.reset_settings_to_default(profile_path)
 				Profile.apply_display_mode(profile_data.fullscreen)
@@ -525,7 +584,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_settings_click(event.position)
 		return
 	if mode_name in ["title", "setup"] and not (quit_prompt or cheat_open or profile_open):
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F8:
+		if studio_unlocked and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F8:
 			audio_studio.open_studio()
 			return
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F7:
@@ -534,7 +593,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and library_button().has_point(event.position):
 			nl_modal.open_modal("library")
 			return
-		if mode_name == "title" and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and audio_studio_btn().has_point(event.position):
+		if studio_unlocked and mode_name == "title" and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and audio_studio_btn().has_point(event.position):
 			audio_studio.open_studio()
 			return
 		if mode_name == "title" and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and tech_tree_btn().has_point(event.position):
@@ -544,22 +603,28 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if mode_name == "title":
 		if cheat_open:
+			var edit_focused: bool = is_instance_valid(cheat_edit) and cheat_edit.has_focus()
 			if event is InputEventKey and event.pressed and not event.echo:
 				if event.keycode == KEY_ESCAPE:
-					cheat_open = false
-				elif event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
-					activate_cheat_code(cheat_input)
-				elif event.keycode == KEY_BACKSPACE:
-					if cheat_input.length() > 0:
-						cheat_input = cheat_input.substr(0, cheat_input.length() - 1)
-				elif event.unicode >= 32 and event.unicode < 127 and cheat_input.length() < 16:
-					cheat_input += char(event.unicode)
+					close_cheat_dialog()
+				elif not edit_focused:
+					if event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+						activate_cheat_code(cheat_input)
+					elif event.keycode == KEY_BACKSPACE:
+						if cheat_input.length() > 0:
+							cheat_input = cheat_input.substr(0, cheat_input.length() - 1)
+							if is_instance_valid(cheat_edit):
+								cheat_edit.text = cheat_input
+					elif event.unicode >= 32 and cheat_input.length() < 16:
+						cheat_input += char(event.unicode)
+						if is_instance_valid(cheat_edit):
+							cheat_edit.text = cheat_input
 			elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 				var mp_c: Vector2 = event.position
 				if cheat_dialog_btn(0).has_point(mp_c):
-					cheat_open = false
+					close_cheat_dialog()
 				elif cheat_dialog_btn(1).has_point(mp_c):
-					activate_cheat_code(cheat_input)
+					activate_cheat_code(cheat_edit.text if is_instance_valid(cheat_edit) else cheat_input)
 			return
 		if profile_open:
 			if (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE) or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and profile_close_btn().has_point(get_global_mouse_position())):
@@ -708,7 +773,7 @@ func draw_title_screen() -> void:
 	draw_rect(Rect2(0, 0, 1280, 78), Display.PANEL)
 	draw_line(Vector2(0, 78), Vector2(1280, 78), Color(1.0, 1.0, 1.0, 0.14), 1.0)
 	draw_rect(Rect2(92, 30, 64, 24), Display.EF_YELLOW)
-	txt(Vector2(92, 47), "VER 0.98", 11, Display.INK_DARK, 64)
+	txt(Vector2(92, 47), "VER 1.0", 11, Display.INK_DARK, 64)
 	txt(Vector2(170, 47), "OVERLOAD CIRCUIT   |   TACTICAL SANDBOX", 11, Display.DIM)
 
 	# 右侧复合主视觉：精密光路标尺 × 暖金星轨与通透三棱镜 + 1px 工程引线锚点
@@ -790,10 +855,11 @@ func draw_title_screen() -> void:
 	var tech_n: int = profile_data.get("tech_nodes", []).size()
 	var tiles := [
 		[title_btn(1), "自由靶场", "LAB", Display.CERULEAN],
-		[tech_tree_btn(), "研发科技树", "%d/12" % tech_n, Display.EF_YELLOW],
-		[audio_studio_btn(), "声画试听", "SFX", Display.CHAMPAGNE],
-		[title_btn(2), "游戏设置", "CFG", Display.DIM]
+		[tech_tree_btn(), "研发科技树", "%d/12" % tech_n, Display.EF_YELLOW]
 	]
+	if studio_unlocked:
+		tiles.append([audio_studio_btn(), "声画试听", "SFX", Display.CHAMPAGNE])
+	tiles.append([title_btn(2), "游戏设置", "CFG", Display.DIM])
 	for t in tiles:
 		var r: Rect2 = t[0]
 		var code_tag: String = t[2]
@@ -872,14 +938,15 @@ func _draw_cheat_dialog(mp: Vector2) -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), Color("080808", 0.86))
 	var cdlg := Rect2(416, 224, 448, 260)
 	Display.ef_panel(self, cdlg, Display.EF_YELLOW, false, 92.0, Display.PANEL, 8.0)
-	Display.section_bar(self, font, 444.0, 836.0, 268.0, "开发口令", "ACCESS CODE", Display.EF_YELLOW, 16)
-	txt(Vector2(cdlg.position.x, 302), "输入 chara 并回车，解锁全部 28 模块、蓝图与智能预测", 12, Display.DIM, cdlg.size.x)
-	var ibox := Rect2(462, 330, 356, 46)
-	draw_rect(ibox, Display.BASE)
-	draw_rect(ibox, Display.EF_YELLOW, false, 1.3)
-	var caret := "_" if int(elapsed * 2.5) % 2 == 0 else ""
-	txt(Vector2(ibox.position.x + 16, ibox.position.y + 30), (cheat_input + caret) if cheat_input != "" else ("请直接键盘输入 chara" + caret), 16, Display.INK_SLATE if cheat_input != "" else Display.INK_MUTED)
-	var c_lbls := [["取消  (Esc)", false], ["确认激活  (Enter)", true]]
+	Display.section_bar(self, font, 444.0, 836.0, 268.0, "兑换码", "REDEEM CODE", Display.EF_YELLOW, 16)
+	txt(Vector2(cdlg.position.x, 302), "已预填 chara（全解锁），回车兑换；亦可输入其他兑换码", 12, Display.DIM, cdlg.size.x)
+	if not is_instance_valid(cheat_edit) or not cheat_edit.visible:
+		var ibox := Rect2(462, 330, 356, 46)
+		draw_rect(ibox, Display.BASE)
+		draw_rect(ibox, Display.EF_YELLOW, false, 1.3)
+		var caret := "_" if int(elapsed * 2.5) % 2 == 0 else ""
+		txt(Vector2(ibox.position.x + 16, ibox.position.y + 30), (cheat_input + caret) if cheat_input != "" else ("输入兑换码" + caret), 16, Display.INK_SLATE if cheat_input != "" else Display.INK_MUTED)
+	var c_lbls := [["取消  (Esc)", false], ["确认兑换  (Enter)", true]]
 	for ci in 2:
 		var r_c := cheat_dialog_btn(ci)
 		var h_c := r_c.has_point(mp)
@@ -1040,7 +1107,8 @@ func _draw_settings(mp: Vector2) -> void:
 		var tx_off := 18.0 if (hov and not sel) else 14.0
 		txt(Vector2(tr.position.x + tx_off, tr.position.y + 24), "%s  %s" % [tab.code, tab.title], 14, Display.INK_DARK if sel else (Display.EF_YELLOW if hov else Display.TEXT))
 		txt(Vector2(tr.position.x + tx_off, tr.position.y + 44), String(tab.sub), 11, Color("3A3820") if sel else Display.DIM)
-	_settings_btn("studio", "声画联动试听台", Display.CHAMPAGNE, mp, false)
+	if studio_unlocked:
+		_settings_btn("studio", "声画联动试听台", Display.CHAMPAGNE, mp, false)
 
 	# 右侧配置舞台
 	if settings_tab == 4:
@@ -1102,7 +1170,7 @@ func _draw_settings(mp: Vector2) -> void:
 		var status: Dictionary = nl_modal.api_status
 		_settings_card("api", "外接 AI 审核 API 配置", "接入 OpenAI 兼容接口后可审核并合成模板以外的新奇弹道", String(status.text).replace("API ", ""), status.color, mp)
 		_settings_card("newcomer", "新人体验档一键切换", "临时切换至 9 芯片初始档案体验新手流程，原档自动备份随时还原", _newcomer_status().text, Display.EF_YELLOW, mp)
-		_settings_card("cheat", "开发口令 / 作弊码", "输入 chara 一键解锁全部 28 模块、传说蓝图、成就与智能预测", "✓ 已全解锁" if p.cheat_unlocked else "输入口令", Display.CHAMPAGNE, mp)
+		_settings_card("cheat", "兑换码", "预填 chara 一键解锁全部 28 模块、蓝图与智能预测，也支持其他兑换码", "✓ 已全解锁 · 兑换" if p.cheat_unlocked else "输入兑换码", Display.CHAMPAGNE, mp)
 		_settings_card("reset", "恢复默认设置", "仅重置以上 14 项系统设置，战绩、成就、模块与自制仓库 100% 保留", "重置 14 项", Display.CHAMPAGNE, mp)
 
 	if toast_timer > 0.0:

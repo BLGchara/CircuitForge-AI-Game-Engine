@@ -1,4 +1,4 @@
-"""1-Click Live MCP End-to-End Demo Script for TapTap AI Game Engine Interviews.
+"""1-Click Live MCP End-to-End Demo Script for CircuitForge AI Game Engine Control Plane.
 
 Spawns `CircuitForge/mcp_server.py` over real JSON-RPC 2.0 stdio and runs 8 live stages:
   1. Protocol Handshake + Pluggable Multi-Project Adapter Discovery (`list_adapters`)

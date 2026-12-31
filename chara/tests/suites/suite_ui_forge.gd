@@ -116,6 +116,17 @@ static func _v510_item(ctx: SceneTree, game: Node2D, id: String) -> void:
 
 static func _v510_layout(ctx: SceneTree, game: Node2D) -> void:
 	ctx.check(game.SETTINGS_CARD == Rect2(128, 56, 1024, 608) and Rect2(0, 0, 1280, 720).encloses(game.SETTINGS_CARD), "设置外框单屏可见")
+	var title_rects_locked = [
+		game.title_btn(0), game.title_btn(1), game.title_btn(2), game.title_btn(3),
+		game.tech_tree_btn(), game.handbook_btn(), game.tutorial_badge_btn(), game.newcomer_badge_btn(),
+		game.bgm_badge_btn(), game.bgm_mode_btn(), game.library_button(), game.profile_badge_btn()
+	]
+	ctx.check(not game.studio_unlocked and game.title_btn(2).size.x == 324.0, "v1.0 主界面默认隐藏声画试听按钮，游戏设置铺满整行")
+	for ti in title_rects_locked.size():
+		ctx.check(Rect2(0, 0, 1280, 720).encloses(title_rects_locked[ti]), "默认标题控件在屏内 %d" % ti)
+		for tj in range(ti + 1, title_rects_locked.size()):
+			ctx.check(not title_rects_locked[ti].intersects(title_rects_locked[tj]), "默认标题控件无重叠 %d 与 %d" % [ti, tj])
+	game.studio_unlocked = true
 	var title_rects = [
 		game.title_btn(0), game.title_btn(1), game.title_btn(2), game.title_btn(3),
 		game.audio_studio_btn(), game.tech_tree_btn(), game.handbook_btn(), game.tutorial_badge_btn(), game.newcomer_badge_btn(),
@@ -125,6 +136,7 @@ static func _v510_layout(ctx: SceneTree, game: Node2D) -> void:
 		ctx.check(Rect2(0, 0, 1280, 720).encloses(title_rects[ti]), "标题控件在屏内 %d" % ti)
 		for tj in range(ti + 1, title_rects.size()):
 			ctx.check(not title_rects[ti].intersects(title_rects[tj]), "标题控件无重叠 %d 与 %d" % [ti, tj])
+	game.studio_unlocked = false
 	ctx.check(game.SETTINGS_ITEMS.size() == 24, "左导航设置页全部交互区域可定位")
 	for ti in game.SETTINGS_TABS.size():
 		var tr: Rect2 = game.settings_tab_rect(ti)
@@ -168,8 +180,20 @@ static func _v510_dialogs(ctx: SceneTree, game: Node2D, api: String) -> void:
 		ctx.check(not modal.is_open and not modal.api_only and game.settings_open and ctx.V59Api.load_config(api).status == state, "保存独立配置并回到设置 " + state)
 		ctx.check(("已连接" if state == "connected" else "异常") in modal.api_status.text, "API 状态即时刷新 " + state)
 	_v510_item(ctx, game, "cheat")
-	ctx.check(game.cheat_open and not game.settings_open and not game.quit_prompt, "从设置进入作弊码窗")
+	ctx.check(game.cheat_open and game.cheat_input == "chara" and is_instance_valid(game.cheat_edit) and game.cheat_edit.visible and game.cheat_edit.text == "chara" and not game.settings_open and not game.quit_prompt, "v1.0 从设置进入兑换码窗自动预填 chara")
 	ctx._v53_key(game, KEY_ESCAPE)
+	ctx.check(not game.cheat_open and not game.cheat_edit.visible, "v1.0 Esc 关闭兑换码窗并隐藏输入框")
+	# 未兑换「音效」前，点击旧试听区与按 F8 均不打开声画试听台
+	ctx._v53_key(game, KEY_F8)
+	ctx.check(not game.studio_unlocked and not game.audio_studio.is_open, "v1.0 未输入音效兑换码时 F8 与主界面试听入口均隐藏锁定")
+	# 兑换「音效」后本次进入显示试听按钮，且绝不持久化到存档（下次打开仍隐藏）
+	game.open_cheat_dialog()
+	ctx.check(game.activate_cheat_code("音效") and game.studio_unlocked and not game.cheat_open and not game.cheat_edit.visible, "v1.0 兑换码输入「音效」后当次激活主界面声画试听入口")
+	ctx._v53_click(game, game.audio_studio_btn().get_center())
+	ctx.check(game.audio_studio.is_open, "v1.0 激活后点击主界面声画试听按钮正常打开")
+	game.audio_studio.close_studio()
+	ctx.check(not ctx.V510Profile.load_profile(game.profile_path).has("studio_unlocked"), "v1.0 音效兑换码仅限本次会话生效，不写入持久存档")
+	game.studio_unlocked = false
 	ctx._v53_click(game, game.library_button().get_center())
 	ctx.check(modal.is_open and modal.mode == "library" and modal.lib_row.is_visible_in_tree() and not modal.forge_page.visible, "独立配置关闭后正常打开只读仓库")
 	modal.close_modal()

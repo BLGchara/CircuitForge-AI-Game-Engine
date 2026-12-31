@@ -21,7 +21,7 @@
 7. `diff_modules` — 对两份候选模块执行同条件 A/B 沙盒对比评测，输出伤害差值、峰值差、耗时差与胜者结论
 8. `run_balance_playtest` — 启动无头 Godot 4.8 全自动 AI 平衡试玩机器人（支持 `human` / `pro` 双人格），返回胜率、DPS、残甲、商店消费与自动平衡诊断
 9. `evolve_module` — 闭环多代进化式 DSL 芯片合成器：通过单次无头批量物理仿真（`batch_simulate`）按伤害 × 瓦特效率 × 性能预算自动变异筛选最优芯片
-10. `audit_game_balance` — 一键执行全维度自动化平衡性审计（9 枚弹道芯片 ROI + 8 枚蓝图性价比 + 双人格 30 场难度/角色曲线 + 第 3 波黑市经济）并给出 `HEALTHY / NEEDS_TUNING / IMBALANCED` 判定
+10. `audit_game_balance` — 一键执行全维度自动化平衡性审计（16 枚弹道芯片 ROI + 8 枚蓝图性价比 + 双人格 30 场难度/角色曲线 + 第 3 波黑市经济）并给出 `HEALTHY / NEEDS_TUNING / IMBALANCED` 判定
 11. `save_sandbox_preset` — 校验并持久化保存模块到隔离目录 `CircuitForge/sandbox_presets/`
 12. `list_sandbox_presets` — 列出隔离目录中所有已保存预设
 13. `live_engine_status` — 启动/停止/检视常驻 Godot 4.8 Live RPC 实例状态、实时面板快照与 Windows Job Object OS 配额遥测
@@ -33,14 +33,14 @@
 - `overload://presets/builtin`（JSON）
 - `overload://handoff`（Markdown）
 
-## 接入配置示例（Antigravity / Claude Desktop / Cursor / GPT MCP）
+## 接入配置示例（标准 MCP 客户端）
 
 ```json
 {
   "mcpServers": {
     "circuit-forge": {
       "command": "python",
-      "args": ["F:/godot/CircuitForge/mcp_server.py"]
+      "args": ["<repo-root>/CircuitForge/mcp_server.py"]
     }
   }
 }
@@ -49,7 +49,7 @@
 ## 快速验证
 
 ```powershell
-Set-Location F:\godot\CircuitForge
+Set-Location .\CircuitForge
 python mcp_server.py --self-test
 python test_mcp.py -v
 ```
