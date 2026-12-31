@@ -2246,7 +2246,7 @@ static func _draw_player_shots(host: Node2D, bounds_rect: Rect2, allow_lod: bool
 			var is_skill_shot: bool = sd[2]
 			var vis: Array = sd[3]
 			if not is_skill_shot and not vis.is_empty():
-				Display.draw_custom_bullet_layers(host, b.p, b.v, float(b.damage), vis, host.elapsed, true, Vector2.ZERO, b.trail)
+				Display.draw_custom_bullet(host, b.p, b.v, float(b.damage), vis[0], host.elapsed, true, Vector2.ZERO, b.trail)
 			else:
 				var s_fwd: Vector2 = b.v.normalized() if Vector2(b.v).length_squared() > 0.1 else Vector2.RIGHT
 				var s_side = s_fwd.orthogonal()
@@ -2277,7 +2277,7 @@ static func _draw_player_shots(host: Node2D, bounds_rect: Rect2, allow_lod: bool
 		if effect > 0.0:
 			host.draw_arc(b.p, lerpf(21.0, 6.0, effect), 0, TAU, 16, Color(color, effect * 0.9), 1.8, true)
 		if not is_skill_shot and not vis.is_empty():
-			Display.draw_custom_bullet_layers(host, b.p, b.v, float(b.damage), vis, host.elapsed, false, Vector2.ZERO, b.trail)
+			Display.draw_custom_bullet(host, b.p, b.v, float(b.damage), vis[0], host.elapsed, false, Vector2.ZERO, b.trail)
 			continue
 		if is_skill_shot:
 			var s_fwd: Vector2 = b.v.normalized() if Vector2(b.v).length_squared() > 0.1 else Vector2.RIGHT

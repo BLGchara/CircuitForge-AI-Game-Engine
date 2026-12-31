@@ -3855,14 +3855,14 @@ func _damage_skill_target(j: int, damage: float, hit_pt: Vector2, sp: Dictionary
 
 func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, from_laser := false,
 		chain_n := 0, armed_lv := 0, inherit_seek := 0, inherit_chain := 0, stack_counts: Dictionary = {},
-		damage_src := "proj") -> void:
+		damage_src := "proj", parent: Dictionary = {}) -> void:
 	if j < 0 or j >= enemies.size():
 		return
 	if blast > 0 or chain_n > 0:
 		_apply_splash_and_chain(j, damage, blast, chain_n, damage_src, stack_counts)
 	if armed or armed_lv > 0:
 		Circuit.launch_shards(launch, enemies[j].p, enemies[j].id, direction, damage, from_laser,
-			maxi(1, armed_lv), inherit_seek, inherit_chain)
+			maxi(1, armed_lv), inherit_seek, inherit_chain, plan if from_laser else parent)
 
 func _apply_splash_and_chain(j: int, damage: float, blast: int, chain_n: int, src: String, stack_counts: Dictionary = {}) -> void:
 	var ep: Vector2 = enemies[j].p
@@ -3991,7 +3991,7 @@ func _apply_elemental_modules_dummy(hit_pt: Vector2, spec: Dictionary, base_hit 
 		add_skill_energy(0.45 if rmod.overclock_eternity else 0.25)
 
 func _dummy_on_hit(direction: Vector2, damage: float, armed: bool, blast: int, from_laser := false,
-		armed_lv := 0, inherit_seek := 0, inherit_chain := 0) -> void:
+		armed_lv := 0, inherit_seek := 0, inherit_chain := 0, parent: Dictionary = {}) -> void:
 	var center := ShopRoom.DUMMY_POS
 	if blast > 0:
 		if bursts.size() < MAX_BURSTS:
@@ -4001,7 +4001,7 @@ func _dummy_on_hit(direction: Vector2, damage: float, armed: bool, blast: int, f
 			events.scorch(center)
 		record_shop_dummy_hit(damage * 0.14 * blast, center)
 	if armed or armed_lv > 0:
-		Circuit.launch_shards(launch, center, -999, direction, damage, from_laser, maxi(1, armed_lv), inherit_seek, inherit_chain)
+		Circuit.launch_shards(launch, center, -999, direction, damage, from_laser, maxi(1, armed_lv), inherit_seek, inherit_chain, plan if from_laser else parent)
 	if inherit_chain > 0:
 		var angle := rng.randf() * TAU
 		var rim := center + Vector2.from_angle(angle) * ShopRoom.DUMMY_RADIUS
@@ -4265,7 +4265,7 @@ func advance_shots(dt: float) -> void:
 				if not is_skill_b:
 					events.inflict_all(self, dummy_effects, b)
 					_apply_elemental_modules_dummy(b.p, b, d_dmg)
-					_dummy_on_hit(b.v.normalized(), impact, b.armed, b.blast, false, b.armed_level, sk_lv, b.chain_lightning)
+					_dummy_on_hit(b.v.normalized(), impact, b.armed, b.blast, false, b.armed_level, sk_lv, b.chain_lightning, b)
 				_hit_sparks(b.p, 5)
 				if ripples.size() < max_ripples:
 					ripples.append({"p": b.p, "life": 0.16, "max_life": 0.16, "radius": 18.0, "color": Display.GOLD})
@@ -4362,7 +4362,7 @@ func advance_shots(dt: float) -> void:
 				ripples.append({"p": b.p, "life": 0.18, "max_life": 0.18, "radius": 20.0, "color": Display.MINT})
 			if not is_skill_shot:
 				on_hit(j, b.v.normalized(), impact, b.armed, b.blast, false, b.chain_lightning,
-					b.armed_level, sk_lv, b.chain_lightning, b.stack_counts, damage_src)
+					b.armed_level, sk_lv, b.chain_lightning, b.stack_counts, damage_src, b)
 			if not is_skill_shot and _pierce_hit(b, impact):
 				if sk_lv >= 3:
 					retarget(b)

@@ -985,12 +985,15 @@ static func split_shot_into(shots: Array, b: Dictionary, angles: Array, shot_cap
 		b.effect = 0.22
 	b.split_depth = cur_depth + 1
 	b.v = velocity.rotated(ordered[0])
+	# 中路复用原弹，和两侧新弹同时进入子弹阶段。
+	_apply_child_visual(b, b)
 	for i in range(1, 1 + allowed):
 		var child := b.duplicate()
 		child.trail = []
 		child.hit_wait = b.hit_wait.duplicate()
 		child.seen = b.seen.duplicate()
 		child.v = velocity.rotated(ordered[i])
+		_apply_child_visual(child, b)
 		shots.append(child)
 	return skipped
 
@@ -1046,10 +1049,24 @@ static func visual_scale(visuals: Array) -> float:
 		scale = maxf(scale, float(vis.get("scale", 1.0)))
 	return clampf(scale, 0.75, 1.55)
 
+# 配方保存两个阶段，飞行快照只暴露当前轮廓。功耗另按两阶段中较大尺寸核定。
+static func _primary_scale(visuals: Array) -> float:
+	return 1.0 if visuals.is_empty() else clampf(float(visuals[0].get("scale", 1.0)), 0.75, 1.55)
+
+static func _apply_child_visual(child: Dictionary, parent: Dictionary) -> void:
+	var stages: Array = parent.get("visuals", NO_TRAITS)
+	var vis: Dictionary = parent.get("child_visual", stages[1] if stages.size() >= 2 else {})
+	if vis.is_empty():
+		vis = parent.get("visual", stages[0] if not stages.is_empty() else {})
+	if not vis.is_empty():
+		child.visual = vis.duplicate(true)
+		child.visuals = [child.visual]
+		child.shot_scale = _primary_scale(child.visuals)
+
 static func shot_hit_radius(b: Dictionary) -> float:
 	if b.has("shot_scale"):
 		return 6.0 * clampf(float(b.shot_scale), 0.75, 1.55)
-	return 6.0 * visual_scale(Events.traits(b, "visual"))
+	return 6.0 * _primary_scale(Events.traits(b, "visual"))
 
 static func init_shot_traits(shot: Dictionary, spec: Dictionary) -> void:
 	Fusion.init_traits(shot, spec)
@@ -1065,7 +1082,11 @@ static func init_shot_traits(shot: Dictionary, spec: Dictionary) -> void:
 	if not shot.motions.is_empty():
 		shot.motion_origin = shot.p
 		shot.motion_life = shot.life
-	shot.shot_scale = float(spec.shot_scale) if spec.has("shot_scale") else visual_scale(shot.visuals)
+	var stages: Array = shot.visuals
+	shot.child_visual = stages[1] if stages.size() >= 2 else spec.get("child_visual", {})
+	if stages.size() >= 2:
+		shot.visuals = [stages[0]]
+	shot.shot_scale = _primary_scale(stages) if not stages.is_empty() else float(spec.get("shot_scale", 1.0))
 
 # 旧 Fusion.merged_traits 浅复制每组首项。仅在配对期间封装多层快照，不污染配方或跨枪拼接。
 static func resolve_fusions(world) -> void:
@@ -1075,6 +1096,8 @@ static func resolve_fusions(world) -> void:
 			continue
 		for key in TRAIT_ARRAYS:
 			var items: Array = b.get(TRAIT_ARRAYS[key], NO_TRAITS)
+			if key == "visual" and not items.is_empty() and not b.get("child_visual", {}).is_empty():
+				items = [items[0], b.child_visual]
 			if items.size() > 1:
 				wrapped.append([b, key, b[key]])
 				b[key] = items[0].duplicate()
@@ -1588,13 +1611,14 @@ static func try_boomerang(b: Dictionary) -> bool:
 	return true
 
 static func launch_shards(launch: Callable, origin: Vector2, source: int, direction: Vector2,
-		damage: float, from_laser: bool, armed_lv: int, inherit_seek: int, inherit_chain: int) -> void:
+		damage: float, from_laser: bool, armed_lv: int, inherit_seek: int, inherit_chain: int, parent: Dictionary = {}) -> void:
 	var speed: float = SPEED * (1.5 if from_laser else 1.0)
 	var spec: Dictionary = {
 		"shard": from_laser, "armed": false, "armed_level": 0, "blast": int(armed_lv >= 3),
 		"seek": mini(1, inherit_seek) if armed_lv >= 2 else 0,
 		"chain_lightning": mini(1, inherit_chain) if armed_lv >= 2 else 0
 	}
+	_apply_child_visual(spec, parent)
 	if armed_lv >= 3:
 		for k in 7:
 			launch.call(origin, direction.rotated(k * TAU / 7.0) * speed, spec, damage * 0.50, source)
@@ -1617,9 +1641,10 @@ static func launch_nova(launch: Callable, origin: Vector2, parent: Dictionary, d
 	if laser and "索敌Ⅱ" in parent.get("steps", []):
 		child.seek = maxi(2, child.seek)
 	for key in ["star", "blast", "chain_lightning", "ricochet", "armor_pierce", "crit_chance", "pierce", "stack_counts",
-			"zone", "zones", "status", "statuses", "motion", "motions", "utility", "utilities", "visual", "visuals", "shot_scale"]:
+			"zone", "zones", "status", "statuses", "motion", "motions", "utility", "utilities", "shot_scale"]:
 		if parent.has(key):
 			child[key] = parent[key]
+	_apply_child_visual(child, parent)
 	var speed := SPEED * (1.8 if laser else 1.0)
 	for angle in Pattern.offsets(int(op.count), 360.0):
 		var d := Vector2.from_angle(angle)
@@ -1832,7 +1857,7 @@ func compile_plan() -> Dictionary:
 	var heavy_mode := gun.has("慢射")
 	var rapid_mode := gun.has("速射")
 	var slow_bonus := 6 if model == 1 else 8
-	var shot_scale := visual_scale(visuals)
+	var shot_scale := _primary_scale(visuals)
 	var eff_damage: float = custom_damage_mult * float(base_damage + (slow_bonus if heavy_mode else 0)) * ray_scale * float(CORE_DMG_MULT[c_idx])
 	var base_interval := 0.35 if model == 1 else 0.43
 	var interval: float = base_interval * (0.80 if rapid_mode else (1.30 if heavy_mode else 1.0)) * float(CORE_INTERVAL_MULT[c_idx])
@@ -1866,6 +1891,7 @@ func compile_plan() -> Dictionary:
 		"gravity_level":gravity_level, "gravity_boosted":gravity_boosted,
 		"laser":laser, "speed":muzzle_speed, "pierce":pierce, "nova":nova,
 		"shot_scale":shot_scale, "damage_mult":custom_damage_mult,
+		"child_visual":visuals[1] if visuals.size() >= 2 else {},
 		"visuals":visuals, "visual":visuals[0] if not visuals.is_empty() else {},
 		"zones":events_zones, "zone":events_zones[0] if not events_zones.is_empty() else {},
 		"statuses":events_statuses, "status":events_statuses[0] if not events_statuses.is_empty() else {},

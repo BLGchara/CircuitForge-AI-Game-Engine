@@ -1762,11 +1762,44 @@ static func get_custom_visual_texture(vis: Dictionary) -> ImageTexture:
 	_custom_prim_tex_cache[key] = tex
 	return tex
 
-# 预览控件、战役与靶场共享绘制入口。第二层只画主体与叠饰，避免重复尾迹与光晕。
+# 旧调用方仍可传完整外观数组，实弹只绘当前阶段。
 static func draw_custom_bullet_layers(c: CanvasItem, p: Vector2, v: Vector2, damage: float, visuals: Array,
 		elapsed: float, dense := false, base_offset := Vector2.ZERO, trail: Array = []) -> void:
-	for i in mini(visuals.size(), _Pattern.MAX_VISUAL_STEPS):
-		draw_custom_bullet(c, p, v, damage, visuals[i], elapsed, dense, base_offset, trail, i > 0)
+	if not visuals.is_empty():
+		draw_custom_bullet(c, p, v, damage, visuals[0], elapsed, dense, base_offset, trail)
+
+static func draw_stage_preview(c: CanvasItem, rect: Rect2, visuals: Array, elapsed: float, font: Font) -> void:
+	c.draw_rect(rect, FIELD)
+	var grid_col := Color(Color.WHITE, 0.06)
+	for x in range(0, int(rect.size.x), 16):
+		var start := rect.position + Vector2(x, 0)
+		c.draw_line(start, start + Vector2(0, rect.size.y), grid_col)
+	for y in range(0, int(rect.size.y), 16):
+		var start := rect.position + Vector2(0, y)
+		c.draw_line(start, start + Vector2(rect.size.x, 0), grid_col)
+	c.draw_rect(rect.grow(-0.5), Color(Color.WHITE, 0.15), false, 1.0)
+	var dual := visuals.size() >= 2
+	var center := rect.get_center()
+	if dual:
+		center.y -= 10.0
+		c.draw_line(center - Vector2(9, 0), center + Vector2(6, 0), EF_YELLOW, 1.5)
+		c.draw_colored_polygon(PackedVector2Array([center + Vector2(10, 0), center + Vector2(3, -4), center + Vector2(3, 4)]), EF_YELLOW)
+	for i in (2 if dual else 1):
+		var p := center
+		if dual:
+			p.x += rect.size.x * (-0.26 if i == 0 else 0.26)
+			c.draw_string(font, Vector2(p.x - 40, rect.end.y - 8), "主弹" if i == 0 else "分裂/环爆", HORIZONTAL_ALIGNMENT_CENTER, 80, 13, TEXT)
+		p.y += 1.8 * sin(elapsed * 3.0)
+		if visuals.is_empty():
+			glow(c, p, 16.0, MINT)
+			c.draw_circle(p, 8.0, MINT)
+			c.draw_circle(p, 5.0, Color.WHITE)
+		elif visuals[i].get("shape") == "star":
+			glow(c, p, 16.0, GOLD)
+			c.draw_colored_polygon(fast_star_points(p, 16.0, elapsed * 2.0), GOLD)
+		else:
+			var trail := [p - Vector2(33, 0), p - Vector2(26, 0), p - Vector2(20, 0)]
+			draw_custom_bullet(c, p, Vector2.RIGHT, 6.0, visuals[i], elapsed, false, Vector2.ZERO, trail, false, 1.52 if dual else 1.95)
 
 static func visual_color(vis: Dictionary, fallback := MINT) -> Color:
 	var pk := String(vis.get("palette", ""))
@@ -1776,7 +1809,7 @@ static func visual_color(vis: Dictionary, fallback := MINT) -> Color:
 
 # 可组合矢量弹幕渲染器（樱花瓣/飞剑/月牙剑气/利刃/棱晶/光环/蝶翼/音符/手里剑/三叉戟 + 叠饰 + 轻粒子尾迹）
 static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: float, vis: Dictionary,
-		elapsed: float, dense := false, base_offset := Vector2.ZERO, trail: Array = [], overlay := false) -> void:
+		elapsed: float, dense := false, base_offset := Vector2.ZERO, trail: Array = [], overlay := false, zoom := 1.0) -> void:
 	var pal: Dictionary = VISUAL_PALETTES.get(String(vis.get("palette", "ice")), VISUAL_PALETTES.ice)
 	var col: Color = pal.main
 	var rim: Color = pal.rim
@@ -1784,7 +1817,7 @@ static func draw_custom_bullet(c: CanvasItem, p: Vector2, v: Vector2, damage: fl
 	var shape := String(vis.get("shape", "crystal"))
 	var accent := String(vis.get("accent", "none"))
 	var trail_fx := String(vis.get("trail_fx", "none"))
-	var sc := clampf(float(vis.get("scale", 1.0)), 0.75, 1.55) * clampf(0.86 + damage / 42.0, 0.86, 1.28)
+	var sc := zoom * clampf(float(vis.get("scale", 1.0)), 0.75, 1.55) * clampf(0.86 + damage / 42.0, 0.86, 1.28)
 	var spin := float(vis.get("spin", 0.0))
 	var heading := v.angle() if v.length_squared() > 0.1 else 0.0
 	var rot := (heading + elapsed * spin) if spin > 0.05 else heading

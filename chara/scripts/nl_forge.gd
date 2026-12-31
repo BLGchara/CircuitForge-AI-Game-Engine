@@ -35,7 +35,7 @@ static func _step_module_name(step: Dictionary) -> String:
 				return "引力"
 	return ""
 
-# 命中面积由最大图层决定，两层共用同一个判定与功耗修正。
+# 分阶段判定命中，审核只按主弹与子弹中较大的尺寸计一次功耗。
 static func _size_watts(steps: Array) -> int:
 	var visuals := steps.filter(func(s): return s is Dictionary and s.get("op") == "visual")
 	var scale := Circuit.visual_scale(visuals)
@@ -193,7 +193,7 @@ const EXAMPLES := [
 
 const GLOSSARY := [
 	{"op":"star","name":"星形","category":"形态","summary":"将弹丸外形切换为星形。","params":"无参数","example":"星形子弹","insert_snippet":"星形"},
-	{"op":"visual","name":"弹幕外观","category":"形态","summary":"自由定制弹丸外形、配色、叠饰与尾迹（樱花瓣、飞剑、月牙剑气、蝴蝶、音符等），缩放影响命中范围与功耗。","params":"两层内置或矢量外形 · 10种配色 · 6种叠饰 · 5种尾迹 · 缩放 0.75–1.55","example":"樱花瓣，樱粉，飘瓣","insert_snippet":"樱花瓣，樱粉"},
+	{"op":"visual","name":"弹幕外观","category":"形态","summary":"第一个造型是主弹外观，第二个是分裂/环爆子弹外观。未指定子弹造型时继承主弹。尺寸分别影响命中范围，按较大尺寸定瓦。","params":"两阶段内置或矢量外形 · 10种配色 · 6种叠饰 · 5种尾迹 · 缩放 0.75–1.55","example":"金色铁拳，分裂3发后变成冰蓝飞剑","insert_snippet":"樱花瓣，樱粉"},
 	{"op":"damage","name":"威能倍率","category":"形态","summary":"同时调整实弹伤害与激光每秒伤害。","params":"0.50–3.00 倍","example":"伤害1.8倍","insert_snippet":"伤害1.8倍"},
 	{"op":"heavy","name":"重弹","category":"形态","summary":"提高单发伤害，降低弹速和射程。","params":"无参数","example":"重弹，加速1.5倍","insert_snippet":"重弹"},
 	{"op":"speed","name":"变速","category":"轨迹","summary":"调节弹速与射程，悬停按慢速处理。","params":"倍率 0.25–3","example":"减速0.4倍","insert_snippet":"加速1.5倍"},
@@ -437,6 +437,7 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 	var single: bool = balance.single_use or Roster.is_single_use_blueprint(spec)
 	var chain := PackedStringArray()
 	var effects := PackedStringArray()
+	var primary := true
 	for step in spec.steps:
 		var title := Pattern.title(step)
 		match step.op:
@@ -488,13 +489,15 @@ static func describe_spec(spec: Dictionary, wave := 3) -> Dictionary:
 				var vr: Dictionary = Pattern.RULES.visual
 				var sh_n: String = str(step.get("label", vr.shape.get(step.shape, "定制弹")))
 				var pa_n: String = str(vr.palette.get(step.palette, "樱粉"))
-				title = "外观·%s%s" % [pa_n, sh_n]
+				var stage := "主弹外观" if primary else "分裂/环爆子弹外观"
+				primary = false
+				title = "%s·%s%s" % [stage, pa_n, sh_n]
 				var vbits := PackedStringArray(["%s配色%s" % [pa_n, sh_n]])
 				if String(step.accent) != "none":
 					vbits.append("叠饰「%s」" % str(vr.accent.get(step.accent, "")))
 				if String(step.trail_fx) != "none":
 					vbits.append("尾迹「%s」" % str(vr.trail_fx.get(step.trail_fx, "")))
-				effects.append("弹幕外观定制为" + "、".join(vbits) + "，缩放×%s" % step.scale)
+				effects.append(stage + "为" + "、".join(vbits) + "，缩放×%s" % step.scale)
 			"damage":
 				title = "威能×%s" % step.mult
 				effects.append("实弹与激光伤害×%s" % step.mult)
@@ -688,7 +691,7 @@ const POWER_RX := "(?:减速|降低移速|移动速度降低|移速降低|强度
 const DAMAGE_RX := "(?:伤害|威力|威能)(?:倍率)?(?:为|改为|改成)?\\s*(\\d+(?:\\.\\d+)?)\\s*[倍xX×]"
 const DAMAGE_WORDS := [["超高伤|毁天灭地|极致伤害",2.2],["伤害猛一点|高伤|很痛|强力",1.6],["轻伤|省电一点",0.75]]
 const SIZE_WORDS := [["超大|巨无霸",1.55],["大一点|巨大|巨型|大号|大(?=子弹|弹丸)",1.40],["小巧|迷你",0.80]]
-const FILLER := "叠加|叠在|叠一层|叠层|底层|上层|顶层|下层|外层|内层|子弹|弹丸|激光|射出|射击|发射|过去|飞|以后|之后|然后|并且|同时|自动|原地|变成|化作|成为|生成|产生|形成|留下|释放|外观|外形|样式|样子|风格|质感|色调|颜色|色彩|像|一样|一般|似的|向外|四周|四面八方|周围|敌人|敌机|目标|命中|到达|终点|造成|伤害|效果|每发|每颗|单颗|一次|每次|让|把|会|的|了|和|与|及"
+const FILLER := "子弹造型|造型|后变成|后化作|叠加|叠在|叠一层|叠层|底层|上层|顶层|下层|外层|内层|子弹|弹丸|激光|射出|射击|发射|过去|飞|以后|之后|然后|并且|同时|自动|原地|变成|化作|成为|生成|产生|形成|留下|释放|外观|外形|样式|样子|风格|质感|色调|颜色|色彩|像|一样|一般|似的|向外|四周|四面八方|周围|敌人|敌机|目标|命中|到达|终点|造成|伤害|效果|每发|每颗|单颗|一次|每次|让|把|会|的|了|和|与|及"
 
 static func _strip(pattern: String, text: String) -> String:
 	var rx := RegEx.new()
@@ -1007,6 +1010,21 @@ const VISUAL_TRAILS := [
 ]
 
 static func _extract_visual(words: String) -> Dictionary:
+	# 按阶段分别识别配色、大小、叠饰和尾迹。保留分裂/环爆词及发数给动作解析器。
+	var text := _strip("主弹(?:外观|造型)?|分裂/环爆子弹(?:外观|造型)", words)
+	var boundary := _regex_first("分裂|环爆|叠加|子弹外观|子弹造型|→|➔", text)
+	if boundary != null:
+		var primary := _extract_stage(text.left(boundary.get_start()))
+		var child := _extract_stage(text.substr(boundary.get_start()))
+		if not primary.steps.is_empty() and not child.steps.is_empty():
+			var merged_rest: String = primary.rest + child.rest
+			for kw in ["分裂", "环爆"]:
+				if merged_rest.count(kw) > 1:
+					merged_rest = _strip(kw + "后(?:变成|变为|化作|化为|转为|切换为?|改为|呈)", merged_rest)
+			return {"steps":primary.steps + child.steps, "step":primary.step, "rest":merged_rest}
+	return _extract_stage(text)
+
+static func _extract_stage(words: String) -> Dictionary:
 	var rest := words
 	var shapes := []
 	var palettes := []
@@ -1025,7 +1043,7 @@ static func _extract_visual(words: String) -> Dictionary:
 		if _regex_first(pair[1], rest):
 			trail_fx = pair[0]
 			rest = _strip(pair[1], rest)
-	# 用一次有序扫描保留玩家写下的底层、顶层及配色顺序。
+	# 用一次有序扫描保留玩家写下的主弹、子弹及配色顺序。
 	var tokens := VISUAL_SHAPES.duplicate()
 	for key in CUSTOM_SHAPES:
 		tokens.append([key, CUSTOM_SHAPES[key].aliases])
@@ -1363,7 +1381,7 @@ const CREATIVE_SHAPES := [
 	"「破甲铁拳」金色拳头", "「绯樱猫爪」樱粉猫爪", "「天雷神盾」冰蓝盾牌", "「星虹折扇」星紫折扇",
 	"「心跳」樱粉爱心", "「雷光」暖金闪电", "「夜巡」星紫齿轮", "「焰尾」琥珀火箭",
 	"「星印」月白十字星", "「王权」金色皇冠", "「寒牙」冰蓝狼牙", "「秘门」青玉钥匙",
-	"「花月」樱花瓣叠加月牙", "「环剑」光环叠加飞剑", "「极光」蝶翼叠加棱晶", "「逐浪」湛蓝三叉戟"
+	"「花月」樱花瓣，环爆4颗后变成月牙", "「环剑」光环，分裂3发后变成飞剑", "「极光」蝶翼，环爆3颗后变成棱晶", "「逐浪」湛蓝三叉戟"
 ]
 const CREATIVE_ZONES := ["寒冰路径","终点雷池","牵引路径","命中毒雾","终点引力黑洞","火焰路径","沿途寒冰路径和牵引路径"]
 const CREATIVE_EXTRAS := ["蛇形，穿透2次","回旋折返","螺旋展开，索敌","分裂3发，40度，每发42%","环爆4颗","反弹2次","命中燃烧和破甲","转化敌弹"]
@@ -1382,9 +1400,9 @@ const CREATIVE_PROMPTS := [
 	"「王权」金色皇冠，召唤浮游炮，转化敌弹",
 	"「寒牙」冰蓝狼牙，寒冰路径，范围大一点，穿透2次",
 	"「秘门」青玉钥匙，牵引路径，终点雷池，伤害1.2倍",
-	"「花月」樱花瓣叠加月牙，螺旋展开，回旋，命中混乱",
-	"「环剑」光环叠加飞剑，分裂3发，36度，每发42%，索敌",
-	"「极光」蝶翼叠加棱晶，蛇形，命中毒雾，持久一点",
+	"「花月」樱花瓣，环爆4颗后变成月牙，螺旋展开，回旋，命中混乱",
+	"「环剑」光环，分裂3发后变成飞剑，36度，每发42%，索敌",
+	"「极光」蝶翼，环爆3颗后变成棱晶，蛇形，命中毒雾，持久一点",
 	"「逐浪」湛蓝三叉戟，沿途寒冰路径，牵引路径，终点雷池"
 ]
 
@@ -1400,19 +1418,29 @@ static func _creative_prompt(index: int, laser: bool) -> String:
 	var extra: String = extras[(shape_idx + cycle) % extras.size()]
 	cycle = floori(float(cycle) / extras.size())
 	var power: String = CREATIVE_DAMAGE[(shape_idx + cycle) % CREATIVE_DAMAGE.size()]
-	return "%s，%s，%s，%s" % [CREATIVE_SHAPES[shape_idx], zone, extra, power]
+	var shape: String = CREATIVE_SHAPES[shape_idx]
+	if "后变成" in shape:
+		if laser:
+			shape = shape.replace("分裂", "环爆")
+		if "环爆" in extra or "分裂" in extra:
+			extra = "索敌"
+	return "%s，%s，%s，%s" % [shape, zone, extra, power]
 
 static func synthesize_for_board(board, seed_i := 0) -> Dictionary:
 	var is_laser := bool(board.compile_plan().laser)
 	var old_custom_w: int = int(board.design.get("watts", 0)) if board.grid.has("试制") else 0
-	var free_w := maxi(0, int(board.limit()) - int(board.power()) + old_custom_w)
+	var free_w := Pattern.MAX_MODULE_WATTS if board.unlimited else maxi(0, int(board.limit()) - int(board.power()) + old_custom_w)
 	var index := absi(seed_i)
 	var parsed := parse(_creative_prompt(index, is_laser))
 	# 电量不足时保留本次造型，缩减机制，避免连续点击反复给出同一枚低瓦方案。
 	if not parsed.ok or parsed.spec.watts > free_w:
 		var shape: String = CREATIVE_SHAPES[index % CREATIVE_SHAPES.size()]
+		if is_laser:
+			shape = shape.replace("分裂", "环爆")
 		var lean := parse(shape + ("，穿透1次" if is_laser else "，索敌") + ("，小巧" if free_w <= 4 else ""))
 		if lean.ok and (not parsed.ok or lean.spec.watts < parsed.spec.watts):
 			parsed = lean
 	parsed["rationale"] = "ECHO 根据当前【%s · 可用 %dW】自动定制协同配方" % ["激光回路" if is_laser else "实弹回路", free_w]
+	if parsed.ok and parsed.spec.steps.filter(func(step): return step.op == "visual").size() == 2:
+		parsed.rationale += " · 主弹外观 → 分裂/环爆子弹外观"
 	return parsed

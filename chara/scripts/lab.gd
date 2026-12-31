@@ -2,6 +2,7 @@ extends Node2D
 
 const Circuit = preload("res://scripts/circuit.gd")
 const FIELD := Rect2(48, 126, 726, 470)
+const DOCK_FIELD := Rect2(48, 126, 726, 236)
 const Display = preload("res://scripts/instruments.gd")
 const MINT := Display.MINT
 const GOLD := Display.GOLD
@@ -38,6 +39,7 @@ const TechTree = preload("res://scripts/tech_tree.gd")
 var beam := Beam.new()
 var budget := SandboxBudget.new()
 var sfx: Node
+@onready var panel_node: Node2D = get_node_or_null("CircuitPanel")
 var nl_modal: CanvasLayer
 var default_blueprints: Array = []
 var player_blueprints: Array = []
@@ -150,8 +152,63 @@ var font := SystemFont.new()
 func pilot_button(index: int) -> Rect2:
 	return Rect2(37 + 124 * index, 76, 118, 32)
 
+func is_forge_docked() -> bool:
+	return is_instance_valid(nl_modal) and nl_modal.is_open and nl_modal.docked_lab
+
+func active_field() -> Rect2:
+	return DOCK_FIELD if is_forge_docked() else FIELD
+
+func lab_skill_rect() -> Rect2:
+	return Rect2(48, 374 if is_forge_docked() else 618, 316, 46)
+
 func lab_skill_branch_rect() -> Rect2:
-	return Rect2(374, 622, 112, 36)
+	return Rect2(374, 379 if is_forge_docked() else 622, 112, 36)
+
+func lab_resonance_rect() -> Rect2:
+	return Rect2(496, lab_skill_rect().position.y, 278, 46)
+
+func _field_point(point: Vector2, previous: Rect2, margin: float) -> Vector2:
+	var field := active_field()
+	point.y = field.position.y + (point.y - previous.position.y) * field.size.y / previous.size.y
+	return point.clamp(field.position + Vector2.ONE * margin, field.end - Vector2.ONE * margin)
+
+func _layout_targets() -> void:
+	target_bases = TARGET_LAYOUTS[target_count].duplicate()
+	for j in target_bases.size():
+		target_bases[j] = _field_point(target_bases[j], FIELD, 24.0)
+
+func sync_forge_layout() -> void:
+	var docked := is_forge_docked()
+	var previous := FIELD if docked else DOCK_FIELD
+	if is_instance_valid(panel_node):
+		panel_node.cancel_drag()
+		panel_node.visible = not docked
+		panel_node.queue_redraw()
+	pilot = _field_point(pilot, previous, 24.0)
+	for loot in pickups:
+		loot.p = _field_point(loot.p, previous, 12.0)
+	for obj in pylons + skill_domes:
+		obj.p = _field_point(obj.p, previous, 28.0)
+	_layout_targets()
+	targets = target_bases.duplicate()
+	patrol_targets()
+	# 切换边界后旧光路、弹道和场域坐标失效。保留靶机血量、统计和掉落。
+	stop_beam()
+	beam.reset()
+	events.reset()
+	for transient in [shots, pending_burns, bursts, ripples, sparks, popups, fade_paths, dash_ghosts, slash_trails, pylon_beams]:
+		transient.clear()
+	blocked_click = true
+	if is_instance_valid(_static_bg):
+		_static_bg.queue_redraw()
+	queue_redraw()
+
+func _range_blocked() -> bool:
+	return res_guide_open or (is_instance_valid(nl_modal) and nl_modal.is_open and (
+		not is_forge_docked() or is_instance_valid(nl_modal.subdialog)))
+
+func _typing() -> bool:
+	return is_forge_docked() and get_viewport().gui_get_focus_owner() is LineEdit
 
 func active_skill_branch() -> String:
 	var cid := String(char_data.get("id", "vanguard"))
@@ -248,7 +305,7 @@ func trigger_skill() -> bool:
 				ripples.append({"p": pilot, "life": 0.34, "max_life": 0.34, "radius": 82.0 if is_oc else 56.0, "color": GOLD if is_oc else MINT})
 			status = "★ 超载·相位风暴" if is_oc else "✦ 相位过载"
 	elif cid == "prism":
-		var deploy_p := (pilot + dir * (128.0 if br == "b" else 100.0)).clamp(FIELD.position + Vector2.ONE * 28, FIELD.end - Vector2.ONE * 28)
+		var deploy_p := (pilot + dir * (128.0 if br == "b" else 100.0)).clamp(active_field().position + Vector2.ONE * 28, active_field().end - Vector2.ONE * 28)
 		if br == "b":
 			# B · 寒光折跃穹顶（广域减速 + 易伤 + 周期破盾光环）
 			var d_life := 5.6 if is_oc else 4.2
@@ -281,7 +338,7 @@ func trigger_skill() -> bool:
 		else:
 			var start_p := pilot
 			var dist := 220.0 if is_oc else 170.0
-			var dest := (pilot + dir * dist).clamp(FIELD.position + Vector2.ONE * 20, FIELD.end - Vector2.ONE * 20)
+			var dest := (pilot + dir * dist).clamp(active_field().position + Vector2.ONE * 20, active_field().end - Vector2.ONE * 20)
 			for st_i in 4:
 				dash_ghosts.append({"p": start_p.lerp(dest, float(st_i) / 4.0), "angle": dir.angle(), "life": 0.24, "max_life": 0.24})
 			pilot = dest
@@ -370,19 +427,32 @@ func install_blueprint(index: int) -> void:
 	if index >= 0 and index < blueprints.size():
 		install_lab_spec(blueprints[index])
 
-func install_lab_spec(spec: Dictionary) -> bool:
-	var slot: int = board.grid.find(Circuit.CUSTOM)
-	if slot < 1:
-		slot = maxi(1, selected)
+func _trial_slot() -> int:
+	var current := board.grid.find(Circuit.CUSTOM)
+	return current if current >= 1 else maxi(1, selected)
+
+# 与真实替换共用事务，计算时扣掉旧芯片及其升级，不改变当前电路。
+func projected_power(spec: Dictionary) -> int:
+	var trial: Circuit = board.copy_board()
+	trial.unlimited = true
+	trial.drop_blueprint(_trial_slot(), spec)
+	return trial.power()
+
+func install_lab_spec(spec: Dictionary, live := false, enable_unlimited := false) -> bool:
+	var slot := _trial_slot()
 	var snap: Dictionary = board.snapshot()
+	if enable_unlimited:
+		board.unlimited = true
 	var result: Dictionary = board.drop_blueprint(slot, spec)
 	if not result.ok:
+		board.unlimited = snap.unlimited
 		tip = result.reason
 		return false
 	inside = false
 	selected = slot
 	stop_beam()
-	undo_snapshot = snap
+	if not live:
+		undo_snapshot = snap
 	plan = board.compile_plan()
 	ammo = mini(ammo, plan.capacity)
 	tip = "已装入「%s」 · Ctrl+Z 撤销" % spec.name
@@ -407,7 +477,10 @@ func _over_target_controls(p: Vector2) -> bool:
 	return lab_target_count_rect().has_point(p) or lab_inf_hp_rect().has_point(p) or lab_move_rect().has_point(p) or lab_skill_branch_rect().has_point(p)
 
 func _input(event: InputEvent) -> void:
-	if simulation or editing or res_guide_open or (is_instance_valid(nl_modal) and nl_modal.is_open):
+	if simulation or _range_blocked() or (editing and not is_forge_docked()):
+		return
+	if is_forge_docked() and _dock_input(event):
+		get_viewport().set_input_as_handled()
 		return
 	if not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
 		return
@@ -430,12 +503,70 @@ func play_sfx(kind: String, pitch := 1.0, gap_ms := 40) -> void:
 	if not simulation and is_instance_valid(sfx):
 		sfx.play(kind, pitch, gap_ms)
 
+# 先于 GUI 捕获靶区按下，拖动滑条经过靶区不会误射。长按由物理帧继续供弹。
+func _dock_input(event: InputEvent) -> bool:
+	if event is InputEventKey and event.pressed and not event.echo and not _typing():
+		match event.keycode:
+			KEY_N: nl_modal.close_modal()
+			KEY_1, KEY_2, KEY_3:
+				select_character(event.keycode - KEY_1)
+				nl_modal.refresh_supply()
+			KEY_P:
+				modify("power")
+				nl_modal.refresh_supply()
+			KEY_SPACE: _dash()
+			KEY_R: start_reload()
+			KEY_E: trigger_skill()
+			_: return false
+		return true
+	if not event is InputEventMouseButton or not event.pressed or event.button_index not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		return false
+	var point: Vector2 = get_canvas_transform().affine_inverse() * event.position
+	if event.button_index == MOUSE_BUTTON_LEFT:
+		blocked_click = true
+		if forge_button_rect().has_point(point):
+			nl_modal.close_modal()
+			return true
+		for idx in Roster.CHARACTERS.size():
+			if pilot_button(idx).has_point(point):
+				select_character(idx)
+				nl_modal.refresh_supply()
+				return true
+	if not active_field().has_point(point):
+		return false
+	get_viewport().gui_release_focus()
+	if _over_target_controls(point):
+		return false
+	if pilot.distance_to(point) > 1:
+		aim = pilot.direction_to(point)
+	if event.button_index == MOUSE_BUTTON_RIGHT:
+		trigger_skill()
+	else:
+		blocked_click = false
+		if plan.laser and board.can_fire() and cooldown <= 0 and reload_left <= 0:
+			sustain_beam(0.0)
+		else:
+			fire()
+	return true
+
+func _dash() -> void:
+	if dash_cd > 0.0 or dash_t > 0.0:
+		return
+	var mv := Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),
+		int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W)))
+	dash_dir = mv.normalized() if mv.length_squared() > 0.01 else aim.normalized()
+	dash_t = 0.14
+	dash_cd = 1.4
+	dash_ghosts.append({"p": pilot, "life": 0.2, "max_life": 0.2})
+	play_sfx("dash")
+
 func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(nl_modal) and nl_modal.is_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 			nl_modal.handle_escape()
-			if get_viewport() != null:
-				get_viewport().set_input_as_handled()
+			get_viewport().set_input_as_handled()
+		elif not _range_blocked() and _dock_input(event):
+			get_viewport().set_input_as_handled()
 		return
 	if res_guide_open:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_LEFT, KEY_A, KEY_RIGHT, KEY_D]:
@@ -514,14 +645,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not simulation:
 					profile_data = Profile.save_settings({"show_telemetry": show_telemetry}, profile_path)
 			KEY_SPACE:
-				if not editing and dash_cd <= 0.0 and dash_t <= 0.0:
-					var mv := Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),
-						int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W)))
-					dash_dir = mv.normalized() if mv.length_squared() > 0.01 else aim.normalized()
-					dash_t = 0.14
-					dash_cd = 1.4
-					dash_ghosts.append({"p": pilot, "life": 0.2, "max_life": 0.2})
-					play_sfx("dash")
+				if not editing:
+					_dash()
 			KEY_Z:
 				if Input.is_key_pressed(KEY_CTRL):
 					undo_last_build()
@@ -533,10 +658,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				$CircuitPanel.end_pointer(get_canvas_transform().affine_inverse() * event.position)
 				blocked_click = false
 				return
-			blocked_click = not FIELD.has_point(get_canvas_transform().affine_inverse() * event.position)
+			blocked_click = not active_field().has_point(get_canvas_transform().affine_inverse() * event.position)
 		if event.pressed and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
 			var mp_lab: Vector2 = get_canvas_transform().affine_inverse() * event.position
-			if event.button_index == MOUSE_BUTTON_RIGHT and FIELD.has_point(mp_lab):
+			if event.button_index == MOUSE_BUTTON_RIGHT and active_field().has_point(mp_lab):
 				trigger_skill()
 				return
 			if event.button_index == MOUSE_BUTTON_LEFT:
@@ -791,7 +916,7 @@ func set_target_count(count: int) -> void:
 	if count not in TARGET_COUNTS:
 		return
 	target_count = count
-	target_bases = TARGET_LAYOUTS[count].duplicate()
+	_layout_targets()
 	_reset_targets()
 	if is_instance_valid(_static_bg):
 		_static_bg.queue_redraw()
@@ -860,7 +985,7 @@ func reset_lab() -> void:
 	sparks.clear()
 	ripples.clear()
 	popups.clear()
-	pilot = Vector2(199,361)
+	pilot = Vector2(199, active_field().get_center().y)
 	cooldown = 0.0
 	overdrive_t = 0.0
 	skill_energy = SKILL_ENERGY_MAX
@@ -872,18 +997,25 @@ func reset_lab() -> void:
 	vortex_rebound_cd = 0.0
 	status = "实验区已重置"
 
+func _patrol_radius(j: int) -> float:
+	return (14.0 if j == 0 else 46.0) * active_field().size.y / FIELD.size.y
+
+func _target_position(p: Vector2) -> Vector2:
+	var field := active_field()
+	return p.clamp(field.position + Vector2(24, 30), field.end - Vector2(24, 30))
+
 func patrol_targets() -> void:
 	for j in targets.size():
 		if hp[j]>0:
 			var state: Dictionary = target_effects.get(j, {})
 			if not targets_moving:
-				targets[j] = target_bases[j] + state.get("offset", Vector2.ZERO)
+				targets[j] = _target_position(target_bases[j] + state.get("offset", Vector2.ZERO))
 				continue
-			var radius := 14.0 if j == 0 else 46.0
+			var radius := _patrol_radius(j)
 			var phase_time := elapsed - float(state.get("lag", 0.0))
 			if state.get("ailments", {}).has("confuse"):
 				phase_time += sin(elapsed * 8.0) * 0.7
-			targets[j] = target_bases[j] + Vector2(0,sin(phase_time*1.3+j*PI)*radius) + state.get("offset",Vector2.ZERO)
+			targets[j] = _target_position(target_bases[j] + Vector2(0,sin(phase_time*1.3+j*PI)*radius) + state.get("offset",Vector2.ZERO))
 
 func _rolling_dps(history: Array) -> float:
 	var total := 0.0
@@ -897,7 +1029,7 @@ func _rolling_dps(history: Array) -> float:
 func _physics_process(dt: float) -> void:
 	if blocked_click and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		blocked_click = false
-	if res_guide_open or (is_instance_valid(nl_modal) and nl_modal.is_open):
+	if _range_blocked():
 		return
 	var sim_t0 := Time.get_ticks_usec()
 	beam.max_paths = budget.effective_max_paths()
@@ -994,6 +1126,9 @@ func _physics_process(dt: float) -> void:
 	collect_drops(dt)
 	var move := Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),
 		int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W)))
+	var typing := _typing()
+	if typing:
+		move = Vector2.ZERO
 	dash_cd = maxf(0.0, dash_cd - dt)
 	for gi in range(dash_ghosts.size() - 1, -1, -1):
 		dash_ghosts[gi].life = float(dash_ghosts[gi].life) - dt
@@ -1004,11 +1139,11 @@ func _physics_process(dt: float) -> void:
 	if dash_t > 0.0:
 		dash_t = maxf(0.0, dash_t - dt)
 		dash_ghosts.append({"p": pilot, "angle": aim.angle(), "life": 0.18, "max_life": 0.18})
-	var next := (pilot + step_v).clamp(FIELD.position+Vector2.ONE*20, FIELD.end-Vector2.ONE*20)
+	var next := (pilot + step_v).clamp(active_field().position+Vector2.ONE*20, active_field().end-Vector2.ONE*20)
 	for pos in targets:
 		if next.distance_to(pos) < 43:
 			next = pos + pos.direction_to(next)*43
-	pilot = next
+	pilot = next.clamp(active_field().position + Vector2.ONE * 20, active_field().end - Vector2.ONE * 20)
 	for i in targets.size():
 		flash[i] = maxf(0.0, flash[i]-dt)
 		if reboot[i] > 0:
@@ -1018,10 +1153,10 @@ func _physics_process(dt: float) -> void:
 				target_effects.erase(i)
 	advance_weapon(dt)
 	var mouse := get_global_mouse_position()
-	var aiming := FIELD.has_point(mouse) and not _over_target_controls(mouse) and pilot.distance_to(mouse)>1
+	var aiming := active_field().has_point(mouse) and not _over_target_controls(mouse) and pilot.distance_to(mouse)>1
 	if aiming:
 		aim = pilot.direction_to(mouse)
-	var trigger := aiming and board.can_fire() and not blocked_click and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var trigger := aiming and not typing and board.can_fire() and not blocked_click and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	if plan.laser:
 		if trigger and cooldown<=0 and reload_left<=0:
 			sustain_beam(dt)
@@ -1107,14 +1242,14 @@ func fire() -> void:
 				spec.tone = "red" if side<0 else "blue"
 				spec.pair = next_pair
 				var muzzle: Vector2 = origin+direction.orthogonal()*side*spread
-				if FIELD.has_point(muzzle):
+				if active_field().has_point(muzzle):
 					var v: Vector2 = (direction*104-direction.orthogonal()*side*26).normalized()
 					if launch(muzzle,v*plan.speed,spec,damage,-1,true,spawned):
 						spawned += 1
 						pair_spawned = true
 			if pair_spawned:
 				pair_id = next_pair
-		elif FIELD.has_point(origin):
+		elif active_field().has_point(origin):
 			if launch(origin,direction*plan.speed,fire_spec,damage,-1,true,spawned):
 				spawned += 1
 	if spawned <= 0:
@@ -1196,7 +1331,7 @@ func sustain_beam(dt: float) -> void:
 	beam_ratio = minf(1.0,(beam_time+0.0000001)/eff_charge)
 	beam_width = lerpf(1.5,10.0,beam_ratio)
 	beam_power = lerpf(0.25,1.0,beam_ratio)
-	beam.trace(plan,pilot,aim,beam_time,targets,hp,FIELD,false,used,[],[],0,target_shields)
+	beam.trace(plan,pilot,aim,beam_time,targets,hp,active_field(),false,used,[],[],0,target_shields)
 	# 只在光头首次到达反射点时触发，持续照射不会逐帧重复回弹。
 	if rmod.vortex_rebound:
 		for reflection in beam.reflections:
@@ -1233,7 +1368,7 @@ func sustain_beam(dt: float) -> void:
 			hits += 1
 			on_hit(j, contact.dir, dps * contact.scale * 0.45, plan.armed, plan.blast, true,
 				plan.armed_level, plan.seek, plan.chain_lightning, plan.stack_counts)
-	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait, beam.contacts, FIELD)
+	beam_nova_wait = Circuit.beam_nova(launch, beam.tips, plan, dps * beam_power, beam_nova_wait, beam.contacts, active_field())
 	events.beam_events(self, beam, plan, dps * 0.45 * beam_power)
 	var op: Dictionary = plan.orbit
 	if plan.laser and not op.is_empty() and beam_orbit_wait <= 0.000001:
@@ -1426,7 +1561,7 @@ func _trigger_vortex_rebound(pos: Vector2) -> void:
 		ammo = mini(plan.capacity, ammo + 1)
 
 func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, from_laser := false,
-		armed_lv := 0, inherit_seek := 0, inherit_chain := 0, stack_counts: Dictionary = {}) -> void:
+		armed_lv := 0, inherit_seek := 0, inherit_chain := 0, stack_counts: Dictionary = {}, parent: Dictionary = {}) -> void:
 	var rmod := resonance_mods()
 	if blast>0:
 		var br: float = BLAST_RADIUS * float(rmod.blast) * (1.25 if blast >= 3 else 1.0)
@@ -1460,7 +1595,7 @@ func on_hit(j: int, direction: Vector2, damage: float, armed: bool, blast: int, 
 				events.chain_stun(self, _target_state(nearest), targets[nearest], rmod)
 	if armed or armed_lv > 0:
 		Circuit.launch_shards(launch, targets[j], j, direction, damage, from_laser,
-			maxi(1, armed_lv), inherit_seek, inherit_chain)
+			maxi(1, armed_lv), inherit_seek, inherit_chain, plan if from_laser else parent)
 
 func _shield_hit(j: int, point: Vector2, amount: float, spec: Dictionary, flanked: bool) -> float:
 	if not target_shields.has(j):
@@ -1510,7 +1645,7 @@ func strike(j: int, point: Vector2, direction: Vector2, damage: float, armed: bo
 			popups.append({"p":point+Vector2(randf_range(-10,10),-18),"text":"−%.1f" % damage,"life":0.55,"max_life":0.55,"color":GOLD if damage>=16.0 else Display.TEXT})
 	if not is_skill_shot:
 		on_hit(j, direction, damage, armed, blast, false, int(shot.get("armed_level", 0)),
-			Circuit.shot_seek_level(shot), int(shot.get("chain_lightning", 0)), shot.get("stack_counts", {}))
+			Circuit.shot_seek_level(shot), int(shot.get("chain_lightning", 0)), shot.get("stack_counts", {}), shot)
 	status = "技能命中  /  伤害 %.1f" % damage if is_skill_shot else ("命散触发" if armed else "命中  /  伤害 %.1f" % damage)
 
 func defeat(index: int) -> void:
@@ -1557,7 +1692,7 @@ func end_shot(index: int, impact := -1.0, source_idx := -1) -> void:
 	var eff_impact: float = impact if impact >= 0.0 else Circuit.shot_impact_damage(b)
 	if not b.get("nova", {}).is_empty() and not b.get("nova_child", false) and not simulation and ripples.size() < budget.effective_max_ripples():
 		ripples.append({"p": b.p, "life": 0.24, "max_life": 0.24, "radius": 44.0, "color": GOLD})
-	Circuit.launch_nova(launch, b.p, b, eff_impact, false, source_idx, FIELD)
+	Circuit.launch_nova(launch, b.p, b, eff_impact, false, source_idx, active_field())
 	events.impact(self, b, "end", eff_impact)
 	var op: Dictionary = b.orbit
 	if op.is_empty():
@@ -1584,7 +1719,7 @@ func advance_orbit(i: int, b: Dictionary, dt: float) -> void:
 	b.phase += b.omega * minf(b.life, dt)
 	b.life -= dt
 	b.p = b.center+Vector2.from_angle(b.phase)*b.radius
-	if FIELD.has_point(b.p):
+	if active_field().has_point(b.p):
 		var orbit_limit := 20.0 + Circuit.shot_hit_radius(b)
 		for j in targets.size():
 			if hp[j]>0 and (b.seen.is_empty() or j not in b.seen) and b.p.distance_squared_to(targets[j]) <= orbit_limit * orbit_limit:
@@ -1627,7 +1762,7 @@ func _advance_events(dt: float) -> void:
 				state.slow_mult = 1.0
 			var result := events.advance_target(state, targets[j], 24.0, dt)
 			state.lag += stunned + (dt - stunned) * (1.0 - state.slow_mult)
-			targets[j] += result.shift
+			targets[j] = _target_position(targets[j] + result.shift)
 			state.offset += result.shift
 			if result.shift.is_zero_approx():
 				state.offset = state.offset.move_toward(Vector2.ZERO, dt * 42.0)
@@ -1676,18 +1811,18 @@ func advance_shots(dt: float) -> void:
 		b.remaining -= speed*step
 		b.effect = maxf(0,b.effect-dt)
 		if b.tone!="":
-			Fusion.reflect(b,FIELD)
+			Fusion.reflect(b,active_field())
 			if not b.hit_wait.is_empty():
 				for j in b.hit_wait:
 					b.hit_wait[j] -= dt
-		elif not FIELD.has_point(b.p) and int(b.get("ricochet", 0)) > 0:
-			Fusion.reflect(b, FIELD)
+		elif not active_field().has_point(b.p) and int(b.get("ricochet", 0)) > 0:
+			Fusion.reflect(b, active_field())
 			b.ricochet -= 1
 			b.damage *= 1.15
 			b.effect = 0.18
 			_trigger_vortex_rebound(b.p)
-		if not FIELD.has_point(b.p):
-			b.p = b.p.clamp(FIELD.position, FIELD.end)
+		if not active_field().has_point(b.p):
+			b.p = b.p.clamp(active_field().position, active_field().end)
 			end_shot(i)
 			continue
 		if not b.zone.is_empty():
@@ -1748,7 +1883,7 @@ func _panel_needs_redraw(dt: float, hovered_panel: bool, dragging: bool) -> bool
 
 func _process(dt: float) -> void:
 	queue_redraw()
-	if _panel_needs_redraw(dt, get_global_mouse_position().x >= 804.0, $CircuitPanel.is_dragging()):
+	if not is_forge_docked() and _panel_needs_redraw(dt, get_global_mouse_position().x >= 804.0, $CircuitPanel.is_dragging()):
 		$CircuitPanel.queue_redraw()
 	if is_instance_valid(codex_draw) and (res_guide_open or _codex_was_open):
 		_codex_was_open = res_guide_open
@@ -1767,28 +1902,28 @@ func _draw_static_chrome() -> void:
 	c.draw_rect(Rect2(34,20,5,28),Display.EF_YELLOW)
 	c.draw_string(font,Vector2(48,43),"自由靶场",HORIZONTAL_ALIGNMENT_LEFT,-1,24,Display.INK_SLATE)
 	# 靶场容器与精密等高线光学网格 + 射程测距标尺
-	Display.ef_panel(c, FIELD.grow(11), Display.EF_YELLOW, false, 96.0, Display.FIELD)
-	Display.grid(c,FIELD,36)
+	Display.ef_panel(c, active_field().grow(11), Display.EF_YELLOW, false, 96.0, Display.FIELD)
+	Display.grid(c,active_field(),36)
 	for dist_m in [100, 200, 300, 400, 500]:
 		var rx: float = 199.0 + float(dist_m)
-		if rx < FIELD.end.x - 16:
-			c.draw_line(Vector2(rx, FIELD.position.y + 4), Vector2(rx, FIELD.position.y + 12), Color(Display.EF_YELLOW, 0.34), 1.2)
-			c.draw_string(font, Vector2(rx - 18, FIELD.position.y + 24), "%d" % dist_m, HORIZONTAL_ALIGNMENT_CENTER, 36, 10, Display.DIM)
+		if rx < active_field().end.x - 16:
+			c.draw_line(Vector2(rx, active_field().position.y + 4), Vector2(rx, active_field().position.y + 12), Color(Display.EF_YELLOW, 0.34), 1.2)
+			c.draw_string(font, Vector2(rx - 18, active_field().position.y + 24), "%d" % dist_m, HORIZONTAL_ALIGNMENT_CENTER, 36, 13, Display.DIM)
 	for j in targets.size():
 		if not targets_moving:
 			break
 		var base_pos: Vector2 = target_bases[j]
-		var span := 14.0 if j==0 else 46.0
+		var span := _patrol_radius(j)
 		c.draw_dashed_line(base_pos-Vector2(0,span),base_pos+Vector2(0,span),Color(1.0, 1.0, 1.0, 0.14),1.2,4.0)
 	for k in 5:
-		c.draw_line(Vector2(366,225+k*65),Vector2(366,251+k*65),Color(1.0, 1.0, 1.0, 0.16),1.6)
+		c.draw_line(_field_point(Vector2(366,225+k*65), FIELD, 0),_field_point(Vector2(366,251+k*65), FIELD, 0),Color(1.0, 1.0, 1.0, 0.16),1.6)
 
 func _draw() -> void:
 	if _static_bg == null:
 		draw_rect(Rect2(0,0,1280,720),INK)
 		draw_rect(Rect2(0,0,808,68),Display.PANEL)
-		Display.ef_panel(self,FIELD.grow(11),Display.EF_YELLOW,false,96.0,Display.FIELD)
-		Display.grid(self,FIELD,36)
+		Display.ef_panel(self,active_field().grow(11),Display.EF_YELLOW,false,96.0,Display.FIELD)
+		Display.grid(self,active_field(),36)
 	# 电力仪表卡片 + 实时 DPS + 击破遥测卡（终末地哑光暗炭仪）
 	var pwr_ok: bool = board.can_fire()
 	var pwr_col := Display.EF_YELLOW if board.unlimited else (MINT if pwr_ok else RED)
@@ -1798,13 +1933,13 @@ func _draw() -> void:
 	Display.segmented_bar(self,Rect2(216,41,196,7),pwr_fill,pwr_col,Color("242426"),10)
 	# 实时 DPS + 击破遥测卡
 	Display.ef_panel(self,Rect2(438,13,342,42),Display.EF_YELLOW if lab_dps >= 60.0 else Display.CHAMPAGNE,false,64.0,Display.CARD)
-	label(Vector2(452,39),"DPS",11,DIM)
+	label(Vector2(452,39),"DPS", 13,DIM)
 	label(Vector2(484,40),"%6.1f" % lab_dps,17,Display.EF_YELLOW if lab_dps >= 60.0 else Display.CYAN)
 	draw_line(Vector2(574,22),Vector2(574,46),Color(1.0, 1.0, 1.0, 0.12),1.0)
-	label(Vector2(588,39),"击破",11,DIM)
+	label(Vector2(588,39),"击破", 13,DIM)
 	label(Vector2(624,40),"%02d" % destroyed,17,Display.EF_YELLOW if destroyed>0 else PAPER)
 	draw_line(Vector2(666,22),Vector2(666,46),Color(1.0, 1.0, 1.0, 0.12),1.0)
-	label(Vector2(678,39),"共振",11,DIM)
+	label(Vector2(678,39),"共振", 13,DIM)
 	var res_n: int = plan.get("resonances", []).size()
 	label(Vector2(714,40),"%d/%d" % [res_n, Circuit.RESONANCE_RECIPES.size()],15,MINT if res_n > 0 else DIM)
 
@@ -1815,12 +1950,12 @@ func _draw() -> void:
 		for k in 4:
 			draw_arc(pos,46,k*PI/2.0+0.12,(k+1)*PI/2.0-0.12,8,Color(1.0, 1.0, 1.0, 0.22),1.4,false)
 	if show_telemetry:
-		budget.draw_hud(self, font, Vector2(FIELD.end.x - 310, 138))
+		budget.draw_hud(self, font, Vector2(active_field().end.x - 310, 138))
 
 	# 实战战术瞄准引导线与动态准星
 	Display.draw_events(self, events, elapsed)
 	var mouse := get_global_mouse_position()
-	if not editing and FIELD.has_point(mouse) and not _over_target_controls(mouse) and pilot.distance_to(mouse)>14:
+	if (not editing or is_forge_docked()) and active_field().has_point(mouse) and not _over_target_controls(mouse) and pilot.distance_to(mouse)>14:
 		if show_aim_guide:
 			draw_dashed_line(pilot+aim*28,mouse-aim*10,Color(MINT,0.22),1.2,7.0)
 		var r_aim := 10.0+sin(elapsed*6.0)*1.2
@@ -1834,7 +1969,7 @@ func _draw() -> void:
 		Display.beam(self,fade_paths,[],fade_width,elapsed,Vector2.ZERO,1.0,fade_t/0.16)
 	Display.beam(self,beam.paths,beam.contacts,beam_width,beam_time,Vector2.ZERO,1.0,1.0,beam.reflections)
 	Display.beam_pulls(self,beam.pull_links,elapsed)
-	Display.homing_pulls(self,shots,FIELD,elapsed)
+	Display.homing_pulls(self,shots,active_field(),elapsed)
 	if beam_time > 0.0:
 		var emit_p: Vector2 = pilot + aim * 26.0
 		var er: float = lerpf(4.5, 11.5, beam_ratio)
@@ -1880,7 +2015,7 @@ func _draw() -> void:
 			if b.get("burn_zone", false):
 				Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
 				continue
-			if b.has("center") and not FIELD.has_point(b.p):
+			if b.has("center") and not active_field().has_point(b.p):
 				continue
 			var color := GOLD if b.source>=0 or b.armed else MINT
 			var vis: Array = Circuit.Events.traits(b, "visual")
@@ -1899,7 +2034,7 @@ func _draw() -> void:
 			var prev_pt := Vector2.ZERO
 			var has_prev := false
 			for tp in b.trail:
-				if FIELD.has_point(tp):
+				if active_field().has_point(tp):
 					if has_prev:
 						batch_trail_pts.append(prev_pt)
 						batch_trail_pts.append(tp)
@@ -1908,7 +2043,7 @@ func _draw() -> void:
 					has_prev = true
 				else:
 					has_prev = false
-			if has_prev and FIELD.has_point(b.p):
+			if has_prev and active_field().has_point(b.p):
 				batch_trail_pts.append(prev_pt)
 				batch_trail_pts.append(b.p)
 				batch_trail_cols.append(tcol)
@@ -1941,13 +2076,13 @@ func _draw() -> void:
 				draw_circle(b.p,size*0.32,PAPER)
 		for vd in vis_draws:
 			var b: Dictionary = vd[0]
-			Display.draw_custom_bullet_layers(self, b.p, b.v, float(b.damage), vd[1], elapsed, true, Vector2.ZERO, b.trail)
+			Display.draw_custom_bullet(self, b.p, b.v, float(b.damage), vd[1][0], elapsed, true, Vector2.ZERO, b.trail)
 	else:
 		for b in shots:
 			if b.get("burn_zone", false):
 				Display.burn_zone(self, b.center, float(b.radius), float(b.life) / maxf(0.01, float(b.max_life)), float(b.phase), elapsed, int(b.get("count", 5)), int(b.get("merge_stacks", 1)), float(b.get("merge_flash", 0.0)))
 				continue
-			if b.has("center") and not FIELD.has_point(b.p):
+			if b.has("center") and not active_field().has_point(b.p):
 				continue
 			var color := GOLD if b.source>=0 or b.armed else MINT
 			var vis: Array = Circuit.Events.traits(b, "visual")
@@ -1964,7 +2099,7 @@ func _draw() -> void:
 				color = Display.visual_color(vis[0], color)
 			var last: Vector2 = b.p
 			for k in range(b.trail.size()-1,-1,-1):
-				if FIELD.has_point(b.trail[k]) and FIELD.has_point(last):
+				if active_field().has_point(b.trail[k]) and active_field().has_point(last):
 					var f: float = float(k+1)/maxf(1.0,float(b.trail.size()))
 					if b.tone!="":
 						draw_line(last,b.trail[k],Color(color,f*0.48),3.0+10.5*f,true)
@@ -1976,7 +2111,7 @@ func _draw() -> void:
 			if b.effect>0:
 				draw_arc(b.p,18.0-b.effect*70.0,0,TAU,20,Color(color,b.effect*4.2),1.8,true)
 			if not is_skill_shot and not vis.is_empty():
-				Display.draw_custom_bullet_layers(self, b.p, b.v, float(b.damage), vis, elapsed, false, Vector2.ZERO, b.trail)
+				Display.draw_custom_bullet(self, b.p, b.v, float(b.damage), vis[0], elapsed, false, Vector2.ZERO, b.trail)
 				continue
 			if b.star:
 				var size := 7.0 if b.has("center") else 13.0
@@ -2028,8 +2163,8 @@ func _draw() -> void:
 	if drop_timer>0:
 		var drop_txt := "回收  "+last_drop+" ×1  已入库"
 		var dw := font.get_string_size(drop_txt,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x+28.0
-		Display.chamfer_box(self,Rect2(FIELD.end.x-dw-12,FIELD.position.y+12,dw,24),Color("221B0D",0.92),Color(GOLD,0.75),5.0,1.1)
-		label(Vector2(FIELD.end.x-dw+2,FIELD.position.y+28),drop_txt,13,GOLD)
+		Display.chamfer_box(self,Rect2(active_field().end.x-dw-12,active_field().position.y+12,dw,24),Color("221B0D",0.92),Color(GOLD,0.75),5.0,1.1)
+		label(Vector2(active_field().end.x-dw+2,active_field().position.y+28),drop_txt,13,GOLD)
 
 	# 顶部 3 位机师一键切换栏 + 羁绊 + 试制工坊（全员终末地暖黄选中/悬停）
 	for index in Roster.CHARACTERS.size():
@@ -2042,22 +2177,22 @@ func _draw() -> void:
 		if not active and not hov:
 			draw_rect(Rect2(box.position.x, box.position.y, 2.8, box.size.y), col)
 		var tag := "激光" if bool(cd.get("laser_exclusive", false)) else "实弹"
-		draw_string(font, box.position + Vector2(0, 21), "%d %s·%s" % [index + 1, String(cd.name).get_slice("·", 0), tag], HORIZONTAL_ALIGNMENT_CENTER, box.size.x, 12, pfg)
+		draw_string(font, box.position + Vector2(0, 21), "%d %s·%s" % [index + 1, String(cd.name).get_slice("·", 0), tag], HORIZONTAL_ALIGNMENT_CENTER, box.size.x, 13, pfg)
 	var mode_s := ("%.1f/s" % plan.dps) if plan.laser else ("%d伤 ×%d" % [roundi(plan.damage), plan.rays.size()])
 	draw_rect(Rect2(414, 76, 132, 32), Display.CARD)
 	draw_rect(Rect2(414, 76, 132, 32), Color(1.0, 1.0, 1.0, 0.12), false, 1.0)
-	draw_string(font, Vector2(414, 97), mode_s, HORIZONTAL_ALIGNMENT_CENTER, 132, 12, Display.INK_SLATE)
+	draw_string(font, Vector2(414, 97), mode_s, HORIZONTAL_ALIGNMENT_CENTER, 132, 13, Display.INK_SLATE)
 	var cb_r := lab_codex_button_rect()
 	var chov := cb_r.has_point(mouse)
 	var cbfg := Display.ef_button(self, cb_r, chov, false, "secondary", Display.CERULEAN, 5.0)
-	draw_string(font, cb_r.position + Vector2(3.0 if chov else 0.0, 20), "羁绊 H", HORIZONTAL_ALIGNMENT_CENTER, cb_r.size.x, 12, cbfg)
+	draw_string(font, cb_r.position + Vector2(3.0 if chov else 0.0, 20), "羁绊 H", HORIZONTAL_ALIGNMENT_CENTER, cb_r.size.x, 13, cbfg)
 	var fb := forge_button_rect()
 	var fhov := fb.has_point(mouse)
 	var fbfg := Display.ef_button(self, fb, fhov, false, "secondary", Display.IRIS, 5.0)
-	draw_string(font, fb.position + Vector2(4.0 if fhov else 0.0, 20), "✨ 试制工坊 N", HORIZONTAL_ALIGNMENT_CENTER, fb.size.x, 13, fbfg)
+	draw_string(font, fb.position + Vector2(4.0 if fhov else 0.0, 20), "← 返回电路板" if is_forge_docked() else "✦ 试制工坊 N", HORIZONTAL_ALIGNMENT_CENTER, fb.size.x, 13, fbfg)
 
 	# 靶场底部战术条（纯中性暗炭 + 暖黄满能高亮）
-	var sk_r := Rect2(48, 616, 316, 48)
+	var sk_r := lab_skill_rect()
 	var sk_full := skill_energy >= SKILL_COST_OVERCHARGE - SKILL_EPSILON
 	var sk_basic := skill_energy >= SKILL_COST_BASIC - SKILL_EPSILON
 	var sk_col: Color = Display.EF_YELLOW if sk_full else (char_data.accent if sk_basic else Display.DIM)
@@ -2070,20 +2205,20 @@ func _draw() -> void:
 	Display.skill_icon(self, String(char_data.get("id", "vanguard")), med_c, 9.5, sk_col, elapsed)
 	var kcap := Rect2(sk_r.position.x + 50.0, sk_r.position.y + 6.0, 20.0, 17.0)
 	draw_rect(kcap, sk_col if (sk_full or sk_basic) else Display.CARD)
-	draw_string(font, Vector2(kcap.position.x, kcap.position.y + 12.5), "E", HORIZONTAL_ALIGNMENT_CENTER, kcap.size.x, 10, Display.INK_DARK if (sk_full or sk_basic) else Display.DIM)
+	draw_string(font, Vector2(kcap.position.x, kcap.position.y + 12.5), "E", HORIZONTAL_ALIGNMENT_CENTER, kcap.size.x, 13, Display.INK_DARK if (sk_full or sk_basic) else Display.DIM)
 	var cur_br := active_skill_branch()
 	var sk_info: Dictionary = TechTree.SKILL_BRANCHES.get(String(char_data.get("id", "vanguard")), {}).get(cur_br, {"name": String(char_data.get("skill_name", "主动技")), "role": ""})
 	label(Vector2(sk_r.position.x + 76.0, sk_r.position.y + 19.0), "[%s] %s" % [cur_br.to_upper(), String(sk_info.name)], 13, Display.INK_SLATE)
 	var br_r := lab_skill_branch_rect()
 	var br_hov := br_r.has_point(mouse)
 	var br_fg := Display.ef_button(self, br_r, br_hov, false, "secondary", Display.EF_YELLOW, 4.0)
-	draw_string(font, Vector2(br_r.position.x + (3.0 if br_hov else 0.0), br_r.position.y + 23.0), "切 %s 技能" % ("B" if cur_br == "a" else "A"), HORIZONTAL_ALIGNMENT_CENTER, br_r.size.x, 12, br_fg)
-	var st_pill := Rect2(sk_r.end.x - 78.0, sk_r.position.y + 5.0, 68.0, 18.0)
+	draw_string(font, Vector2(br_r.position.x + (3.0 if br_hov else 0.0), br_r.position.y + 23.0), "切 %s 技能" % ("B" if cur_br == "a" else "A"), HORIZONTAL_ALIGNMENT_CENTER, br_r.size.x, 13, br_fg)
+	var st_pill := Rect2(sk_r.end.x - 90.0, sk_r.position.y + 4.0, 80.0, 20.0)
 	var st_str := "★ 超载 2/2" if sk_full else ("⚡ 可放 1/2" if sk_basic else "%.0f%%" % (skill_energy / SKILL_ENERGY_MAX * 100.0))
 	draw_rect(st_pill, Display.EF_YELLOW if sk_full else (Color("2A2616") if sk_basic else Display.CARD))
 	if sk_basic and not sk_full:
 		draw_rect(st_pill, Display.EF_YELLOW, false, 1.0)
-	draw_string(font, Vector2(st_pill.position.x, st_pill.position.y + 13.0), st_str, HORIZONTAL_ALIGNMENT_CENTER, st_pill.size.x, 10, Display.INK_DARK if sk_full else (Display.EF_YELLOW if sk_basic else Display.DIM))
+	draw_string(font, Vector2(st_pill.position.x, st_pill.position.y + 14.5), st_str, HORIZONTAL_ALIGNMENT_CENTER, st_pill.size.x, 13, Display.INK_DARK if sk_full else (Display.EF_YELLOW if sk_basic else Display.DIM))
 	var bar_x := sk_r.position.x + 50.0
 	var bar_y := sk_r.position.y + 28.0
 	for ci in 2:
@@ -2093,11 +2228,11 @@ func _draw() -> void:
 		draw_rect(Rect2(cx, bar_y, 124.0, 11.0), Color("242426"))
 		if cfill > 0.01:
 			draw_rect(Rect2(cx, bar_y, 124.0 * cfill, 11.0), Color(ccol, 0.94))
-	var rcard := Rect2(378, 616, 396, 48)
+	var rcard := lab_resonance_rect()
 	Display.ef_panel(self, rcard, Display.EF_YELLOW, false, 64.0, Color("161618", 0.96))
 	var res_list: Array = plan.get("resonances", [])
 	if res_list.is_empty():
-		draw_string(font, Vector2(rcard.position.x, rcard.position.y + 29), "未激活羁绊", HORIZONTAL_ALIGNMENT_CENTER, rcard.size.x, 12, DIM)
+		draw_string(font, Vector2(rcard.position.x, rcard.position.y + 29), "未激活羁绊", HORIZONTAL_ALIGNMENT_CENTER, rcard.size.x, 13, DIM)
 	else:
 		var rx := rcard.position.x + 12.0
 		for r in res_list.slice(0, 3):
@@ -2107,18 +2242,18 @@ func _draw() -> void:
 				break
 			draw_rect(Rect2(rx, rcard.position.y + 13.0, rw, 22.0), Color("222225"))
 			draw_rect(Rect2(rx, rcard.position.y + 13.0, rw, 22.0), r.color, false, 1.0)
-			draw_string(font, Vector2(rx, rcard.position.y + 28.0), rtxt, HORIZONTAL_ALIGNMENT_CENTER, rw, 12, r.color)
+			draw_string(font, Vector2(rx, rcard.position.y + 28.0), rtxt, HORIZONTAL_ALIGNMENT_CENTER, rw, 13, r.color)
 			rx += rw + 6.0
 	if sk_r.has_point(mouse):
 		var tip_r := Rect2(sk_r.position.x, sk_r.position.y - 84, 372, 76)
 		Display.ef_panel(self, tip_r, sk_col, true, 64.0, Color("171719", 0.97))
-		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 20), "E · [%s] %s · %s" % [cur_br.to_upper(), String(sk_info.name), String(sk_info.get("role", ""))], 11, Display.EF_YELLOW)
+		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 20), "E · [%s] %s · %s" % [cur_br.to_upper(), String(sk_info.name), String(sk_info.get("role", ""))], 13, Display.EF_YELLOW)
 		var sk_d := String(sk_info.get("desc", ""))
 		var cut_i := sk_d.find("；")
 		var d1 := sk_d.substr(0, cut_i) if cut_i > 0 else sk_d
 		var d2 := sk_d.substr(cut_i + 1) if cut_i > 0 else String(sk_info.get("short", ""))
-		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 42), d1, 11, Display.READ_BODY)
-		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 62), d2, 11, Display.CHAMPAGNE_INK)
+		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 42), d1, 13, Display.READ_BODY)
+		label(Vector2(tip_r.position.x + 12, tip_r.position.y + 62), d2, 13, Display.CHAMPAGNE_INK)
 	# 靶场靶机实时控制坞（纯中性暗炭 + 暖黄激活/悬停）
 	var dock := Rect2(54, 132, 232, 34)
 	draw_rect(dock, Color("161618", 0.94))
@@ -2130,22 +2265,22 @@ func _draw() -> void:
 		var is_on: bool = bool(button[2])
 		var hov := rect.has_point(mouse)
 		var bfg := Display.ef_button(self, rect, hov, is_on, "tab", Display.EF_YELLOW, 0.0)
-		draw_string(font, rect.position + Vector2(0, 18), button[1], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 11, bfg)
+		draw_string(font, rect.position + Vector2(0, 18), button[1], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 13, bfg)
 
 func draw_target(i: int) -> void:
 	var p: Vector2 = targets[i]
 	var cur_dps: float = target_dps[i] if i < target_dps.size() else 0.0
 	var hot_dps := cur_dps > 0.1
-	var badge := Rect2(p.x - 42, p.y + 30, 84, 20)
+	var badge := Rect2(p.x - 42, minf(p.y + 30, active_field().end.y - 20), 84, 20)
 	var dcol := Display.EF_YELLOW if cur_dps >= 40.0 else (Display.CYAN if hot_dps else Display.DIM)
 	draw_rect(badge, Color("161618", 0.94))
 	draw_rect(badge, Color(dcol, 0.72 if hot_dps else 0.25), false, 1.0)
-	draw_string(font, badge.position + Vector2(0, 14.5), "DPS %.1f" % cur_dps, HORIZONTAL_ALIGNMENT_CENTER, badge.size.x, 10, dcol)
+	draw_string(font, badge.position + Vector2(0, 14.5), "DPS %.1f" % cur_dps, HORIZONTAL_ALIGNMENT_CENTER, badge.size.x, 13, dcol)
 	if hp[i] == 0:
 		draw_circle(p,22,Color("0D1622",0.75))
 		draw_arc(p,21,-PI*0.5,-PI*0.5+TAU*(1.0-reboot[i]/2.3),24,Display.CYAN,2.6,false)
 		draw_arc(p,14,0,TAU,18,Color(DIM,0.35),1.2,false)
-		draw_string(font,Vector2(p.x-22,p.y+5),"%.1f" % reboot[i],HORIZONTAL_ALIGNMENT_CENTER,44,12,DIM)
+		draw_string(font,Vector2(p.x-22,p.y+5),"%.1f" % reboot[i],HORIZONTAL_ALIGNMENT_CENTER,44, 13,DIM)
 		return
 	Display.target(self,p,24,hp[i],flash[i]>0,elapsed)
 	Display.status_particles(self, p, 24.0, target_effects.get(i, {}).get("ailments", {}), elapsed)
@@ -2154,7 +2289,7 @@ func draw_pilot() -> void:
 	Roster.draw_character(self, char_data, pilot, aim.angle(), plan.laser, elapsed, 1.0, cooldown, pilot_moving)
 	# 人物脚下统一分段弹匣/激光燃料条 + 2 格技能微条（与战役安全屋一致）
 	var ax := pilot.x - 24.0
-	var ay := pilot.y + 26.5
+	var ay := minf(pilot.y + 26.5, active_field().end.y - 14.0)
 	var reloading := reload_left > 0.0
 	var m_prog: float = 1.0 - reload_left / maxf(0.01, reload_duration) if reloading else (ammo - fuel_used / Circuit.SECONDS_PER_ROUND) / maxf(1.0, float(plan.capacity))
 	m_prog = clampf(m_prog, 0.0, 1.0)

@@ -262,10 +262,10 @@ func check_engine_upgrade() -> void:
 	check(is_equal_approx(plan.damage, before.damage * 1.8) and is_equal_approx(plan.dps, before.dps * 1.8)
 			and is_equal_approx(plan.damage_mult,1.8), "projectile + laser damage multiplier")
 	check(plan.zones == zones and plan.statuses == statuses and plan.motions == motions and plan.utilities == utilities
-			and plan.visuals == [base, custom] and plan.shot_scale == 1.55, "full compiled arrays")
+			and plan.visuals == [base, custom] and plan.shot_scale == 0.8 and plan.child_visual == custom, "full compiled arrays")
 	for pair in [["zone","zones"],["status","statuses"],["motion","motions"],["utility","utilities"],["visual","visuals"]]:
 		check(plan[pair[0]] == plan[pair[1]][0], "singular compatibility " + pair[0])
-	check(is_equal_approx(Circuit.shot_hit_radius(plan), 9.3) and Circuit.shot_hit_radius({}) == 6.0
+	check(is_equal_approx(Circuit.shot_hit_radius(plan), 4.8) and Circuit.shot_hit_radius({}) == 6.0
 			and is_equal_approx(Circuit.shot_hit_radius({"visual":{"scale":0.1}}),4.5), "shot radius bounds")
 	var arena_script := preload("res://scripts/arena.gd")
 	var enemy_grid := arena_script.EnemyGrid.new()
@@ -335,7 +335,7 @@ func check_runtime(plan: Dictionary) -> void:
 	var velocity := Vector2(200,0)
 	lab.launch(origin,velocity,plan)
 	var shot: Dictionary = lab.shots[0]
-	check(shot.zones == plan.zones and shot.utilities.size() == 2 and shot.motions.size() == 3 and shot.visuals.size() == 2, "launch trait arrays")
+	check(shot.zones == plan.zones and shot.utilities.size() == 2 and shot.motions.size() == 3 and shot.visuals == [plan.visual] and shot.child_visual == plan.child_visual, "launch trait arrays")
 	var displacement := Vector2.ZERO
 	for motion in plan.motions:
 		var single := shot.duplicate(true)
@@ -367,7 +367,7 @@ func check_runtime(plan: Dictionary) -> void:
 	for op in long_beam.zones:
 		check(lab.events.zones.any(func(z): return z.effect == op.effect), "long beam retains " + op.effect)
 	Circuit.split_shot_into(lab.shots,shot,[0.0,0.4],8,2)
-	check(lab.shots[1].visuals == plan.visuals and lab.shots[1].shot_scale == 1.55 and lab.shots[1].motions == plan.motions, "split arrays")
+	check(lab.shots[1].visuals == [plan.child_visual] and shot.visual == plan.child_visual and lab.shots[1].shot_scale == 1.55 and lab.shots[1].motions == plan.motions, "split arrays")
 	lab.shots.clear()
 	for tone in ["red","blue"]:
 		var spec := plan.merged({"tone":tone,"pair":1,"rule":{"scope":"pair","contact":"body","gain":1.5,"range_scale":2}}, true)
@@ -376,7 +376,7 @@ func check_runtime(plan: Dictionary) -> void:
 	Circuit.resolve_fusions(lab)
 	var purple: Dictionary = lab.shots[0]
 	check(lab.shots.size() == 1 and purple.tone == "purple" and purple.zones == plan.zones and purple.motions == plan.motions
-			and purple.visuals == plan.visuals and purple.utilities == plan.utilities and purple.shot_scale == 1.55 and purple.zone == plan.zone, "fusion arrays")
+			and purple.visuals == [plan.visual] and purple.child_visual == plan.child_visual and purple.utilities == plan.utilities and purple.shot_scale == 0.8 and purple.zone == plan.zone, "fusion arrays")
 	lab.plan = lab.board.compile_plan()
 	lab.events.reset()
 	lab.targets = [origin,Vector2(500,300),Vector2(550,300)]
@@ -400,7 +400,7 @@ func check_forge() -> void:
 	var normal := Forge.parse("猫爪")
 	var crystal := Forge.parse("大子弹")
 	check(big.ok and big.spec.steps.size() == 2 and big.spec.steps[0].shape == "ring" and big.spec.steps[1].label == "铁拳"
-			and big.recipe.size_watts == 4 and big.watts > normal.watts, "two layers, scale priced once")
+			and big.recipe.size_watts == 4 and big.watts > normal.watts, "two stages, scale priced once")
 	check(small.ok and small.recipe.size_watts == -1 and small.spec.steps[0].scale == 0.8 and normal.watts == 4, "small discount and floor")
 	check(crystal.ok and crystal.spec.steps[0].shape == "crystal" and crystal.spec.steps[0].scale == 1.4, "implicit crystal")
 	var high := {"name":"密集","watts":4,"steps":[{"op":"split","count":9,"angle":1,"ratio":1.0}]}

@@ -71,7 +71,7 @@ static func build_audit_request(cfg: Dictionary, custom_name: String, prompt_tex
 格式 {"approved":true,"spec":{"name":"芯片名","watts":6,"steps":[{"op":"star"}]},"rationale":"中文翻译与平衡说明"}。
 优先组合白名单动作实现创意，能实现就返回 approved:true。禁止新增代码、资源、任意颜色或未注册字段。
 zone 的触发时机、元素和效果可独立选择，全场最多十四块。单芯片 zone.effect、status.kind、motion.style、utility.kind 各最多 3 种，组内不可重复。首领免疫混乱，汲取间隔至少0.8秒且单次最多2点。实弹可叠加回旋、波浪与螺旋。装置可同时放置浮游炮和转化敌弹。
-damage 以 mult 0.50..3.00 同时调整实弹伤害与激光每秒伤害。visual 按顺序叠绘，最大 scale 决定弹体命中半径与额外功耗。
+damage 以 mult 0.50..3.00 同时调整实弹伤害与激光每秒伤害。第一个 visual 是主弹外观，第二个 visual 是分裂/环爆子弹外观（含命散），分支生成后切换，禁止叠绘。只有一个时子弹继承主弹外观。各自 scale 决定当前命中半径，按二者最大 scale 计一次额外功耗。
 矢量外观 shape:"custom" 必须带 primitives 数组 1..8 项，可选 label 最多8字无控制字符。图元必填 kind 和 tone（仅 main/rim/core/dark），可选布尔 mirror_y 沿中线复制（y 取反）。中心 x,y 和所有顶点坐标均为 [-12,12] 有限数字，+X 向右。circle 需 x,y,r 0.8..10。rect 需 x,y,w,h 边长 1.2..20。capsule 需 x,y,len 1.2..20,r 0.8..7。仅 rect/capsule 可选 rot 弧度 -3.15..3.15。poly 只用 pts 表示 3..8 对 [x,y]。
 铁拳示例 {"op":"visual","shape":"custom","label":"铁拳","accent":"none","palette":"gold","trail_fx":"sparks","scale":1.2,"spin":0,"primitives":[{"kind":"rect","tone":"main","x":0,"y":0,"w":13,"h":15},{"kind":"circle","tone":"rim","x":6,"y":2,"r":2.4,"mirror_y":true},{"kind":"circle","tone":"rim","x":5,"y":6,"r":2.4,"mirror_y":true},{"kind":"capsule","tone":"core","x":0,"y":-7,"len":7,"r":2,"rot":-0.4},{"kind":"rect","tone":"dark","x":-8,"y":0,"w":4,"h":12}]}。
 仅当创意超出物理、美术或安全边界时返回 approved:false。此时必须同时提供一个最接近的可玩配方，格式 {"approved":false,"fallback_spec":{"name":"迷踪","watts":6,"steps":[{"op":"status","kind":"confuse","seconds":2,"strength":0.3}]},"rationale":"暂时无法改变敌机外形，可以让普通敌机短暂迷失方向。"}。不可只拒绝或返回空配方。

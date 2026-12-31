@@ -928,5 +928,39 @@ static func _test_v095_perf_and_modularization(ctx: SceneTree) -> void:
 	ctx.check(a.sfx.last_played.has("hit"), "v0.95 实弹命中仍保留正常击中音效")
 	SfxScript.muted = prev_muted
 
+	# 10) 双阶段子弹外观语义（主弹 visuals[0] -> 分裂/环爆/命散后切换为 visuals[1]，绝不叠绘）
+	const NlForge = preload("res://scripts/nl_forge.gd")
+	var dual_split := NlForge.parse("金色拳头，分裂3发，36度，每发45%，分裂后变成冰蓝飞剑")
+	var split_vis: Array = dual_split.spec.steps.filter(func(s): return s.op == "visual")
+	var split_ops: Array = dual_split.spec.steps.filter(func(s): return s.op == "split")
+	ctx.check(dual_split.ok and split_vis.size() == 2 and split_ops.size() == 1 and split_vis[0].shape == "custom" and split_vis[0].label == "铁拳"
+		and split_vis[1].shape == "sword" and split_vis[1].palette == "ice", "v0.95 离线解析双阶段造型：主弹铁拳 → 分裂冰剑（不误生成重复分裂）")
+	var dual_nova := NlForge.parse("樱花瓣，环爆4颗后变成月牙")
+	var nova_vis: Array = dual_nova.spec.steps.filter(func(s): return s.op == "visual")
+	ctx.check(dual_nova.ok and nova_vis.size() == 2 and nova_vis[0].shape == "petal" and nova_vis[1].shape == "crescent", "v0.95 离线解析环爆双阶段造型：樱花瓣 → 月牙")
+	for world in [training, a]:
+		var wtag := "靶场" if world == training else "战役"
+		world.board = Circuit.new()
+		world.board.unlimited = true
+		world.board.clear_layer(false)
+		world.board.clear_layer(true)
+		ctx.check(world.board.install(1, dual_split.spec) == "", wtag + "双阶段分裂配方装入")
+		var sp_plan: Dictionary = world.board.compile_plan()
+		world.shots.clear()
+		world.launch(Vector2(260, 260), Vector2.RIGHT * 240.0, sp_plan, sp_plan.damage)
+		var primary: Dictionary = world.shots[0]
+		ctx.check(primary.visuals.size() == 1 and primary.visuals[0].label == "铁拳" and primary.child_visual.shape == "sword", wtag + "主弹单层显示铁拳并携带冰剑子造型")
+		world.process_chip(primary)
+		ctx.check(world.shots.size() == 3 and world.shots.all(func(s): return s.visuals.size() == 1 and s.visuals[0].shape == "sword" and s.visuals[0].palette == "ice"), wtag + "分裂后全部三发切换为冰蓝飞剑")
+		# 环爆切换验证
+		world.shots.clear()
+		ctx.check(world.board.install(1, dual_nova.spec) == "", wtag + "双阶段环爆配方装入")
+		var nv_plan: Dictionary = world.board.compile_plan()
+		world.launch(Vector2(360, 260), Vector2.RIGHT * 200.0, nv_plan, nv_plan.damage)
+		ctx.check(world.shots[0].visuals.size() == 1 and world.shots[0].visuals[0].shape == "petal", wtag + "环爆前主弹单层显示樱花瓣")
+		world.end_shot(0)
+		ctx.check(world.shots.size() == 4 and world.shots.all(func(s): return s.visuals.size() == 1 and s.visuals[0].shape == "crescent"), wtag + "环爆后四发子弹全部切换为月牙")
+		world.shots.clear()
+
 	training.free()
 	a.free()

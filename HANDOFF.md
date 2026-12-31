@@ -19,9 +19,9 @@
 
 ## 1. 当前版本与基线状态
 
-- **更新日期**：2026-12-30
-- **当前更新者**：Antigravity (Gemini 全栈独立交付 `v0.95`)
-- **当前版本**：`v0.95`（架构深度拆分 + 引擎级高弹幕性能优化、上限扩容、4 处边界修复、30 场双人格平衡复审与无头化收口：跨端对齐 Python `sandbox.py`「6 玩法 + 1 外观」校验；根治满上限开火空耗弹药并实现主发优先挤出+零出膛退弹兜底；两轮无状态委托拆分将 `arena.gd` 从 `10,016` 行腰斩至 `4,967` 行，抽出 `arena_render.gd` / `boss_director.gd` / `arena_skills.gd` / `arena_input.gd` / `arena_wave.gd`；将 `smoke.gd` 从 `8,420` 行拆为 `616` 行调度器 + `chara/tests/suites/` 5 套件并支持 `--only` 定向快测；新增 80px 空间网格 `Circuit.SpatialGrid`、3 帧索敌缓存、`Fusion.resolve()` 配对哈希+空间分桶、DPI 自适应静态地图 `SubViewport` 缓存与两趟合批 GPU 贴图弹幕渲染；三档同屏弹丸上限提升至 **`96 / 160 / 240` 发**，240 发满弹幕 P95 耗时 `17.532 → 9.293–13.436 ms`；移除 `chara/Forge.cmd` 及旧外挂 GUI 工作台与 `vendor/` 第三方依赖，抽取纯标准库 `prompt_parser.py` 与无头 `presets.gd` 保留全部 MCP / 平衡审计 / 压测 / C++20 资产；30 场双人格平衡审计 **`HEALTHY`（0 异常 · 16/16 模块 `OK` · 三机师极差 16.4%）**；全量门禁零失败 + RTX 4060 1080p 1.5× DPI 实拍全绿）
+- **更新日期**：2026-12-31
+- **当前更新者**：Antigravity (Gemini 接棒全栈收口交付 `v0.95` 停靠式终末地试制工坊并推送 GitHub)
+- **当前版本**：`v0.95`（架构深度拆分 + 引擎级高弹幕性能优化、上限扩容、4 处边界修复、30 场双人格平衡复审、安全矢量微 DSL 12+2/64W 试制工坊、终末地风格自由靶场一体化停靠工坊、主弹→分裂/环爆双阶段造型切换、超电无限模式确认、未保存退出守卫与无头化收口）
 - **目标方向**：对标 **TapTap AI 游戏引擎开发实习生**（引擎↔AI 通信模块、动态资源隔离与安全沙盒、AI 辅助开发工具链、开源引擎二次开发/C++ 原型）
 
 ## 2. 本次已完成工作
@@ -45,7 +45,12 @@
       - **引擎白名单与沙盒双端同步（`pattern.gd` / `CircuitForge/sandbox.py` / `mcp_runner.gd` / `prompt_parser.py`）**：单试制模块放宽至 **`12` 玩法 + `2` 外观层**、功耗上限扩至 **`64W`**（连续 `4–64W` AI 36 帧实射定瓦）；`zone` / `status` / `motion` 同层最多 **3 种不同子效果**共存（`utility` 2 种共存）；新增 `damage`（`0.5×–3.0×` 实弹/激光通用威能倍率）动作；`visual` 新增 `shape = "custom"` 安全矢量图元微 DSL（1–8 块 `circle/rect/capsule/poly`、`mirror_y` 对称、严格 `[-12,12]` 安全盒与敌弹隔离 4 色槽、零 `eval`）。
       - **64×64 SDF 自动描边烘焙 + 尺寸联动判定与功耗（`instruments.gd` / `circuit.gd` / `arena.gd` / `lab.gd` / `arena_render.gd`）**：纯 CPU 抗锯齿 SDF 并集光栅化 + 自动深色外轮廓描边 + 规范字符串键 64 项 FIFO 缓存（无头可用，240 发双层提交 `3.964 ms`）；子弹缩放（`0.75–1.55×`）联动真实碰撞半径（`4.5–9.3 px`，空间网格同步扩至 `+12 px`）并计入 AI 定瓦，移除外观 `0W` 标示。
       - **离线/外接 AI + 工坊体验升级（`nl_forge.gd` / `api_auditor.gd` / `forge_modal.gd`）**：内置拳头/猫爪/爱心/闪电/盾牌/齿轮/火箭/折扇/十字星/皇冠/骨刺/钥匙等 12 种矢量原型 + 模糊词自动补全 + `ECHO 创意随机` 多维预输入；外接 API 提示词升级画板语法与拳头范例；工坊新增顶部醒目 `W / 64W` 标牌、右侧 `104×104` 实时动画预览窗、常驻 5 根核心手感滑块（伤害/弹速/耗弹/子弹尺寸/自转）、11 个一键加积木按钮与动态专属效果滑块。
-      - **黑市金色稀品「⚡ 纯电能（+6W）」与机制手册补全（`shop_room.gd` / `advisor.gd` / `handbook.gd`）**：战役第 3 波起黑市左下摊位 18% 概率刷新金色稀品「纯电能」（永久 `+6W` 供电上限，ECHO 导购优先级 92）；机制手册新增「全场场域数量限制」（14 元素场域 / 2 引力黑洞 / 6 星焰区）与「试制工坊与高瓦构筑（12+2 / 64W / 纯电能）」条目。全量 4 门禁 `smoke.gd` `6056/6056` + `--v510-window` `302/302` + `verify.gd` `370/370` + `test_mcp.py` `18/18` 全绿 + RTX 4060 实机验收全绿。
+      - **黑市金色稀品「⚡ 纯电能（+6W）」与机制手册补全（`shop_room.gd` / `advisor.gd` / `handbook.gd`）**：战役第 3 波起黑市左下摊位 18% 概率刷新金色稀品「纯电能」（永久 `+6W` 供电上限，ECHO 导购优先级 92）；机制手册新增「全场场域数量限制」（14 元素场域 / 2 引力黑洞 / 6 星焰区）与「试制工坊与高瓦构筑（12+2 / 64W / 纯电能）」条目。
+    - **终末地风格（`endfield-ui`）自由靶场一体化停靠工坊、主弹→分裂/环爆双阶段造型切换、超电无限模式引导与未保存退出守卫（GPT 搭骨架 → 额度耗尽由 Gemini 无缝接棒排障、视觉精修、补全回归并推送 GitHub）**：
+      - **自由靶场停靠一体化工作台（`lab.gd` / `forge_modal.gd`）**：靶场按 `N` 或点 `✦ 试制工坊 N` 不再弹窗遮屏，而是无缝停靠融合——左上自动切换半高实时可射靶区 `DOCK_FIELD`（`236px` 高，支持边调滑条边开火/走位/换机师/`P` 切电）、中左保留并上移主动技/分支切换/羁绊条、左下铺开 `SLIDER_DOCK` 双列宽敞大字号（`13–14px`）实时热同步滑条区、右侧 `DOCK_CARD` 承接完整工坊主面板（内嵌 `-45°` 顶栏斜纹、终末地暖黄主行动键、全控件 `≥13px` 无 `11px` 挤字）；黑市/局外仓库模态窗同步升级终末地大字号与双页签布局。
+      - **主弹 ➔ 分裂/环爆 双阶段造型语义（`circuit.gd` / `arena.gd` / `arena_render.gd` / `lab.gd` / `instruments.gd` / `nl_forge.gd` / `api_auditor.gd`）**：两枚 `visual` 槽位明确为主弹造型（`visuals[0]`）与分裂/环爆/命散后子弹造型（`visuals[1]`），主弹单层纯净绘制不叠绘，分支出膛瞬间切换至第二阶段造型与尺寸；工坊预览盒升级为 `主弹 ➔ 分裂/环爆` 并排动态演进预览；修复「分裂3发，…分裂后变成…」触发重复二次分裂的自然语言解析细节。
+      - **超电无限模式引导 + 未保存退出守卫（`forge_modal.gd` / `lab.gd`）**：限电模式下点击 `⚡ 装入试用` 若超限则弹出确认窗询问是否一键切入无限电力并试用；存在未保存改动时退出工坊自动弹出「💾 保存并退出 / 不保存直接退出 / 继续编辑」三选确认，无改动或已保存时静默直接关闭。
+      - **全量验收与远端同步**：扩充 `suite_ui_forge.gd`、`suite_modern.gd` 与 `verify.gd` 回归，4 门禁全部 `0` 失败——`smoke.gd` 无头 **`6093 / 6093`**、`--v510-window` 实机窗口 **`305 / 305`**、`verify.gd` **`370 / 370`**、`test_mcp.py` **`18 / 18`** + RTX 4060 四屏实机截屏审图全绿，已提交并推送至 `origin/main`。
   - **移除旧外挂 GUI 工作台与 `Forge.cmd`（按方案 A 零依赖无头化）**：
     - 彻底删除 `chara/Forge.cmd`、`CircuitForge/{forge.py,main.gd,viewer.gd,dialogs.gd,keys.gd,test_forge.py,requirements.txt}`、`CircuitForge/vendor/` 与旧版工作台截图目录 `CircuitForge/docs/`；游戏本体 `chara/` 与游戏内试制工坊/黑市制作台 100% 完整保留；
     - 抽取零第三方依赖的 `CircuitForge/prompt_parser.py` 与纯无头 `CircuitForge/presets.gd`，无缝承接 `mcp_server.py` / `mcp_runner.gd` / `verify.gd` 共享逻辑，并在 `test_mcp.py` 补齐离线解析与多轮澄清单测，整个 `CircuitForge/` 现为 100% Python 标准库零外部包依赖。
@@ -371,14 +376,14 @@
   - `chara/scripts/arena.gd`：敌人改为**分批跃迁传送门入场**（先投前锋、后续按时间或清场节奏分波增援，带传送门预警光柱）；支持 **`R / F` 换弹**；大幅丰富敌方与 Boss 弹幕（重盾堡垒新增裂变子母弹，第 5 回合 Boss 扩展为 6 套花式弹幕：双螺旋星云、裂变子母星弹、三叉预警过载光束、能量莲花瓣环、交错网格弹墙、二阶段追踪弧弹）。
   - `chara/scripts/circuit.gd` / `panel.gd` / `lab.gd`：将「随机装配（`G`）」升级为 **「AI 智能预测（`G`）」**（`predict_best()`），在当前库存、互斥与供电预算内联合优化整枪配件 + 弹道芯片 + Ⅱ 级升级，一键装入理论最大伤害方案，同时靶场/战斗均支持 `R` 换弹。
 
-## 3. 最新基线复测结果（2026-12-30 · v0.95，全部通过）
+## 3. 最新基线复测结果（2026-12-31 · v0.95，全部通过）
 
 | 测试项 | 命令位置 | 结果 |
 | --- | --- | --- |
-| 游戏本体全量回归（5 领域套件，`--only` 可分跑） | `chara/tests/smoke.gd` | `Checks: 5927   Failures: 0`（含 11 项敌我防卡墙/真进度环/特效扩容专项回归，零脚本报错） |
-| 窗口实机设置与战役持久化回归 | `chara/tests/smoke.gd -- --v510-window` | `Window checks: 275   Failures: 0` |
-| 无头模块、内置预设与 20 动作/7 步校验 | `CircuitForge/verify.gd` | `Module checks 209 / failures 0` |
-| MCP 协议 + 15 Tools + Live RPC + OS 沙盒 + 离线解析测试 | `CircuitForge/test_mcp.py` | `Ran 16 tests ... OK`（纯标准库零依赖） |
+| 游戏本体全量回归（5 领域套件，`--only` 可分跑） | `chara/tests/smoke.gd` | `Checks: 6093   Failures: 0`（含矢量图元、双阶段造型、停靠工坊几何与实时试射、超电确认、未保存退出守卫、全控件 `≥13px` 审计，零脚本报错） |
+| 窗口实机设置与工坊 GPU 回归 | `chara/tests/smoke.gd -- --v510-window` | `Window checks: 305   Failures: 0`（RTX 4060 实机纹理回读、双列滑条拖拽、停靠布局与黑市模态校验全绿） |
+| 无头模块、内置预设与 21 动作/12+2 步校验 | `CircuitForge/verify.gd` | `Module checks 370 / failures 0` |
+| MCP 协议 + 15 Tools + Live RPC + OS 沙盒 + 矢量图元与离线解析测试 | `CircuitForge/test_mcp.py` | `Ran 18 tests ... OK`（纯标准库零依赖） |
 | 8 阶段实时 MCP + Live RPC 端到端演示检查 | `python demo_mcp_pipeline.py --check` | `8 / 8` 阶段全通过 |
 | 双人格 30 场全维度平衡审计（新 96/160/240 上限） | `python balance_auditor.py --write-report` | **`HEALTHY`（0 异常 · 16/16 模块 `OK` · 三机师拟人 DPS 极差 `16.4%` · 黑市 `190.4 G`）** |
 | 极端压力 & OS 级沙盒基准（`benchmark_suite.py`） | 240 发满弹幕战场 + 24 束障碍索敌激光 + Live RPC + 10 项攻防 | 240 弹战场 P95 `9.293–13.436 ms` · 合束误差 `0.000%` · Live RPC 提速 `683×` · 攻防 `10/10 (100%)` |
